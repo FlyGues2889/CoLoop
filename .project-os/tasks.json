@@ -44,11 +44,11 @@
     "proposal": null,
     "status": "review",
     "created_at": 1797604396,
-    "updated_at": 1797608238,
+    "updated_at": 1797608771,
     "session_id": "0adc409d-68e5-4634-b52a-70fc95d7e690",
     "branch": "task/general/t-89912b62",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-89912b62",
-    "note": "Agent 已在 task/general/t-89912b62 上自行提交（领先 1 个提交）；主工作区仍有 1 个未提交改动（appIcon.png）",
+    "note": "Agent 已在 task/general/t-89912b62 上自行提交（领先 1 个提交）",
     "last_reply": "已完成两处改动：\n\n- **标记完成**：任务详情、任务结果弹窗、分支详情及历史任务详情都新增了「标记完成」按钮。点击后，任务状态会变为「已完成」，验收项也会自动全部勾选。如果系统没有识别到 AI 已经完成，就可以用这个按钮手动收尾；任务执行期间如果被手动标记完成，结束时该状态也不会被自动判定覆盖。\n- **地图 AI 标识**：经手过该板块任务的 AI 仍会显示在地图上，但图标和名称都降低了透明度；正在运行任务的 AI 则保持实色，并加上主题色描边，与经手过的 AI 区分开。图例和板块详情弹窗也同步做了区分。",
     "last_error": null,
     "changed_files": [
