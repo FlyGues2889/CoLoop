@@ -23,6 +23,7 @@ const approval = ref(null);
 const dispatching = ref(null);
 const merging = ref(null);
 const committing = ref(null);
+const completing = ref(null);
 const cardId = ref(null);
 const dresult = ref(null);
 const flash = ref("");
@@ -105,10 +106,12 @@ const STATUS = {
   running: { label: "执行中", cls: "accent" },
   review: { label: "待审查", cls: "warn" },
   merged: { label: "已合并", cls: "ok" },
+  completed: { label: "已完成", cls: "ok" },
   terminated: { label: "已终止", cls: "neutral" },
   failed: { label: "失败", cls: "bad" },
 };
-const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "terminated", "failed"];
+const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed"];
+const DONE_STATUSES = ["merged", "completed"];
 const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
@@ -595,6 +598,23 @@ async function commitTask(t) {
   }
 }
 
+/* ---- 标记完成：系统未识别到完成时的手动兜底 ---- */
+async function markCompleteTask(t) {
+  if (!t || completing.value) return;
+  error.value = "";
+  flash.value = "";
+  completing.value = t.id;
+  try {
+    const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
+    flash.value = `「${res.title || t.title}」已标记完成`;
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    completing.value = null;
+  }
+}
+
 /* ---- 任务卡片弹窗：最终回复 + 改动文件 ---- */
 const cardTask = computed(() => tasks.value.find((t) => t.id === cardId.value) || null);
 
@@ -970,6 +990,16 @@ onUnmounted(() => {
                     {{ merging === sel.id ? "合并中" : "合并到主分支" }}
                   </button>
                   <button
+                    v-if="!DONE_STATUSES.includes(sel.status)"
+                    class="btn btn-tonal"
+                    :disabled="completing === sel.id"
+                    title="系统未识别完成时，手动把任务标记为已完成"
+                    @click="markCompleteTask(sel)"
+                  >
+                    <span class="msr" aria-hidden="true">{{ completing === sel.id ? "progress_activity" : "task_alt" }}</span>
+                    {{ completing === sel.id ? "标记中" : "标记完成" }}
+                  </button>
+                  <button
                     class="btn btn-primary"
                     :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
                     :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
@@ -1221,6 +1251,16 @@ onUnmounted(() => {
             @click="commitTask(cardTask)"
           >
             <span class="msr" aria-hidden="true">upload</span>提交
+          </button>
+          <button
+            v-if="!DONE_STATUSES.includes(cardTask.status)"
+            class="btn btn-tonal"
+            :disabled="completing === cardTask.id"
+            title="系统未识别完成时，手动把任务标记为已完成"
+            @click="markCompleteTask(cardTask)"
+          >
+            <span class="msr" aria-hidden="true">{{ completing === cardTask.id ? "progress_activity" : "task_alt" }}</span>
+            {{ completing === cardTask.id ? "标记中" : "标记完成" }}
           </button>
         </template>
       </ModalDialog>

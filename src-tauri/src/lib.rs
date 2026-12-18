@@ -50,6 +50,7 @@ fn status_notice(status: &str, t: &Task) -> Option<(String, String)> {
         "running" => ("开始执行", format!("「{}」已派发给 Agent", t.title)),
         "review" => ("待审查", format!("「{}」已完成，等待审查", t.title)),
         "merged" => ("已合并", format!("「{}」已合并到主分支", t.title)),
+        "completed" => ("已完成", format!("「{}」已手动标记完成", t.title)),
         "terminated" => ("已终止", format!("「{}」被取消或中止", t.title)),
         "failed" => (
             "执行失败",
@@ -755,7 +756,15 @@ async fn task_dispatch(
     }
 
     t.session_id = Some(outcome.session_id.clone());
-    t.status = next_status.to_string();
+    // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
+    let manual_done = task::get_task(&root_p, &id)
+        .map(|cur| cur.status == "completed")
+        .unwrap_or(false);
+    t.status = if manual_done {
+        "completed".to_string()
+    } else {
+        next_status.to_string()
+    };
     t.updated_at = chrono::Utc::now().timestamp();
     t.note = if note_parts.is_empty() {
         None
@@ -777,6 +786,30 @@ async fn task_dispatch(
         task: saved,
         outcome,
     })
+}
+
+/// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾
+#[tauri::command]
+fn task_mark_complete(app: AppHandle, root: String, id: String) -> Result<Task, String> {
+    let root_p = clean_dir(&root);
+    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    if t.status == "merged" || t.status == "completed" {
+        return Ok(t);
+    }
+    t.status = "completed".to_string();
+    for a in &mut t.acceptance {
+        a.done = true;
+    }
+    let note = "已手动标记完成".to_string();
+    t.note = Some(match t.note.clone() {
+        Some(n) if !n.trim().is_empty() => format!("{n}；{note}"),
+        _ => note,
+    });
+    t.updated_at = chrono::Utc::now().timestamp();
+    let list = task::upsert_task(&root_p, &t)?;
+    let saved = list.into_iter().find(|x| x.id == t.id).unwrap_or(t);
+    notify_status(&app, &saved);
+    Ok(saved)
 }
 
 #[derive(Serialize)]
@@ -1033,6 +1066,33 @@ async fn branch_delete_run(
     Ok(res)
 }
 
+/// 手动标记分支完成：把分支关联的任务置为已完成，作为系统未识别完成时的兜底
+#[tauri::command]
+fn branch_mark_complete(app: AppHandle, root: String, branch: String) -> Result<BranchOpResult, String> {
+    let root_p = clean_dir(&root);
+    let mut t = task_of_branch(&root_p, &branch)
+        .ok_or_else(|| format!("该分支未关联任务，无法标记完成：{branch}"))?;
+    if t.status != "merged" && t.status != "completed" {
+        t.status = "completed".to_string();
+        for a in &mut t.acceptance {
+            a.done = true;
+        }
+        let note = "分支已手动标记完成".to_string();
+        t.note = Some(match t.note.clone() {
+            Some(n) if !n.trim().is_empty() => format!("{n}；{note}"),
+            _ => note,
+        });
+        t.updated_at = chrono::Utc::now().timestamp();
+        let _ = task::upsert_task(&root_p, &t);
+    }
+    notify_status(&app, &t);
+    Ok(BranchOpResult {
+        message: format!("已标记完成：{branch}"),
+        branch,
+        task: Some(t),
+    })
+}
+
 #[tauri::command]
 async fn branch_check(root: String, branch: String) -> Result<PrecheckResult, String> {
     tokio::task::spawn_blocking(move || {
@@ -1143,10 +1203,12 @@ pub fn run() {
             task_propose,
             task_approve,
             task_merge,
+            task_mark_complete,
             branch_check,
             branch_log,
             branch_merge_run,
             branch_delete_run,
+            branch_mark_complete,
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,

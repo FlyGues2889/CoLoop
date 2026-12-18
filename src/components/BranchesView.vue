@@ -12,6 +12,7 @@ const pre = ref({});
 const logs = ref({});
 const merging = ref(null);
 const deleting = ref(null);
+const completing = ref(null);
 const confirmDel = ref(null);
 const flash = ref("");
 const error = ref("");
@@ -25,9 +26,11 @@ const STATUS = {
   running: { label: "执行中", cls: "accent" },
   review: { label: "待审查", cls: "warn" },
   merged: { label: "已合并", cls: "ok" },
+  completed: { label: "已完成", cls: "ok" },
   terminated: { label: "已终止", cls: "neutral" },
   failed: { label: "失败", cls: "bad" },
 };
+const DONE_STATUSES = ["merged", "completed"];
 
 function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral" };
@@ -45,7 +48,7 @@ const otherBranches = computed(() => (info.value?.branches || []).filter((b) => 
 const worktreeCount = computed(() => (info.value?.branches || []).filter((b) => b.worktree).length);
 const historyTasks = computed(() =>
   tasks.value
-    .filter((t) => t.branch && ["merged", "terminated", "failed"].includes(t.status))
+    .filter((t) => t.branch && ["merged", "completed", "terminated", "failed"].includes(t.status))
     .slice()
     .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))
 );
@@ -271,6 +274,39 @@ async function mergeBranch(branch) {
   }
 }
 
+/* 手动标记完成：系统未识别到完成时兜底 */
+async function markCompleteBranch(branch) {
+  if (!branch || completing.value) return;
+  error.value = "";
+  flash.value = "";
+  completing.value = branch;
+  try {
+    const res = await invoke("branch_mark_complete", { root: proj.root, branch });
+    flash.value = res.message || `已标记完成：${branch}`;
+    await refresh();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    completing.value = null;
+  }
+}
+
+async function markCompleteTask(t) {
+  if (!t || completing.value) return;
+  error.value = "";
+  flash.value = "";
+  completing.value = t.branch || t.id;
+  try {
+    await invoke("task_mark_complete", { root: proj.root, id: t.id });
+    flash.value = `「${t.title}」已标记完成`;
+    await refresh();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    completing.value = null;
+  }
+}
+
 function askDelete(branch) {
   confirmDel.value = { branch };
 }
@@ -438,6 +474,20 @@ watch(
                     {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
                   </button>
                   <button
+                    v-if="sel.task && !DONE_STATUSES.includes(sel.task.status)"
+                    class="btn btn-tonal"
+                    :disabled="!!merging || !!deleting || completing === sel.branch.name"
+                    title="系统未识别完成时，手动把分支关联的任务标记为已完成"
+                    @click="markCompleteBranch(sel.branch.name)"
+                  >
+                    <span
+                      class="msr"
+                      :class="{ 'spin-icon': completing === sel.branch.name }"
+                      aria-hidden="true"
+                    >{{ completing === sel.branch.name ? "progress_activity" : "task_alt" }}</span>
+                    {{ completing === sel.branch.name ? "标记中" : "标记完成" }}
+                  </button>
+                  <button
                     class="btn btn-tonal"
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
@@ -497,6 +547,21 @@ watch(
                     <span class="mono tiny">{{ sel.task.id }}</span>
                   </div>
                   <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+                </div>
+                <div v-if="!DONE_STATUSES.includes(sel.task.status)" class="row ops">
+                  <button
+                    class="btn btn-tonal"
+                    :disabled="completing === (sel.task.branch || sel.task.id)"
+                    title="系统未识别完成时，手动把任务标记为已完成"
+                    @click="markCompleteTask(sel.task)"
+                  >
+                    <span
+                      class="msr"
+                      :class="{ 'spin-icon': completing === (sel.task.branch || sel.task.id) }"
+                      aria-hidden="true"
+                    >{{ completing === (sel.task.branch || sel.task.id) ? "progress_activity" : "task_alt" }}</span>
+                    {{ completing === (sel.task.branch || sel.task.id) ? "标记中" : "标记完成" }}
+                  </button>
                 </div>
               </div>
               <div class="detail-scroll scroll-y">
