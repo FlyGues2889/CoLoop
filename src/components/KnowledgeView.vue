@@ -86,7 +86,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
     <div v-if="!proj.root" class="empty-card">
       <p class="empty-title">还没有项目</p>
-      <p class="empty-sub">从左上角选择或添加项目</p>
       <div class="empty-actions">
         <button class="btn btn-primary" @click="go('map')">
           <span class="msr" aria-hidden="true">map</span>去地图

@@ -315,12 +315,11 @@ onUnmounted(() => {
     <!-- 无项目 -->
     <section v-if="!proj.root" class="empty-card">
       <p class="empty-title">添加项目</p>
-      <p class="empty-sub">选一个本地 Git 仓库</p>
       <form class="add-row" @submit.prevent="addFirst">
         <input
           v-model="input"
           class="input mono"
-          placeholder="E:/path/to/repo"
+          placeholder="本地 Git 仓库路径"
           spellcheck="false"
           autocomplete="off"
         />

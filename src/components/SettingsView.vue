@@ -173,7 +173,7 @@ onMounted(load);
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">权限确认超时</b>
-          <p class="desc">超时自动拒绝，范围 10–600 秒</p>
+          <p class="desc">10–600 秒，超时拒绝</p>
         </div>
         <input v-model.number="askTimeout" class="input num" type="number" min="10" max="600" aria-label="权限确认超时秒数" />
         <span class="tiny">秒</span>

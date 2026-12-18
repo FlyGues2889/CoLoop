@@ -110,7 +110,6 @@ onUnmounted(() => {
 
     <div v-if="!sessions.length && !loading" class="empty-card">
       <p class="empty-title">还没有执行记录</p>
-      <p class="empty-sub">派发任务后在这里回放事件与权限裁决</p>
       <div class="empty-actions">
         <button class="btn btn-primary" @click="go('tasks')">
           <span class="msr" aria-hidden="true">checklist</span>去任务

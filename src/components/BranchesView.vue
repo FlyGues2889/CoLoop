@@ -170,7 +170,7 @@ function gateAcceptance(branch) {
 }
 
 function gateTest() {
-  return { cls: "neutral", text: "未配置 · 跳过" };
+  return { cls: "neutral", text: "未配置" };
 }
 
 /* 合并/删除的前置条件；返回空串表示可执行 */
@@ -339,7 +339,6 @@ watch(
 
     <div v-if="!proj.root" class="empty-card">
       <p class="empty-title">还没有项目</p>
-      <p class="empty-sub">从左上角选择或添加项目</p>
       <div class="empty-actions">
         <button class="btn btn-primary" @click="go('map')">
           <span class="msr" aria-hidden="true">map</span>去地图
@@ -409,122 +408,121 @@ watch(
             </template>
             <div v-else class="empty-card">
               <p class="empty-title">{{ filter === "history" ? "还没有历史记录" : "没有该类分支" }}</p>
-              <p class="empty-sub">{{ filter === "history" ? "合并、终止或失败的任务会保留在这里" : "切换上方分类查看" }}</p>
             </div>
           </div>
 
           <!-- 右侧：详情 + 提交历史 -->
           <div class="detail-col">
             <section v-if="sel && sel.kind === 'branch'" class="panel detail">
-              <div class="detail-head">
-                <div class="grow">
-                  <h3 class="mono">{{ sel.branch.name }}</h3>
-                  <span class="tiny">
-                    {{ sel.branch.name === info.branch ? "当前分支" : sel.branch.name.startsWith("task/") ? "任务分支" : "分支" }}
+              <div class="detail-fixed">
+                <div class="detail-head">
+                  <div class="grow">
+                    <h3 class="mono">{{ sel.branch.name }}</h3>
+                  </div>
+                  <span class="pill" :class="sel.branch.name === info.branch ? 'ok' : 'accent'">
+                    {{ sel.branch.name === info.branch ? "当前" : "分支" }}
                   </span>
                 </div>
-                <span class="pill" :class="sel.branch.name === info.branch ? 'ok' : 'accent'">
-                  {{ sel.branch.name === info.branch ? "当前" : "分支" }}
-                </span>
-              </div>
 
-              <div class="meta-grid">
-                <div v-if="sel.branch.ahead"><span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span></div>
-                <div v-if="sel.branch.changed"><span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span></div>
-                <div><span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span></div>
-                <div><span class="mk">时间</span><span class="mv">{{ ago(sel.branch.time) }}</span></div>
-                <div v-if="sel.branch.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span></div>
-              </div>
-
-              <template v-if="sel.task">
-                <div class="task-line">
-                  <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
-                  <b>{{ sel.task.title }}</b>
+                <div class="row ops">
+                  <button
+                    class="btn btn-primary"
+                    :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
+                    @click="mergeBranch(sel.branch.name)"
+                  >
+                    <span
+                      class="msr"
+                      :class="{ 'spin-icon': merging === sel.branch.name }"
+                      aria-hidden="true"
+                    >{{ merging === sel.branch.name ? "progress_activity" : "merge" }}</span>
+                    {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
+                  </button>
+                  <button
+                    class="btn btn-tonal"
+                    :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
+                    @click="askDelete(sel.branch.name)"
+                  >
+                    <span class="msr" aria-hidden="true">delete</span>
+                    {{ deleting === sel.branch.name ? "删除中" : "删除分支" }}
+                  </button>
+                  <span class="grow"></span>
+                  <button v-if="sel.task" class="btn btn-ghost btn-sm" @click="go('tasks')">
+                    <span class="msr" aria-hidden="true">checklist</span>去任务
+                  </button>
                 </div>
-                <div class="gates">
-                  <div class="gate"><span class="gk">无冲突</span><span class="pill" :class="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</span></div>
-                  <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</span></div>
-                  <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
-                </div>
-              </template>
-
-              <div class="row ops">
-                <button
-                  class="btn btn-primary"
-                  :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
-                  :title="mergeBlockReason(sel.branch.name) || '先做冲突预检，通过后合并到主分支'"
-                  @click="mergeBranch(sel.branch.name)"
-                >
-                  <span
-                    class="msr"
-                    :class="{ 'spin-icon': merging === sel.branch.name }"
-                    aria-hidden="true"
-                  >{{ merging === sel.branch.name ? "progress_activity" : "merge" }}</span>
-                  {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
-                </button>
-                <button
-                  class="btn btn-tonal"
-                  :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
-                  @click="askDelete(sel.branch.name)"
-                >
-                  <span class="msr" aria-hidden="true">delete</span>
-                  {{ deleting === sel.branch.name ? "删除中" : "删除分支" }}
-                </button>
-                <span class="grow"></span>
-                <button v-if="sel.task" class="btn btn-ghost btn-sm" @click="go('tasks')">
-                  <span class="msr" aria-hidden="true">checklist</span>去任务
-                </button>
+                <p v-if="mergeBlockReason(sel.branch.name)" class="tiny op-hint">
+                  {{ mergeBlockReason(sel.branch.name) }}
+                </p>
               </div>
-              <p class="tiny op-hint">
-                合并前会自动跑冲突预检，冲突时中止并保留当前工作区。
-                <template v-if="mergeBlockReason(sel.branch.name)">
-                  {{ mergeBlockReason(sel.branch.name) }}。
+
+              <div class="detail-scroll scroll-y">
+                <div class="meta-grid">
+                  <div v-if="sel.branch.ahead"><span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span></div>
+                  <div v-if="sel.branch.changed"><span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span></div>
+                  <div><span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span></div>
+                  <div><span class="mk">时间</span><span class="mv">{{ ago(sel.branch.time) }}</span></div>
+                  <div v-if="sel.branch.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span></div>
+                </div>
+
+                <template v-if="sel.task">
+                  <div class="task-line">
+                    <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+                    <b>{{ sel.task.title }}</b>
+                  </div>
+                  <div class="gates">
+                    <div class="gate"><span class="gk">冲突预检</span><span class="pill" :class="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</span></div>
+                    <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</span></div>
+                    <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
+                  </div>
                 </template>
-              </p>
 
-              <div class="group-label"><span>提交历史</span></div>
-              <div v-if="selLog?.loading" class="quiet">读取中…</div>
-              <div v-else-if="selLog?.commits?.length" class="commits">
-                <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
-                  <span class="mono chash">{{ c.hash }}</span>
-                  <span class="csub grow">{{ c.subject }}</span>
-                  <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                <div class="group-label"><span>提交历史</span></div>
+                <div v-if="selLog?.loading" class="quiet">读取中…</div>
+                <div v-else-if="selLog?.commits?.length" class="commits">
+                  <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
+                    <span class="mono chash">{{ c.hash }}</span>
+                    <span class="csub grow">{{ c.subject }}</span>
+                    <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                  </div>
                 </div>
+                <p v-else class="quiet">暂无提交记录</p>
               </div>
-              <p v-else class="quiet">暂无提交记录</p>
             </section>
 
             <section v-else-if="sel && sel.kind === 'history'" class="panel detail">
-              <div class="detail-head">
-                <div class="grow">
-                  <h3>{{ sel.task.title }}</h3>
-                  <span class="mono tiny">{{ sel.task.id }}</span>
-                </div>
-                <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
-              </div>
-              <p class="goal">{{ sel.task.goal }}</p>
-              <div class="meta-grid">
-                <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
-                <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
-                <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
-                <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
-                <div><span class="mk">更新时间</span><span class="mv">{{ ago(sel.task.updated_at) }}</span></div>
-              </div>
-              <div class="group-label"><span>分支提交历史</span></div>
-              <div v-if="selLog?.loading" class="quiet">读取中…</div>
-              <div v-else-if="selLog?.commits?.length" class="commits">
-                <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
-                  <span class="mono chash">{{ c.hash }}</span>
-                  <span class="csub grow">{{ c.subject }}</span>
-                  <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+              <div class="detail-fixed">
+                <div class="detail-head">
+                  <div class="grow">
+                    <h3>{{ sel.task.title }}</h3>
+                    <span class="mono tiny">{{ sel.task.id }}</span>
+                  </div>
+                  <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
                 </div>
               </div>
-              <p v-else class="quiet">分支已合并或清理，保留任务记录</p>
+              <div class="detail-scroll scroll-y">
+                <p class="goal">{{ sel.task.goal }}</p>
+                <div class="meta-grid">
+                  <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
+                  <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
+                  <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
+                  <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
+                  <div><span class="mk">更新时间</span><span class="mv">{{ ago(sel.task.updated_at) }}</span></div>
+                </div>
+                <div class="group-label"><span>分支提交历史</span></div>
+                <div v-if="selLog?.loading" class="quiet">读取中…</div>
+                <div v-else-if="selLog?.commits?.length" class="commits">
+                  <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
+                    <span class="mono chash">{{ c.hash }}</span>
+                    <span class="csub grow">{{ c.subject }}</span>
+                    <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                  </div>
+                </div>
+                <p v-else class="quiet">分支已清理</p>
+              </div>
             </section>
 
             <div v-else class="empty-card">
               <p class="empty-title">选择一个分支</p>
-              <p class="empty-sub">左侧按分类列出分支与历史记录</p>
             </div>
           </div>
         </div>
@@ -542,12 +540,11 @@ watch(
       :width="480"
       @close="confirmDel = null"
     >
-      <p class="goal">会先移除该分支挂载的 worktree（如果有），再删除分支本身。</p>
       <p class="tiny">
         <template v-if="taskFor(confirmDel.branch)">
           关联任务「{{ taskFor(confirmDel.branch).title }}」会标记为已终止。
         </template>
-        已合并的分支可以安全删除；未合并的分支需要强制删除，提交会一起丢失。
+        强制删除会丢失未合并的提交。
       </p>
       <template #foot>
         <button class="btn btn-ghost" @click="confirmDel = null">取消</button>
@@ -563,9 +560,10 @@ watch(
   max-width: 1020px;
 }
 
-/* 固定布局：页头、统计、筛选与左侧列表不动，只有右侧详情区独立滚动 */
+/* 固定布局：页头、统计、筛选与左侧列表不动，右侧详情像弹窗一样固定头部与操作，只滚动正文 */
 .br-page.fixed-layout {
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -577,23 +575,45 @@ watch(
 }
 
 .br-page.fixed-layout > .br-split {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
+  overflow: hidden;
 }
 
 .br-page.fixed-layout .br-list {
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .br-page.fixed-layout .detail-col {
   min-height: 0;
   height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.br-page.fixed-layout .detail {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+}
+
+.br-page.fixed-layout .detail-fixed {
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.br-page.fixed-layout .detail-scroll {
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 6px;
 }
 
 @media (max-width: 860px) {
@@ -605,22 +625,33 @@ watch(
 
   .br-page.fixed-layout > .br-split {
     grid-template-rows: none;
+    overflow: visible;
   }
 
   .br-page.fixed-layout .br-list,
   .br-page.fixed-layout .detail-col {
     height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .br-page.fixed-layout .detail {
+    flex: none;
+    height: auto;
+  }
+
+  .br-page.fixed-layout .detail-scroll {
     overflow: visible;
   }
 }
 
 .ops {
   gap: 8px;
-  margin-top: 12px;
+  flex-wrap: wrap;
 }
 
 .op-hint {
-  margin: 6px 0 0;
+  margin: 0;
 }
 
 .filter-row {
@@ -632,6 +663,7 @@ watch(
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+  min-height: 0;
 }
 
 @media (max-width: 860px) {
@@ -701,8 +733,24 @@ watch(
 .detail {
   display: flex;
   flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
   gap: 12px;
-  padding: 18px 20px 20px;
+  padding: 18px 20px 14px;
+}
+
+.detail-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 20px 20px;
 }
 
 .detail-head {
@@ -835,7 +883,7 @@ watch(
 }
 
 .group-label {
-  margin: 6px 2px 0;
+  margin: 2px 2px 0;
 }
 
 .spin-icon {

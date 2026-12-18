@@ -161,6 +161,24 @@ fn make_ask_handler(
             );
             let (tx, rx) = oneshot::channel::<AskAnswer>();
             pending.lock().unwrap().insert(req_id.clone(), tx);
+            let tool_label = p.tool.clone().unwrap_or_else(|| p.kind.clone());
+            let detail = if !p.title.trim().is_empty() {
+                p.title.clone()
+            } else {
+                p.command.clone().unwrap_or_default()
+            };
+            let body = if detail.trim().is_empty() {
+                format!("{tool_label} 请求{}权限", p.kind)
+            } else {
+                format!("{tool_label}：{detail}")
+            };
+            let short: String = body.chars().take(180).collect();
+            let _ = app
+                .notification()
+                .builder()
+                .title("CoLoop · 权限请求")
+                .body(short)
+                .show();
             let payload = serde_json::json!({
                 "id": req_id,
                 "taskId": task_id,

@@ -4,7 +4,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import ModalDialog from "./ModalDialog.vue";
+import SelectBox from "./SelectBox.vue";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
+import { buildSectorBlocks } from "../sectorLayout.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -107,6 +109,17 @@ const STATUS = {
   failed: { label: "失败", cls: "bad" },
 };
 const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "terminated", "failed"];
+const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
+
+const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
+
+function sectorWidth(s) {
+  return Math.round(128 + Math.min(56, Math.sqrt(s.files || 0) * 7)) + "px";
+}
+
+function isSectorOn(id) {
+  return (editing.value?.sectors || []).includes(id);
+}
 
 function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral" };
@@ -221,6 +234,20 @@ function modelOptions(id) {
   return agentModels.value[id]?.options || [];
 }
 
+function modelSelectOptions(id) {
+  return [
+    { value: "", label: `平台默认${defaultHint(id)}` },
+    ...modelOptions(id).map((o) => ({ value: o.value, label: o.label || o.value })),
+  ];
+}
+
+function thoughtSelectOptions(id) {
+  return [
+    { value: "", label: "平台默认" },
+    ...thoughtOptions(id).map((o) => ({ value: o.value, label: o.label || o.value })),
+  ];
+}
+
 /* ---- 思考强度（ACP thought_level / reasoning 配置项） ---- */
 function thoughtInfo(id) {
   return agentModels.value[id]?.thought || null;
@@ -264,6 +291,7 @@ function startNew() {
   editing.value = {
     id: "",
     title: "",
+    customCategory: false,
     goal: "",
     acceptanceText: "",
     agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
@@ -274,6 +302,18 @@ function startNew() {
   };
   ensureModels(editing.value.agent);
   loadPaths();
+}
+
+function pickCategory(c) {
+  if (!editing.value) return;
+  editing.value.customCategory = false;
+  editing.value.title = c;
+}
+
+function pickCustomCategory() {
+  if (!editing.value) return;
+  editing.value.customCategory = true;
+  if (CATEGORIES.includes(editing.value.title)) editing.value.title = "";
 }
 
 /* 派发后的工作区位置预览（worktree 在派发时才创建） */
@@ -663,7 +703,6 @@ onUnmounted(() => {
     <template v-else>
       <div v-if="!proj.root" class="empty-card">
         <p class="empty-title">还没有项目</p>
-        <p class="empty-sub">从左上角选择或添加项目</p>
         <div class="empty-actions">
           <button class="btn btn-primary" @click="go('map')">
             <span class="msr" aria-hidden="true">map</span>去地图
@@ -677,22 +716,45 @@ onUnmounted(() => {
           <ModalDialog
             v-if="editing"
             title="新建任务"
-            subtitle="先暂存，再单独派发给 Agent"
             :width="660"
             aria-label="新建任务"
             @close="cancelEdit"
           >
             <div class="field">
-              <label class="flabel" for="t-title">标题</label>
-              <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
+              <span class="flabel">分类</span>
+              <div class="chips">
+                <button
+                  v-for="c in CATEGORIES"
+                  :key="c"
+                  class="chip-btn"
+                  :class="{ on: !editing.customCategory && editing.title === c }"
+                  @click="pickCategory(c)"
+                >
+                  {{ c }}
+                </button>
+                <button
+                  class="chip-btn"
+                  :class="{ on: editing.customCategory }"
+                  @click="pickCustomCategory"
+                >
+                  自定义
+                </button>
+              </div>
+              <input
+                v-if="editing.customCategory"
+                v-model="editing.title"
+                class="input"
+                placeholder="例如：性能优化"
+                aria-label="自定义分类"
+              />
             </div>
             <div class="field">
               <label class="flabel" for="t-goal">任务说明</label>
               <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
             </div>
             <div class="field">
-              <label class="flabel" for="t-acc">验收标准 · 每行一条</label>
-              <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="完成后逐条勾选"></textarea>
+              <label class="flabel" for="t-acc">验收标准</label>
+              <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="每行一条"></textarea>
             </div>
             <div class="two">
               <div class="field">
@@ -732,62 +794,93 @@ onUnmounted(() => {
               </div>
             </div>
             <div v-if="editing.sectorMode === 'fixed'" class="field">
-              <span class="flabel">板块（可多选，不选 = 不限）</span>
-              <div class="chips">
-                <button
-                  v-for="s in info?.sectors || []"
-                  :key="s.id"
-                  class="chip-btn sm"
-                  :class="{ on: (editing.sectors || []).includes(s.id) }"
-                  @click="toggleSector(s.id)"
-                >
-                  {{ s.name }}
-                </button>
+              <div class="row sector-label">
+                <span class="flabel">板块</span>
+                <span class="tiny">不选 = 整个项目</span>
+              </div>
+              <div class="sector-atlas">
+                <div class="sector-blocks">
+                  <template v-for="(blk, bi) in sectorBlocks" :key="bi">
+                    <div
+                      v-if="blk.type === 'group'"
+                      class="sector-grp"
+                      :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+                    >
+                      <span class="sector-grp-name">{{ blk.name }}</span>
+                      <div class="sector-grp-kids">
+                        <button
+                          v-for="k in blk.kids"
+                          :key="k.s.id"
+                          type="button"
+                          class="sector-sec"
+                          :class="{ on: isSectorOn(k.s.id) }"
+                          :style="{ width: sectorWidth(k.s) }"
+                          :aria-pressed="isSectorOn(k.s.id)"
+                          @click="toggleSector(k.s.id)"
+                        >
+                          <span class="sector-sec-top">
+                            <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">done</span>
+                            <span class="sector-sec-name">{{ k.label }}</span>
+                          </span>
+                          <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
+                        </button>
+                      </div>
+                    </div>
+                    <div v-else class="sector-solo-row">
+                      <button
+                        v-for="k in blk.kids"
+                        :key="k.s.id"
+                        type="button"
+                        class="sector-sec"
+                        :class="{ on: isSectorOn(k.s.id) }"
+                        :style="{ width: sectorWidth(k.s) }"
+                        :aria-pressed="isSectorOn(k.s.id)"
+                        @click="toggleSector(k.s.id)"
+                      >
+                        <span class="sector-sec-top">
+                          <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">done</span>
+                          <span class="sector-sec-name">{{ k.label }}</span>
+                        </span>
+                        <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
+                      </button>
+                    </div>
+                  </template>
+                </div>
               </div>
             </div>
-            <p v-else class="tiny">派发前会先让 Agent 提出板块建议，由你审批后才会开工。</p>
             <div class="two">
               <div class="field">
                 <label class="flabel" for="t-model">模型</label>
-                <select id="t-model" v-model="editing.model" class="input">
-                  <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
-                  <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
-                    {{ o.label || o.value }}
-                  </option>
-                </select>
-                <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
+                <SelectBox
+                  id="t-model"
+                  v-model="editing.model"
+                  :options="modelSelectOptions(editing.agent)"
+                  aria-label="模型"
+                />
               </div>
               <div class="field">
                 <label class="flabel" for="t-thought">
                   思考强度{{ thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : "" }}
                 </label>
-                <select
+                <SelectBox
                   id="t-thought"
                   v-model="editing.thoughtLevel"
-                  class="input"
+                  :options="thoughtSelectOptions(editing.agent)"
                   :disabled="!thoughtOptions(editing.agent).length"
-                >
-                  <option value="">平台默认</option>
-                  <option v-for="o in thoughtOptions(editing.agent)" :key="o.value" :value="o.value">
-                    {{ o.label || o.value }}
-                  </option>
-                </select>
-                <span v-if="!thoughtOptions(editing.agent).length" class="tiny">
-                  该 Agent 未声明思考强度配置项
-                </span>
+                  aria-label="思考强度"
+                />
               </div>
             </div>
 
             <div class="field">
-              <span class="flabel">工作区 · 派发后创建</span>
+              <span class="flabel">工作区</span>
               <div class="path-preview mono">
                 <template v-if="info && !info.is_git">
-                  非 Git 仓库：直接在项目目录执行，不创建独立工作区
+                  非 Git 仓库：直接在项目目录执行
                 </template>
                 <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
                 <template v-else>读取中…</template>
               </div>
-              <span class="tiny">每个任务一个独立 worktree，与主仓库同级的隔离目录内</span>
             </div>
 
             <template #foot>
@@ -848,199 +941,188 @@ onUnmounted(() => {
           <!-- 详情 -->
           <div class="detail-col">
             <section v-if="sel" class="panel detail">
-              <div class="detail-head">
-                <div class="grow">
-                  <h3>{{ sel.title }}</h3>
-                  <span class="mono tiny">{{ sel.id }}</span>
-                </div>
-                <span class="pill" :class="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</span>
-              </div>
-
-              <p class="goal">{{ sel.goal }}</p>
-
-              <div v-if="sel.acceptance.length" class="acc">
-                <div class="flabel">验收标准</div>
-                <button
-                  v-for="(a, i) in sel.acceptance"
-                  :key="i"
-                  class="acc-row"
-                  :class="{ done: a.done }"
-                  :disabled="!!dispatching"
-                  @click="toggleAcceptance(sel, i)"
-                >
-                  <span class="box" :class="{ on: a.done }" aria-hidden="true">
-                    <span v-if="a.done" class="msr-fill acc-check" aria-hidden="true">check</span>
-                  </span>
-                  <span class="atext">{{ a.text }}</span>
-                </button>
-              </div>
-
-              <div v-if="sel.sector_mode === 'agent'" class="proposal-box">
-                <div class="row">
-                  <span class="flabel grow">Agent 板块建议</span>
-                  <span class="pill" :class="sel.sector_approved ? 'ok' : 'warn'">
-                    {{ sel.sector_approved ? "已审批" : sel.proposal ? "待审批" : "未评估" }}
-                  </span>
-                </div>
-                <template v-if="sel.proposal">
-                  <div class="chips">
-                    <span v-for="sid in sel.proposal.sectors" :key="sid" class="pill accent">{{ sectorName(sid) }}</span>
-                    <span v-if="!sel.proposal.sectors.length" class="tiny">不限定板块（整个项目）</span>
+              <div class="detail-fixed">
+                <div class="detail-head">
+                  <div class="grow">
+                    <h3>{{ sel.title }}</h3>
+                    <span class="mono tiny">{{ sel.id }}</span>
                   </div>
-                  <div v-if="sel.proposal.raw" class="proposal-raw tiny">{{ sel.proposal.raw }}</div>
-                </template>
-                <p v-else class="tiny">点下方按钮让 Agent 评估需要的板块，审批通过后才会开工。</p>
-              </div>
+                  <span class="pill" :class="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</span>
+                </div>
 
-              <div class="two model-row">
-                <div class="field model-field">
-                  <label class="flabel" for="d-model">模型</label>
-                  <select
-                    id="d-model"
-                    class="input"
-                    :value="sel.model || ''"
-                    :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
-                    @change="setTaskModel(sel, $event.target.value)"
+                <div class="row action-row">
+                  <button
+                    v-if="sel.status === 'review' && sel.branch"
+                    class="btn btn-tonal"
+                    :disabled="!!committing || !!merging || !!dispatching"
+                    @click="commitTask(sel)"
                   >
-                    <option value="">平台默认</option>
-                    <option v-for="o in modelOptions(sel.agent)" :key="o.value" :value="o.value">
-                      {{ o.label || o.value }}
-                    </option>
-                  </select>
-                </div>
-                <div class="field model-field">
-                  <label class="flabel" for="d-thought">
-                    思考强度{{ thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : "" }}
-                  </label>
-                  <select
-                    id="d-thought"
-                    class="input"
-                    :value="sel.thought_level || ''"
-                    :disabled="
-                      !!dispatching ||
-                      sel.status === 'running' ||
-                      sel.status === 'merged' ||
-                      !thoughtOptions(sel.agent).length
-                    "
-                    @change="setTaskThought(sel, $event.target.value)"
+                    <span class="msr" aria-hidden="true">{{ committing === sel.id ? "progress_activity" : "upload" }}</span>
+                    {{ committing === sel.id ? "提交中" : "提交" }}
+                  </button>
+                  <button
+                    v-if="sel.status === 'review' && sel.branch"
+                    class="btn btn-primary"
+                    :disabled="!!merging || !!committing || !!dispatching"
+                    @click="mergeTask(sel)"
                   >
-                    <option value="">平台默认</option>
-                    <option v-for="o in thoughtOptions(sel.agent)" :key="o.value" :value="o.value">
-                      {{ o.label || o.value }}
-                    </option>
-                  </select>
+                    <span class="msr" aria-hidden="true">{{ merging === sel.id ? "progress_activity" : "merge" }}</span>
+                    {{ merging === sel.id ? "合并中" : "合并到主分支" }}
+                  </button>
+                  <button
+                    class="btn btn-primary"
+                    :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
+                    :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
+                    @click="onPrimary(sel)"
+                  >
+                    <span
+                      class="msr"
+                      :class="{ 'spin-icon': dispatching === sel.id }"
+                      aria-hidden="true"
+                    >{{ dispatching === sel.id ? "progress_activity" : primaryIcon(sel) }}</span>
+                    {{ primaryLabel(sel) }}
+                  </button>
+                  <span class="grow"></span>
+                  <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">
+                    <span class="msr" aria-hidden="true">delete</span>删除
+                  </button>
                 </div>
               </div>
 
-              <div class="meta-grid">
-                <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
-                <div v-if="sel.model"><span class="mk">模型</span><span class="mv mono">{{ sel.model }}</span></div>
-                <div>
-                  <span class="mk">板块</span>
-                  <span class="mv mono">{{ taskSectors(sel).length ? taskSectors(sel).map(sectorName).join("、") : (sel.sector_mode === "agent" ? "Agent 决定" : "不限") }}</span>
-                </div>
-                <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
-                <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
-                <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
-                <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
-              </div>
+              <div class="detail-scroll scroll-y">
+                <p class="goal">{{ sel.goal }}</p>
 
-              <div class="row action-row">
-                <button
-                  v-if="sel.status === 'review' && sel.branch"
-                  class="btn btn-tonal"
-                  :disabled="!!committing || !!merging || !!dispatching"
-                  title="把本次改动提交到任务分支"
-                  @click="commitTask(sel)"
-                >
-                  <span class="msr" aria-hidden="true">{{ committing === sel.id ? "progress_activity" : "upload" }}</span>
-                  {{ committing === sel.id ? "提交中" : "提交" }}
-                </button>
-                <button
-                  v-if="sel.status === 'review' && sel.branch"
-                  class="btn btn-primary"
-                  :disabled="!!merging || !!committing || !!dispatching"
-                  title="合并任务分支到主分支"
-                  @click="mergeTask(sel)"
-                >
-                  <span class="msr" aria-hidden="true">{{ merging === sel.id ? "progress_activity" : "merge" }}</span>
-                  {{ merging === sel.id ? "合并中" : "合并到主分支" }}
-                </button>
-                <button
-                  class="btn btn-primary"
-                  :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
-                  :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
-                  @click="onPrimary(sel)"
-                >
-                  <span
-                    class="msr"
-                    :class="{ 'spin-icon': dispatching === sel.id }"
-                    aria-hidden="true"
-                  >{{ dispatching === sel.id ? "progress_activity" : primaryIcon(sel) }}</span>
-                  {{ primaryLabel(sel) }}
-                </button>
-                <span class="grow"></span>
-                <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">
-                  <span class="msr" aria-hidden="true">delete</span>删除
-                </button>
-              </div>
-
-              <div v-if="dispatching === sel.id" class="live">
-                <div class="row live-head">
-                  <span class="dot pulse" aria-hidden="true"></span>
-                  <span class="grow">{{ liveStatus }}</span>
-                  <span class="tiny">{{ agentName(sel.agent) }}</span>
-                  <span class="mono tiny">{{ liveElapsed }}</span>
+                <div v-if="sel.acceptance.length" class="acc">
+                  <div class="flabel">验收标准</div>
+                  <button
+                    v-for="(a, i) in sel.acceptance"
+                    :key="i"
+                    class="acc-row"
+                    :class="{ done: a.done }"
+                    :disabled="!!dispatching"
+                    @click="toggleAcceptance(sel, i)"
+                  >
+                    <span class="box" :class="{ on: a.done }" aria-hidden="true">
+                      <span v-if="a.done" class="msr-fill acc-check" aria-hidden="true">check</span>
+                    </span>
+                    <span class="atext">{{ a.text }}</span>
+                  </button>
                 </div>
-                <div v-if="live.thought" class="live-thought">{{ live.thought }}</div>
-                <div v-if="live.reply" class="live-reply">{{ live.reply }}</div>
-                <div v-if="live.events.length" class="live-list">
-                  <div v-for="(e, i) in live.events" :key="i" class="live-row">
-                    <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
-                    <span class="live-text">{{ e.text }}</span>
-                    <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
+
+                <div v-if="sel.sector_mode === 'agent'" class="proposal-box">
+                  <div class="row">
+                    <span class="flabel grow">Agent 板块建议</span>
+                    <span class="pill" :class="sel.sector_approved ? 'ok' : 'warn'">
+                      {{ sel.sector_approved ? "已审批" : sel.proposal ? "待审批" : "未评估" }}
+                    </span>
+                  </div>
+                  <template v-if="sel.proposal">
+                    <div class="chips">
+                      <span v-for="sid in sel.proposal.sectors" :key="sid" class="pill accent">{{ sectorName(sid) }}</span>
+                      <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
+                    </div>
+                    <div v-if="sel.proposal.raw" class="proposal-raw tiny">{{ sel.proposal.raw }}</div>
+                  </template>
+                </div>
+
+                <div class="two model-row">
+                  <div class="field model-field">
+                    <label class="flabel" for="d-model">模型</label>
+                    <SelectBox
+                      id="d-model"
+                      :model-value="sel.model || ''"
+                      :options="modelSelectOptions(sel.agent)"
+                      :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
+                      aria-label="模型"
+                      @update:model-value="setTaskModel(sel, $event)"
+                    />
+                  </div>
+                  <div class="field model-field">
+                    <label class="flabel" for="d-thought">
+                      思考强度{{ thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : "" }}
+                    </label>
+                    <SelectBox
+                      id="d-thought"
+                      :model-value="sel.thought_level || ''"
+                      :options="thoughtSelectOptions(sel.agent)"
+                      :disabled="
+                        !!dispatching ||
+                        sel.status === 'running' ||
+                        sel.status === 'merged' ||
+                        !thoughtOptions(sel.agent).length
+                      "
+                      aria-label="思考强度"
+                      @update:model-value="setTaskThought(sel, $event)"
+                    />
                   </div>
                 </div>
-                <p v-else-if="!live.reply && !live.thought" class="quiet">
-                  还没有事件，Agent 响应后会实时出现在这里
-                </p>
+
+                <div class="meta-grid">
+                  <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
+                  <div>
+                    <span class="mk">板块</span>
+                    <span class="mv mono">{{ taskSectors(sel).length ? taskSectors(sel).map(sectorName).join("、") : (sel.sector_mode === "agent" ? "Agent 决定" : "不限") }}</span>
+                  </div>
+                  <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
+                  <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
+                  <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
+                  <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
+                </div>
+
+                <div v-if="dispatching === sel.id" class="live">
+                  <div class="row live-head">
+                    <span class="dot pulse" aria-hidden="true"></span>
+                    <span class="grow">{{ liveStatus }}</span>
+                    <span class="tiny">{{ agentName(sel.agent) }}</span>
+                    <span class="mono tiny">{{ liveElapsed }}</span>
+                  </div>
+                  <div v-if="live.thought" class="live-thought">{{ live.thought }}</div>
+                  <div v-if="live.reply" class="live-reply">{{ live.reply }}</div>
+                  <div v-if="live.events.length" class="live-list">
+                    <div v-for="(e, i) in live.events" :key="i" class="live-row">
+                      <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
+                      <span class="live-text">{{ e.text }}</span>
+                      <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
+                    </div>
+                  </div>
+                  <p v-else-if="!live.reply && !live.thought" class="quiet">暂无事件</p>
+                </div>
+
+                <p v-if="flash" class="flash" style="margin: 0">{{ flash }}</p>
+
+                <!-- 最近一次派发结果 -->
+                <section v-if="dresult" class="panel result">
+                  <div class="row">
+                    <span class="pill" :class="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
+                      {{ stopLabel(dresult.outcome.stop_reason) }}
+                    </span>
+                    <span class="mono tiny sid">{{ dresult.outcome.session_id }}</span>
+                    <span class="grow"></span>
+                    <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
+                  </div>
+                  <p v-if="dresult.outcome.error" class="err" style="margin: 0">{{ dresult.outcome.error }}</p>
+                  <pre v-if="dresult.outcome.assistant_text" class="answer">{{ dresult.outcome.assistant_text }}</pre>
+                  <p v-else-if="!dresult.outcome.error" class="quiet">无文字回复</p>
+                  <div v-if="dresult.outcome.perms?.length" class="verdicts">
+                    <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
+                      <span class="pill" :class="p.decision === 'allow' ? 'ok' : 'bad'">
+                        {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
+                      </span>
+                      <span class="vtext">
+                        {{ p.tool || p.kind }}
+                        <span class="muted">{{ p.title || p.command || "" }}</span>
+                      </span>
+                      <span class="tiny vreason">{{ p.reason }}</span>
+                    </div>
+                  </div>
+                  <button class="link-inline" @click="mode = 'activity'">事件流</button>
+                </section>
               </div>
             </section>
 
             <div v-else class="empty-card">
               <p class="empty-title">还没有任务</p>
-              <p class="empty-sub">点右上角「新建任务」</p>
             </div>
-
-            <p v-if="flash" class="flash" style="margin-top: 12px">{{ flash }}</p>
-
-            <!-- 最近一次派发结果 -->
-            <section v-if="dresult" class="panel result">
-              <div class="row">
-                <span class="pill" :class="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
-                  {{ stopLabel(dresult.outcome.stop_reason) }}
-                </span>
-                <span class="mono tiny sid">{{ dresult.outcome.session_id }}</span>
-                <span class="grow"></span>
-                <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
-              </div>
-              <p v-if="dresult.outcome.error" class="err" style="margin: 0">{{ dresult.outcome.error }}</p>
-              <pre v-if="dresult.outcome.assistant_text" class="answer">{{ dresult.outcome.assistant_text }}</pre>
-              <p v-else-if="!dresult.outcome.error" class="quiet">无文字回复</p>
-              <div v-if="dresult.outcome.perms?.length" class="verdicts">
-                <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
-                  <span class="pill" :class="p.decision === 'allow' ? 'ok' : 'bad'">
-                    {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
-                  </span>
-                  <span class="vtext">
-                    {{ p.tool || p.kind }}
-                    <span class="muted">{{ p.title || p.command || "" }}</span>
-                  </span>
-                  <span class="tiny vreason">{{ p.reason }}</span>
-                </div>
-              </div>
-              <button class="link-inline" @click="mode = 'activity'">事件流</button>
-            </section>
           </div>
         </div>
       </template>
@@ -1063,11 +1145,10 @@ onUnmounted(() => {
             <span v-for="sid in approval.proposal?.sectors || []" :key="sid" class="pill accent">
               {{ sectorName(sid) }} · {{ sid }}
             </span>
-            <span v-if="!(approval.proposal?.sectors || []).length" class="tiny">不限定板块（整个项目）</span>
+            <span v-if="!(approval.proposal?.sectors || []).length" class="tiny">整个项目</span>
           </div>
         </div>
         <div v-if="approval.proposal?.raw" class="proposal-raw tiny">{{ approval.proposal.raw }}</div>
-        <p class="tiny">批准后按以上板块范围开工；退回则不产生任何修改。</p>
 
         <template #foot>
           <button class="btn btn-ghost" @click="closeApproval">
@@ -1102,14 +1183,14 @@ onUnmounted(() => {
 
         <div class="field">
           <div class="row">
-            <span class="flabel grow">AI 最终回复</span>
+            <span class="flabel grow">最终回复</span>
             <button v-if="cardTask.last_reply" class="btn btn-ghost btn-sm" @click="copyReply">
               <span class="msr" aria-hidden="true">content_copy</span>复制
             </button>
           </div>
           <pre v-if="cardTask.last_reply" class="answer big">{{ cardTask.last_reply }}</pre>
           <p v-else class="quiet">
-            {{ cardTask.status === "running" ? "Agent 正在执行，结束后可在这里查看回复" : "这条任务还没有 AI 回复" }}
+            {{ cardTask.status === "running" ? "执行中" : "暂无回复" }}
           </p>
         </div>
 
@@ -1123,7 +1204,7 @@ onUnmounted(() => {
             </span>
             <span v-if="cardFilesRest" class="file-more">+{{ cardFilesRest }}</span>
           </div>
-          <p v-else class="quiet">没有改动文件</p>
+          <p v-else class="quiet">无改动</p>
         </div>
 
         <template #foot>
@@ -1152,9 +1233,10 @@ onUnmounted(() => {
   max-width: 1020px;
 }
 
-/* 固定布局：页头、筛选与左侧列表不动，只有右侧详情区独立滚动 */
+/* 固定布局：页头、筛选与左侧列表不动，右侧详情像弹窗一样固定头部与操作，只滚动正文 */
 .tasks-page.fixed-layout {
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -1166,23 +1248,45 @@ onUnmounted(() => {
 }
 
 .tasks-page.fixed-layout > .split {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
+  overflow: hidden;
 }
 
 .tasks-page.fixed-layout .list {
   min-height: 0;
-  overflow: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .tasks-page.fixed-layout .detail-col {
   min-height: 0;
   height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.tasks-page.fixed-layout .detail {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+}
+
+.tasks-page.fixed-layout .detail-fixed {
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.tasks-page.fixed-layout .detail-scroll {
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 6px;
 }
 
 @media (max-width: 820px) {
@@ -1194,11 +1298,22 @@ onUnmounted(() => {
 
   .tasks-page.fixed-layout > .split {
     grid-template-rows: none;
+    overflow: visible;
   }
 
   .tasks-page.fixed-layout .list,
   .tasks-page.fixed-layout .detail-col {
     height: auto;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .tasks-page.fixed-layout .detail {
+    flex: none;
+    height: auto;
+  }
+
+  .tasks-page.fixed-layout .detail-scroll {
     overflow: visible;
   }
 }
@@ -1334,6 +1449,7 @@ onUnmounted(() => {
 /* 操作行在窄宽下换行，避免按钮挤压 */
 .action-row {
   flex-wrap: wrap;
+  gap: 8px;
 }
 
 .answer.big {
@@ -1363,6 +1479,111 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+/* 新建任务弹窗：与地图页一致的板块包裹与并行布局 */
+.sector-label {
+  gap: 8px;
+}
+
+.sector-atlas {
+  padding: 12px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container);
+}
+
+.sector-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sector-grp {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border-radius: 18px;
+}
+
+.sector-grp-name {
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--on-surface-variant);
+}
+
+.sector-grp-kids,
+.sector-solo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.sector-sec {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  min-width: 0;
+  height: 58px;
+  padding: 9px 11px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  text-align: left;
+  overflow: hidden;
+  transition: background var(--dur-effects) var(--ease-effects),
+    box-shadow var(--dur-effects) var(--ease-effects);
+}
+
+.sector-sec:hover {
+  background: var(--surface-container-high);
+}
+
+.sector-sec.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+
+.sector-sec-top {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sector-sec-name {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sector-sec-meta {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.sector-sec.on .sector-sec-meta {
+  color: var(--on-secondary-container);
+  opacity: 0.85;
+}
+
+.sector-sec-check {
+  flex: none;
+  font-size: 14px;
 }
 
 @media (max-width: 780px) {
@@ -1401,7 +1622,24 @@ onUnmounted(() => {
 .detail {
   display: flex;
   flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 14px;
+}
+
+.detail-scroll {
+  display: flex;
+  flex-direction: column;
   gap: 14px;
+  padding: 16px 20px 20px;
 }
 
 .detail-head {
@@ -1516,7 +1754,6 @@ onUnmounted(() => {
 }
 
 .result {
-  margin-top: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
