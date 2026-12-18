@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 
+defineProps({ embedded: { type: Boolean, default: false } });
 const go = inject("go", () => {});
 
 const sessions = ref([]);
@@ -14,14 +15,10 @@ const kindFilter = ref("all");
 
 const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH" };
 
-const sel = computed(
-  () => sessions.value.find((s) => s.session_id === selectedId.value) || null
-);
+const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
 
 const visibleEvents = computed(() =>
-  kindFilter.value === "all"
-    ? events.value
-    : events.value.filter((e) => e.kind === kindFilter.value)
+  kindFilter.value === "all" ? events.value : events.value.filter((e) => e.kind === kindFilter.value)
 );
 
 const kindCounts = computed(() => {
@@ -32,8 +29,8 @@ const kindCounts = computed(() => {
 
 const KINDS = [
   ["all", "全部"],
-  ["tool_call", "工具调用"],
-  ["tool_call_update", "工具更新"],
+  ["tool_call", "工具"],
+  ["tool_call_update", "更新"],
   ["agent_message", "回复"],
   ["agent_thought", "思考"],
   ["permission_request", "权限"],
@@ -50,7 +47,6 @@ function kindCls(k) {
   if (k === "permission_request") return "warn";
   if (k === "tool_call") return "accent";
   if (k === "agent_message") return "ok";
-  if (k === "tool_call_update" || k === "usage") return "neutral";
   return "neutral";
 }
 
@@ -86,16 +82,10 @@ function summarize(kind, raw) {
     return t.replace(/\s+/g, " ").slice(0, 200) || "（空）";
   }
   if (d.sessionUpdate === "available_commands_update") {
-    const n = d.availableCommands?.length ?? 0;
-    return `可用命令更新（${n} 个）`;
+    return `可用命令 ${d.availableCommands?.length ?? 0} 个`;
   }
-  if (d.sessionUpdate === "current_mode_update") {
-    return `模式切换 → ${d.currentModeId ?? ""}`;
-  }
-  if (d.sessionUpdate === "config_option_update") {
-    const n = d.configOptions?.length ?? 0;
-    return `配置项更新（${n} 项）`;
-  }
+  if (d.sessionUpdate === "current_mode_update") return `模式 → ${d.currentModeId ?? ""}`;
+  if (d.sessionUpdate === "config_option_update") return `配置项 ${d.configOptions?.length ?? 0} 项`;
   if (d.sessionUpdate === "usage_update" || kind === "usage") {
     const used = d.used ?? d.tokensUsed ?? "";
     const size = d.size ?? d.contextSize ?? "";
@@ -149,14 +139,11 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="page activity-page">
-    <header class="page-head">
-      <div>
-        <h1>活动</h1>
-        <p class="sub">每次执行的事件流与权限裁决，全部留在本机 SQLite，可按 Session 回放</p>
-      </div>
+  <div :class="embedded ? 'act-embed' : 'page act-page'">
+    <header v-if="!embedded" class="page-head">
+      <h1>活动</h1>
       <button class="btn btn-tonal" :disabled="loading" @click="load">
-        {{ loading ? "加载中…" : "刷新" }}
+        {{ loading ? "加载中" : "刷新" }}
       </button>
     </header>
 
@@ -164,13 +151,15 @@ onMounted(load);
 
     <div v-if="!sessions.length && !loading" class="empty-card">
       <p class="empty-title">还没有执行记录</p>
-      <p class="empty-sub">到「任务」页派发一个任务，事件流（工具调用、权限请求、回复）会出现在这里。</p>
-      <button class="btn btn-primary" style="margin-top: 14px" @click="go('tasks')">去任务页</button>
+      <p class="empty-sub">派发任务后在这里回放事件与权限裁决</p>
+      <div class="empty-actions">
+        <button class="btn btn-primary" @click="go('tasks')">去任务</button>
+      </div>
     </div>
 
     <div v-else class="split act-split">
-      <!-- 会话列表 -->
-      <div class="list">
+      <!-- 会话 -->
+      <div class="list act-list">
         <button
           v-for="s in sessions"
           :key="s.session_id"
@@ -184,25 +173,27 @@ onMounted(load);
             <span class="pill" :class="s.verdict_count ? 'accent' : 'neutral'">{{ s.verdict_count }} 裁决</span>
           </div>
           <div class="row">
-            <span class="mono sid">{{ s.session_id.slice(0, 8) }}…</span>
+            <span class="mono tiny">{{ s.session_id.slice(0, 8) }}…</span>
             <span class="grow"></span>
             <span class="tiny">{{ fmtDay(s.last_at) }}</span>
           </div>
         </button>
       </div>
 
-      <!-- 会话详情 -->
-      <div v-if="sel">
-        <section class="panel head-panel">
+      <!-- 详情 -->
+      <div v-if="sel" class="act-detail">
+        <section class="panel">
           <div class="row">
             <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
-            <span class="mono sid">{{ sel.session_id }}</span>
             <span class="grow"></span>
             <span class="pill neutral">{{ sel.event_count }} 事件</span>
             <span class="pill" :class="sel.verdict_count ? 'accent' : 'neutral'">{{ sel.verdict_count }} 裁决</span>
           </div>
-          <div class="tiny" style="margin-top: 6px">
-            {{ fmt(sel.started_at) }} → {{ fmt(sel.last_at) }} · 开始于 {{ fmtDay(sel.started_at) }}
+          <div class="tiny" style="margin-top: 6px; user-select: text">
+            {{ sel.session_id }}
+          </div>
+          <div class="tiny" style="margin-top: 2px">
+            {{ fmt(sel.started_at) }} → {{ fmt(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
           </div>
 
           <div v-if="sel.verdicts.length" class="verdicts">
@@ -217,34 +208,30 @@ onMounted(load);
               <span class="tiny vreason">{{ v.reason }}</span>
             </div>
           </div>
-          <p v-else class="tiny" style="margin: 10px 0 0">这次会话没有权限裁决记录。</p>
+          <p v-else class="quiet" style="margin-top: 10px">无权限裁决</p>
         </section>
 
         <section class="panel events">
-          <div class="row" style="margin-bottom: 8px">
-            <h3 class="panel-title" style="margin: 0">事件流</h3>
-            <span class="grow"></span>
-            <div class="chips">
-              <button
-                v-for="k in KINDS"
-                :key="k[0]"
-                class="chip-btn sm"
-                :class="{ on: kindFilter === k[0] }"
-                :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
-                @click="kindFilter = k[0]"
-              >
-                {{ k[1] }}<span v-if="k[0] !== 'all'" class="cnt">{{ kindCounts[k[0]] || 0 }}</span>
-              </button>
-            </div>
+          <div class="chips" style="margin-bottom: 10px">
+            <button
+              v-for="k in KINDS"
+              :key="k[0]"
+              class="chip-btn sm"
+              :class="{ on: kindFilter === k[0] }"
+              :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
+              @click="kindFilter = k[0]"
+            >
+              {{ k[1] }}<span v-if="k[0] !== 'all'" class="cnt">{{ kindCounts[k[0]] || 0 }}</span>
+            </button>
           </div>
 
-          <p v-if="eventsLoading" class="tiny">正在读取事件…</p>
-          <p v-else-if="!visibleEvents.length" class="tiny">没有符合条件的事件。</p>
+          <p v-if="eventsLoading" class="quiet">读取事件…</p>
+          <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
           <div v-else class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="i" class="ev">
               <span class="etime mono">{{ fmt(e.ts) }}</span>
               <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
-              <span class="etext" :class="{ mono: e.kind !== 'agent_message' }">{{ summarize(e.kind, e.payload) }}</span>
+              <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
             </div>
           </div>
         </section>
@@ -254,49 +241,45 @@ onMounted(load);
 </template>
 
 <style scoped>
-.activity-page {
+.act-page {
   max-width: 1020px;
 }
 
 .act-split {
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
+}
+
+.act-list {
+  max-height: 620px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .aname {
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
 .aname.big {
-  font-size: 15px;
-}
-
-.sid {
-  font-size: 11.5px;
-  color: var(--text-2);
-  user-select: text;
-}
-
-.head-panel {
-  display: flex;
-  flex-direction: column;
+  font-size: 16px;
+  line-height: 24px;
 }
 
 .verdicts {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   margin-top: 12px;
 }
 
 .verdict {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
-  border-radius: 9px;
-  background: var(--bg);
-  font-size: 12px;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  font-size: 12.5px;
 }
 
 .vmain {
@@ -314,8 +297,8 @@ onMounted(load);
 }
 
 .vtarget {
-  color: var(--text-2);
-  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  font-size: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -330,18 +313,11 @@ onMounted(load);
   margin-top: 12px;
 }
 
-.chip-btn.sm {
-  height: 24px;
-  padding: 0 9px;
-  font-size: 11.5px;
-  border-radius: 7px;
-}
-
 .timeline {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 480px;
+  max-height: 460px;
   overflow-y: auto;
   padding-right: 4px;
 }
@@ -349,21 +325,22 @@ onMounted(load);
 .ev {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  font-size: 12px;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
   min-width: 0;
+  transition: background var(--dur-effects) var(--ease-effects);
 }
 
 .ev:hover {
-  background: var(--surface-2);
+  background: var(--surface-container-high);
 }
 
 .etime {
   flex: none;
-  font-size: 11px;
-  color: var(--text-3);
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
 }
 
 .etext {
@@ -372,7 +349,6 @@ onMounted(load);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
   user-select: text;
 }
 </style>

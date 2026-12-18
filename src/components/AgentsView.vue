@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import SecurityView from "./SecurityView.vue";
 
 const agents = ref([]);
 const checks = ref({});
@@ -40,7 +41,7 @@ async function refresh() {
   }
 }
 
-async function runOne(a) {
+async function runOne(a, expand = true) {
   if (running.value[a.id]) return;
   error.value = "";
   running.value = { ...running.value, [a.id]: true };
@@ -51,7 +52,7 @@ async function runOne(a) {
     agents.value = agents.value.map((x) =>
       x.id === a.id ? { ...x, ok: res.ok, checked_at: ts } : x
     );
-    openId.value = a.id;
+    if (expand) openId.value = a.id;
   } catch (e) {
     error.value = `${a.display} 自检失败：${e}`;
   } finally {
@@ -59,14 +60,14 @@ async function runOne(a) {
   }
 }
 
+const anyRunning = computed(() => Object.values(running.value).some(Boolean));
+
 async function runAll() {
-  if (anyRunning()) return;
+  if (anyRunning.value) return;
   for (const a of agents.value) {
-    if (a.exists) await runOne(a);
+    if (a.exists) await runOne(a, false);
   }
 }
-
-const anyRunning = computed(() => Object.values(running.value).some(Boolean));
 
 function toggle(id) {
   openId.value = openId.value === id ? null : id;
@@ -76,16 +77,15 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div class="page">
+  <div class="page agents-page">
     <header class="page-head">
-      <div>
-        <h1>Agent</h1>
-        <p class="sub">派发前必须通过三项安全自检：权限回调、防篡改、绕过探测</p>
+      <h1>Agent</h1>
+      <div class="page-actions">
+        <button class="btn btn-tonal" :disabled="anyRunning" @click="runAll">
+          <span v-if="anyRunning" class="dot accent pulse" aria-hidden="true"></span>
+          {{ anyRunning ? "自检中" : "全部自检" }}
+        </button>
       </div>
-      <button class="btn btn-tonal" :disabled="anyRunning" @click="runAll">
-        <span v-if="anyRunning" class="dot accent pulse" aria-hidden="true"></span>
-        {{ anyRunning ? "自检中…" : "全部自检" }}
-      </button>
     </header>
 
     <p v-if="error" class="err">{{ error }}</p>
@@ -94,28 +94,24 @@ onMounted(refresh);
       <section
         v-for="a in agents"
         :key="a.id"
-        class="agent-card"
+        class="panel agent-card"
         :class="{ open: openId === a.id }"
       >
-        <div class="agent-row">
+        <div class="row">
           <button
-            class="agent-main"
+            class="agent-main grow"
             :aria-expanded="openId === a.id"
             @click="toggle(a.id)"
           >
             <span class="glyph" aria-hidden="true">{{ a.display.slice(0, 1) }}</span>
-            <span class="meta">
+            <span class="meta grow">
               <span class="name">{{ a.display }}</span>
-              <span class="path mono">{{ a.bin }}</span>
+              <span class="tiny mono path">{{ a.bin }}</span>
             </span>
           </button>
 
           <span class="pill" :class="status(a).cls">
-            <span
-              v-if="running[a.id]"
-              class="dot accent pulse"
-              aria-hidden="true"
-            ></span>
+            <span v-if="running[a.id]" class="dot accent pulse" aria-hidden="true"></span>
             {{ status(a).text }}
           </span>
 
@@ -124,115 +120,99 @@ onMounted(refresh);
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
           >
-            {{ running[a.id] ? "探测中…" : "自检" }}
+            {{ running[a.id] ? "自检中" : "自检" }}
           </button>
         </div>
 
         <div v-if="openId === a.id || running[a.id]" class="probes">
           <p v-if="running[a.id]" class="probing">
             <span class="dot accent pulse" aria-hidden="true"></span>
-            正在探测三项：权限回调 · 防篡改 · 绕过
+            正在自检三项探测
           </p>
 
           <template v-else-if="checks[a.id]">
-            <div
-              v-for="p in checks[a.id].check.probes"
-              :key="p.name"
-              class="probe"
-            >
+            <div v-for="p in checks[a.id].check.probes" :key="p.name" class="probe">
               <span class="dot" :class="p.passed ? 'ok' : 'bad'" aria-hidden="true"></span>
               <div class="probe-text">
                 <div class="pname">
                   {{ p.name }}
-                  <span class="pstate">{{ p.passed ? "通过" : "未通过" }}</span>
+                  <span class="pill" :class="p.passed ? 'ok' : 'bad'">{{ p.passed ? "通过" : "未通过" }}</span>
                 </div>
                 <div class="pdetail">{{ p.detail }}</div>
               </div>
             </div>
-            <p class="stamp">最近自检 {{ fmt(checks[a.id].ts) }}</p>
+            <p class="tiny">最近自检 {{ fmt(checks[a.id].ts) }}</p>
           </template>
 
-          <p v-else class="empty">
-            还没有自检记录。点右侧「自检」运行权限回调、防篡改、绕过三项探测。
-          </p>
+          <p v-else class="quiet">还没有自检记录</p>
         </div>
       </section>
     </div>
+
+    <SecurityView embedded />
   </div>
 </template>
 
 <style scoped>
-.agent-card {
-  background: var(--surface);
-  border-radius: var(--radius);
-  padding: 6px 8px 6px 6px;
-  transition: background 0.15s ease;
+.agents-page {
+  max-width: 940px;
 }
 
-.agent-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 6px 6px 4px;
+.agent-card {
+  padding: 10px 14px 10px 12px;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.agent-card.open {
+  background: var(--surface-container-high);
 }
 
 .agent-main {
-  flex: 1;
-  min-width: 0;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 6px 8px;
+  padding: 4px 6px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--r-lg);
   background: transparent;
   text-align: left;
-  transition: background 0.15s ease;
-}
-
-.agent-main:hover {
-  background: var(--hover);
 }
 
 .glyph {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  border-radius: var(--r-md);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .meta {
-  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .name {
-  font-size: 14px;
+  font-size: 15px;
+  line-height: 22px;
   font-weight: 600;
-  letter-spacing: -0.01em;
 }
 
 .path {
-  font-size: 11.5px;
-  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
 }
 
 .probes {
-  padding: 6px 10px 12px 14px;
+  margin-top: 6px;
+  padding: 4px 6px 6px 58px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -242,9 +222,9 @@ onMounted(refresh);
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  background: var(--bg);
-  border-radius: 10px;
   padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
 }
 
 .dot {
@@ -253,19 +233,20 @@ onMounted(refresh);
   flex: none;
   margin-top: 5px;
   border-radius: 50%;
-  background: var(--text-3);
+  background: var(--outline);
 }
 
 .dot.ok {
-  background: var(--ok);
+  background: var(--tertiary);
 }
 
 .dot.bad {
-  background: var(--bad);
+  background: var(--error);
 }
 
 .dot.accent {
-  background: var(--accent);
+  background: var(--primary);
+  margin-top: 0;
 }
 
 .probe-text {
@@ -274,60 +255,29 @@ onMounted(refresh);
 }
 
 .pname {
-  font-size: 12.5px;
-  font-weight: 600;
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.pstate {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
-  color: var(--text-2);
 }
 
 .pdetail {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-2);
+  line-height: 1.5;
+  color: var(--on-surface-variant);
   word-break: break-word;
   user-select: text;
 }
 
-.stamp {
-  margin: 2px 4px 0;
-  font-size: 11.5px;
-  color: var(--text-2);
-}
-
-.empty {
-  margin: 4px 2px 6px;
-  font-size: 12.5px;
-  color: var(--text-2);
-}
-
 .probing {
-  margin: 0 2px;
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
-  color: var(--text-2);
-  padding: 8px 2px;
-}
-
-.probing .dot {
-  margin-top: 0;
-}
-
-.err {
-  margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--bad-soft);
-  color: var(--bad);
-  font-size: 12.5px;
+  margin: 0;
+  padding: 6px 4px;
+  font-size: 13px;
+  color: var(--on-surface-variant);
 }
 </style>

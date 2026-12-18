@@ -1,14 +1,15 @@
 <script setup>
-import { ref, computed, onMounted, inject } from "vue";
+import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import ActivityView from "./ActivityView.vue";
 
+const proj = inject("project");
 const go = inject("go", () => {});
 
-const projects = ref([]);
-const root = ref("");
+const mode = ref("tasks");
+const agents = ref([]);
 const info = ref(null);
 const tasks = ref([]);
-const agents = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const editing = ref(null);
@@ -34,7 +35,7 @@ function statusOf(s) {
 }
 
 function agentName(id) {
-  return agents.value.find((a) => a.id === id)?.display || id || "未指定";
+  return agents.value.find((a) => a.id === id)?.display || id || "—";
 }
 
 function countOf(f) {
@@ -46,8 +47,6 @@ const visible = computed(() =>
 );
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
-
-const agentsOk = computed(() => agents.value.filter((a) => a.exists && a.ok === true));
 
 const editingCanSave = computed(
   () =>
@@ -77,16 +76,16 @@ function stopLabel(s) {
 }
 
 async function loadProject(r) {
+  if (!r) {
+    info.value = null;
+    tasks.value = [];
+    return;
+  }
   error.value = "";
   busy.value = true;
   try {
-    root.value = r;
-    try {
-      localStorage.setItem("coloop.lastProject", r);
-    } catch (_) {}
     info.value = await invoke("project_open", { root: r });
-    root.value = info.value.root;
-    tasks.value = await invoke("tasks_list", { root: root.value });
+    tasks.value = await invoke("tasks_list", { root: r });
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -97,24 +96,9 @@ async function loadProject(r) {
   }
 }
 
-async function load() {
+async function loadAgents() {
   try {
     agents.value = await invoke("list_agents");
-    projects.value = await invoke("projects_list");
-    if (!projects.value.length) {
-      root.value = "";
-      info.value = null;
-      tasks.value = [];
-      return;
-    }
-    let last = "";
-    try {
-      last = localStorage.getItem("coloop.lastProject") || "";
-    } catch (_) {}
-    const pick =
-      projects.value.find((p) => (p.root || "").toLowerCase() === last.toLowerCase()) ||
-      projects.value[0];
-    await loadProject(pick.root);
   } catch (e) {
     error.value = String(e);
   }
@@ -125,11 +109,10 @@ function startNew() {
   flash.value = "";
   dresult.value = null;
   editing.value = {
-    id: "",
     title: "",
     goal: "",
     acceptanceText: "",
-    agent: agentsOk.value[0]?.id || "",
+    agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
     sector: "",
   };
 }
@@ -155,7 +138,7 @@ async function saveNew() {
     status: "draft",
   };
   try {
-    const list = await invoke("task_upsert", { root: root.value, task });
+    const list = await invoke("task_upsert", { root: proj.root, task });
     tasks.value = list;
     editing.value = null;
     if (list.length) selectedId.value = list[0].id;
@@ -166,7 +149,7 @@ async function saveNew() {
 
 async function saveTask(t) {
   try {
-    tasks.value = await invoke("task_upsert", { root: root.value, task: t });
+    tasks.value = await invoke("task_upsert", { root: proj.root, task: t });
   } catch (e) {
     error.value = String(e);
   }
@@ -182,7 +165,7 @@ function toggleAcceptance(t, idx) {
 async function removeTask(t) {
   if (!confirm(`删除任务「${t.title}」？`)) return;
   try {
-    tasks.value = await invoke("task_delete", { root: root.value, id: t.id });
+    tasks.value = await invoke("task_delete", { root: proj.root, id: t.id });
     if (selectedId.value === t.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -204,22 +187,18 @@ async function dispatch(t) {
     askTimeout = Number(localStorage.getItem("coloop.askTimeout") || 60) || 60;
   } catch (_) {}
   try {
-    const res = await invoke("task_dispatch", {
-      root: root.value,
-      id: t.id,
-      askTimeout,
-    });
+    const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout });
     dresult.value = res;
-    tasks.value = await invoke("tasks_list", { root: root.value });
+    tasks.value = await invoke("tasks_list", { root: proj.root });
     try {
-      info.value = await invoke("project_open", { root: root.value });
+      info.value = await invoke("project_open", { root: proj.root });
     } catch (_) {}
   } catch (e) {
     error.value = String(e);
   } finally {
     dispatching.value = null;
     try {
-      tasks.value = await invoke("tasks_list", { root: root.value });
+      tasks.value = await invoke("tasks_list", { root: proj.root });
     } catch (_) {}
   }
 }
@@ -230,10 +209,10 @@ async function mergeTask(t) {
   flash.value = "";
   merging.value = t.id;
   try {
-    const res = await invoke("task_merge", { root: root.value, id: t.id });
+    const res = await invoke("task_merge", { root: proj.root, id: t.id });
     flash.value = res.merge.message;
-    tasks.value = await invoke("tasks_list", { root: root.value });
-    info.value = await invoke("project_open", { root: root.value });
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+    info.value = await invoke("project_open", { root: proj.root });
   } catch (e) {
     error.value = String(e);
   } finally {
@@ -241,250 +220,245 @@ async function mergeTask(t) {
   }
 }
 
-onMounted(load);
+watch(
+  () => proj.root,
+  (r) => {
+    dresult.value = null;
+    flash.value = "";
+    loadProject(r);
+  },
+  { immediate: true }
+);
+onMounted(loadAgents);
 </script>
 
 <template>
   <div class="page tasks-page">
     <header class="page-head">
-      <div>
-        <h1>任务</h1>
-        <p class="sub">任务书存在 .project-os/tasks.json；派发建任务分支与 worktree，完成后待审查、合并或重试</p>
-      </div>
-      <div class="page-head-actions">
-        <button class="btn btn-tonal" :disabled="busy || !root" @click="loadProject(root)">
-          {{ busy ? "刷新中…" : "刷新" }}
-        </button>
-        <button class="btn btn-primary" :disabled="!root || !!editing" @click="startNew">
-          新建任务
-        </button>
+      <h1>任务</h1>
+      <div class="page-actions">
+        <div class="seg" role="tablist" aria-label="任务视图">
+          <button class="seg-btn" :class="{ on: mode === 'tasks' }" role="tab" :aria-selected="mode === 'tasks'" @click="mode = 'tasks'">任务</button>
+          <button class="seg-btn" :class="{ on: mode === 'activity' }" role="tab" :aria-selected="mode === 'activity'" @click="mode = 'activity'">活动</button>
+        </div>
+        <template v-if="mode === 'tasks'">
+          <button class="btn btn-tonal" :disabled="busy || !proj.root" @click="loadProject(proj.root)">
+            {{ busy ? "刷新中" : "刷新" }}
+          </button>
+          <button class="btn btn-primary" :disabled="!proj.root || !!editing" @click="startNew">
+            新建任务
+          </button>
+        </template>
       </div>
     </header>
 
     <p v-if="error" class="err">{{ error }}</p>
 
-    <div v-if="!projects.length" class="empty-card">
-      <p class="empty-title">还没有项目</p>
-      <p class="empty-sub">任务书存在项目目录里。先到「项目」页接入一个本地仓库，再回来新建任务。</p>
-      <button class="btn btn-primary" style="margin-top: 14px" @click="go('projects')">
-        去接入项目
-      </button>
-    </div>
+    <ActivityView v-if="mode === 'activity'" embedded />
 
     <template v-else>
-      <div class="chips" style="margin-bottom: 12px">
-        <button
-          v-for="p in projects"
-          :key="p.root"
-          class="chip-btn"
-          :class="{ on: root && p.root === root }"
-          :disabled="busy || !!dispatching"
-          @click="loadProject(p.root)"
-        >
-          {{ p.name }}
-        </button>
+      <div v-if="!proj.root" class="empty-card">
+        <p class="empty-title">还没有项目</p>
+        <p class="empty-sub">从左上角选择或添加项目</p>
+        <div class="empty-actions">
+          <button class="btn btn-primary" @click="go('map')">去地图</button>
+        </div>
       </div>
 
-      <!-- 新建任务 -->
-      <section v-if="editing" class="panel form">
-        <h3 class="panel-title">新建任务</h3>
-        <div class="field">
-          <label class="flabel" for="t-title">标题</label>
-          <input id="t-title" v-model="editing.title" class="input" placeholder="一句话说明要完成的事" />
-        </div>
-        <div class="field">
-          <label class="flabel" for="t-goal">任务说明（目标）</label>
-          <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="描述目标、约束与不要做的事，越具体越好…"></textarea>
-        </div>
-        <div class="field">
-          <label class="flabel" for="t-acc">验收标准（每行一条，可稍后在详情里逐条勾选）</label>
-          <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="例如：&#10;新增页面可正常构建&#10;不修改其他板块文件"></textarea>
-        </div>
-        <div class="two">
+      <template v-else>
+        <!-- 新建任务 -->
+        <section v-if="editing" class="panel form">
+          <h3 class="panel-title">新建任务</h3>
           <div class="field">
-            <span class="flabel">Agent（仅已通过安全自检的可选）</span>
-            <div class="chips">
-              <button
-                v-for="a in agents"
-                :key="a.id"
-                class="chip-btn"
-                :class="{ on: editing.agent === a.id }"
-                :disabled="!(a.exists && a.ok === true)"
-                :title="a.ok === true ? a.display : '未通过安全自检'"
-                @click="editing.agent = a.id"
-              >
-                {{ a.display }}
-              </button>
+            <label class="flabel" for="t-title">标题</label>
+            <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
+          </div>
+          <div class="field">
+            <label class="flabel" for="t-goal">任务说明</label>
+            <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
+          </div>
+          <div class="field">
+            <label class="flabel" for="t-acc">验收标准 · 每行一条</label>
+            <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="完成后逐条勾选"></textarea>
+          </div>
+          <div class="two">
+            <div class="field">
+              <span class="flabel">Agent</span>
+              <div class="chips">
+                <button
+                  v-for="a in agents"
+                  :key="a.id"
+                  class="chip-btn"
+                  :class="{ on: editing.agent === a.id }"
+                  :disabled="!(a.exists && a.ok === true)"
+                  :title="a.ok === true ? '' : '未通过自检'"
+                  @click="editing.agent = a.id"
+                >
+                  {{ a.display }}
+                </button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="flabel" for="t-sector">板块</label>
+              <select id="t-sector" v-model="editing.sector" class="input">
+                <option value="">不限</option>
+                <option v-for="s in info?.sectors || []" :key="s.id" :value="s.id">
+                  {{ s.name }} · {{ s.paths[0] }}
+                </option>
+              </select>
             </div>
           </div>
-          <div class="field">
-            <label class="flabel" for="t-sector">板块（沙箱收窄到该板块路径）</label>
-            <select id="t-sector" v-model="editing.sector" class="input">
-              <option value="">不限板块（工作区根）</option>
-              <option v-for="s in info?.sectors || []" :key="s.id" :value="s.id">
-                {{ s.name }} · {{ s.paths[0] }}
-              </option>
-            </select>
+          <div class="row">
+            <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存草稿</button>
+            <button class="btn btn-ghost" @click="cancelEdit">取消</button>
           </div>
-        </div>
-        <div class="row">
-          <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存为草稿</button>
-          <button class="btn btn-ghost" @click="cancelEdit">取消</button>
-          <span v-if="!agentsOk.length" class="tiny">没有可用的 Agent：先到「Agent」页通过自检</span>
-        </div>
-      </section>
+        </section>
 
-      <!-- 状态筛选 -->
-      <div class="chips" style="margin-bottom: 12px">
-        <button
-          v-for="f in FILTERS"
-          :key="f"
-          class="chip-btn"
-          :class="{ on: filter === f }"
-          @click="filter = f"
-        >
-          {{ f === "all" ? "全部" : statusOf(f).label }}
-          <span class="cnt">{{ countOf(f) }}</span>
-        </button>
-      </div>
-
-      <div class="split">
-        <!-- 列表 -->
-        <div class="list">
-          <p v-if="!visible.length" class="tiny" style="padding: 6px 4px">
-            {{ tasks.length ? "该状态下没有任务" : "还没有任务：点右上角「新建任务」" }}
-          </p>
+        <!-- 状态筛选 -->
+        <div class="chips filter-row">
           <button
-            v-for="t in visible"
-            :key="t.id"
-            class="item-btn"
-            :class="{ on: selectedId === t.id }"
-            @click="selectedId = t.id; dresult = null; flash = ''"
+            v-for="f in FILTERS"
+            :key="f"
+            class="chip-btn"
+            :class="{ on: filter === f }"
+            @click="filter = f"
           >
-            <div class="row">
-              <span class="ttl">{{ t.title }}</span>
-              <span class="grow"></span>
-              <span class="pill" :class="statusOf(t.status).cls">{{ statusOf(t.status).label }}</span>
-            </div>
-            <div class="tmeta">
-              <span>{{ agentName(t.agent) }}</span>
-              <span v-if="t.sector" class="mono">· {{ t.sector }}</span>
-              <span v-if="t.acceptance.length" class="dim">
-                · 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}
-              </span>
-              <span class="grow"></span>
-              <span class="dim">{{ ago(t.updated_at) }}</span>
-            </div>
+            {{ f === "all" ? "全部" : statusOf(f).label }}
+            <span class="cnt">{{ countOf(f) }}</span>
           </button>
         </div>
 
-        <!-- 详情 -->
-        <div>
-          <section v-if="sel" class="panel detail">
-            <div class="detail-head">
-              <div class="grow">
-                <h3>{{ sel.title }}</h3>
-                <span class="mono sid">{{ sel.id }}</span>
-              </div>
-              <span class="pill" :class="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</span>
-            </div>
-
-            <p class="goal">{{ sel.goal }}</p>
-
-            <div v-if="sel.acceptance.length" class="acc">
-              <div class="flabel" style="margin-bottom: 4px">验收标准</div>
-              <button
-                v-for="(a, i) in sel.acceptance"
-                :key="i"
-                class="acc-row"
-                :class="{ done: a.done }"
-                :disabled="!!dispatching"
-                @click="toggleAcceptance(sel, i)"
-              >
-                <span class="box" :class="{ on: a.done }" aria-hidden="true">
-                  <svg v-if="a.done" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
-                </span>
-                <span class="atext">{{ a.text }}</span>
-              </button>
-            </div>
-
-            <div class="meta-grid">
-              <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
-              <div>
-                <span class="mk">板块</span>
-                <span class="mv mono">{{ sel.sector || "不限（工作区根）" }}</span>
-              </div>
-              <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
-              <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
-              <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
-              <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
-            </div>
-
-            <div class="row" style="margin-top: 4px">
-              <button
-                class="btn btn-primary"
-                :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
-                @click="dispatch(sel)"
-              >
-                {{ dispatching === sel.id ? "执行中…" : sel.status === "draft" ? "派发" : "重新派发" }}
-              </button>
-              <button
-                v-if="sel.status === 'review' && sel.branch"
-                class="btn btn-tonal"
-                :disabled="!!merging || !!dispatching"
-                @click="mergeTask(sel)"
-              >
-                {{ merging === sel.id ? "合并中…" : "合并到主分支" }}
-              </button>
-              <span class="grow"></span>
-              <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">删除</button>
-            </div>
-
-            <p v-if="dispatching === sel.id" class="hint">
-              <span class="dot pulse" aria-hidden="true"></span>
-              等待 Agent 执行，遇到权限请求会弹出确认（{{ agents.find((a) => a.id === sel.agent)?.display }}）
+        <div class="split">
+          <!-- 列表 -->
+          <div class="list">
+            <p v-if="!visible.length" class="quiet list-empty">
+              {{ tasks.length ? "没有该状态的任务" : "还没有任务" }}
             </p>
-            <p v-if="!agents.find((a) => a.id === sel.agent)?.ok" class="tiny" style="margin: 0">
-              派发前必须让该 Agent 通过安全自检。
-            </p>
-          </section>
-
-          <div v-else class="empty-card">
-            <p class="empty-title">还没有选中任务</p>
-            <p class="empty-sub">新建一个任务书并保存为草稿，然后在详情里派发。</p>
+            <button
+              v-for="t in visible"
+              :key="t.id"
+              class="item-btn"
+              :class="{ on: selectedId === t.id }"
+              @click="selectedId = t.id; dresult = null; flash = ''"
+            >
+              <div class="row">
+                <span class="ttl">{{ t.title }}</span>
+                <span class="grow"></span>
+                <span class="pill" :class="statusOf(t.status).cls">{{ statusOf(t.status).label }}</span>
+              </div>
+              <div class="tmeta">
+                <span>{{ agentName(t.agent) }}</span>
+                <span v-if="t.sector" class="mono">· {{ t.sector }}</span>
+                <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
+                <span class="grow"></span>
+                <span>{{ ago(t.updated_at) }}</span>
+              </div>
+            </button>
           </div>
 
-          <p v-if="flash" class="flash">{{ flash }}</p>
-
-          <!-- 最近一次派发结果 -->
-          <section v-if="dresult" class="panel result">
-            <div class="result-head">
-              <span class="pill" :class="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
-                {{ stopLabel(dresult.outcome.stop_reason) }}
-              </span>
-              <span class="sid mono">{{ dresult.outcome.session_id }}</span>
-              <span class="grow"></span>
-              <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
-            </div>
-            <p v-if="dresult.outcome.error" class="err" style="margin: 0">{{ dresult.outcome.error }}</p>
-            <pre v-if="dresult.outcome.assistant_text" class="answer">{{ dresult.outcome.assistant_text }}</pre>
-            <p v-else-if="!dresult.outcome.error" class="tiny" style="margin: 0">Agent 没有返回文字结果。</p>
-            <div v-if="dresult.outcome.perms?.length" class="verdicts">
-              <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
-                <span class="pill" :class="p.decision === 'allow' ? 'ok' : 'bad'">
-                  {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
-                </span>
-                <span class="vtext">
-                  {{ p.tool || p.kind }}
-                  <span class="dim">{{ p.title || p.command || "" }}</span>
-                </span>
-                <span class="dim vdim">{{ p.reason }}</span>
+          <!-- 详情 -->
+          <div>
+            <section v-if="sel" class="panel detail">
+              <div class="detail-head">
+                <div class="grow">
+                  <h3>{{ sel.title }}</h3>
+                  <span class="mono tiny">{{ sel.id }}</span>
+                </div>
+                <span class="pill" :class="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</span>
               </div>
+
+              <p class="goal">{{ sel.goal }}</p>
+
+              <div v-if="sel.acceptance.length" class="acc">
+                <div class="flabel">验收标准</div>
+                <button
+                  v-for="(a, i) in sel.acceptance"
+                  :key="i"
+                  class="acc-row"
+                  :class="{ done: a.done }"
+                  :disabled="!!dispatching"
+                  @click="toggleAcceptance(sel, i)"
+                >
+                  <span class="box" :class="{ on: a.done }" aria-hidden="true">
+                    <svg v-if="a.done" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
+                  </span>
+                  <span class="atext">{{ a.text }}</span>
+                </button>
+              </div>
+
+              <div class="meta-grid">
+                <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
+                <div><span class="mk">板块</span><span class="mv mono">{{ sel.sector || "不限" }}</span></div>
+                <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
+                <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
+                <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
+                <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
+              </div>
+
+              <div class="row">
+                <button
+                  class="btn btn-primary"
+                  :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
+                  :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
+                  @click="dispatch(sel)"
+                >
+                  {{ dispatching === sel.id ? "执行中" : sel.status === "draft" ? "派发" : "重新派发" }}
+                </button>
+                <button
+                  v-if="sel.status === 'review' && sel.branch"
+                  class="btn btn-tonal"
+                  :disabled="!!merging || !!dispatching"
+                  @click="mergeTask(sel)"
+                >
+                  {{ merging === sel.id ? "合并中" : "合并到主分支" }}
+                </button>
+                <span class="grow"></span>
+                <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">删除</button>
+              </div>
+
+              <p v-if="dispatching === sel.id" class="hint">
+                <span class="dot pulse" aria-hidden="true"></span>
+                等待权限确认 · {{ agentName(sel.agent) }}
+              </p>
+            </section>
+
+            <div v-else class="empty-card">
+              <p class="empty-title">还没有任务</p>
+              <p class="empty-sub">点右上角「新建任务」</p>
             </div>
-            <button class="link-inline" @click="go('activity')">查看完整事件流 →</button>
-          </section>
+
+            <p v-if="flash" class="flash" style="margin-top: 12px">{{ flash }}</p>
+
+            <!-- 最近一次派发结果 -->
+            <section v-if="dresult" class="panel result">
+              <div class="row">
+                <span class="pill" :class="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
+                  {{ stopLabel(dresult.outcome.stop_reason) }}
+                </span>
+                <span class="mono tiny sid">{{ dresult.outcome.session_id }}</span>
+                <span class="grow"></span>
+                <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
+              </div>
+              <p v-if="dresult.outcome.error" class="err" style="margin: 0">{{ dresult.outcome.error }}</p>
+              <pre v-if="dresult.outcome.assistant_text" class="answer">{{ dresult.outcome.assistant_text }}</pre>
+              <p v-else-if="!dresult.outcome.error" class="quiet">无文字回复</p>
+              <div v-if="dresult.outcome.perms?.length" class="verdicts">
+                <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
+                  <span class="pill" :class="p.decision === 'allow' ? 'ok' : 'bad'">
+                    {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
+                  </span>
+                  <span class="vtext">
+                    {{ p.tool || p.kind }}
+                    <span class="muted">{{ p.title || p.command || "" }}</span>
+                  </span>
+                  <span class="tiny vreason">{{ p.reason }}</span>
+                </div>
+              </div>
+              <button class="link-inline" @click="mode = 'activity'">事件流</button>
+            </section>
+          </div>
         </div>
-      </div>
+      </template>
     </template>
   </div>
 </template>
@@ -494,11 +468,43 @@ onMounted(load);
   max-width: 1020px;
 }
 
+/* M3 segmented button：任务 | 活动 */
+.seg {
+  display: inline-flex;
+  height: 36px;
+  padding: 2px;
+  border-radius: var(--r-full);
+  background: var(--surface-container);
+}
+
+.seg-btn {
+  height: 32px;
+  padding: 0 16px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.seg-btn:hover:not(.on) {
+  color: var(--on-surface);
+}
+
+.seg-btn.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+}
+
 .form {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin-bottom: 12px;
+  margin-bottom: 14px;
 }
 
 .two {
@@ -513,8 +519,16 @@ onMounted(load);
   }
 }
 
+.filter-row {
+  margin-bottom: 12px;
+}
+
+.list-empty {
+  padding: 6px 4px;
+}
+
 .ttl {
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -524,18 +538,12 @@ onMounted(load);
 .tmeta {
   display: flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11.5px;
-  color: var(--text-2);
+  gap: 5px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
   min-width: 0;
-}
-
-.tmeta .mono {
-  color: var(--text-3);
-}
-
-.dim {
-  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
 }
 
 .detail {
@@ -552,23 +560,16 @@ onMounted(load);
 
 .detail-head h3 {
   margin: 0;
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
-}
-
-.sid {
-  font-size: 11.5px;
-  color: var(--text-3);
-  user-select: text;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
 }
 
 .goal {
   margin: 0;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--bg);
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -585,46 +586,48 @@ onMounted(load);
 .acc-row {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 7px 10px;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   border: none;
-  border-radius: 9px;
-  background: var(--bg);
-  color: var(--text);
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
   text-align: left;
-  font-size: 12.5px;
+  font-size: 13px;
+  transition: background var(--dur-effects) var(--ease-effects);
 }
 
 .acc-row:hover:not(:disabled) {
-  background: var(--surface-2);
+  background: var(--surface-container-high);
 }
 
 .box {
-  width: 15px;
-  height: 15px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  border-radius: 5px;
-  background: var(--surface-2);
+  border-radius: var(--r-xs);
+  background: var(--outline-variant);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--on-primary);
 }
 
 .box.on {
-  background: var(--accent);
+  background: var(--primary);
 }
 
 .acc-row.done .atext {
-  color: var(--text-2);
+  color: var(--on-surface-variant);
   text-decoration: line-through;
 }
 
 .meta-grid {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
+  gap: 6px;
+  font-size: 12.5px;
 }
 
 .meta-grid > div {
@@ -635,11 +638,10 @@ onMounted(load);
 }
 
 .mk {
-  color: var(--text-2);
+  color: var(--on-surface-variant);
 }
 
 .mv {
-  color: var(--text);
   word-break: break-all;
   user-select: text;
 }
@@ -647,27 +649,18 @@ onMounted(load);
 .hint {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin: 0;
-  font-size: 12px;
-  color: var(--text-2);
+  font-size: 13px;
+  color: var(--on-surface-variant);
 }
 
 .dot {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--primary);
   flex: none;
-}
-
-.flash {
-  margin: 10px 0 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--ok-soft);
-  color: var(--ok);
-  font-size: 12.5px;
 }
 
 .result {
@@ -677,23 +670,24 @@ onMounted(load);
   gap: 10px;
 }
 
-.result-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+.sid {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
 }
 
 .answer {
   margin: 0;
   padding: 12px 14px;
-  border-radius: 10px;
-  background: var(--bg);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+  font-family: inherit;
   font-size: 13px;
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  max-height: 280px;
+  max-height: 260px;
   overflow-y: auto;
   user-select: text;
 }
@@ -701,16 +695,16 @@ onMounted(load);
 .verdicts {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .verdict {
   display: flex;
   align-items: center;
-  gap: 9px;
-  background: var(--bg);
-  border-radius: 10px;
-  padding: 7px 10px;
+  gap: 10px;
+  padding: 7px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
   font-size: 12px;
 }
 
@@ -722,18 +716,17 @@ onMounted(load);
   text-overflow: ellipsis;
 }
 
-.vdim {
+.vreason {
   flex: none;
-  font-size: 11.5px;
 }
 
 .link-inline {
   align-self: flex-start;
   border: none;
   background: transparent;
-  color: var(--accent-text);
-  font-size: 12px;
-  font-weight: 550;
-  padding: 2px 0;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 4px 0;
 }
 </style>

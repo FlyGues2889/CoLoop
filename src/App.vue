@@ -1,21 +1,16 @@
 <script setup>
-import { ref, provide, onMounted, onUnmounted } from "vue";
+import { ref, reactive, provide, computed, onMounted, onUnmounted } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-import DashboardView from "./components/DashboardView.vue";
 import ProjectsView from "./components/ProjectsView.vue";
 import TasksView from "./components/TasksView.vue";
-import ActivityView from "./components/ActivityView.vue";
 import AgentsView from "./components/AgentsView.vue";
 import BranchesView from "./components/BranchesView.vue";
-import MergeView from "./components/MergeView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
-import SecurityView from "./components/SecurityView.vue";
 import SettingsView from "./components/SettingsView.vue";
-import SetupView from "./components/SetupView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 
-const tab = ref("dashboard");
+const tab = ref("map");
 const perm = ref(null);
 let unlisten = null;
 
@@ -24,65 +19,138 @@ function go(id) {
 }
 provide("go", go);
 
-const groups = [
-  { label: "总览", items: [{ id: "dashboard", label: "总览" }] },
-  {
-    label: "工作",
-    items: [
-      { id: "projects", label: "项目" },
-      { id: "tasks", label: "任务" },
-      { id: "activity", label: "活动" },
-    ],
+/* ---- 项目状态：应用以项目为主导，标题栏即项目选择器 ---- */
+const proj = reactive({
+  root: "",
+  projects: [],
+  meta: null, // { name, branch, is_git }
+  ready: false,
+  async switchTo(root) {
+    if (!root) return;
+    proj.root = root;
+    try {
+      localStorage.setItem("coloop.lastProject", root);
+    } catch (_) {}
+    try {
+      const info = await invoke("project_open", { root });
+      proj.root = info.root;
+      proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+      proj.projects = await invoke("projects_list");
+    } catch (e) {
+      proj.meta = null;
+    }
   },
-  {
-    label: "协作",
-    items: [
-      { id: "agents", label: "Agent" },
-      { id: "branches", label: "分支" },
-      { id: "merge", label: "合并" },
-    ],
+  async add(path) {
+    const r = (path || "").trim();
+    if (!r) return;
+    const info = await invoke("project_open", { root: r });
+    proj.projects = await invoke("projects_list");
+    proj.root = info.root;
+    proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+    try {
+      localStorage.setItem("coloop.lastProject", info.root);
+    } catch (_) {}
   },
-  {
-    label: "治理",
-    items: [
-      { id: "knowledge", label: "知识" },
-      { id: "security", label: "安全" },
-      { id: "settings", label: "设置" },
-      { id: "setup", label: "引导" },
-    ],
+  async removeCurrent() {
+    if (!proj.root) return;
+    proj.projects = await invoke("project_forget", { root: proj.root });
+    proj.root = "";
+    proj.meta = null;
+    if (proj.projects.length) await proj.switchTo(proj.projects[0].root);
   },
+  async refresh() {
+    proj.projects = await invoke("projects_list");
+    if (proj.root) {
+      try {
+        const info = await invoke("project_open", { root: proj.root });
+        proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+      } catch (_) {}
+    }
+  },
+});
+provide("project", proj);
+
+const tabs = [
+  { id: "map", label: "地图" },
+  { id: "tasks", label: "任务" },
+  { id: "agents", label: "Agent" },
+  { id: "branches", label: "分支" },
+  { id: "knowledge", label: "知识" },
+  { id: "settings", label: "设置" },
 ];
 
-const ICONS = {
-  dashboard: "M2.8 8.6 8 4l5.2 4.6M4.4 8.2v4h2.5V9.6h2.2v2.6h2.5v-4",
-  projects: "M3 3.2h3.8v3.8H3zM9.2 3.2H13v3.8H9.2zM3 9.2h3.8V13H3zM9.2 9.2H13V13H9.2z",
-  tasks: "M3.2 4.6h9.6M3.2 8h9.6M3.2 11.4h5.4",
-  activity: "M2.2 8.4h2.8l1.4-4.2 3 8 1.4-3.8h3",
-  agents:
-    "M8 7.6a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3.2 13.4c.5-2.5 2.5-4 4.8-4s4.3 1.5 4.8 4",
-  branches: "M4.6 3v10M4.6 5.4c3 0 5.8 1 5.8 5.2M11.4 3.2v2.6M11.4 12.6v.4",
-  merge: "M4 3v4.4a4 4 0 0 0 4 4h4.4M9.8 8.8l2.6 2.6-2.6 2.6",
-  knowledge: "M4 3.2h8v9.6H4zM6 6.2h4M6 8.6h4M6 11h2.2",
-  security: "M8 2.4 12.4 4v4.2c0 2.7-1.8 4.3-4.4 5.2-2.6-.9-4.4-2.5-4.4-5.2V4z",
-  settings:
-    "M8 9.9a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM8 2.4v1.6M8 12v1.6M2.4 8h1.6M12 8h1.6M4 4l1.1 1.1M10.9 10.9 12 12M12 4l-1.1 1.1M5.1 10.9 4 12",
-  setup: "M8 2.4l1.2 3.2 3.2 1.2-3.2 1.2L8 11.2 6.8 8 3.6 6.8 6.8 5.6zM12.4 11.2l.5 1.3 1.3.5-1.3.5",
-};
-
 const VIEWS = {
-  dashboard: DashboardView,
-  projects: ProjectsView,
+  map: ProjectsView,
   tasks: TasksView,
-  activity: ActivityView,
   agents: AgentsView,
   branches: BranchesView,
-  merge: MergeView,
   knowledge: KnowledgeView,
-  security: SecurityView,
   settings: SettingsView,
-  setup: SetupView,
 };
 
+const ICONS = {
+  map: "M3 3.4h3.7v3.7H3zM9.3 3.4h3.7v3.7H9.3zM3 9.3h3.7v3.7H3zM9.3 9.3h3.7v3.7H9.3z",
+  tasks: "M3.4 4.4l1 1 1.8-2M7.6 4.4h5M3.4 8.4l1 1 1.8-2M7.6 8.4h5M3.6 12.2h3.2M8.8 12.2h3.8",
+  agents:
+    "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3.2 13.2c.5-2.4 2.4-3.9 4.8-3.9s4.3 1.5 4.8 3.9",
+  branches: "M4.6 3v10M4.6 5.4c3 0 5.8 1 5.8 5.2M11.4 3.2v2.6M11.4 12.6v.4",
+  knowledge: "M4 3.2h8v9.6H4zM6.2 6.2h3.6M6.2 8.6h3.6M6.2 11h2",
+  settings:
+    "M8 9.9a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM8 2.4v1.6M8 12v1.6M2.4 8h1.6M12 8h1.6M4 4l1.1 1.1M10.9 10.9 12 12M12 4l-1.1 1.1M5.1 10.9 4 12",
+};
+
+/* ---- 项目选择器 ---- */
+const pickerOpen = ref(false);
+const newPath = ref("");
+const pickerErr = ref("");
+const adding = ref(false);
+
+const curName = computed(
+  () => proj.meta?.name || proj.projects.find((p) => p.root === proj.root)?.name || "选择项目"
+);
+const curSub = computed(() => {
+  if (!proj.meta) return proj.root ? "扫描中…" : "未选择";
+  if (!proj.meta.is_git) return "非 Git 仓库";
+  return proj.meta.branch || "无分支";
+});
+const initial = computed(() => (curName.value || "C").slice(0, 1).toUpperCase());
+
+function togglePicker() {
+  pickerOpen.value = !pickerOpen.value;
+  pickerErr.value = "";
+  if (pickerOpen.value) proj.refresh().catch(() => {});
+}
+
+async function pick(root) {
+  pickerOpen.value = false;
+  await proj.switchTo(root);
+}
+
+async function addFromInput() {
+  if (!newPath.value.trim() || adding.value) return;
+  adding.value = true;
+  pickerErr.value = "";
+  try {
+    await proj.add(newPath.value);
+    newPath.value = "";
+    pickerOpen.value = false;
+  } catch (e) {
+    pickerErr.value = String(e);
+  } finally {
+    adding.value = false;
+  }
+}
+
+async function removeCurrent() {
+  try {
+    await proj.removeCurrent();
+    pickerOpen.value = false;
+  } catch (e) {
+    pickerErr.value = String(e);
+  }
+}
+
+/* ---- 权限弹窗 ---- */
 async function answer(allow) {
   const req = perm.value;
   perm.value = null;
@@ -99,6 +167,21 @@ onMounted(async () => {
   unlisten = await listen("permission-request", (event) => {
     perm.value = event.payload;
   });
+  try {
+    proj.projects = await invoke("projects_list");
+    let last = "";
+    try {
+      last = localStorage.getItem("coloop.lastProject") || "";
+    } catch (_) {}
+    const pickItem =
+      proj.projects.find((p) => (p.root || "").toLowerCase() === last.toLowerCase()) ||
+      proj.projects[0];
+    if (pickItem) await proj.switchTo(pickItem.root);
+  } catch (e) {
+    console.error(e);
+  } finally {
+    proj.ready = true;
+  }
 });
 
 onUnmounted(() => {
@@ -108,41 +191,91 @@ onUnmounted(() => {
 
 <template>
   <div class="app">
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="mark" aria-hidden="true">C</span>
-        <span class="brand-name">CoLoop</span>
+    <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：标题栏即项目选择器 -->
+    <aside class="rail">
+      <div class="rail-top">
+        <button
+          class="proj-btn"
+          :class="{ open: pickerOpen }"
+          :aria-expanded="pickerOpen"
+          aria-haspopup="listbox"
+          @click="togglePicker"
+        >
+          <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
+          <span class="proj-text">
+            <span class="proj-name">{{ curName }}</span>
+            <span class="proj-sub">{{ curSub }}</span>
+          </span>
+          <svg class="caret" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 6.5 8 10l3.5-3.5" />
+          </svg>
+        </button>
+
+        <template v-if="pickerOpen">
+          <div class="pick-backdrop" @click="pickerOpen = false"></div>
+          <div class="picker" role="listbox" aria-label="切换项目">
+            <button
+              v-for="p in proj.projects"
+              :key="p.root"
+              class="pick-item"
+              :class="{ on: p.root === proj.root }"
+              role="option"
+              :aria-selected="p.root === proj.root"
+              :title="p.root"
+              @click="pick(p.root)"
+            >
+              <span class="pick-avatar" aria-hidden="true">{{ p.name.slice(0, 1).toUpperCase() }}</span>
+              <span class="grow pick-name">{{ p.name }}</span>
+              <svg v-if="p.root === proj.root" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3.5 8.4 6.6 11.4 12.5 5" />
+              </svg>
+            </button>
+
+            <form class="pick-add" @submit.prevent="addFromInput">
+              <input
+                v-model="newPath"
+                class="input mono pick-input"
+                placeholder="本地仓库路径"
+                spellcheck="false"
+                autocomplete="off"
+              />
+              <button class="btn btn-primary btn-sm" type="submit" :disabled="!newPath.trim() || adding">
+                {{ adding ? "打开中" : "添加" }}
+              </button>
+            </form>
+            <p v-if="pickerErr" class="pick-err">{{ pickerErr }}</p>
+            <button v-if="proj.root" class="pick-remove" @click="removeCurrent">移除当前项目</button>
+          </div>
+        </template>
       </div>
 
-      <nav class="nav" aria-label="主导航">
-        <template v-for="g in groups" :key="g.label">
-          <div class="nav-group">{{ g.label }}</div>
-          <button
-            v-for="t in g.items"
-            :key="t.id"
-            class="nav-item"
-            :class="{ active: tab === t.id }"
-            :aria-current="tab === t.id ? 'page' : undefined"
-            @click="tab = t.id"
-          >
+      <nav class="rail-nav" aria-label="主导航">
+        <button
+          v-for="t in tabs"
+          :key="t.id"
+          class="rail-item"
+          :class="{ active: tab === t.id }"
+          :aria-current="tab === t.id ? 'page' : undefined"
+          @click="tab = t.id"
+        >
+          <span class="ind">
             <svg
-              class="ico"
               viewBox="0 0 16 16"
+              width="18"
+              height="18"
               fill="none"
               stroke="currentColor"
-              stroke-width="1.4"
+              :stroke-width="tab === t.id ? 2 : 1.6"
               stroke-linecap="round"
               stroke-linejoin="round"
               aria-hidden="true"
             >
               <path :d="ICONS[t.id]" />
             </svg>
-            <span>{{ t.label }}</span>
-          </button>
-        </template>
+            <span class="rl">{{ t.label }}</span>
+          </span>
+        </button>
       </nav>
-
-      <p class="side-note">本地优先 · 数据只在本机</p>
     </aside>
 
     <main class="main">
@@ -157,109 +290,298 @@ onUnmounted(() => {
 .app {
   display: flex;
   height: 100%;
-  background: var(--bg);
+  background: var(--surface);
 }
 
-/* 侧栏：只靠色差与主区区分，无分隔线 */
-.sidebar {
-  width: 208px;
+/* 展开式导航轨道：surface container 色，无分隔线 */
+.rail {
+  width: 236px;
   flex: none;
   display: flex;
   flex-direction: column;
-  padding: 22px 12px 16px;
-  background: var(--sidebar);
-  overflow-y: auto;
+  padding: 16px 12px 18px;
+  background: var(--surface-container);
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 0 10px 16px;
+.rail-top {
+  position: relative;
+  margin-bottom: 14px;
 }
 
-.mark {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 7px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
-}
-
-.brand-name {
-  font-size: 15px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-}
-
-.nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.nav-group {
-  padding: 12px 10px 4px;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-3);
-}
-
-.nav-group:first-child {
-  padding-top: 2px;
-}
-
-.nav-item {
+/* 项目选择器：标题栏 + 项目切换 */
+.proj-btn {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 32px;
-  padding: 0 10px;
+  width: 100%;
+  padding: 10px 10px 10px 10px;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--r-xl);
   background: transparent;
-  color: var(--text-2);
-  font-size: 13.5px;
-  font-weight: 500;
+  color: var(--on-surface);
   text-align: left;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background var(--dur-effects) var(--ease-effects),
+    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
 }
 
-.nav-item:hover {
-  background: var(--hover);
-  color: var(--text);
+.proj-btn:hover {
+  background: var(--surface-container-high);
 }
 
-.nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent-text);
+.proj-btn.open {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.proj-btn:active {
+  transform: scale(0.98);
+}
+
+.proj-avatar {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-md);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+  font-size: 16px;
   font-weight: 600;
 }
 
-.ico {
-  width: 16px;
-  height: 16px;
-  flex: none;
+.proj-btn.open .proj-avatar {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
-.side-note {
-  margin: auto 0 0;
-  padding: 12px 10px 0;
-  font-size: 11.5px;
-  color: var(--text-3);
+.proj-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.proj-name {
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-sub {
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.03em;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proj-btn.open .proj-sub {
+  color: var(--on-primary-container);
+  opacity: 0.8;
+}
+
+.caret {
+  flex: none;
+  color: var(--on-surface-variant);
+  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+}
+
+.proj-btn.open .caret {
+  transform: rotate(180deg);
+  color: var(--on-primary-container);
+}
+
+.pick-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+}
+
+.picker {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 324px;
+  z-index: 41;
+  padding: 8px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container-high);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: pick-in var(--dur-spatial-fast) var(--ease-spatial-fast) both;
+  transform-origin: top left;
+}
+
+@keyframes pick-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.pick-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--on-surface);
+  font-size: 14px;
+  text-align: left;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.pick-item:hover {
+  background: var(--surface-container-highest);
+}
+
+.pick-item.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+}
+
+.pick-avatar {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.pick-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.pick-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: var(--r-sm);
+}
+
+.pick-err {
+  margin: 4px 2px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--error);
+  word-break: break-word;
+  user-select: text;
+}
+
+.pick-remove {
+  margin-top: 4px;
+  height: 32px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 12.5px;
+  text-align: left;
+  padding: 0 10px;
+  transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
+}
+
+.pick-remove:hover {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
+/* 导航项：选中项用活跃指示药丸包住图标+文字 */
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rail-item {
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--on-surface-variant);
+  text-align: left;
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.rail-item:hover:not(.active) {
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+}
+
+.rail-item .ind {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 18px;
+  border-radius: var(--r-full);
+  transition: background var(--dur-spatial-fast) var(--ease-spatial-fast),
+    padding var(--dur-spatial-fast) var(--ease-spatial-fast);
+}
+
+.rail-item.active {
+  color: var(--on-secondary-container);
+}
+
+.rail-item.active .ind {
+  background: var(--secondary-container);
+}
+
+.rail-item .rl {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.rail-item.active .rl {
+  font-weight: 700;
 }
 
 .main {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
-  background: var(--bg);
+  background: var(--surface);
 }
 </style>
