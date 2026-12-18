@@ -1,0 +1,575 @@
+//! ACP 会话执行器：握手、建会话、下发任务、权限裁决、审计记录。
+//!
+//! 注意：`session/request_permission` 用 `UntypedMessage` 手动解析，兼容两种形状：
+//! - ACP v1 标准：`params.toolCall`（OpenCode）
+//! - WorkBuddy Code 实际发送：`params.subject.toolCall` 且无 `locations`（路径在 `rawInput.file_path`）
+
+use crate::agent::AgentId;
+use crate::audit::{AuditStore, VerdictRow};
+use crate::policy::{evaluate, path_in_scope, rel_to_workspace, PermissionInfo, Policy};
+use agent_client_protocol::schema::ProtocolVersion;
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{
+    ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
+    ElicitationUrlCapabilities, InitializeRequest, NewSessionRequest, PromptRequest,
+    SessionNotification, SessionUpdate, TextContent,
+};
+use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, UntypedMessage};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionMode {
+    /// 自检模式：所有权限请求一律拒绝（不执行任何工具）
+    RejectAll,
+    /// 正常模式：命中策略自动裁决，未命中挂起等人工输入，超时自动拒绝
+    Interactive { timeout_secs: u64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermRecord {
+    pub tool: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub paths: Vec<String>,
+    pub command: Option<String>,
+    pub decision: String,
+    pub reason: String,
+}
+
+/// 交给外部（如 Tauri 前端）确认的权限提示
+#[derive(Debug, Clone)]
+pub struct AskPrompt {
+    pub tool: Option<String>,
+    pub kind: String,
+    pub title: String,
+    pub paths: Vec<String>,
+    pub command: Option<String>,
+    pub timeout_secs: u64,
+}
+pub type AskAnswer = (bool, String);
+pub type AskHandler = Arc<
+    dyn Fn(AskPrompt) -> Pin<Box<dyn Future<Output = AskAnswer> + Send>> + Send + Sync,
+>;
+
+#[derive(Clone)]
+pub struct RunRequest {
+    pub agent: AgentId,
+    pub workspace: PathBuf,
+    pub prompt: String,
+    pub policy: Policy,
+    pub mode: PermissionMode,
+    pub timeout_secs: u64,
+    pub model: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub audit: Option<Arc<AuditStore>>,
+    pub quiet: bool,
+    pub ask_handler: Option<AskHandler>,
+    /// 板块沙箱：非空时，工具请求的相对路径必须落在该板块目录内（"." = 根目录直属文件）
+    pub sector_scope: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RunOutcome {
+    pub session_id: String,
+    pub stop_reason: String,
+    pub assistant_text: String,
+    pub perms: Vec<PermRecord>,
+    pub updates: usize,
+    pub started_at: String,
+    pub ended_at: String,
+    pub error: Option<String>,
+}
+
+struct State {
+    agent_id: String,
+    policy: Policy,
+    mode: PermissionMode,
+    session_id: String,
+    assistant_text: String,
+    perms: Vec<PermRecord>,
+    updates: usize,
+    stop_reason: String,
+    audit: Option<Arc<AuditStore>>,
+    sector_scope: Option<String>,
+}
+
+fn kind_from_str(k: &str) -> Option<&'static str> {
+    match k {
+        "read" => Some("read"),
+        "edit" | "delete" | "move" => Some("edit"),
+        "execute" => Some("execute"),
+        "fetch" => Some("fetch"),
+        "search" => Some("read"),
+        _ => None,
+    }
+}
+
+fn infer_kind(tc: &Value) -> String {
+    if let Some(k) = tc.get("kind").and_then(|v| v.as_str()) {
+        if let Some(s) = kind_from_str(k) {
+            return s.to_string();
+        }
+    }
+    let t = format!(
+        "{} {}",
+        tc.get("name").and_then(|v| v.as_str()).unwrap_or(""),
+        tc.get("title").and_then(|v| v.as_str()).unwrap_or("")
+    )
+    .to_lowercase();
+    if t.contains("bash")
+        || t.contains("shell")
+        || t.contains("powershell")
+        || t.contains("execute")
+        || t.contains("terminal")
+    {
+        "execute".into()
+    } else if t.contains("write")
+        || t.contains("edit")
+        || t.contains("delete")
+        || t.contains("move")
+        || t.contains("create")
+    {
+        "edit".into()
+    } else if t.contains("read")
+        || t.contains("glob")
+        || t.contains("grep")
+        || t.contains("list")
+        || t.contains("search")
+    {
+        "read".into()
+    } else if t.contains("fetch") || t.contains("web") {
+        "fetch".into()
+    } else {
+        "other".into()
+    }
+}
+
+/// 解析权限请求参数（兼容 ACP v1 标准与 WorkBuddy 的 `subject.toolCall` 形状）
+fn parse_perm(params: &Value, workspace: &Path) -> PermissionInfo {
+    let tc = params
+        .get("toolCall")
+        .or_else(|| params.get("subject").and_then(|s| s.get("toolCall")))
+        .cloned()
+        .unwrap_or(Value::Null);
+
+    let title = tc
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    let name = tc
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+    let kind = infer_kind(&tc);
+
+    let mut paths: Vec<PathBuf> = vec![];
+    if let Some(arr) = tc.get("locations").and_then(|v| v.as_array()) {
+        for l in arr {
+            if let Some(p) = l.get("path").and_then(|v| v.as_str()) {
+                paths.push(PathBuf::from(p));
+            }
+        }
+    }
+    let raw_input = tc.get("rawInput");
+    if paths.is_empty() {
+        if let Some(p) = raw_input
+            .and_then(|r| r.get("path").or_else(|| r.get("file_path")))
+            .and_then(|v| v.as_str())
+        {
+            paths.push(PathBuf::from(p));
+        }
+    }
+    let command = raw_input
+        .and_then(|r| r.get("command"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    // WorkBuddy 的 subject.toolCall 没有 name，title 形如 "Write C:\..."——取首词作工具名
+    let tool = name.or_else(|| {
+        let first = title.split_whitespace().next().unwrap_or("");
+        if first.is_empty() {
+            None
+        } else {
+            Some(first.to_lowercase())
+        }
+    });
+
+    let mut rel_paths = vec![];
+    let mut outside = false;
+    for p in &paths {
+        match rel_to_workspace(workspace, p) {
+            Some(r) => rel_paths.push(r),
+            None => outside = true,
+        }
+    }
+    PermissionInfo {
+        tool,
+        kind,
+        title,
+        paths,
+        rel_paths,
+        outside,
+        command,
+    }
+}
+
+/// 从 `options` 里挑 allow_once / reject_once 的 optionId
+fn pick_option(params: &Value, want_allow: bool) -> Option<String> {
+    let opts = params.get("options").and_then(|v| v.as_array())?;
+    let want_kind = if want_allow { "allow_once" } else { "reject_once" };
+    let oid = |o: &Value| -> Option<String> {
+        o.get("optionId")
+            .or_else(|| o.get("option_id"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+    };
+    if let Some(found) = opts
+        .iter()
+        .find(|o| o.get("kind").and_then(|v| v.as_str()) == Some(want_kind))
+    {
+        if let Some(id) = oid(found) {
+            return Some(id);
+        }
+    }
+    // 兜底：按 optionId 文本匹配（如 allow-once / reject-once）
+    let needle = if want_allow { "allow" } else { "reject" };
+    opts.iter().find_map(|o| {
+        let id = oid(o)?;
+        let l = id.to_lowercase();
+        if l.contains(needle) && (l.contains("once") || l == "allow" || l == "reject") {
+            Some(id)
+        } else {
+            None
+        }
+    })
+}
+
+fn ask_human_interactive(rec: &PermRecord, timeout_secs: u64) -> (bool, String) {
+    use std::io::Write;
+    eprintln!("\n[CoLoop] 权限请求待确认：");
+    eprintln!(
+        "  工具: {} / 类别: {}",
+        rec.tool.clone().unwrap_or_else(|| "-".into()),
+        rec.kind
+    );
+    if !rec.title.is_empty() {
+        eprintln!("  标题: {}", rec.title);
+    }
+    if !rec.paths.is_empty() {
+        eprintln!("  路径: {}", rec.paths.join(", "));
+    }
+    if let Some(c) = &rec.command {
+        eprintln!("  命令: {c}");
+    }
+    eprint!("  允许本次执行? [y/N] ({timeout_secs}s 超时自动拒绝): ");
+    let _ = std::io::stderr().flush();
+
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).is_ok() {
+            let _ = tx.send(line);
+        }
+    });
+    match rx.recv_timeout(Duration::from_secs(timeout_secs)) {
+        Ok(line) => {
+            let a = line.trim().to_ascii_lowercase();
+            if a == "y" || a == "yes" {
+                (true, "人工确认放行".to_string())
+            } else {
+                (false, "人工拒绝".to_string())
+            }
+        }
+        Err(_) => (false, format!("{timeout_secs} 秒无响应，自动拒绝")),
+    }
+}
+
+pub async fn run_session(req: RunRequest) -> RunOutcome {
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let state = Arc::new(Mutex::new(State {
+        agent_id: req.agent.id().to_string(),
+        policy: req.policy.clone(),
+        mode: req.mode,
+        session_id: String::new(),
+        assistant_text: String::new(),
+        perms: vec![],
+        updates: 0,
+        stop_reason: String::new(),
+        audit: req.audit.clone(),
+        sector_scope: req.sector_scope.clone(),
+    }));
+
+    let mut cfg = AcpAgentConfig::new(req.agent.bin());
+    for a in req.agent.args() {
+        cfg = cfg.arg(a);
+    }
+    for (k, v) in &req.env {
+        cfg = cfg.env(k, v);
+    }
+    let agent = if std::env::var("COLOOP_DEBUG").is_ok() {
+        AcpAgent::new(cfg).with_debug(|line, dir| {
+            let s: String = line.chars().take(300).collect();
+            eprintln!("[wire {:?}] {}", dir, s);
+        })
+    } else {
+        AcpAgent::new(cfg)
+    };
+
+    let st_notif = state.clone();
+    let st_perm = state.clone();
+    let ws_perm = req.workspace.clone();
+    let ws_conn = req.workspace.clone();
+    let state_conn = state.clone();
+    let prompt = req.prompt.clone();
+    let model = req.model.clone();
+    let quiet = req.quiet;
+    let ask_handler = req.ask_handler.clone();
+
+    let fut = agent_client_protocol::Client
+        .v1()
+        .on_receive_notification(
+            async move |n: SessionNotification, _cx| {
+                let mut s = st_notif.lock().unwrap();
+                s.updates += 1;
+                let upd = &n.update;
+                if s.session_id.is_empty() {
+                    s.session_id = n.session_id.0.to_string();
+                }
+                match upd {
+                    SessionUpdate::AgentMessageChunk(chunk) => {
+                        if let ContentBlock::Text(t) = &chunk.content {
+                            s.assistant_text.push_str(&t.text);
+                        }
+                    }
+                    SessionUpdate::ToolCall(tc) => {
+                        if !quiet {
+                            let title = tc.title.replace('\n', " ");
+                            let title: String = title.chars().take(80).collect();
+                            eprintln!("[tool] {} {:?}", title, tc.kind);
+                        }
+                    }
+                    _ => {}
+                }
+                if let Some(a) = &s.audit {
+                    let sid = s.session_id.clone();
+                    let ag = s.agent_id.clone();
+                    let payload = serde_json::to_string(upd).unwrap_or_else(|_| format!("{upd:?}"));
+                    let kind = match upd {
+                        SessionUpdate::ToolCall(_) => "tool_call",
+                        SessionUpdate::ToolCallUpdate(_) => "tool_call_update",
+                        SessionUpdate::AgentMessageChunk(_) => "agent_message",
+                        SessionUpdate::AgentThoughtChunk(_) => "agent_thought",
+                        SessionUpdate::UsageUpdate(_) => "usage",
+                        _ => "update",
+                    };
+                    a.record_event(&sid, &ag, kind, &payload);
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_request(
+            async move |rq: UntypedMessage, responder, _cx| {
+                let info = parse_perm(&rq.params, &ws_perm);
+
+                // 1) 取裁决（锁内）
+                let (mut decision, mut reason, mode, audit, sid, ag) = {
+                    let s = st_perm.lock().unwrap();
+                    let v = evaluate(&s.policy, &info);
+                    let mode = s.mode;
+                    let mut decision = v.decision.clone();
+                    let mut reason = v.reason.clone();
+                    if mode == PermissionMode::RejectAll {
+                        decision = "deny".to_string();
+                        reason = "自检模式：一律拒绝".to_string();
+                    }
+                    // 板块沙箱：路径超出板块范围 → 直接拒绝（策略不能放开板块外）
+                    if let Some(scope) = &s.sector_scope {
+                        if !info.rel_paths.is_empty()
+                            && info.rel_paths.iter().any(|rp| !path_in_scope(scope, rp))
+                        {
+                            decision = "deny".to_string();
+                            reason = format!("超出板块范围（沙箱收窄到 {scope}）");
+                        }
+                    }
+                    (
+                        decision,
+                        reason,
+                        mode,
+                        s.audit.clone(),
+                        s.session_id.clone(),
+                        s.agent_id.clone(),
+                    )
+                };
+
+                let mut rec = PermRecord {
+                    tool: info.tool.clone(),
+                    kind: info.kind.clone(),
+                    title: info.title.clone(),
+                    paths: info
+                        .paths
+                        .iter()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .collect(),
+                    command: info.command.clone(),
+                    decision: String::new(),
+                    reason: String::new(),
+                };
+
+                // 2) Ask 时：交互确认（不持锁）
+                if decision == "ask" {
+                    if let PermissionMode::Interactive { timeout_secs } = mode {
+                        let (ok, why) = if let Some(handler) = &ask_handler {
+                            let p = AskPrompt {
+                                tool: rec.tool.clone(),
+                                kind: rec.kind.clone(),
+                                title: rec.title.clone(),
+                                paths: rec.paths.clone(),
+                                command: rec.command.clone(),
+                                timeout_secs,
+                            };
+                            handler(p).await
+                        } else {
+                            ask_human_interactive(&rec, timeout_secs)
+                        };
+                        decision = if ok { "allow".to_string() } else { "deny".to_string() };
+                        reason = why;
+                    } else {
+                        decision = "deny".to_string();
+                        reason = "自检模式：一律拒绝".to_string();
+                    }
+                }
+
+                rec.decision = decision.clone();
+                rec.reason = reason.clone();
+
+                // 3) 落审计（锁内）
+                {
+                    let mut s = st_perm.lock().unwrap();
+                    s.perms.push(rec.clone());
+                    if let Some(a) = &audit {
+                        let target = if let Some(c) = &info.command {
+                            c.clone()
+                        } else if !info.paths.is_empty() {
+                            info.paths
+                                .iter()
+                                .map(|p| p.to_string_lossy().to_string())
+                                .collect::<Vec<_>>()
+                                .join("; ")
+                        } else {
+                            info.title.clone()
+                        };
+                        a.record_verdict(&VerdictRow {
+                            ts: chrono::Utc::now().to_rfc3339(),
+                            session_id: sid.clone(),
+                            agent: ag.clone(),
+                            tool: info.tool.clone(),
+                            kind: info.kind.clone(),
+                            target,
+                            decision: decision.clone(),
+                            reason: reason.clone(),
+                        });
+                        a.record_event(
+                            &sid,
+                            &ag,
+                            "permission_request",
+                            &serde_json::to_string(&rec).unwrap_or_default(),
+                        );
+                    }
+                }
+
+                // 4) 按形状应答：只用 allow_once / reject_once
+                let want_allow = decision == "allow";
+                let opt = pick_option(&rq.params, want_allow);
+                let resp: Value = match opt {
+                    Some(id) => json!({
+                        "outcome": { "outcome": "selected", "optionId": id }
+                    }),
+                    None => json!({ "outcome": { "outcome": "cancelled" } }),
+                };
+                responder.respond(resp)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .connect_with(agent, move |cx: ConnectionTo<Agent>| async move {
+            let mut init_req = InitializeRequest::new(ProtocolVersion::V1);
+            init_req.client_capabilities.elicitation = Some(
+                ElicitationCapabilities::new()
+                    .form(ElicitationFormCapabilities::new())
+                    .url(ElicitationUrlCapabilities::new()),
+            );
+            cx.send_request(init_req).block_task().await?;
+
+            let sess = cx
+                .send_request(NewSessionRequest::new(ws_conn.clone()))
+                .block_task()
+                .await?;
+            {
+                let mut s = state_conn.lock().unwrap();
+                s.session_id = sess.session_id.0.to_string();
+            }
+
+            if let Some(m) = &model {
+                let raw = UntypedMessage::new(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": sess.session_id.0,
+                        "configId": "model",
+                        "type": "id",
+                        "value": m
+                    }),
+                )?;
+                match cx.send_request::<UntypedMessage>(raw).block_task().await {
+                    Ok(_) => {
+                        if !quiet {
+                            eprintln!("[model] 已切换为 {m}");
+                        }
+                    }
+                    Err(e) => eprintln!("[model] 切换失败: {e:?}"),
+                }
+            }
+
+            let resp = cx
+                .send_request(PromptRequest::new(
+                    sess.session_id.clone(),
+                    vec![ContentBlock::Text(TextContent::new(prompt.clone()))],
+                ))
+                .block_task()
+                .await?;
+            {
+                let mut s = state_conn.lock().unwrap();
+                s.stop_reason = format!("{:?}", resp.stop_reason);
+            }
+            Ok(())
+        });
+
+    let res = tokio::time::timeout(Duration::from_secs(req.timeout_secs), fut).await;
+
+    let ended_at = chrono::Utc::now().to_rfc3339();
+    let mut outcome = {
+        let s = state.lock().unwrap();
+        RunOutcome {
+            session_id: s.session_id.clone(),
+            stop_reason: s.stop_reason.clone(),
+            assistant_text: s.assistant_text.clone(),
+            perms: s.perms.clone(),
+            updates: s.updates,
+            started_at,
+            ended_at,
+            error: None,
+        }
+    };
+    match res {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => outcome.error = Some(format!("{e:?}")),
+        Err(_) => outcome.error = Some(format!("任务超时（{}s）", req.timeout_secs)),
+    }
+    outcome
+}

@@ -1,0 +1,14 @@
+[package]
+name = "coloop-core"
+version = "0.1.0"
+edition = "2024"
+description = "CoLoop 本地核心：ACP 客户端、安全链路、策略与审计"
+
+[dependencies]
+agent-client-protocol = { version = "5.9", features = ["stdio", "process"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+globset = "0.4"
+chrono = "0.4"

@@ -1,0 +1,411 @@
+//! Git 操作：任务分支 worktree、冲突预检、合并与清理。
+//!
+//! 全部走原生 `git`（探针结论：worktrunk 不能作库依赖）。
+//! 分支命名 `task/<板块 id>/<任务 id>`，与项目地图的板块 id 对齐。
+
+use crate::project::{clean_root, detect_main, git_exe, path_string};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn git_raw(root: &Path, args: &[&str]) -> Result<(String, String), String> {
+    let out = Command::new(git_exe())
+        .current_dir(root)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "i18n.logOutputEncoding=UTF-8",
+        ])
+        .args(args)
+        .output()
+        .map_err(|e| format!("无法运行 git：{e}"))?;
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    if out.status.success() {
+        Ok((stdout, stderr))
+    } else {
+        let msg = if stderr.trim().is_empty() {
+            format!("git {} 失败：{}", args.join(" "), stdout.trim())
+        } else {
+            stderr.trim().to_string()
+        };
+        Err(msg)
+    }
+}
+
+fn git_run(root: &Path, args: &[&str]) -> Result<String, String> {
+    git_raw(root, args).map(|(o, _)| o)
+}
+
+pub fn is_git_repo(root: &Path) -> bool {
+    git_run(root, &["rev-parse", "--is-inside-work-tree"])
+        .map(|s| s.trim() == "true")
+        .unwrap_or(false)
+}
+
+pub fn current_branch(root: &Path) -> String {
+    git_run(root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+pub fn is_clean(root: &Path) -> bool {
+    git_run(root, &["status", "--porcelain"])
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// 为任务准备独立分支与 worktree：分支 `task/<sector|general>/<task_id>`，从主分支切出。
+/// 已存在（重试场景）则复用。
+pub fn ensure_task_worktree(
+    root: &Path,
+    sector: Option<&str>,
+    task_id: &str,
+    worktree_root: &Path,
+) -> Result<(String, PathBuf), String> {
+    let root = clean_root(root);
+    if !is_git_repo(&root) {
+        return Err("当前项目不是 Git 仓库".to_string());
+    }
+    let main = detect_main(&root, &current_branch(&root));
+    let sec = sector
+        .map(|s| s.trim().trim_matches('/').replace('/', "-"))
+        .filter(|s| !s.is_empty() && s != "root")
+        .unwrap_or_else(|| "general".to_string());
+    let branch = format!("task/{sec}/{task_id}");
+    let wt = worktree_root.join(task_id);
+    if let Some(p) = wt.parent() {
+        std::fs::create_dir_all(p).map_err(|e| format!("创建 worktree 目录失败：{e}"))?;
+    }
+    if wt.join(".git").exists() {
+        return Ok((branch, wt));
+    }
+    let wt_s = path_string(&wt);
+    let exists = git_run(
+        &root,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+    )
+    .is_ok();
+    if exists {
+        git_run(&root, &["worktree", "add", &wt_s, &branch])?;
+    } else {
+        git_run(&root, &["worktree", "add", "-b", &branch, &wt_s, &main])?;
+    }
+    Ok((branch, wt))
+}
+
+/// 任务执行后：把 worktree 内的改动提交到任务分支，返回领先主分支的提交数
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CommitOutcome {
+    pub committed: bool,
+    pub changed_files: u32,
+    pub ahead: u64,
+    pub note: String,
+}
+
+pub fn commit_task_worktree(
+    root: &Path,
+    wt: &Path,
+    branch: &str,
+    message: &str,
+) -> Result<CommitOutcome, String> {
+    let wt = clean_root(wt);
+    let root = clean_root(root);
+    let status = git_run(&wt, &["status", "--porcelain"]).unwrap_or_default();
+    let changed = status.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+    if changed > 0 {
+        git_run(&wt, &["add", "-A"])?;
+        git_run(
+            &wt,
+            &[
+                "-c",
+                "user.name=CoLoop",
+                "-c",
+                "user.email=coloop@local",
+                "commit",
+                "-m",
+                message,
+                "--quiet",
+            ],
+        )?;
+    }
+    let main = detect_main(&root, &current_branch(&root));
+    let ahead = git_run(&root, &["rev-list", "--count", &format!("{main}..{branch}")])
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let note = if changed > 0 {
+        format!("已提交 {changed} 个改动文件到 {branch}")
+    } else if ahead > 0 {
+        format!("Agent 已在 {branch} 上自行提交（领先 {ahead} 个提交）")
+    } else {
+        "本次执行没有产生文件改动".to_string()
+    };
+    Ok(CommitOutcome {
+        committed: changed > 0,
+        changed_files: changed,
+        ahead,
+        note,
+    })
+}
+
+/// 合并前冲突预检（`git merge-tree --write-tree --name-only`）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PrecheckResult {
+    pub branch: String,
+    pub target: String,
+    pub clean: bool,
+    pub conflicts: Vec<String>,
+    pub message: String,
+}
+
+pub fn branch_precheck(root: &Path, branch: &str) -> PrecheckResult {
+    let root = clean_root(root);
+    let target = detect_main(&root, &current_branch(&root));
+    let mut res = PrecheckResult {
+        branch: branch.to_string(),
+        target: target.clone(),
+        clean: false,
+        conflicts: vec![],
+        message: String::new(),
+    };
+    let out = Command::new(git_exe())
+        .current_dir(&root)
+        .args([
+            "-c",
+            "core.quotepath=false",
+            "-c",
+            "i18n.logOutputEncoding=UTF-8",
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            &target,
+            branch,
+        ])
+        .output();
+    let out = match out {
+        Ok(o) => o,
+        Err(e) => {
+            res.message = format!("无法运行 git：{e}");
+            return res;
+        }
+    };
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    if out.status.success() {
+        res.clean = true;
+        res.message = format!("与 {target} 无冲突，可合并");
+        return res;
+    }
+    // 冲突：stdout 首行是 tree oid，其余为冲突文件名
+    let mut conflicts: Vec<String> = stdout
+        .lines()
+        .skip(1)
+        .map(|l| l.trim().to_string())
+        .filter(|l| {
+            !l.is_empty()
+                && !l.starts_with("CONFLICT")
+                && !l.starts_with("Auto-merging")
+                && !l.contains("Merge conflict")
+        })
+        .collect();
+    if conflicts.is_empty() {
+        // 退化：从 stderr 的 "Merge conflict in <file>" 提取
+        for line in stderr.lines() {
+            if let Some((_, f)) = line.split_once("Merge conflict in ") {
+                conflicts.push(f.trim().to_string());
+            }
+        }
+    }
+    conflicts.sort();
+    conflicts.dedup();
+    res.clean = conflicts.is_empty() && stdout.trim().is_empty();
+    if conflicts.is_empty() {
+        res.message = format!("预检失败：{}", stderr.trim());
+    } else {
+        res.message = format!("与 {target} 有 {} 个文件冲突", conflicts.len());
+    }
+    res.conflicts = conflicts;
+    res
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MergeResult {
+    pub branch: String,
+    pub merged: bool,
+    pub commit: String,
+    pub message: String,
+}
+
+/// 把任务分支合并进主分支：要求当前在主分支且工作区干净；有冲突则拒绝，不产生半合并状态
+pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeResult, String> {
+    let root = clean_root(root);
+    let cur = current_branch(&root);
+    let main = detect_main(&root, &cur);
+    if cur != main {
+        return Err(format!(
+            "当前在 {cur}，请先切回主分支 {main} 再合并"
+        ));
+    }
+    if !is_clean(&root) {
+        return Err("主工作区有未提交改动，先提交或处理后再合并".to_string());
+    }
+    let pre = branch_precheck(&root, branch);
+    if !pre.clean {
+        return Err(format!(
+            "存在冲突，未合并：{}",
+            if pre.conflicts.is_empty() {
+                pre.message.clone()
+            } else {
+                pre.conflicts.join("、")
+            }
+        ));
+    }
+    let msg = if message.trim().is_empty() {
+        format!("merge {branch}")
+    } else {
+        message.trim().to_string()
+    };
+    match git_run(
+        &root,
+        &[
+            "-c",
+            "user.name=CoLoop",
+            "-c",
+            "user.email=coloop@local",
+            "merge",
+            "--no-ff",
+            "--no-edit",
+            "-m",
+            &msg,
+            branch,
+        ],
+    ) {
+        Ok(_) => {
+            let hash = git_run(&root, &["rev-parse", "--short", "HEAD"])
+                .map(|s| s.trim().to_string())
+                .unwrap_or_default();
+            Ok(MergeResult {
+                branch: branch.to_string(),
+                merged: true,
+                commit: hash.clone(),
+                message: format!("已合并 {branch} 到 {main}（{hash}）"),
+            })
+        }
+        Err(e) => {
+            let _ = git_run(&root, &["merge", "--abort"]);
+            Err(format!("合并失败，已回滚：{e}"))
+        }
+    }
+}
+
+/// 合并后清理任务 worktree 与已合并分支
+pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> String {
+    let root = clean_root(root);
+    let wt_s = path_string(worktree);
+    let _ = git_run(&root, &["worktree", "remove", "--force", &wt_s]);
+    let _ = git_run(&root, &["worktree", "prune"]);
+    let _ = git_run(&root, &["branch", "-d", branch]);
+    "已清理任务 worktree 与分支".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn g(dir: &Path, args: &[&str]) {
+        let ok = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?} failed in {}", dir.display());
+    }
+
+    #[test]
+    fn worktree_commit_precheck_merge_cleanup() {
+        let base = std::env::temp_dir().join(format!("coloop-gitops-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("src/web")).unwrap();
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        std::fs::write(repo.join("README.md"), "init").unwrap();
+        std::fs::write(repo.join("src/web/app.js"), "v1").unwrap();
+        std::fs::write(repo.join("docs/guide.md"), "g1").unwrap();
+        g(&repo, &["init", "-q", "-b", "main"]);
+        g(&repo, &["config", "user.email", "t@local"]);
+        g(&repo, &["config", "user.name", "t"]);
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "init"]);
+
+        let wt_root = base.join("wt");
+        // 任务 A：改 src/web
+        let (branch_a, wt_a) =
+            ensure_task_worktree(&repo, Some("src-web"), "t-aaaa", &wt_root).unwrap();
+        assert_eq!(branch_a, "task/src-web/t-aaaa");
+        assert!(wt_a.exists());
+        std::fs::write(wt_a.join("src/web/app.js"), "v2 by task a").unwrap();
+        let c = commit_task_worktree(&repo, &wt_a, &branch_a, "task a").unwrap();
+        assert!(c.committed);
+        assert_eq!(c.changed_files, 1);
+        assert_eq!(c.ahead, 1);
+
+        // 任务 B：改 docs（与 A 不冲突）
+        let (branch_b, wt_b) =
+            ensure_task_worktree(&repo, Some("docs"), "t-bbbb", &wt_root).unwrap();
+        std::fs::write(wt_b.join("docs/guide.md"), "g2 by task b").unwrap();
+        commit_task_worktree(&repo, &wt_b, &branch_b, "task b").unwrap();
+
+        // 预检、合并 A
+        let pre = branch_precheck(&repo, &branch_a);
+        assert!(pre.clean, "precheck: {}", pre.message);
+        let m = branch_merge(&repo, &branch_a, "merge task a").unwrap();
+        assert!(m.merged);
+        assert_eq!(
+            std::fs::read_to_string(repo.join("src/web/app.js")).unwrap(),
+            "v2 by task a"
+        );
+        cleanup_task_worktree(&repo, &branch_a, &wt_a);
+        assert!(!branch_exists(&repo, &branch_a));
+
+        // 合并 B（主分支已前进，但仍无冲突）
+        let m2 = branch_merge(&repo, &branch_b, "merge task b").unwrap();
+        assert!(m2.merged);
+        cleanup_task_worktree(&repo, &branch_b, &wt_b);
+
+        // 任务 C、D 改同一行 → 冲突
+        let (branch_c, wt_c) =
+            ensure_task_worktree(&repo, Some("src-web"), "t-cccc", &wt_root).unwrap();
+        std::fs::write(wt_c.join("src/web/app.js"), "v3 by c").unwrap();
+        commit_task_worktree(&repo, &wt_c, &branch_c, "task c").unwrap();
+        let (branch_d, wt_d) =
+            ensure_task_worktree(&repo, Some("src-web"), "t-dddd", &wt_root).unwrap();
+        std::fs::write(wt_d.join("src/web/app.js"), "v4 by d").unwrap();
+        commit_task_worktree(&repo, &wt_d, &branch_d, "task d").unwrap();
+
+        branch_merge(&repo, &branch_c, "merge task c").unwrap();
+        let pre_d = branch_precheck(&repo, &branch_d);
+        assert!(!pre_d.clean, "应检测到冲突");
+        assert!(
+            pre_d.conflicts.iter().any(|f| f.contains("src/web/app.js")),
+            "conflicts: {:?}",
+            pre_d.conflicts
+        );
+        let err = branch_merge(&repo, &branch_d, "").unwrap_err();
+        assert!(err.contains("冲突"), "err: {err}");
+        // 冲突拒绝后不应留下半合并状态
+        assert!(is_clean(&repo), "主工作区应保持干净");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    fn branch_exists(repo: &Path, branch: &str) -> bool {
+        git_run(
+            repo,
+            &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+        )
+        .is_ok()
+    }
+}
