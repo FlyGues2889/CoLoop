@@ -19,7 +19,7 @@ export function buildSectorBlocks(sectors) {
     const dir = s.dir === "." ? "root" : s.dir;
     const parts = dir === "root" ? [] : dir.split("/");
     const key = parts.length > 1 ? parts[0] : dir;
-    const gname = dir === "root" ? "./" : parts.length > 1 ? parts[0] : s.name;
+    const gname = dir === "root" ? ".\\" : parts.length > 1 ? parts[0] : s.name;
     if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
     gmap.get(key).sectors.push(s);
   }
@@ -37,7 +37,7 @@ export function buildSectorBlocks(sectors) {
         s,
         label:
           s.dir === "."
-            ? "./"
+            ? ".\\"
             : s.name === g.name && g.sectors.length > 1
             ? "直属"
             : s.name,

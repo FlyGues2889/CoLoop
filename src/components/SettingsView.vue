@@ -169,7 +169,7 @@ onMounted(load);
           size="sm"
           icon="description"
           @click="initPolicy"
-        >生成策略模板</M3Button>
+        >生成模板</M3Button>
         <M3Button v-else-if="s.action" variant="text" size="sm" @click="go(s.tab)">
           {{ s.action }}
         </M3Button>

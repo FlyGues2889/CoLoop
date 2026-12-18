@@ -516,7 +516,7 @@ pub fn scan_project(root: &Path) -> ProjectInfo {
             }
         }
         if root_file_count > 0 {
-            sectors.push(make_sector(&root, ".", "./", false, &mut budget));
+            sectors.push(make_sector(&root, ".", ".\\", false, &mut budget));
         }
     }
 

@@ -206,7 +206,7 @@ function cmpName(a, b) {
 }
 
 /* 包含关系树：项目 ⊃ 分组（如 src、crates）⊃ 板块；单板块目录直接是板块。
-   先文件夹（分组）后文件（独立板块），同类按字母顺序；根目录用 ./ 表示。 */
+   先文件夹（分组）后文件（独立板块），同类按字母顺序；根目录用 .\ 表示。 */
 const tree = computed(() => {
   if (!info.value) return [];
   const gmap = new Map();
@@ -214,7 +214,7 @@ const tree = computed(() => {
     const dir = s.dir === "." ? "root" : s.dir;
     const parts = dir === "root" ? [] : dir.split("/");
     const key = parts.length > 1 ? parts[0] : dir;
-    const gname = dir === "root" ? "./" : parts.length > 1 ? parts[0] : s.name;
+    const gname = dir === "root" ? ".\\" : parts.length > 1 ? parts[0] : s.name;
     if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
     gmap.get(key).sectors.push(s);
   }
@@ -230,7 +230,7 @@ const tree = computed(() => {
         s,
         label:
           s.dir === "."
-            ? "./"
+            ? ".\\"
             : s.name === g.name && g.sectors.length > 1
             ? "直属"
             : s.name,
@@ -365,7 +365,7 @@ onUnmounted(() => {
     <M3PageHeader title="地图">
       <template #actions>
         <M3Button v-if="proj.root" variant="tonal" icon="refresh" :loading="busy" @click="scan">
-          {{ busy ? "扫描中" : "重新扫描" }}
+          {{ busy ? "扫描中" : "扫描" }}
         </M3Button>
       </template>
     </M3PageHeader>
@@ -387,7 +387,7 @@ onUnmounted(() => {
           :loading="adding"
           :disabled="!input.trim() || adding"
         >
-          {{ adding ? "打开中" : "添加项目" }}
+          {{ adding ? "打开中" : "添加" }}
         </M3Button>
       </form>
     </M3EmptyState>
@@ -564,7 +564,7 @@ onUnmounted(() => {
         <M3SectionLabel>
           分支
           <template #trailing>
-            <M3Button variant="text" size="sm" @click="go('branches')">合并与预检</M3Button>
+            <M3Button variant="text" size="sm" @click="go('branches')">合并预检</M3Button>
           </template>
         </M3SectionLabel>
         <M3Card class="branches" pad="10px">
@@ -603,10 +603,10 @@ onUnmounted(() => {
       <Transition name="modal">
       <ModalDialog
         v-if="detail"
-:title="detail.dir === '.' ? './' : detail.name"
-        :subtitle="`${detail.dir === '.' ? './' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
+:title="detail.dir === '.' ? '.\\' : detail.name"
+        :subtitle="`${detail.dir === '.' ? '.\\' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
         :width="540"
-        :aria-label="`${detail.dir === '.' ? './' : detail.name} 板块详情`"
+        :aria-label="`${detail.dir === '.' ? '.\\' : detail.name} 板块详情`"
         @close="detail = null"
       >
         <div class="kv">
@@ -683,7 +683,7 @@ onUnmounted(() => {
 
         <template #foot>
           <M3Button variant="tonal" icon="checklist" @click="detail = null; go('tasks')">去任务</M3Button>
-          <M3Button variant="filled" icon="check" @click="detail = null">知道了</M3Button>
+          <M3Button variant="filled" icon="check" @click="detail = null">关闭</M3Button>
         </template>
       </ModalDialog>
       </Transition>

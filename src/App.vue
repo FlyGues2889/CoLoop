@@ -317,7 +317,7 @@ onUnmounted(() => {
               >{{ adding ? "打开中" : "添加" }}</M3Button>
             </form>
             <button v-if="proj.root" class="pick-remove" @click="removeCurrent">
-              <span class="msr" aria-hidden="true">delete</span>移除当前项目
+              <span class="msr" aria-hidden="true">delete</span>移除项目
             </button>
           </div>
         </template>
