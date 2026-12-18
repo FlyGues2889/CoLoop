@@ -1,5 +1,5 @@
 //! 任务存储：`.project-os/tasks.json`（随 Git 版本化）。
-//! 状态机：draft → running → review → merged / terminated / failed。
+//! 状态机：draft → running → review → merged / completed / terminated / failed。
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ pub const STATUSES: &[&str] = &[
     "running",
     "review",
     "merged",
+    "completed",
     "terminated",
     "failed",
 ];

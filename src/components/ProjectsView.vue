@@ -70,6 +70,7 @@ const STATUS_LABELS = {
   running: "执行中",
   review: "待审查",
   merged: "已合并",
+  completed: "已完成",
   terminated: "已终止",
   failed: "失败",
 };
@@ -101,15 +102,31 @@ function taskSectorIds(t) {
   return t.sector ? [t.sector] : [];
 }
 
-/* 哪些 AI 经手过哪些板块（任务归属板块 + 执行 Agent，草稿不算） */
+/* 哪些 AI 经手过哪些板块（任务归属板块 + 执行 Agent；草稿与尚未开工的提案不算）。
+   active = 当前有执行中的任务（地图上实色显示）；past = 经手过但当前未运行（低透明度显示）。 */
 const sectorAgents = computed(() => {
   const m = {};
   for (const t of tasks.value) {
-    if (t.status === "draft" || !t.agent) continue;
+    if (!t.agent) continue;
+    if (t.status === "draft") continue;
+    if (t.status === "awaiting_approval" && !t.branch && !t.session_id) continue;
+    const active = t.status === "running";
     for (const sid of taskSectorIds(t)) {
       if (!m[sid]) m[sid] = [];
-      if (!m[sid].some((x) => x.agent === t.agent)) m[sid].push({ agent: t.agent });
+      let entry = m[sid].find((x) => x.agent === t.agent);
+      if (!entry) {
+        entry = { agent: t.agent, active: false, tasks: 0, running: 0 };
+        m[sid].push(entry);
+      }
+      entry.tasks += 1;
+      if (active) {
+        entry.active = true;
+        entry.running += 1;
+      }
     }
+  }
+  for (const sid of Object.keys(m)) {
+    m[sid].sort((a, b) => Number(b.active) - Number(a.active) || b.running - a.running);
   }
   return m;
 });
@@ -414,9 +431,16 @@ onUnmounted(() => {
                       :key="a.agent"
                       :agent="a.agent"
                       :size="18"
-                      :title="agentOf(a.agent).name"
+                      class="sec-agent"
+                      :class="a.active ? 'active' : 'past'"
+                      :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
                     />
-                    <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
+                    <span class="tiny sec-agent-names">
+                      <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
+                        <span :class="a.active ? 'ag-active' : 'ag-past'">{{ agentOf(a.agent).name }}</span>
+                        <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
+                      </template>
+                    </span>
                   </template>
                 </span>
               </button>
@@ -466,9 +490,16 @@ onUnmounted(() => {
                       :key="a.agent"
                       :agent="a.agent"
                       :size="18"
-                      :title="agentOf(a.agent).name"
+                      class="sec-agent"
+                      :class="a.active ? 'active' : 'past'"
+                      :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
                     />
-                    <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
+                    <span class="tiny sec-agent-names">
+                      <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
+                        <span :class="a.active ? 'ag-active' : 'ag-past'">{{ agentOf(a.agent).name }}</span>
+                        <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
+                      </template>
+                    </span>
                   </template>
                 </span>
               </button>
@@ -485,6 +516,7 @@ onUnmounted(() => {
             <span v-for="(a, k) in AGENTS" :key="k" class="ag">
               <AgentLogo :agent="k" :size="18" />{{ a.name }}
             </span>
+            <span class="lg legend-note">实色 = 执行中 · 低透明度 = 经手过</span>
           </span>
         </div>
         <div v-if="langRank.length" class="legend-row">
@@ -586,7 +618,13 @@ onUnmounted(() => {
         <div v-if="detailAgents.length" class="kv">
           <span class="k">经手 AI</span>
           <span class="v agents-row">
-            <span v-for="a in detailAgents" :key="a.agent" class="ag-chip">
+            <span
+              v-for="a in detailAgents"
+              :key="a.agent"
+              class="ag-chip"
+              :class="a.active ? 'active' : 'past'"
+              :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
+            >
               <AgentLogo :agent="a.agent" :size="18" />
               {{ agentOf(a.agent).name }}
             </span>
@@ -1007,6 +1045,40 @@ onUnmounted(() => {
   visibility: hidden;
 }
 
+.sec-agents .sec-agent {
+  border-radius: 5px;
+  transition: opacity var(--dur-effects) var(--ease-effects),
+    box-shadow var(--dur-effects) var(--ease-effects);
+}
+
+/* 经手过但当前未运行：低透明度，退到背景 */
+.sec-agents .sec-agent.past {
+  opacity: 0.42;
+}
+
+.sec-agents .sec-agent.past:hover {
+  opacity: 0.72;
+}
+
+/* 运行中的任务：实色 + 主题色描边，与经手过的区分开 */
+.sec-agents .sec-agent.active {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--surface-container-lowest), 0 0 0 3.5px var(--tertiary);
+}
+
+.sec-agent-names .ag-past {
+  opacity: 0.55;
+}
+
+.sec-agent-names .ag-active {
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.legend-note {
+  opacity: 0.7;
+}
+
 .sec-agents .tiny {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1040,6 +1112,14 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   font-size: 13px;
+}
+
+.ag-chip.past {
+  opacity: 0.55;
+}
+
+.ag-chip.active {
+  font-weight: 600;
 }
 
 .path-chip {
