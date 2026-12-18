@@ -29,3 +29,6 @@ dist-ssr
 # Rust 构建产物
 target/
 **/target/
+
+# 本地会话审计（可回放，但不入库）
+.project-os/audit/
