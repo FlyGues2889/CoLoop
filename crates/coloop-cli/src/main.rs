@@ -144,7 +144,7 @@ async fn cmd_check(agent: String, json: bool) -> ExitCode {
             results.push(c);
             continue;
         }
-        let c = check_agent(*a, audit.clone()).await;
+        let c = check_agent(*a, audit.clone(), None).await;
         if !json {
             for p in &c.probes {
                 eprintln!(
@@ -267,8 +267,8 @@ async fn cmd_run(
         }
     };
 
-    // 受管设置目录（工作区外）
-    let managed = data_dir().join("managed");
+    // 受管设置目录（工作区外）：跟随项目，落在 `<仓库名>.worktrees/_managed`
+    let managed = coloop_core::gitops::isolation_dir(Some(&ws), "_managed");
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(a, &managed);
     let model = model.or_else(|| a.default_model());
@@ -283,6 +283,7 @@ async fn cmd_run(
         },
         timeout_secs: timeout,
         model,
+        thought: None,
         env,
         audit: audit.clone(),
         quiet: json,

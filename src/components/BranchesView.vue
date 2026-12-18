@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import ModalDialog from "./ModalDialog.vue";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -10,6 +11,8 @@ const tasks = ref([]);
 const pre = ref({});
 const logs = ref({});
 const merging = ref(null);
+const deleting = ref(null);
+const confirmDel = ref(null);
 const flash = ref("");
 const error = ref("");
 const loading = ref(false);
@@ -170,11 +173,22 @@ function gateTest() {
   return { cls: "neutral", text: "未配置 · 跳过" };
 }
 
-function canMerge(branch) {
+/* 合并/删除的前置条件；返回空串表示可执行 */
+function blockReason(branch) {
+  const b = (info.value?.branches || []).find((x) => x.name === branch);
+  if (!b) return "分支不存在";
+  if (b.name === info.value.branch) return "当前所在分支";
   const t = taskFor(branch);
-  const p = pre.value[branch];
-  if (!t || t.status !== "review" || !p || p.loading) return false;
-  return p.clean === true && gateAcceptance(branch).cls === "ok";
+  if (t && t.status === "running") return "任务执行中，等执行结束";
+  return "";
+}
+
+function mergeBlockReason(branch) {
+  const b = (info.value?.branches || []).find((x) => x.name === branch);
+  const base = blockReason(branch);
+  if (base) return base;
+  if (!b.ahead) return "没有领先主分支的提交，无需合并";
+  return "";
 }
 
 async function precheckOne(branch, root) {
@@ -227,20 +241,56 @@ async function refresh(showFlash = false) {
   }
 }
 
-async function doMerge(branch) {
-  const t = taskFor(branch);
-  if (!t || merging.value) return;
+/* 合并：冲突预检是必要前置流程，预检通过才真正合并；冲突则中止 */
+async function mergeBranch(branch) {
+  if (merging.value || deleting.value) return;
+  const reason = mergeBlockReason(branch);
+  if (reason) {
+    error.value = reason;
+    return;
+  }
   error.value = "";
   flash.value = "";
   merging.value = branch;
   try {
-    const res = await invoke("task_merge", { root: proj.root, id: t.id });
-    flash.value = res.merge.message;
+    await precheckOne(branch, proj.root);
+    const p = pre.value[branch];
+    if (!p || p.loading || !p.clean) {
+      const conflicts = (p?.conflicts || []).join("、");
+      error.value = `冲突预检未通过，已中止合并：${conflicts || p?.error || p?.message || "未知原因"}`;
+      return;
+    }
+    const res = await invoke("branch_merge_run", { root: proj.root, branch });
+    flash.value = res.message;
+    selectedKey.value = "";
     await refresh();
   } catch (e) {
     error.value = String(e);
   } finally {
     merging.value = null;
+  }
+}
+
+function askDelete(branch) {
+  confirmDel.value = { branch };
+}
+
+async function removeBranch(force) {
+  const branch = confirmDel.value?.branch;
+  if (!branch || deleting.value) return;
+  confirmDel.value = null;
+  error.value = "";
+  flash.value = "";
+  deleting.value = branch;
+  try {
+    const res = await invoke("branch_delete_run", { root: proj.root, branch, force });
+    flash.value = res.message;
+    selectedKey.value = "";
+    await refresh();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    deleting.value = null;
   }
 }
 
@@ -273,13 +323,13 @@ watch(
 </script>
 
 <template>
-  <div class="page br-page">
+  <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
     <header class="page-head">
       <h1>分支</h1>
       <div v-if="proj.root" class="page-actions">
         <button class="btn btn-tonal" :disabled="loading" @click="refresh(true)">
           <span class="msr" :class="{ 'spin-icon': loading }" aria-hidden="true">refresh</span>
-          {{ loading ? "预检中" : "重新预检" }}
+          {{ loading ? "刷新中" : "刷新" }}
         </button>
       </div>
     </header>
@@ -364,7 +414,7 @@ watch(
           </div>
 
           <!-- 右侧：详情 + 提交历史 -->
-          <div>
+          <div class="detail-col">
             <section v-if="sel && sel.kind === 'branch'" class="panel detail">
               <div class="detail-head">
                 <div class="grow">
@@ -396,42 +446,41 @@ watch(
                   <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</span></div>
                   <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
                 </div>
-                <div class="row">
-                  <button
-                    v-if="sel.task.status === 'review'"
-                    class="btn btn-primary"
-                    :disabled="!canMerge(sel.branch.name) || !!merging"
-                    @click="doMerge(sel.branch.name)"
-                  >
-                    <span class="msr" aria-hidden="true">merge</span>
-                    {{ merging === sel.branch.name ? "合并中" : "合并到主分支" }}
-                  </button>
-                  <button
-                    v-else
-                    class="btn btn-tonal"
-                    :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
-                    @click="precheckOne(sel.branch.name, proj.root)"
-                  >
-                    <span class="msr" aria-hidden="true">rule</span>
-                    {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
-                  </button>
-                </div>
               </template>
-              <template v-else>
-                <div class="row">
-                  <button
-                    class="btn btn-tonal"
-                    :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
-                    @click="precheckOne(sel.branch.name, proj.root)"
-                  >
-                    <span class="msr" aria-hidden="true">rule</span>
-                    {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
-                  </button>
-                  <span v-if="pre[sel.branch.name] && !pre[sel.branch.name].loading" class="tiny">
-                    {{ pre[sel.branch.name].message || gatePre(sel.branch.name).text }}
-                  </span>
-                </div>
-              </template>
+
+              <div class="row ops">
+                <button
+                  class="btn btn-primary"
+                  :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
+                  :title="mergeBlockReason(sel.branch.name) || '先做冲突预检，通过后合并到主分支'"
+                  @click="mergeBranch(sel.branch.name)"
+                >
+                  <span
+                    class="msr"
+                    :class="{ 'spin-icon': merging === sel.branch.name }"
+                    aria-hidden="true"
+                  >{{ merging === sel.branch.name ? "progress_activity" : "merge" }}</span>
+                  {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
+                </button>
+                <button
+                  class="btn btn-tonal"
+                  :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
+                  @click="askDelete(sel.branch.name)"
+                >
+                  <span class="msr" aria-hidden="true">delete</span>
+                  {{ deleting === sel.branch.name ? "删除中" : "删除分支" }}
+                </button>
+                <span class="grow"></span>
+                <button v-if="sel.task" class="btn btn-ghost btn-sm" @click="go('tasks')">
+                  <span class="msr" aria-hidden="true">checklist</span>去任务
+                </button>
+              </div>
+              <p class="tiny op-hint">
+                合并前会自动跑冲突预检，冲突时中止并保留当前工作区。
+                <template v-if="mergeBlockReason(sel.branch.name)">
+                  {{ mergeBlockReason(sel.branch.name) }}。
+                </template>
+              </p>
 
               <div class="group-label"><span>提交历史</span></div>
               <div v-if="selLog?.loading" class="quiet">读取中…</div>
@@ -485,12 +534,93 @@ watch(
     <section v-else class="empty-card">
       <p class="empty-title">正在扫描…</p>
     </section>
+
+    <ModalDialog
+      v-if="confirmDel"
+      title="删除分支"
+      :subtitle="confirmDel.branch"
+      :width="480"
+      @close="confirmDel = null"
+    >
+      <p class="goal">会先移除该分支挂载的 worktree（如果有），再删除分支本身。</p>
+      <p class="tiny">
+        <template v-if="taskFor(confirmDel.branch)">
+          关联任务「{{ taskFor(confirmDel.branch).title }}」会标记为已终止。
+        </template>
+        已合并的分支可以安全删除；未合并的分支需要强制删除，提交会一起丢失。
+      </p>
+      <template #foot>
+        <button class="btn btn-ghost" @click="confirmDel = null">取消</button>
+        <button class="btn btn-tonal" @click="removeBranch(false)">安全删除</button>
+        <button class="btn btn-primary" @click="removeBranch(true)">强制删除</button>
+      </template>
+    </ModalDialog>
   </div>
 </template>
 
 <style scoped>
 .br-page {
   max-width: 1020px;
+}
+
+/* 固定布局：页头、统计、筛选与左侧列表不动，只有右侧详情区独立滚动 */
+.br-page.fixed-layout {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 24px;
+}
+
+.br-page.fixed-layout > * {
+  flex: none;
+}
+
+.br-page.fixed-layout > .br-split {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.br-page.fixed-layout .br-list {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.br-page.fixed-layout .detail-col {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+}
+
+@media (max-width: 860px) {
+  .br-page.fixed-layout {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .br-page.fixed-layout > .br-split {
+    grid-template-rows: none;
+  }
+
+  .br-page.fixed-layout .br-list,
+  .br-page.fixed-layout .detail-col {
+    height: auto;
+    overflow: visible;
+  }
+}
+
+.ops {
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.op-hint {
+  margin: 6px 0 0;
 }
 
 .filter-row {

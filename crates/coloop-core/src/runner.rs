@@ -52,7 +52,38 @@ pub struct AskPrompt {
     pub command: Option<String>,
     pub timeout_secs: u64,
 }
-pub type AskAnswer = (bool, String);
+/// 人工对权限请求的回答
+#[derive(Debug, Clone, Default)]
+pub struct AskAnswer {
+    pub allow: bool,
+    /// 批量放行：本任务内同类工具/手段后续请求不再询问
+    pub remember: bool,
+    pub reason: String,
+}
+impl AskAnswer {
+    pub fn allow_once() -> Self {
+        Self {
+            allow: true,
+            remember: false,
+            reason: "人工确认放行".to_string(),
+        }
+    }
+    pub fn allow_always() -> Self {
+        Self {
+            allow: true,
+            remember: true,
+            reason: "人工批量放行（本任务内同类请求）".to_string(),
+        }
+    }
+    pub fn deny(reason: impl Into<String>) -> Self {
+        Self {
+            allow: false,
+            remember: false,
+            reason: reason.into(),
+        }
+    }
+}
+
 pub type AskHandler = Arc<
     dyn Fn(AskPrompt) -> Pin<Box<dyn Future<Output = AskAnswer> + Send>> + Send + Sync,
 >;
@@ -66,6 +97,8 @@ pub struct RunRequest {
     pub mode: PermissionMode,
     pub timeout_secs: u64,
     pub model: Option<String>,
+    /// 思考强度：(配置项 id, 取值)
+    pub thought: Option<(String, String)>,
     pub env: Vec<(String, String)>,
     pub audit: Option<Arc<AuditStore>>,
     pub quiet: bool,
@@ -97,6 +130,16 @@ struct State {
     stop_reason: String,
     audit: Option<Arc<AuditStore>>,
     sector_scopes: Vec<String>,
+    /// 已批量放行的键（工具名，退化时用类别）
+    auto_allow: Vec<String>,
+}
+
+/// 批量放行的判定键：优先工具名，退化到工具类别
+fn allow_key(tool: &Option<String>, kind: &str) -> String {
+    match tool {
+        Some(t) if !t.trim().is_empty() => format!("tool:{}", t.trim().to_lowercase()),
+        _ => format!("kind:{kind}"),
+    }
 }
 
 fn kind_from_str(k: &str) -> Option<&'static str> {
@@ -304,6 +347,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         stop_reason: String::new(),
         audit: req.audit.clone(),
         sector_scopes: req.sector_scopes.clone(),
+        auto_allow: vec![],
     }));
 
     let mut cfg = AcpAgentConfig::new(req.agent.bin());
@@ -329,6 +373,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
     let state_conn = state.clone();
     let prompt = req.prompt.clone();
     let model = req.model.clone();
+    let thought = req.thought.clone();
     let quiet = req.quiet;
     let ask_handler = req.ask_handler.clone();
 
@@ -390,6 +435,14 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         decision = "deny".to_string();
                         reason = "自检模式：一律拒绝".to_string();
                     }
+                    // 批量放行：同一工具（退化到类别）在本任务内已被允许
+                    if decision == "ask" && !s.auto_allow.is_empty() {
+                        let key = allow_key(&info.tool, &info.kind);
+                        if s.auto_allow.contains(&key) {
+                            decision = "allow".to_string();
+                            reason = "批量放行（本任务内同类请求）".to_string();
+                        }
+                    }
                     // 板块沙箱：路径超出所选板块范围 → 直接拒绝（策略不能放开板块外）
                     if !s.sector_scopes.is_empty() && !info.rel_paths.is_empty() {
                         let outside = info
@@ -428,7 +481,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 // 2) Ask 时：交互确认（不持锁）
                 if decision == "ask" {
                     if let PermissionMode::Interactive { timeout_secs } = mode {
-                        let (ok, why) = if let Some(handler) = &ask_handler {
+                        let ans = if let Some(handler) = &ask_handler {
                             let p = AskPrompt {
                                 tool: rec.tool.clone(),
                                 kind: rec.kind.clone(),
@@ -439,10 +492,26 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                             };
                             handler(p).await
                         } else {
-                            ask_human_interactive(&rec, timeout_secs)
+                            let (ok, why) = ask_human_interactive(&rec, timeout_secs);
+                            if ok {
+                                AskAnswer {
+                                    allow: true,
+                                    remember: false,
+                                    reason: why,
+                                }
+                            } else {
+                                AskAnswer::deny(why)
+                            }
                         };
-                        decision = if ok { "allow".to_string() } else { "deny".to_string() };
-                        reason = why;
+                        decision = if ans.allow { "allow".to_string() } else { "deny".to_string() };
+                        reason = ans.reason;
+                        if ans.allow && ans.remember {
+                            let key = allow_key(&info.tool, &info.kind);
+                            let mut s = st_perm.lock().unwrap();
+                            if !s.auto_allow.contains(&key) {
+                                s.auto_allow.push(key);
+                            }
+                        }
                     } else {
                         decision = "deny".to_string();
                         reason = "自检模式：一律拒绝".to_string();
@@ -536,6 +605,27 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         }
                     }
                     Err(e) => eprintln!("[model] 切换失败: {e:?}"),
+                }
+            }
+
+            // 思考强度：按任务的配置项 id 回传（不同 Agent 的 id 不同，如 thought_level）
+            if let Some((cfg_id, value)) = &thought {
+                let raw = UntypedMessage::new(
+                    "session/set_config_option",
+                    json!({
+                        "sessionId": sess.session_id.0,
+                        "configId": cfg_id,
+                        "type": "id",
+                        "value": value
+                    }),
+                )?;
+                match cx.send_request::<UntypedMessage>(raw).block_task().await {
+                    Ok(_) => {
+                        if !quiet {
+                            eprintln!("[thought] {cfg_id} = {value}");
+                        }
+                    }
+                    Err(e) => eprintln!("[thought] 设置失败: {e:?}"),
                 }
             }
 

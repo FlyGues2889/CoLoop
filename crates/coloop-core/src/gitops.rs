@@ -57,6 +57,37 @@ pub fn is_clean(root: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// 任务隔离根目录：与主仓库并行（同级）的 `<仓库名>.worktrees`。
+///
+/// 放在仓库外，主仓库不会把它当成未跟踪内容；跟着项目所在磁盘走，不再占用系统盘。
+/// 仓库在盘符根目录等没有父目录的位置时，退回应用数据目录。
+pub fn isolation_root(repo_root: &Path) -> PathBuf {
+    let root = clean_root(repo_root);
+    let name = root
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "repo".to_string());
+    match root.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(format!("{name}.worktrees")),
+        _ => crate::check::data_dir().join("worktrees").join(name),
+    }
+}
+
+/// 项目隔离根下的具名目录：所有 AI 工作区都跟着项目走。
+///
+/// - 任务 worktree：`<仓库名>.worktrees/<task_id>`
+/// - 受管配置：`<仓库名>.worktrees/_managed`
+/// - 模型/思考强度探测：`<仓库名>.worktrees/_probe`
+/// - 自检：`<仓库名>.worktrees/_check/<agent>-<pid>`
+///
+/// 没有项目（尚未选择仓库）时退回应用数据目录，保持旧行为可用。
+pub fn isolation_dir(repo_root: Option<&Path>, name: &str) -> PathBuf {
+    match repo_root {
+        Some(r) if !r.as_os_str().is_empty() => isolation_root(r).join(name),
+        _ => crate::check::data_dir().join(name),
+    }
+}
+
 /// 为任务准备独立分支与 worktree：分支 `task/<sector|general>/<task_id>`，从主分支切出。
 /// 已存在（重试场景）则复用。
 pub fn ensure_task_worktree(
@@ -103,6 +134,58 @@ pub struct CommitOutcome {
     pub changed_files: u32,
     pub ahead: u64,
     pub note: String,
+    /// 本次涉及的文件（相对仓库根目录，最多 200 个）
+    pub files: Vec<String>,
+}
+
+/// 解析 `git status --porcelain` 的行，得到相对路径
+fn status_paths(status: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for line in status.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let raw = &line[3..];
+        let raw = raw.rsplit(" -> ").next().unwrap_or(raw);
+        let p = raw.trim().trim_matches('"').replace('\\', "/");
+        if !p.is_empty() && !out.contains(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// 工作区未提交改动（相对路径）
+pub fn dirty_paths(root: &Path) -> Vec<String> {
+    status_paths(&git_run(root, &["status", "--porcelain"]).unwrap_or_default())
+}
+
+/// 只提交指定的相对路径（其余暂存/未暂存改动保持不变）
+pub fn commit_paths(root: &Path, paths: &[String], message: &str) -> Result<Vec<String>, String> {
+    let root = clean_root(root);
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
+    let mut args: Vec<String> = vec!["add".into(), "-A".into(), "--".into()];
+    args.extend(paths.iter().cloned());
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    git_run(&root, &refs)?;
+
+    let mut cargs: Vec<String> = vec![
+        "-c".into(),
+        "user.name=CoLoop".into(),
+        "-c".into(),
+        "user.email=coloop@local".into(),
+        "commit".into(),
+        "-m".into(),
+        message.to_string(),
+        "--quiet".into(),
+        "--".into(),
+    ];
+    cargs.extend(paths.iter().cloned());
+    let crefs: Vec<&str> = cargs.iter().map(|s| s.as_str()).collect();
+    git_run(&root, &crefs)?;
+    Ok(paths.to_vec())
 }
 
 pub fn commit_task_worktree(
@@ -114,6 +197,7 @@ pub fn commit_task_worktree(
     let wt = clean_root(wt);
     let root = clean_root(root);
     let status = git_run(&wt, &["status", "--porcelain"]).unwrap_or_default();
+    let mut files = status_paths(&status);
     let changed = status.lines().filter(|l| !l.trim().is_empty()).count() as u32;
     if changed > 0 {
         git_run(&wt, &["add", "-A"])?;
@@ -136,6 +220,22 @@ pub fn commit_task_worktree(
         .ok()
         .and_then(|s| s.trim().parse::<u64>().ok())
         .unwrap_or(0);
+    if files.is_empty() && ahead > 0 {
+        // Agent 自己提交过：用分支相对主分支的差异补全文件清单
+        if let Ok(out) = git_run(
+            &root,
+            &["diff", "--name-only", &format!("{main}...{branch}")],
+        ) {
+            files = status_paths(
+                &out.lines()
+                    .map(|l| format!("?? {}", l.trim()))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
+        }
+    }
+    files.retain(|f| !f.is_empty());
+    files.truncate(200);
     let note = if changed > 0 {
         format!("已提交 {changed} 个改动文件到 {branch}")
     } else if ahead > 0 {
@@ -148,6 +248,7 @@ pub fn commit_task_worktree(
         changed_files: changed,
         ahead,
         note,
+        files,
     })
 }
 
@@ -311,6 +412,51 @@ pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> Stri
     "已清理任务 worktree 与分支".to_string()
 }
 
+/// 找到某个分支挂载的 worktree 路径（没有则 None）
+pub fn worktree_of(root: &Path, branch: &str) -> Option<PathBuf> {
+    let root = clean_root(root);
+    let out = git_run(&root, &["worktree", "list", "--porcelain"]).ok()?;
+    let mut cur: Option<PathBuf> = None;
+    for line in out.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            cur = Some(PathBuf::from(p.trim()));
+        } else if let Some(b) = line.strip_prefix("branch ") {
+            let name = b.trim().trim_start_matches("refs/heads/");
+            if name == branch {
+                return cur.clone();
+            }
+        } else if line.trim().is_empty() {
+            cur = None;
+        }
+    }
+    None
+}
+
+/// 删除分支：先移除它挂载的 worktree，再删分支。
+/// `force=false` 时只删已合并分支（git 拒绝未合并分支），`force=true` 强制删除。
+pub fn delete_branch(root: &Path, branch: &str, force: bool) -> Result<String, String> {
+    let root = clean_root(root);
+    if current_branch(&root) == branch {
+        return Err(format!("{branch} 是当前所在分支，不能删除"));
+    }
+    let mut notes: Vec<String> = vec![];
+    if let Some(wt) = worktree_of(&root, branch) {
+        let _ = git_run(&root, &["worktree", "remove", "--force", &path_string(&wt)]);
+        let _ = git_run(&root, &["worktree", "prune"]);
+        notes.push(format!("已移除 worktree {}", wt.display()));
+    }
+    let flag = if force { "-D" } else { "-d" };
+    git_run(&root, &["branch", flag, branch]).map_err(|e| {
+        if force {
+            e
+        } else {
+            format!("分支尚未合并，git 拒绝安全删除（可改用强制删除）：{e}")
+        }
+    })?;
+    notes.push(format!("已删除分支 {branch}"));
+    Ok(notes.join("；"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,6 +544,21 @@ mod tests {
         assert!(err.contains("冲突"), "err: {err}");
         // 冲突拒绝后不应留下半合并状态
         assert!(is_clean(&repo), "主工作区应保持干净");
+
+        // 删除分支：未合并时安全删除被拒绝，强制删除会连同 worktree 一起清掉
+        let found = worktree_of(&repo, &branch_d).expect("应能找到分支的 worktree");
+        assert!(found.exists(), "worktree 路径应存在：{}", found.display());
+        assert_eq!(found.file_name(), wt_d.file_name());
+        let err = delete_branch(&repo, &branch_d, false).unwrap_err();
+        assert!(err.contains("强制删除"), "err: {err}");
+        assert!(branch_exists(&repo, &branch_d));
+        let msg = delete_branch(&repo, &branch_d, true).unwrap();
+        assert!(msg.contains("已删除分支"), "msg: {msg}");
+        assert!(!branch_exists(&repo, &branch_d));
+        assert!(!wt_d.exists(), "worktree 目录应被移除");
+        assert!(is_clean(&repo), "主工作区应保持干净");
+        // 当前分支不能删
+        assert!(delete_branch(&repo, "main", true).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
     }

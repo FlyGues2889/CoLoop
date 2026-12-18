@@ -1,9 +1,10 @@
 <script setup>
-import { ref, onMounted, computed } from "vue";
+import { ref, onMounted, computed, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SecurityView from "./SecurityView.vue";
 import AgentLogo from "./AgentLogo.vue";
 
+const proj = inject("project", null);
 const agents = ref([]);
 const checks = ref({});
 const models = ref({});
@@ -36,7 +37,11 @@ async function loadModels() {
     agents.value.map(async (a) => {
       if (!a.exists) return;
       try {
-        const m = await invoke("agent_models", { agent: a.id, refresh: false });
+        const m = await invoke("agent_models", {
+          agent: a.id,
+          refresh: false,
+          root: proj?.root || null,
+        });
         models.value = { ...models.value, [a.id]: m };
       } catch (e) {
         models.value = {
@@ -66,7 +71,7 @@ async function runOne(a, expand = true) {
   error.value = "";
   running.value = { ...running.value, [a.id]: true };
   try {
-    const res = await invoke("run_check", { agent: a.id });
+    const res = await invoke("run_check", { agent: a.id, root: proj?.root || null });
     const ts = new Date().toISOString();
     checks.value = { ...checks.value, [a.id]: { ts, check: res } };
     agents.value = agents.value.map((x) =>

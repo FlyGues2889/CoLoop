@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import ActivityView from "./ActivityView.vue";
+import ModalDialog from "./ModalDialog.vue";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -16,12 +17,15 @@ const editing = ref(null);
 const approval = ref(null);
 const dispatching = ref(null);
 const merging = ref(null);
+const committing = ref(null);
+const cardId = ref(null);
 const dresult = ref(null);
 const flash = ref("");
 const error = ref("");
 const busy = ref(false);
 const agentModels = ref({});
 const modelLoading = ref({});
+const paths = ref(null);
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral" },
@@ -127,7 +131,11 @@ async function ensureModels(id) {
   if (!id || agentModels.value[id] || modelLoading.value[id]) return;
   modelLoading.value = { ...modelLoading.value, [id]: true };
   try {
-    const m = await invoke("agent_models", { agent: id, refresh: false });
+    const m = await invoke("agent_models", {
+      agent: id,
+      refresh: false,
+      root: proj.root || null,
+    });
     agentModels.value = { ...agentModels.value, [id]: m };
   } catch (e) {
     agentModels.value = {
@@ -143,6 +151,24 @@ function modelOptions(id) {
   return agentModels.value[id]?.options || [];
 }
 
+/* ---- 思考强度（ACP thought_level / reasoning 配置项） ---- */
+function thoughtInfo(id) {
+  return agentModels.value[id]?.thought || null;
+}
+
+function thoughtOptions(id) {
+  return thoughtInfo(id)?.options || [];
+}
+
+function setTaskThought(t, value) {
+  const cfg = t.thought_config_id || thoughtInfo(t.agent)?.id || null;
+  saveTask({
+    ...t,
+    thought_level: value || null,
+    thought_config_id: value ? cfg : null,
+  });
+}
+
 function defaultHint(id) {
   const a = agents.value.find((x) => x.id === id);
   return a?.model ? `（${a.model}）` : "";
@@ -152,6 +178,7 @@ function pickAgent(a) {
   if (!(a.exists && a.ok === true)) return;
   editing.value.agent = a.id;
   editing.value.model = "";
+  editing.value.thoughtLevel = "";
   ensureModels(a.id);
 }
 
@@ -169,11 +196,33 @@ function startNew() {
     acceptanceText: "",
     agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
     model: "",
+    thoughtLevel: "",
     sectorMode: "fixed",
     sectors: [],
   };
   ensureModels(editing.value.agent);
+  loadPaths();
 }
+
+/* 派发后的工作区位置预览（worktree 在派发时才创建） */
+async function loadPaths() {
+  if (!proj.root) {
+    paths.value = null;
+    return;
+  }
+  try {
+    paths.value = await invoke("app_paths", { root: proj.root });
+  } catch (_) {
+    paths.value = null;
+  }
+}
+
+const workspacePreview = computed(() => {
+  if (!proj.root) return "";
+  if (info.value && !info.value.is_git) return "";
+  const dir = paths.value?.worktrees_dir;
+  return dir ? `${dir}\\<任务 ID>` : "";
+});
 
 function cancelEdit() {
   editing.value = null;
@@ -193,6 +242,8 @@ async function saveNew() {
       .map((text) => ({ text, done: false })),
     agent: e.agent,
     model: e.model || null,
+    thought_config_id: e.thoughtLevel ? thoughtInfo(e.agent)?.id || null : null,
+    thought_level: e.thoughtLevel || null,
     sector_mode: e.sectorMode || "fixed",
     sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
     sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
@@ -348,6 +399,54 @@ async function mergeTask(t) {
   }
 }
 
+/* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
+async function commitTask(t) {
+  if (committing.value) return;
+  error.value = "";
+  flash.value = "";
+  committing.value = t.id;
+  try {
+    const res = await invoke("task_commit", { root: proj.root, id: t.id });
+    flash.value = res.note || "已提交";
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    committing.value = null;
+  }
+}
+
+/* ---- 任务卡片弹窗：最终回复 + 改动文件 ---- */
+const cardTask = computed(() => tasks.value.find((t) => t.id === cardId.value) || null);
+
+function openTask(t) {
+  selectedId.value = t.id;
+  dresult.value = null;
+  flash.value = "";
+  cardId.value = t.id;
+}
+
+const cardFiles = computed(() => {
+  const f = cardTask.value?.changed_files || [];
+  return f.slice(0, 6);
+});
+const cardFilesRest = computed(() =>
+  Math.max(0, (cardTask.value?.changed_files?.length || 0) - 6)
+);
+
+function baseName(p) {
+  const s = String(p || "");
+  const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
+function copyReply() {
+  const txt = cardTask.value?.last_reply || "";
+  if (txt) {
+    navigator.clipboard?.writeText(txt).catch(() => {});
+  }
+}
+
 watch(
   () => proj.root,
   (r) => {
@@ -367,7 +466,7 @@ onMounted(loadAgents);
 </script>
 
 <template>
-  <div class="page tasks-page">
+  <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'tasks' && !!proj.root }">
     <header class="page-head">
       <h1>任务</h1>
       <div class="page-actions">
@@ -406,12 +505,14 @@ onMounted(loadAgents);
       <template v-else>
         <!-- 新建任务弹窗 -->
         <Teleport to="body">
-        <div v-if="editing" class="modal-overlay" @click.self="cancelEdit">
-          <section class="panel form modal-card" role="dialog" aria-modal="true" aria-label="新建任务">
-            <h3 class="panel-title">新建任务</h3>
-            <button class="modal-close" aria-label="关闭" @click="cancelEdit">
-              <span class="msr" aria-hidden="true">close</span>
-            </button>
+          <ModalDialog
+            v-if="editing"
+            title="新建任务"
+            subtitle="先存草稿，再单独派发给 Agent"
+            :width="660"
+            aria-label="新建任务"
+            @close="cancelEdit"
+          >
             <div class="field">
               <label class="flabel" for="t-title">标题</label>
               <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
@@ -476,26 +577,59 @@ onMounted(loadAgents);
               </div>
             </div>
             <p v-else class="tiny">派发前会先让 Agent 提出板块建议，由你审批后才会开工。</p>
-            <div class="field">
-              <label class="flabel" for="t-model">模型</label>
-              <select id="t-model" v-model="editing.model" class="input">
-                <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
-                <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
-                  {{ o.label || o.value }}
-                </option>
-              </select>
-              <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
+            <div class="two">
+              <div class="field">
+                <label class="flabel" for="t-model">模型</label>
+                <select id="t-model" v-model="editing.model" class="input">
+                  <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
+                  <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
+                    {{ o.label || o.value }}
+                  </option>
+                </select>
+                <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
+              </div>
+              <div class="field">
+                <label class="flabel" for="t-thought">
+                  思考强度{{ thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : "" }}
+                </label>
+                <select
+                  id="t-thought"
+                  v-model="editing.thoughtLevel"
+                  class="input"
+                  :disabled="!thoughtOptions(editing.agent).length"
+                >
+                  <option value="">平台默认</option>
+                  <option v-for="o in thoughtOptions(editing.agent)" :key="o.value" :value="o.value">
+                    {{ o.label || o.value }}
+                  </option>
+                </select>
+                <span v-if="!thoughtOptions(editing.agent).length" class="tiny">
+                  该 Agent 未声明思考强度配置项
+                </span>
+              </div>
             </div>
-            <div class="row">
-              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">
-                <span class="msr" aria-hidden="true">save</span>保存草稿
-              </button>
+
+            <div class="field">
+              <span class="flabel">工作区 · 派发后创建</span>
+              <div class="path-preview mono">
+                <template v-if="info && !info.is_git">
+                  非 Git 仓库：直接在项目目录执行，不创建独立工作区
+                </template>
+                <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
+                <template v-else>读取中…</template>
+              </div>
+              <span class="tiny">每个任务一个独立 worktree，与主仓库同级的隔离目录内</span>
+            </div>
+
+            <template #foot>
               <button class="btn btn-ghost" @click="cancelEdit">
                 <span class="msr" aria-hidden="true">close</span>取消
               </button>
-            </div>
-          </section>
-        </div>
+              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">
+                <span class="msr" aria-hidden="true">save</span>保存草稿
+              </button>
+            </template>
+          </ModalDialog>
         </Teleport>
 
         <!-- 状态筛选 -->
@@ -523,7 +657,7 @@ onMounted(loadAgents);
               :key="t.id"
               class="item-btn"
               :class="{ on: selectedId === t.id }"
-              @click="selectedId = t.id; dresult = null; flash = ''"
+              @click="openTask(t)"
             >
               <div class="row">
                 <span class="ttl">{{ t.title }}</span>
@@ -542,7 +676,7 @@ onMounted(loadAgents);
           </div>
 
           <!-- 详情 -->
-          <div>
+          <div class="detail-col">
             <section v-if="sel" class="panel detail">
               <div class="detail-head">
                 <div class="grow">
@@ -588,20 +722,44 @@ onMounted(loadAgents);
                 <p v-else class="tiny">点下方按钮让 Agent 评估需要的板块，审批通过后才会开工。</p>
               </div>
 
-              <div class="field model-field">
-                <label class="flabel" for="d-model">模型</label>
-                <select
-                  id="d-model"
-                  class="input"
-                  :value="sel.model || ''"
-                  :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
-                  @change="setTaskModel(sel, $event.target.value)"
-                >
-                  <option value="">平台默认</option>
-                  <option v-for="o in modelOptions(sel.agent)" :key="o.value" :value="o.value">
-                    {{ o.label || o.value }}
-                  </option>
-                </select>
+              <div class="two model-row">
+                <div class="field model-field">
+                  <label class="flabel" for="d-model">模型</label>
+                  <select
+                    id="d-model"
+                    class="input"
+                    :value="sel.model || ''"
+                    :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
+                    @change="setTaskModel(sel, $event.target.value)"
+                  >
+                    <option value="">平台默认</option>
+                    <option v-for="o in modelOptions(sel.agent)" :key="o.value" :value="o.value">
+                      {{ o.label || o.value }}
+                    </option>
+                  </select>
+                </div>
+                <div class="field model-field">
+                  <label class="flabel" for="d-thought">
+                    思考强度{{ thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : "" }}
+                  </label>
+                  <select
+                    id="d-thought"
+                    class="input"
+                    :value="sel.thought_level || ''"
+                    :disabled="
+                      !!dispatching ||
+                      sel.status === 'running' ||
+                      sel.status === 'merged' ||
+                      !thoughtOptions(sel.agent).length
+                    "
+                    @change="setTaskThought(sel, $event.target.value)"
+                  >
+                    <option value="">平台默认</option>
+                    <option v-for="o in thoughtOptions(sel.agent)" :key="o.value" :value="o.value">
+                      {{ o.label || o.value }}
+                    </option>
+                  </select>
+                </div>
               </div>
 
               <div class="meta-grid">
@@ -617,7 +775,27 @@ onMounted(loadAgents);
                 <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
               </div>
 
-              <div class="row">
+              <div class="row action-row">
+                <button
+                  v-if="sel.status === 'review' && sel.branch"
+                  class="btn btn-tonal"
+                  :disabled="!!committing || !!merging || !!dispatching"
+                  title="把本次改动提交到任务分支"
+                  @click="commitTask(sel)"
+                >
+                  <span class="msr" aria-hidden="true">{{ committing === sel.id ? "progress_activity" : "upload" }}</span>
+                  {{ committing === sel.id ? "提交中" : "提交" }}
+                </button>
+                <button
+                  v-if="sel.status === 'review' && sel.branch"
+                  class="btn btn-primary"
+                  :disabled="!!merging || !!committing || !!dispatching"
+                  title="合并任务分支到主分支"
+                  @click="mergeTask(sel)"
+                >
+                  <span class="msr" aria-hidden="true">{{ merging === sel.id ? "progress_activity" : "merge" }}</span>
+                  {{ merging === sel.id ? "合并中" : "合并到主分支" }}
+                </button>
                 <button
                   class="btn btn-primary"
                   :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
@@ -630,15 +808,6 @@ onMounted(loadAgents);
                     aria-hidden="true"
                   >{{ dispatching === sel.id ? "progress_activity" : primaryIcon(sel) }}</span>
                   {{ primaryLabel(sel) }}
-                </button>
-                <button
-                  v-if="sel.status === 'review' && sel.branch"
-                  class="btn btn-tonal"
-                  :disabled="!!merging || !!dispatching"
-                  @click="mergeTask(sel)"
-                >
-                  <span class="msr" aria-hidden="true">merge</span>
-                  {{ merging === sel.id ? "合并中" : "合并到主分支" }}
                 </button>
                 <span class="grow"></span>
                 <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">
@@ -693,13 +862,14 @@ onMounted(loadAgents);
 
     <!-- 板块提案审批弹窗 -->
     <Teleport to="body">
-    <div v-if="approval" class="modal-overlay" @click.self="closeApproval">
-      <section class="panel modal-card approval-card" role="dialog" aria-modal="true" aria-label="审批板块建议">
-        <h3 class="panel-title">审批板块建议</h3>
-        <button class="modal-close" aria-label="关闭" @click="closeApproval">
-          <span class="msr" aria-hidden="true">close</span>
-        </button>
-        <div class="approval-title">{{ approval.title }}</div>
+      <ModalDialog
+        v-if="approval"
+        title="审批板块建议"
+        :subtitle="approval.title"
+        :width="580"
+        aria-label="审批板块建议"
+        @close="closeApproval"
+      >
         <p class="goal">{{ approval.goal }}</p>
         <div class="field">
           <span class="flabel">Agent 建议的板块</span>
@@ -712,16 +882,81 @@ onMounted(loadAgents);
         </div>
         <div v-if="approval.proposal?.raw" class="proposal-raw tiny">{{ approval.proposal.raw }}</div>
         <p class="tiny">批准后按以上板块范围开工；退回则不产生任何修改。</p>
-        <div class="row">
-          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">
-            <span class="msr" aria-hidden="true">play_arrow</span>批准并开工
-          </button>
+
+        <template #foot>
           <button class="btn btn-ghost" @click="closeApproval">
             <span class="msr" aria-hidden="true">undo</span>退回
           </button>
+          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">
+            <span class="msr" aria-hidden="true">play_arrow</span>批准并开工
+          </button>
+        </template>
+      </ModalDialog>
+    </Teleport>
+
+    <!-- 任务结果弹窗：AI 最终回复 + 改动文件 -->
+    <Teleport to="body">
+      <ModalDialog
+        v-if="cardTask"
+        :title="cardTask.title"
+        :width="700"
+        :aria-label="`任务结果：${cardTask.title}`"
+        @close="cardId = null"
+      >
+        <template #head>
+          <div class="card-meta">
+            <span class="pill" :class="statusOf(cardTask.status).cls">{{ statusOf(cardTask.status).label }}</span>
+            <span class="tiny">{{ agentName(cardTask.agent) }}</span>
+            <span v-if="taskSectors(cardTask).length" class="tiny mono">
+              · {{ taskSectors(cardTask).map(sectorName).join("、") }}
+            </span>
+            <span class="tiny">· {{ ago(cardTask.updated_at) }}</span>
+          </div>
+        </template>
+
+        <div class="field">
+          <div class="row">
+            <span class="flabel grow">AI 最终回复</span>
+            <button v-if="cardTask.last_reply" class="btn btn-ghost btn-sm" @click="copyReply">
+              <span class="msr" aria-hidden="true">content_copy</span>复制
+            </button>
+          </div>
+          <pre v-if="cardTask.last_reply" class="answer big">{{ cardTask.last_reply }}</pre>
+          <p v-else class="quiet">
+            {{ cardTask.status === "running" ? "Agent 正在执行，结束后可在这里查看回复" : "这条任务还没有 AI 回复" }}
+          </p>
         </div>
-      </section>
-    </div>
+
+        <p v-if="cardTask.last_error" class="err" style="margin: 0">{{ cardTask.last_error }}</p>
+
+        <div class="field">
+          <span class="flabel">改动文件 · {{ cardTask.changed_files?.length || 0 }}</span>
+          <div v-if="cardTask.changed_files?.length" class="file-strip">
+            <span v-for="f in cardFiles" :key="f" class="file-chip" :title="f">
+              <span class="msr" aria-hidden="true">description</span>{{ baseName(f) }}
+            </span>
+            <span v-if="cardFilesRest" class="file-more">+{{ cardFilesRest }}</span>
+          </div>
+          <p v-else class="quiet">没有改动文件</p>
+        </div>
+
+        <template #foot>
+          <button class="btn btn-ghost" @click="cardId = null">
+            <span class="msr" aria-hidden="true">close</span>关闭
+          </button>
+          <button class="btn btn-tonal" @click="mode = 'activity'; cardId = null">
+            <span class="msr" aria-hidden="true">timeline</span>事件流
+          </button>
+          <button
+            v-if="cardTask.status === 'review' && cardTask.branch"
+            class="btn btn-primary"
+            :disabled="!!committing || !!merging"
+            @click="commitTask(cardTask)"
+          >
+            <span class="msr" aria-hidden="true">upload</span>提交
+          </button>
+        </template>
+      </ModalDialog>
     </Teleport>
   </div>
 </template>
@@ -729,6 +964,69 @@ onMounted(loadAgents);
 <style scoped>
 .tasks-page {
   max-width: 1020px;
+}
+
+/* 固定布局：页头、筛选与左侧列表不动，只有右侧详情区独立滚动 */
+.tasks-page.fixed-layout {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 24px;
+}
+
+.tasks-page.fixed-layout > * {
+  flex: none;
+}
+
+.tasks-page.fixed-layout > .split {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.tasks-page.fixed-layout .list {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tasks-page.fixed-layout .detail-col {
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 6px;
+}
+
+@media (max-width: 820px) {
+  .tasks-page.fixed-layout {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .tasks-page.fixed-layout > .split {
+    grid-template-rows: none;
+  }
+
+  .tasks-page.fixed-layout .list,
+  .tasks-page.fixed-layout .detail-col {
+    height: auto;
+    overflow: visible;
+  }
+}
+
+/* 只读路径预览 */
+.path-preview {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 18px;
+  word-break: break-all;
+  user-select: text;
 }
 
 /* M3 segmented button：任务 | 活动 */
@@ -763,56 +1061,6 @@ onMounted(loadAgents);
   font-weight: 600;
 }
 
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  margin-bottom: 14px;
-}
-
-.modal-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--scrim-color);
-}
-
-.modal-card {
-  position: relative;
-  width: 640px;
-  max-width: 100%;
-  max-height: calc(100vh - 64px);
-  margin: 0;
-  overflow-y: auto;
-  box-shadow: var(--elevation-3);
-}
-
-.modal-close {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--on-surface-variant);
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.modal-close:hover {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
-}
-
 .spin-icon {
   animation: spin 1s linear infinite;
 }
@@ -823,15 +1071,30 @@ onMounted(loadAgents);
   }
 }
 
-.approval-card {
-  width: 560px;
-  gap: 12px;
+/* 卡片弹窗顶部补充信息 */
+.card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 
-.approval-title {
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 22px;
+.model-row {
+  margin: 12px 0;
+}
+
+.model-row .model-field {
+  margin: 0;
+}
+
+/* 操作行在窄宽下换行，避免按钮挤压 */
+.action-row {
+  flex-wrap: wrap;
+}
+
+.answer.big {
+  max-height: none;
 }
 
 .proposal-box {

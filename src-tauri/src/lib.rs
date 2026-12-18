@@ -6,8 +6,9 @@ use coloop_core::check::{
     check_agent, data_dir, load_check_record, save_check_record, setup_env, AgentCheck, CheckRecord,
 };
 use coloop_core::gitops::{
-    branch_merge, branch_precheck, cleanup_task_worktree, commit_task_worktree,
-    ensure_task_worktree, is_git_repo, MergeResult, PrecheckResult,
+    branch_merge, branch_precheck, cleanup_task_worktree, commit_paths, commit_task_worktree,
+    delete_branch, dirty_paths, ensure_task_worktree, is_git_repo, isolation_dir, isolation_root,
+    worktree_of, CommitOutcome, MergeResult, PrecheckResult,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
 use coloop_core::models::{self, AgentModelInfo};
@@ -17,7 +18,7 @@ use coloop_core::project::{
     ProjectInfo,
 };
 use coloop_core::runner::{
-    run_session, AskHandler, AskPrompt, PermissionMode, RunOutcome, RunRequest,
+    run_session, AskAnswer, AskHandler, AskPrompt, PermissionMode, RunOutcome, RunRequest,
 };
 use coloop_core::task::{self, SectorProposal, Task};
 use serde::Serialize;
@@ -26,11 +27,53 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 
 #[derive(Default)]
 struct AppState {
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
+}
+
+/// 状态 → 系统通知文案（所有任务状态统一在此登记）
+fn status_notice(status: &str, t: &Task) -> Option<(String, String)> {
+    let (label, body) = match status {
+        "draft" => ("已建草稿", format!("「{}」等待派发", t.title)),
+        "awaiting_approval" => (
+            "待审批",
+            format!(
+                "「{}」已由 Agent 给出板块建议，等待你审批",
+                t.title
+            ),
+        ),
+        "running" => ("开始执行", format!("「{}」已派发给 Agent", t.title)),
+        "review" => ("待审查", format!("「{}」已完成，等待审查", t.title)),
+        "merged" => ("已合并", format!("「{}」已合并到主分支", t.title)),
+        "terminated" => ("已终止", format!("「{}」被取消或中止", t.title)),
+        "failed" => (
+            "执行失败",
+            format!(
+                "「{}」执行失败：{}",
+                t.title,
+                t.last_error.clone().unwrap_or_else(|| "原因未知".to_string())
+            ),
+        ),
+        _ => return None,
+    };
+    Some((format!("CoLoop · {label}"), body))
+}
+
+/// 发系统通知（失败静默，不阻断主流程）
+fn notify_status(app: &AppHandle, t: &Task) {
+    if let Some((title, body)) = status_notice(&t.status, t) {
+        let short: String = body.chars().take(180).collect();
+        let _ = app
+            .notification()
+            .builder()
+            .title(title)
+            .body(short)
+            .show();
+    }
 }
 
 #[derive(Serialize)]
@@ -99,7 +142,7 @@ fn workbuddy_guard(id: AgentId, ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>) -> AskHandler {
+fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>) -> AskHandler {
     Arc::new(move |p: AskPrompt| {
         let app = app.clone();
         let pending = pending.clone();
@@ -110,7 +153,7 @@ fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::
                     .timestamp_nanos_opt()
                     .unwrap_or_default()
             );
-            let (tx, rx) = oneshot::channel::<bool>();
+            let (tx, rx) = oneshot::channel::<AskAnswer>();
             pending.lock().unwrap().insert(req_id.clone(), tx);
             let payload = serde_json::json!({
                 "id": req_id,
@@ -124,12 +167,11 @@ fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::
             let _ = app.emit("permission-request", payload);
 
             match tokio::time::timeout(Duration::from_secs(p.timeout_secs), rx).await {
-                Ok(Ok(true)) => (true, "人工确认放行".to_string()),
-                Ok(Ok(false)) => (false, "人工拒绝".to_string()),
-                Ok(Err(_)) => (false, "请求已取消".to_string()),
+                Ok(Ok(ans)) => ans,
+                Ok(Err(_)) => AskAnswer::deny("请求已取消"),
                 Err(_) => {
                     pending.lock().unwrap().remove(&req_id);
-                    (false, format!("{} 秒无响应，自动拒绝", p.timeout_secs))
+                    AskAnswer::deny(format!("{} 秒无响应，自动拒绝", p.timeout_secs))
                 }
             }
         })
@@ -139,19 +181,20 @@ fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_to_agent(
     app: AppHandle,
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<bool>>>>,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
     agent: AgentId,
     workspace: PathBuf,
     policy_root: &Path,
     prompt: String,
     model: Option<String>,
+    thought: Option<(String, String)>,
     sector_scopes: Vec<String>,
     ask_timeout: u64,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
     let policy = Policy::load_for_workspace(policy_root);
 
-    let managed = data_dir().join("managed");
+    let managed = isolation_dir(Some(policy_root), "_managed");
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
 
@@ -167,6 +210,7 @@ async fn dispatch_to_agent(
         },
         timeout_secs: 900,
         model,
+        thought,
         env,
         audit,
         quiet: true,
@@ -197,9 +241,16 @@ fn list_agents() -> Vec<AgentInfo> {
 }
 
 #[tauri::command]
-async fn agent_models(agent: String, refresh: Option<bool>) -> Result<AgentModelInfo, String> {
+async fn agent_models(
+    agent: String,
+    refresh: Option<bool>,
+    root: Option<String>,
+) -> Result<AgentModelInfo, String> {
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
-    Ok(models::probe_agent_model(id, refresh.unwrap_or(false)).await)
+    let repo = root
+        .map(|r| clean_dir(&r))
+        .filter(|p| !p.as_os_str().is_empty());
+    Ok(models::probe_agent_model(id, refresh.unwrap_or(false), repo.as_deref()).await)
 }
 
 #[tauri::command]
@@ -208,10 +259,13 @@ fn last_check(agent: String) -> Option<CheckRecord> {
 }
 
 #[tauri::command]
-async fn run_check(agent: String) -> Result<AgentCheck, String> {
+async fn run_check(agent: String, root: Option<String>) -> Result<AgentCheck, String> {
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
     let audit = AuditStore::open_default().ok().map(Arc::new);
-    let result = check_agent(id, audit).await;
+    let repo = root
+        .map(|r| clean_dir(&r))
+        .filter(|p| !p.as_os_str().is_empty());
+    let result = check_agent(id, audit, repo.as_deref()).await;
     let _ = save_check_record(id, &result);
     Ok(result)
 }
@@ -244,6 +298,7 @@ async fn run_task(
         &ws,
         prompt,
         id.default_model(),
+        None,
         vec![],
         ask_timeout.unwrap_or(60),
     )
@@ -252,9 +307,23 @@ async fn run_task(
 }
 
 #[tauri::command]
-fn answer_permission(state: State<'_, AppState>, id: String, allow: bool) -> bool {
+fn answer_permission(
+    state: State<'_, AppState>,
+    id: String,
+    allow: bool,
+    remember: Option<bool>,
+) -> bool {
     if let Some(tx) = state.pending.lock().unwrap().remove(&id) {
-        let _ = tx.send(allow);
+        let ans = if allow {
+            if remember.unwrap_or(false) {
+                AskAnswer::allow_always()
+            } else {
+                AskAnswer::allow_once()
+            }
+        } else {
+            AskAnswer::deny("人工拒绝")
+        };
+        let _ = tx.send(ans);
         true
     } else {
         false
@@ -325,8 +394,15 @@ fn tasks_list(root: String) -> Vec<Task> {
 }
 
 #[tauri::command]
-fn task_upsert(root: String, task: Task) -> Result<Vec<Task>, String> {
-    task::upsert_task(&clean_dir(&root), &task)
+fn task_upsert(app: AppHandle, root: String, task: Task) -> Result<Vec<Task>, String> {
+    let is_new = task.id.trim().is_empty();
+    let list = task::upsert_task(&clean_dir(&root), &task)?;
+    if is_new {
+        if let Some(t) = list.first() {
+            notify_status(&app, t);
+        }
+    }
+    Ok(list)
 }
 
 #[tauri::command]
@@ -349,7 +425,7 @@ fn extract_json_array(text: &str) -> Option<Vec<String>> {
 
 /// 让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件
 #[tauri::command]
-async fn task_propose(root: String, id: String) -> Result<Task, String> {
+async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, String> {
     let root_p = clean_dir(&root);
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
@@ -373,7 +449,7 @@ async fn task_propose(root: String, id: String) -> Result<Task, String> {
         "你是任务分诊助手。下面是项目「{}」的板块列表（每行：id | 名称 | 路径 | 文件数）：\n{}\n任务标题：{}\n任务说明：{}\n只判断完成这个任务需要修改哪些板块，不要执行任务，不要读写或修改任何文件。\n只输出一个 JSON 字符串数组，元素必须来自上面的 id，例如 [\"docs\"]；若无需限定板块则输出 []。不要输出其他文字。",
         info.name, table, t.title, t.goal
     );
-    let managed = data_dir().join("managed");
+    let managed = isolation_dir(Some(&root_p), "_managed");
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
     let outcome = run_session(RunRequest {
@@ -384,6 +460,7 @@ async fn task_propose(root: String, id: String) -> Result<Task, String> {
         mode: PermissionMode::RejectAll,
         timeout_secs: 150,
         model: agent.default_model(),
+        thought: None,
         env,
         audit: None,
         quiet: true,
@@ -424,6 +501,7 @@ async fn task_propose(root: String, id: String) -> Result<Task, String> {
     t.sector_approved = false;
     t.updated_at = chrono::Utc::now().timestamp();
     let _ = task::upsert_task(&root_p, &t)?;
+    notify_status(&app, &t);
     Ok(t)
 }
 
@@ -514,7 +592,7 @@ async fn task_dispatch(
     // 任务分支与 worktree
     let git = is_git_repo(&root_p);
     let (branch, worktree, run_ws) = if git {
-        let wt_root = data_dir().join("worktrees").join(&info.name);
+        let wt_root = isolation_root(&root_p);
         let (b, wt) = ensure_task_worktree(&root_p, t.sector.as_deref(), &t.id, &wt_root)?;
         // 新 worktree 里没有 .project-os；策略文件从主工作区读取（相对路径一致）
         let _ = std::fs::copy(policy::policy_path(&root_p), policy::policy_path(&wt));
@@ -540,7 +618,9 @@ async fn task_dispatch(
     } else {
         Some("当前项目不是 Git 仓库：直接在工作区执行，不建任务分支".to_string())
     };
+    t.last_error = None;
     task::upsert_task(&root_p, &t)?;
+    notify_status(&app, &t);
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
@@ -568,14 +648,22 @@ async fn task_dispatch(
     }
 
     let pending = state.pending.clone();
+    let thought = match (
+        t.thought_config_id.clone(),
+        t.thought_level.clone(),
+    ) {
+        (Some(id), Some(v)) if !id.trim().is_empty() && !v.trim().is_empty() => Some((id, v)),
+        _ => None,
+    };
     let outcome = dispatch_to_agent(
-        app,
+        app.clone(),
         pending,
         agent,
         run_ws,
         &root_p,
         prompt,
         run_model,
+        thought,
         scope_dirs,
         ask_timeout.unwrap_or(60),
     )
@@ -583,13 +671,17 @@ async fn task_dispatch(
 
     // 收尾：提交改动、判定状态、追加候选记忆
     let mut note_parts: Vec<String> = Vec::new();
+    let mut changed_files: Vec<String> = Vec::new();
     if !git {
         note_parts.push("非 Git 仓库：未建任务分支".to_string());
     }
     if let (Some(b), Some(wt)) = (&branch, &worktree) {
         match commit_task_worktree(&root_p, wt, b, &format!("task({}): {}", t.id, t.title)) {
-            Ok(c) => {
-                note_parts.push(c.note);
+            Ok(CommitOutcome {
+                note, files, ..
+            }) => {
+                changed_files = files;
+                note_parts.push(note);
                 if let Some(w) = &t.worktree {
                     note_parts.push(format!("worktree {}", w));
                 }
@@ -623,13 +715,105 @@ async fn task_dispatch(
     } else {
         Some(note_parts.join("；"))
     };
+    // 最终回复与改动文件：卡片弹窗直接读这两项
+    let reply = outcome.assistant_text.trim().to_string();
+    t.last_reply = if reply.is_empty() { None } else { Some(reply) };
+    t.last_error = outcome.error.clone();
+    if !changed_files.is_empty() {
+        t.changed_files = changed_files;
+    }
     let tasks = task::upsert_task(&root_p, &t)?;
     let saved = tasks.into_iter().find(|x| x.id == t.id).unwrap_or(t);
+    notify_status(&app, &saved);
 
     Ok(DispatchResult {
         task: saved,
         outcome,
     })
+}
+
+#[derive(Serialize)]
+struct TaskCommitResult {
+    task: Task,
+    files: Vec<String>,
+    note: String,
+}
+
+/// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
+#[tauri::command]
+async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, String> {
+    tokio::task::spawn_blocking(move || {
+        let root_p = clean_dir(&root);
+        let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        if t.status == "running" {
+            return Err("任务执行中，等执行结束再提交".to_string());
+        }
+        if !is_git_repo(&root_p) {
+            return Err("当前项目不是 Git 仓库，无法提交".to_string());
+        }
+        let mut files: Vec<String> = Vec::new();
+        let mut parts: Vec<String> = Vec::new();
+
+        // 1) 任务分支 worktree：把 Agent 改动落到任务分支
+        if let (Some(branch), Some(wt)) = (t.branch.clone(), t.worktree.clone()) {
+            if Path::new(&wt).is_dir() {
+                let c = commit_task_worktree(
+                    &root_p,
+                    Path::new(&wt),
+                    &branch,
+                    &format!("task({}): {}", t.id, t.title),
+                )?;
+                files.extend(c.files.clone());
+                parts.push(c.note);
+            }
+        }
+
+        // 2) 主工作区：提交项目状态文件，避免「主工作区脏 → 无法合并」
+        let dirty = dirty_paths(&root_p);
+        let state_files: Vec<String> = dirty
+            .iter()
+            .filter(|p| p.starts_with(".project-os/"))
+            .cloned()
+            .collect();
+        if !state_files.is_empty() {
+            let done = commit_paths(
+                &root_p,
+                &state_files,
+                &format!("chore(coloop): 保存任务状态（{}）", t.id),
+            )?;
+            parts.push(format!("已提交 {} 个项目状态文件", done.len()));
+        }
+
+        files.sort();
+        files.dedup();
+        let left = dirty_paths(&root_p);
+        if !left.is_empty() {
+            parts.push(format!(
+                "主工作区仍有 {} 个未提交改动（{}）",
+                left.len(),
+                left.iter().take(3).cloned().collect::<Vec<_>>().join("、")
+            ));
+        }
+        if parts.is_empty() {
+            parts.push("没有需要提交的改动".to_string());
+        }
+
+        if files.is_empty() {
+            files = t.changed_files.clone();
+        } else {
+            t.changed_files = files.clone();
+        }
+        t.note = Some(parts.join("；"));
+        t.updated_at = chrono::Utc::now().timestamp();
+        let _ = task::upsert_task(&root_p, &t);
+        Ok(TaskCommitResult {
+            task: t,
+            files,
+            note: parts.join("；"),
+        })
+    })
+    .await
+    .map_err(|e| format!("提交失败：{e}"))?
 }
 
 #[derive(Serialize)]
@@ -640,8 +824,8 @@ struct TaskMergeResult {
 
 /// 合并任务分支到主分支（要求主分支工作区干净、预检无冲突）；成功后清理 worktree 与分支
 #[tauri::command]
-async fn task_merge(root: String, id: String) -> Result<TaskMergeResult, String> {
-    tokio::task::spawn_blocking(move || {
+async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMergeResult, String> {
+    let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
         let branch = t
@@ -651,12 +835,20 @@ async fn task_merge(root: String, id: String) -> Result<TaskMergeResult, String>
         if t.status != "review" {
             return Err(format!("只有「待审查」的任务可以合并（当前：{}）", t.status));
         }
+
+        // 合并前先把 CoLoop 自己的状态文件提交掉，否则主工作区永远是脏的
+        let left = commit_state_files(&root_p, &t.id)?;
+        if !left.is_empty() {
+            return Err(dirty_hint(&left));
+        }
+
         let m = branch_merge(&root_p, &branch, &format!("merge task({}): {}", t.id, t.title))?;
         if let Some(wt) = &t.worktree {
             cleanup_task_worktree(&root_p, &branch, Path::new(wt));
         }
         t.status = "merged".to_string();
         t.note = Some(m.message.clone());
+        t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
         Ok(TaskMergeResult {
             task: t,
@@ -664,7 +856,134 @@ async fn task_merge(root: String, id: String) -> Result<TaskMergeResult, String>
         })
     })
     .await
-    .map_err(|e| format!("合并任务失败：{e}"))?
+    .map_err(|e| format!("合并任务失败：{e}"))??;
+    notify_status(&app, &res.task);
+    Ok(res)
+}
+
+#[derive(Serialize)]
+struct BranchOpResult {
+    message: String,
+    branch: String,
+    task: Option<Task>,
+}
+
+/// 合并/删除前把 CoLoop 自己的状态文件提交掉，返回仍然脏着的文件
+fn commit_state_files(root: &Path, label: &str) -> Result<Vec<String>, String> {
+    let dirty = dirty_paths(root);
+    let state_files: Vec<String> = dirty
+        .iter()
+        .filter(|p| p.starts_with(".project-os/"))
+        .cloned()
+        .collect();
+    if !state_files.is_empty() {
+        commit_paths(
+            root,
+            &state_files,
+            &format!("chore(coloop): 保存任务状态（{label}）"),
+        )?;
+    }
+    Ok(dirty_paths(root))
+}
+
+fn dirty_hint(left: &[String]) -> String {
+    format!(
+        "主工作区还有 {} 个未提交改动，先提交再合并：{}",
+        left.len(),
+        left.iter().take(5).cloned().collect::<Vec<_>>().join("、")
+    )
+}
+
+fn task_of_branch(root: &Path, branch: &str) -> Option<Task> {
+    task::load_tasks(root)
+        .into_iter()
+        .find(|t| t.branch.as_deref() == Some(branch))
+}
+
+/// 合并任意分支到主分支：冲突预检是必要前置流程（`branch_merge` 内部先预检，冲突直接拒绝）
+#[tauri::command]
+async fn branch_merge_run(
+    app: AppHandle,
+    root: String,
+    branch: String,
+) -> Result<BranchOpResult, String> {
+    let res = tokio::task::spawn_blocking(move || {
+        let root_p = clean_dir(&root);
+        if !is_git_repo(&root_p) {
+            return Err("当前项目不是 Git 仓库".to_string());
+        }
+        let left = commit_state_files(&root_p, &branch)?;
+        if !left.is_empty() {
+            return Err(dirty_hint(&left));
+        }
+        // 预检 → 合并；冲突时 branch_merge 直接返回错误，主工作区保持干净
+        let m = branch_merge(&root_p, &branch, &format!("merge {branch}"))?;
+
+        let mut t = task_of_branch(&root_p, &branch);
+        if let Some(task) = t.as_mut() {
+            let wt = task
+                .worktree
+                .clone()
+                .map(PathBuf::from)
+                .or_else(|| worktree_of(&root_p, &branch));
+            if let Some(wt) = wt {
+                cleanup_task_worktree(&root_p, &branch, &wt);
+            }
+            task.status = "merged".to_string();
+            task.worktree = None;
+            task.note = Some(m.message.clone());
+            task.updated_at = chrono::Utc::now().timestamp();
+            let _ = task::upsert_task(&root_p, task);
+        }
+        Ok(BranchOpResult {
+            message: m.message,
+            branch,
+            task: t,
+        })
+    })
+    .await
+    .map_err(|e| format!("合并失败：{e}"))??;
+    if let Some(t) = &res.task {
+        notify_status(&app, t);
+    }
+    Ok(res)
+}
+
+/// 删除分支（先移除它的 worktree）；关联任务置为已终止
+#[tauri::command]
+async fn branch_delete_run(
+    app: AppHandle,
+    root: String,
+    branch: String,
+    force: Option<bool>,
+) -> Result<BranchOpResult, String> {
+    let res = tokio::task::spawn_blocking(move || {
+        let root_p = clean_dir(&root);
+        if !is_git_repo(&root_p) {
+            return Err("当前项目不是 Git 仓库".to_string());
+        }
+        let msg = delete_branch(&root_p, &branch, force.unwrap_or(false))?;
+
+        let mut t = task_of_branch(&root_p, &branch);
+        if let Some(task) = t.as_mut() {
+            task.status = "terminated".to_string();
+            task.worktree = None;
+            task.note = Some(msg.clone());
+            task.updated_at = chrono::Utc::now().timestamp();
+            let _ = task::upsert_task(&root_p, task);
+        }
+        Ok(BranchOpResult {
+            message: msg,
+            branch,
+            task: t,
+        })
+    })
+    .await
+    .map_err(|e| format!("删除分支失败：{e}"))??;
+    if let Some(t) = &res.task {
+        notify_status(&app, t);
+    }
+    Ok(res)
 }
 
 #[tauri::command]
@@ -726,13 +1045,27 @@ fn policy_init(root: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn app_paths() -> serde_json::Value {
+fn app_paths(root: Option<String>) -> serde_json::Value {
+    // 隔离目录全部跟随主仓库：与仓库同级的 `<仓库名>.worktrees`
+    let repo = root
+        .map(|r| clean_dir(&r))
+        .filter(|p| !p.as_os_str().is_empty());
+    let dir = |name: &str| {
+        isolation_dir(repo.as_deref(), name)
+            .to_string_lossy()
+            .to_string()
+    };
     serde_json::json!({
         "audit_db": coloop_core::audit::default_audit_db_path(),
         "checks_dir": data_dir().join("checks"),
         "projects_file": project::registry_path(),
-        "worktrees_dir": data_dir().join("worktrees"),
-        "managed_dir": data_dir().join("managed"),
+        "worktrees_dir": repo
+            .as_deref()
+            .map(isolation_root)
+            .map(|p| p.to_string_lossy().to_string()),
+        "managed_dir": dir("_managed"),
+        "probe_dir": dir("_probe"),
+        "check_dir": dir("_check"),
     })
 }
 
@@ -740,6 +1073,7 @@ fn app_paths() -> serde_json::Value {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_agents,
@@ -758,11 +1092,14 @@ pub fn run() {
             task_upsert,
             task_delete,
             task_dispatch,
+            task_commit,
             task_propose,
             task_approve,
             task_merge,
             branch_check,
             branch_log,
+            branch_merge_run,
+            branch_delete_run,
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,

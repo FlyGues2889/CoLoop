@@ -2,6 +2,7 @@
 import { ref, reactive, provide, computed, onMounted, onUnmounted } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import ProjectsView from "./components/ProjectsView.vue";
 import TasksView from "./components/TasksView.vue";
 import AgentsView from "./components/AgentsView.vue";
@@ -13,6 +14,49 @@ import PermissionDialog from "./components/PermissionDialog.vue";
 const tab = ref("map");
 const perm = ref(null);
 let unlisten = null;
+let unWinState = null;
+
+/* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
+const appWindow = (() => {
+  try {
+    return getCurrentWindow();
+  } catch (_) {
+    return null;
+  }
+})();
+const maximized = ref(false);
+
+async function syncMaximized() {
+  if (!appWindow) return;
+  try {
+    maximized.value = await appWindow.isMaximized();
+  } catch (_) {}
+}
+
+async function minimizeWin() {
+  try {
+    await appWindow?.minimize();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function toggleMaxWin() {
+  try {
+    await appWindow?.toggleMaximize();
+    await syncMaximized();
+  } catch (e) {
+    console.error(e);
+  }
+}
+
+async function closeWin() {
+  try {
+    await appWindow?.close();
+  } catch (e) {
+    console.error(e);
+  }
+}
 
 function go(id) {
   if (id) tab.value = id;
@@ -140,12 +184,12 @@ async function removeCurrent() {
 }
 
 /* ---- 权限弹窗 ---- */
-async function answer(allow) {
+async function answer(allow, remember = false) {
   const req = perm.value;
   perm.value = null;
   if (req) {
     try {
-      await invoke("answer_permission", { id: req.id, allow });
+      await invoke("answer_permission", { id: req.id, allow, remember });
     } catch (e) {
       console.error("answer_permission failed", e);
     }
@@ -156,6 +200,12 @@ onMounted(async () => {
   unlisten = await listen("permission-request", (event) => {
     perm.value = event.payload;
   });
+  if (appWindow) {
+    try {
+      await syncMaximized();
+      unWinState = await appWindow.onResized(() => syncMaximized());
+    } catch (_) {}
+  }
   try {
     proj.projects = await invoke("projects_list");
     let last = "";
@@ -175,11 +225,40 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (unlisten) unlisten();
+  if (unWinState) unWinState();
 });
 </script>
 
 <template>
-  <div class="app">
+  <div class="shell">
+    <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
+    <header class="titlebar" data-tauri-drag-region>
+      <div class="tb-brand" data-tauri-drag-region>
+        <span class="tb-mark" aria-hidden="true">C</span>
+        <span class="tb-name" data-tauri-drag-region>CoLoop</span>
+        <span class="tb-div" aria-hidden="true"></span>
+        <span class="tb-proj" data-tauri-drag-region>{{ curName }}</span>
+        <span class="tb-branch" data-tauri-drag-region>{{ curSub }}</span>
+      </div>
+      <div class="tb-actions">
+        <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
+          <span class="msr" aria-hidden="true">remove</span>
+        </button>
+        <button
+          class="win-btn"
+          :aria-label="maximized ? '还原' : '最大化'"
+          :title="maximized ? '还原' : '最大化'"
+          @click="toggleMaxWin"
+        >
+          <span class="msr" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square" }}</span>
+        </button>
+        <button class="win-btn close" aria-label="关闭" title="关闭" @click="closeWin">
+          <span class="msr" aria-hidden="true">close</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="app">
     <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：标题栏即项目选择器 -->
     <aside class="rail">
       <div class="rail-top">
@@ -257,15 +336,128 @@ onUnmounted(() => {
     <main class="main">
       <component :is="VIEWS[tab]" />
     </main>
+    </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
   </div>
 </template>
 
 <style scoped>
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--surface);
+}
+
+/* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */
+.titlebar {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-left: 14px;
+  background: var(--surface-container-low);
+  user-select: none;
+}
+
+.tb-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tb-mark {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.tb-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--on-surface);
+  flex: none;
+}
+
+.tb-div {
+  width: 1px;
+  height: 12px;
+  flex: none;
+  background: var(--outline-variant);
+}
+
+.tb-proj {
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+.tb-branch {
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
+.tb-actions {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  flex: none;
+}
+
+.win-btn {
+  width: 46px;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant);
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.win-btn .msr {
+  font-size: 16px;
+}
+
+.win-btn:hover {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+}
+
+.win-btn.close:hover {
+  background: #c42b1c;
+  color: #ffffff;
+}
+
 .app {
   display: flex;
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   background: var(--surface);
 }
 

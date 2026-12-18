@@ -69,12 +69,18 @@ async function loadProject(r) {
   pinfo.value = null;
   tasks.value = [];
   sessionCount.value = 0;
-  if (!r) return;
+  if (!r) {
+    try {
+      paths.value = await invoke("app_paths", { root: null });
+    } catch (_) {}
+    return;
+  }
   try {
     pinfo.value = await invoke("policy_info", { root: r });
     tasks.value = await invoke("tasks_list", { root: r });
     const sessions = await invoke("audit_sessions", { limit: 1 });
     sessionCount.value = sessions.length;
+    paths.value = await invoke("app_paths", { root: r });
   } catch (_) {}
 }
 
@@ -83,7 +89,7 @@ async function load() {
   error.value = "";
   try {
     agents.value = await invoke("list_agents");
-    paths.value = await invoke("app_paths");
+    paths.value = await invoke("app_paths", { root: proj.root || null });
     const v = Number(localStorage.getItem("coloop.askTimeout") || 60);
     if (v >= 10 && v <= 600) askTimeout.value = v;
     await loadProject(proj.root);
@@ -198,8 +204,10 @@ onMounted(load);
       <div class="kv"><span class="k">审计库</span><span class="v mono">{{ paths.audit_db }}</span></div>
       <div class="kv"><span class="k">自检记录</span><span class="v mono">{{ paths.checks_dir }}</span></div>
       <div class="kv"><span class="k">项目注册表</span><span class="v mono">{{ paths.projects_file }}</span></div>
-      <div class="kv"><span class="k">Worktree</span><span class="v mono">{{ paths.worktrees_dir }}</span></div>
+      <div class="kv"><span class="k">隔离目录</span><span class="v mono">{{ paths.worktrees_dir || "选择项目后显示" }}</span></div>
       <div class="kv"><span class="k">受管配置</span><span class="v mono">{{ paths.managed_dir }}</span></div>
+      <div class="kv"><span class="k">探测工作区</span><span class="v mono">{{ paths.probe_dir }}</span></div>
+      <div class="kv"><span class="k">自检工作区</span><span class="v mono">{{ paths.check_dir }}</span></div>
     </section>
 
     <p class="about tiny">CoLoop v0.1.0</p>

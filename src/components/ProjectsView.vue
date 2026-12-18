@@ -2,6 +2,7 @@
 import { ref, computed, watch, inject, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import AgentLogo from "./AgentLogo.vue";
+import ModalDialog from "./ModalDialog.vue";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -57,6 +58,20 @@ function agentOf(id) {
   return AGENTS[id] || { name: id || "未知" };
 }
 
+const STATUS_LABELS = {
+  draft: "草稿",
+  awaiting_approval: "待审批",
+  running: "执行中",
+  review: "待审查",
+  merged: "已合并",
+  terminated: "已终止",
+  failed: "失败",
+};
+
+function statusLabel(s) {
+  return STATUS_LABELS[s] || s || "未知";
+}
+
 /* 语言构成：按全项目字节数汇总取前 6，颜色按排名映射到主题色阶，图例与卡片色条同源 */
 const langRank = computed(() => {
   const agg = {};
@@ -74,16 +89,62 @@ function colorFor(name) {
   return `var(--lang-${i < 0 ? 6 : i + 1})`;
 }
 
-/* 哪些 AI 经手过哪些板块（任务书：任务归属板块 + 执行 Agent，草稿不算） */
+/* 任务 → 板块：一个任务可能同时属于多个板块（多选），此前只认单个 sector 导致地图不同步 */
+function taskSectorIds(t) {
+  if (t.sectors && t.sectors.length) return t.sectors;
+  return t.sector ? [t.sector] : [];
+}
+
+/* 哪些 AI 经手过哪些板块（任务归属板块 + 执行 Agent，草稿不算） */
 const sectorAgents = computed(() => {
   const m = {};
   for (const t of tasks.value) {
-    if (!t.sector || t.status === "draft" || !t.agent) continue;
-    if (!m[t.sector]) m[t.sector] = [];
-    if (!m[t.sector].some((x) => x.agent === t.agent)) m[t.sector].push({ agent: t.agent });
+    if (t.status === "draft" || !t.agent) continue;
+    for (const sid of taskSectorIds(t)) {
+      if (!m[sid]) m[sid] = [];
+      if (!m[sid].some((x) => x.agent === t.agent)) m[sid].push({ agent: t.agent });
+    }
   }
   return m;
 });
+
+/* 每个板块上的活跃任务（草稿之外），用于推断板块状态 */
+const sectorTasks = computed(() => {
+  const m = {};
+  for (const t of tasks.value) {
+    if (t.status === "draft") continue;
+    for (const sid of taskSectorIds(t)) {
+      if (!m[sid]) m[sid] = [];
+      m[sid].push(t);
+    }
+  }
+  return m;
+});
+
+/* 板块状态优先级：执行中 > 待审批 > 待审查 > 失败 > 未提交改动 > 任务分支 */
+function sectorState(s) {
+  const list = sectorTasks.value[s.id] || [];
+  const has = (st) => list.some((t) => t.status === st);
+  if (has("running")) {
+    return { cls: "busy", icon: "progress_activity", fill: true, label: "执行中" };
+  }
+  if (has("awaiting_approval")) {
+    return { cls: "wait", icon: "fact_check", label: "待审批" };
+  }
+  if (has("review")) {
+    return { cls: "review", icon: "rate_review", label: "待审查" };
+  }
+  if (has("failed")) {
+    return { cls: "failed", icon: "error", label: "有任务失败" };
+  }
+  if (s.dirty.length) {
+    return { cls: "dirty", icon: "edit_note", label: "未提交改动" };
+  }
+  if (s.tasks.length) {
+    return { cls: "busy", icon: "progress_activity", fill: true, label: "任务分支进行中" };
+  }
+  return null;
+}
 
 function cmpName(a, b) {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
@@ -190,6 +251,30 @@ function onKey(e) {
   if (e.key === "Escape") detail.value = null;
 }
 
+/* 地图与任务状态同步：静默轮询任务列表，每 4 次再扫一遍仓库（脏文件/分支） */
+const detailTasks = computed(() =>
+  detail.value ? sectorTasks.value[detail.value.id] || [] : []
+);
+let timer = null;
+let tick = 0;
+async function refreshTasks() {
+  const r = proj.root;
+  if (!r || busy.value) return;
+  try {
+    tasks.value = await invoke("tasks_list", { root: r });
+    if (detail.value) {
+      const fresh = info.value?.sectors?.find((s) => s.id === detail.value.id);
+      if (fresh) detail.value = fresh;
+    }
+  } catch (_) {}
+  tick += 1;
+  if (tick % 4 === 0) {
+    try {
+      info.value = await invoke("project_open", { root: r });
+    } catch (_) {}
+  }
+}
+
 watch(
   () => proj.root,
   (r) => {
@@ -201,8 +286,16 @@ watch(
   { immediate: true }
 );
 
-onMounted(() => window.addEventListener("keydown", onKey));
-onUnmounted(() => window.removeEventListener("keydown", onKey));
+onMounted(() => {
+  window.addEventListener("keydown", onKey);
+  timer = window.setInterval(refreshTasks, 5000);
+  window.addEventListener("focus", refreshTasks);
+});
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("focus", refreshTasks);
+  if (timer) window.clearInterval(timer);
+});
 </script>
 
 <template>
@@ -281,10 +374,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 v-for="k in blk.kids"
                 :key="k.s.id"
                 class="sec"
-                :class="{
-                  busy: k.s.tasks.length,
-                  dirty: k.s.dirty.length && !k.s.tasks.length,
-                }"
+                :class="sectorState(k.s)?.cls || ''"
                 :style="secStyle(k.s)"
                 :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
                 @click="detail = k.s"
@@ -292,22 +382,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 <span class="sec-top">
                   <span class="sec-name">{{ k.label }}</span>
                   <span
-                    v-if="k.s.tasks.length"
-                    class="sec-state busy"
+                    v-if="sectorState(k.s)"
+                    class="sec-state"
+                    :class="sectorState(k.s).cls"
                     role="img"
-                    title="任务分支进行中"
-                    aria-label="有任务分支进行中"
+                    :title="sectorState(k.s).label"
+                    :aria-label="sectorState(k.s).label"
                   >
-                    <span class="msr-fill" aria-hidden="true">progress_activity</span>
-                  </span>
-                  <span
-                    v-else-if="k.s.dirty.length"
-                    class="sec-state dirty"
-                    role="img"
-                    title="有未提交改动"
-                    aria-label="有未提交改动"
-                  >
-                    <span class="msr" aria-hidden="true">edit_note</span>
+                    <span
+                      :class="sectorState(k.s).fill ? 'msr-fill' : 'msr'"
+                      aria-hidden="true"
+                    >{{ sectorState(k.s).icon }}</span>
                   </span>
                 </span>
                 <span class="sec-meta">
@@ -341,10 +426,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 v-for="k in blk.kids"
                 :key="k.s.id"
                 class="sec"
-                :class="{
-                  busy: k.s.tasks.length,
-                  dirty: k.s.dirty.length && !k.s.tasks.length,
-                }"
+                :class="sectorState(k.s)?.cls || ''"
                 :style="secStyle(k.s)"
                 :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
                 @click="detail = k.s"
@@ -352,22 +434,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 <span class="sec-top">
                   <span class="sec-name">{{ k.label }}</span>
                   <span
-                    v-if="k.s.tasks.length"
-                    class="sec-state busy"
+                    v-if="sectorState(k.s)"
+                    class="sec-state"
+                    :class="sectorState(k.s).cls"
                     role="img"
-                    title="任务分支进行中"
-                    aria-label="有任务分支进行中"
+                    :title="sectorState(k.s).label"
+                    :aria-label="sectorState(k.s).label"
                   >
-                    <span class="msr-fill" aria-hidden="true">progress_activity</span>
-                  </span>
-                  <span
-                    v-else-if="k.s.dirty.length"
-                    class="sec-state dirty"
-                    role="img"
-                    title="有未提交改动"
-                    aria-label="有未提交改动"
-                  >
-                    <span class="msr" aria-hidden="true">edit_note</span>
+                    <span
+                      :class="sectorState(k.s).fill ? 'msr-fill' : 'msr'"
+                      aria-hidden="true"
+                    >{{ sectorState(k.s).icon }}</span>
                   </span>
                 </span>
                 <span class="sec-meta">
@@ -423,7 +500,22 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             <span class="lg">
               <span class="sec-state busy" aria-hidden="true">
                 <span class="msr-fill">progress_activity</span>
-              </span>任务分支进行中
+              </span>执行中
+            </span>
+            <span class="lg">
+              <span class="sec-state wait" aria-hidden="true">
+                <span class="msr">fact_check</span>
+              </span>待审批
+            </span>
+            <span class="lg">
+              <span class="sec-state review" aria-hidden="true">
+                <span class="msr">rate_review</span>
+              </span>待审查
+            </span>
+            <span class="lg">
+              <span class="sec-state failed" aria-hidden="true">
+                <span class="msr">error</span>
+              </span>任务失败
             </span>
             <span class="lg">
               <span class="sec-state dirty" aria-hidden="true">
@@ -476,77 +568,89 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
     <!-- 板块详情弹窗 -->
     <Teleport to="body">
-    <div v-if="detail" class="dlg-overlay" @click.self="detail = null">
-      <div class="dlg" role="dialog" aria-modal="true" :aria-label="`${detail.name} 板块详情`">
-        <header class="dlg-head">
-          <div class="grow">
-            <h3>{{ detail.name }}</h3>
-            <span class="mono tiny">{{ detail.dir === "." ? "根目录" : detail.dir + "/" }}</span>
-          </div>
-          <span class="pill neutral">{{ detail.files }} 文件 · {{ size(detail.bytes) }}</span>
-          <button class="icon-btn" aria-label="关闭" @click="detail = null">
-            <span class="msr" aria-hidden="true">close</span>
-          </button>
-        </header>
+      <ModalDialog
+        v-if="detail"
+        :title="detail.name"
+        :subtitle="`${detail.dir === '.' ? '根目录' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
+        :width="540"
+        :aria-label="`${detail.name} 板块详情`"
+        @close="detail = null"
+      >
+        <div class="kv">
+          <span class="k">绑定路径</span>
+          <span class="v">
+            <code v-for="p in detail.paths" :key="p" class="path-chip">{{ p }}</code>
+          </span>
+        </div>
 
-        <div class="dlg-body">
-          <div class="kv">
-            <span class="k">绑定路径</span>
-            <span class="v">
-              <code v-for="p in detail.paths" :key="p" class="path-chip">{{ p }}</code>
+        <div v-if="detailAgents.length" class="kv">
+          <span class="k">经手 AI</span>
+          <span class="v agents-row">
+            <span v-for="a in detailAgents" :key="a.agent" class="ag-chip">
+              <AgentLogo :agent="a.agent" :size="18" />
+              {{ agentOf(a.agent).name }}
             </span>
-          </div>
+          </span>
+        </div>
 
-          <div v-if="detailAgents.length" class="kv">
-            <span class="k">经手 AI</span>
-            <span class="v agents-row">
-              <span v-for="a in detailAgents" :key="a.agent" class="ag-chip">
-                <AgentLogo :agent="a.agent" :size="18" />
-                {{ agentOf(a.agent).name }}
-              </span>
+        <div v-if="detailTasks.length" class="kv">
+          <span class="k">任务</span>
+          <span class="v agents-row">
+            <span v-for="t in detailTasks" :key="t.id" class="ag-chip">
+              <span class="msr" aria-hidden="true">checklist</span>
+              {{ t.title }}
+              <span class="muted">{{ statusLabel(t.status) }}</span>
             </span>
-          </div>
+          </span>
+        </div>
 
-          <div v-if="detail.langs.length" class="kv">
-            <span class="k">构成</span>
-            <span class="v langs">
-              <span v-for="l in detail.langs" :key="l.name" class="lang">
-                <i :style="{ background: colorFor(l.name) }"></i>
-                {{ l.name }}
-                <span class="muted">{{ Math.round(l.share * 100) }}%</span>
-              </span>
+        <div v-if="detail.langs.length" class="kv">
+          <span class="k">构成</span>
+          <span class="v langs">
+            <span v-for="l in detail.langs" :key="l.name" class="lang">
+              <i :style="{ background: colorFor(l.name) }"></i>
+              {{ l.name }}
+              <span class="muted">{{ Math.round(l.share * 100) }}%</span>
             </span>
-          </div>
+          </span>
+        </div>
 
-          <div v-if="detail.dirty.length" class="kv">
-            <span class="k">未提交</span>
-            <ul class="files">
-              <li v-for="f in detail.dirty" :key="f" class="mono">
-                <span class="wdot" aria-hidden="true"></span>{{ f }}
-              </li>
-            </ul>
-          </div>
+        <div v-if="detail.dirty.length" class="kv">
+          <span class="k">未提交</span>
+          <ul class="files">
+            <li v-for="f in detail.dirty" :key="f" class="mono">
+              <span class="wdot" aria-hidden="true"></span>{{ f }}
+            </li>
+          </ul>
+        </div>
 
-          <div v-if="detail.tasks.length" class="kv">
-            <span class="k">任务分支</span>
-            <div class="tasks">
-              <div v-for="t in detail.tasks" :key="t.branch" class="task">
-                <div class="row">
-                  <span class="mono branch">{{ t.branch }}</span>
-                  <span class="pill accent">领先 {{ t.ahead }}</span>
-                </div>
-                <div class="task-sub">{{ t.subject }} · {{ ago(t.time) }}</div>
-                <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+        <div v-if="detail.tasks.length" class="kv">
+          <span class="k">任务分支</span>
+          <div class="tasks">
+            <div v-for="t in detail.tasks" :key="t.branch" class="task">
+              <div class="row">
+                <span class="mono branch">{{ t.branch }}</span>
+                <span class="pill accent">领先 {{ t.ahead }}</span>
               </div>
+              <div class="task-sub">{{ t.subject }} · {{ ago(t.time) }}</div>
+              <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
             </div>
           </div>
-
-          <p v-if="!detail.dirty.length && !detail.tasks.length && !detailAgents.length" class="quiet">
-            无改动，无任务分支
-          </p>
         </div>
-      </div>
-    </div>
+
+        <p v-if="!detail.dirty.length && !detail.tasks.length && !detailAgents.length" class="quiet">
+          无改动，无任务分支
+        </p>
+
+        <template #foot>
+          <button class="btn btn-tonal" @click="detail = null; go('tasks')">
+            <span class="msr" aria-hidden="true">checklist</span>去任务
+          </button>
+          <button class="btn btn-primary" @click="detail = null">
+            <span class="msr" aria-hidden="true">check</span>知道了
+          </button>
+        </template>
+      </ModalDialog>
     </Teleport>
   </div>
 </template>
@@ -824,6 +928,33 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   color: var(--on-warn-container);
 }
 
+.sec-state.wait {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.sec-state.review {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.sec-state.failed {
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
+/* 执行中的板块：状态图标缓慢旋转，表明任务正在跑 */
+.sec-state.busy .msr,
+.sec-state.busy .msr-fill {
+  animation: sec-spin 1.6s linear infinite;
+}
+
+@keyframes sec-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .legend-items .sec-state {
   width: 20px;
   height: 20px;
@@ -885,81 +1016,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 /* ---- 板块详情弹窗 ---- */
-.dlg-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--scrim-color);
-  padding: 24px;
-}
-
-.dlg {
-  width: 520px;
-  max-width: 100%;
-  max-height: calc(100vh - 80px);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface-container-high);
-  border-radius: var(--r-2xl);
-  padding: 22px 22px 20px;
-  box-shadow: var(--elevation-3);
-  animation: dlg-in var(--dur-spatial-fast) var(--ease-spatial-fast) both;
-}
-
-@keyframes dlg-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.dlg-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.dlg-head h3 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
-}
-
-.icon-btn {
-  width: 36px;
-  height: 36px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--on-surface-variant);
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.icon-btn:hover {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
-}
-
-.dlg-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-}
-
 .kv {
   display: grid;
   grid-template-columns: 72px 1fr;

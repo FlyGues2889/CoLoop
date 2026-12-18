@@ -507,18 +507,20 @@ textarea {
 
 /* ---------- 输入（M3 filled text field） ---------- */
 
+/* 背景色单独用 background-color：select 的自绘箭头走 background-image，
+   用 background 简写会在 :focus 时把箭头一起重置掉 */
 .input {
   width: 100%;
   padding: 11px 14px;
   border: none;
   border-radius: var(--r-md);
-  background: var(--surface-container-highest);
+  background-color: var(--surface-container-highest);
   color: var(--on-surface);
   font-size: 14px;
   line-height: 20px;
   user-select: text;
   cursor: text;
-  transition: background var(--dur-effects) var(--ease-effects),
+  transition: background-color var(--dur-effects) var(--ease-effects),
     box-shadow var(--dur-effects) var(--ease-effects);
 }
 
@@ -529,7 +531,7 @@ textarea {
 
 .input:focus {
   outline: none;
-  background: var(--surface-container-lowest);
+  background-color: var(--surface-container-lowest);
   box-shadow: 0 0 0 2px var(--primary);
 }
 
@@ -538,8 +540,129 @@ textarea.input {
   line-height: 1.55;
 }
 
+/* 自绘展开箭头：图标到右边缘留 12px，不再贴着边框 */
 select.input {
   cursor: default;
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 38px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2341474d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 16px 16px;
+}
+
+select.input::-ms-expand {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  select.input {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23c1c7ce' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  }
+}
+
+/* ---------- 滚动条：无两端三角按钮、无轨道底色 ---------- */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--on-surface) 22%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+
+::-webkit-scrollbar-button,
+::-webkit-scrollbar-button:single-button,
+::-webkit-scrollbar-button:double-button,
+::-webkit-scrollbar-button:vertical:start:decrement,
+::-webkit-scrollbar-button:vertical:end:increment,
+::-webkit-scrollbar-button:horizontal:start:decrement,
+::-webkit-scrollbar-button:horizontal:end:increment {
+  display: none;
+  width: 0;
+  height: 0;
+  background: transparent;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-track-piece {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--on-surface) 22%, transparent);
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  min-height: 32px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--on-surface) 34%, transparent);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--on-surface) 46%, transparent);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ---------- 文件 chip（改动文件清单，单行显示） ---------- */
+
+.file-strip {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.file-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  max-width: 220px;
+  height: 26px;
+  padding: 0 9px 0 7px;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+  font-family: var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-chip .msr {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.file-more {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--r-sm);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .field {

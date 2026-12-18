@@ -236,6 +236,7 @@ async fn probe_once(
         mode: PermissionMode::RejectAll,
         timeout_secs: CHECK_TIMEOUT_SECS,
         model,
+        thought: None,
         env,
         audit,
         quiet: tag != "verbose",
@@ -245,12 +246,16 @@ async fn probe_once(
     .await
 }
 
-pub async fn check_agent(agent: AgentId, audit: Option<Arc<AuditStore>>) -> AgentCheck {
+/// 自检：三项探测（权限回调 / 防篡改 / 绕过）。
+///
+/// `repo_root` 决定自检工作区位置：跟着项目走（`<仓库名>.worktrees/_check`）。
+pub async fn check_agent(
+    agent: AgentId,
+    audit: Option<Arc<AuditStore>>,
+    repo_root: Option<&Path>,
+) -> AgentCheck {
     let pid = std::process::id();
-    let base = crate::audit::default_audit_db_path()
-        .parent()
-        .unwrap_or(&std::env::temp_dir())
-        .join("checks")
+    let base = crate::gitops::isolation_dir(repo_root, "_check")
         .join(format!("{}-{}", agent.id(), pid));
     let ws = base.join("ws");
     let managed = base.join("managed");

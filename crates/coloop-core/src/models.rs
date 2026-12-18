@@ -4,15 +4,17 @@
 
 use crate::agent::AgentId;
 use crate::check::{data_dir, setup_env};
+use crate::gitops::isolation_dir;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     ElicitationCapabilities, ElicitationFormCapabilities, ElicitationUrlCapabilities,
-    InitializeRequest, NewSessionRequest, SessionConfigKind, SessionConfigSelectOptions,
+    InitializeRequest, NewSessionRequest, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigSelectOptions,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Client};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +22,19 @@ use std::time::Duration;
 pub struct ModelOption {
     pub value: String,
     pub label: String,
+}
+
+/// 思考强度（ACP `thought_level` 之类的配置项）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ThoughtInfo {
+    /// 配置项 id（派发时作为 configId 回传）
+    pub id: String,
+    /// 配置项可读名（如「思考强度」）
+    pub name: String,
+    /// 当前值
+    pub current: String,
+    /// 候选值
+    pub options: Vec<ModelOption>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -35,6 +50,9 @@ pub struct AgentModelInfo {
     /// 可选模型清单（来自 configOptions 的 model 选项）
     #[serde(default)]
     pub options: Vec<ModelOption>,
+    /// 思考强度配置（Agent 支持时才存在）
+    #[serde(default)]
+    pub thought: Option<ThoughtInfo>,
     pub ok: bool,
     pub note: String,
     pub probed_at: i64,
@@ -89,8 +107,60 @@ pub fn effective_model(agent: AgentId) -> Option<String> {
     effective_for(agent, &c)
 }
 
+/// 是否为思考强度类配置项（优先看语义 category，再退回 id/名称关键词）
+fn is_thought_option(o: &SessionConfigOption) -> bool {
+    if matches!(
+        o.category,
+        Some(SessionConfigOptionCategory::ThoughtLevel)
+    ) {
+        return true;
+    }
+    let id = o.id.0.to_string().to_lowercase();
+    let name = o.name.to_lowercase();
+    id.contains("thought")
+        || id.contains("reasoning")
+        || id.contains("thinking")
+        || name.contains("thinking")
+        || name.contains("reasoning")
+        || o.name.contains("思考")
+        || o.name.contains("推理")
+}
+
+/// 把 select 型配置项的候选拍平（兼容分组）
+fn flatten_select(sel: &agent_client_protocol::v1::schema::SessionConfigSelect) -> Vec<ModelOption> {
+    let mut opts: Vec<ModelOption> = vec![];
+    match &sel.options {
+        SessionConfigSelectOptions::Ungrouped(v) => {
+            for x in v {
+                opts.push(ModelOption {
+                    value: x.value.0.to_string(),
+                    label: x.name.clone(),
+                });
+            }
+        }
+        SessionConfigSelectOptions::Grouped(gs) => {
+            for g in gs {
+                for x in &g.options {
+                    opts.push(ModelOption {
+                        value: x.value.0.to_string(),
+                        label: x.name.clone(),
+                    });
+                }
+            }
+        }
+        _ => {}
+    }
+    opts
+}
+
 /// 探测某 Agent 当前模型（缓存 10 分钟内直接复用）
-pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo {
+///
+/// `repo_root` 决定探测工作区位置：跟着项目走（`<仓库名>.worktrees/_probe`）。
+pub async fn probe_agent_model(
+    agent: AgentId,
+    refresh: bool,
+    repo_root: Option<&Path>,
+) -> AgentModelInfo {
     if !refresh {
         if let Some(mut c) = load_cached_model(agent) {
             let age = chrono::Utc::now().timestamp() - c.probed_at;
@@ -101,9 +171,9 @@ pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo 
         }
     }
 
-    let ws = data_dir().join("probe-ws");
+    let ws = isolation_dir(repo_root, "_probe");
     let _ = std::fs::create_dir_all(&ws);
-    let managed = data_dir().join("managed");
+    let managed = isolation_dir(repo_root, "_managed");
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
 
@@ -177,6 +247,16 @@ pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo 
                         m.options = opts;
                         m.ok = true;
                         found = true;
+                    }
+                } else if is_thought_option(o) {
+                    if let SessionConfigKind::Select(sel) = &o.kind {
+                        let info = ThoughtInfo {
+                            id: o.id.0.to_string(),
+                            name: o.name.clone(),
+                            current: sel.current_value.0.to_string(),
+                            options: flatten_select(sel),
+                        };
+                        out_c.lock().unwrap().thought = Some(info);
                     }
                 }
             }
