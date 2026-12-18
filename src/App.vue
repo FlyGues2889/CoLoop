@@ -124,7 +124,7 @@ const tabs = [
   { id: "tasks", label: "任务", icon: "checklist" },
   { id: "agents", label: "Agent", icon: "smart_toy" },
   { id: "branches", label: "分支", icon: "call_split" },
-  { id: "knowledge", label: "知识", icon: "menu_book" },
+  { id: "knowledge", label: "知识库", icon: "library_books" },
   { id: "settings", label: "设置", icon: "settings" },
 ];
 
@@ -344,7 +344,9 @@ onUnmounted(() => {
     </aside>
 
     <main class="main">
-      <component :is="VIEWS[tab]" />
+      <Transition name="view" mode="out-in">
+        <component :is="VIEWS[tab]" :key="tab" />
+      </Transition>
     </main>
     </div>
 
@@ -740,6 +742,15 @@ onUnmounted(() => {
 
 .rail-ico {
   font-size: 22px;
+  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+}
+
+.rail-item.active .rail-ico {
+  transform: scale(1.06);
+}
+
+.rail-item:active .rail-ico {
+  transform: scale(0.88);
 }
 
 .pick-check {

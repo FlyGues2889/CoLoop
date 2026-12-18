@@ -58,6 +58,28 @@ pub struct SectorProposal {
     pub at: i64,
 }
 
+/// 任务完成时生成的知识候选：在任务内确认（写入知识库）或忽略
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct KnowledgeCandidate {
+    pub text: String,
+    /// norm（规范）| consensus（共识）
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub at: i64,
+}
+
+/// 由任务标题与正文生成一条知识候选（通知与状态判断留在任务里，不直接写入知识库）
+pub fn make_knowledge_candidate(title: &str, goal: &str) -> KnowledgeCandidate {
+    let brief: String = goal.trim().chars().take(120).collect();
+    let text = format!("任务「{}」完成：{}", title.trim(), brief.replace(['\n', '\r'], " "));
+    KnowledgeCandidate {
+        text: text.chars().take(200).collect(),
+        kind: "norm".to_string(),
+        at: chrono::Utc::now().timestamp(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Task {
     pub id: String,
@@ -327,6 +349,10 @@ pub fn complete_task(root: &Path, id: &str, note: Option<&str>) -> Result<(Task,
     }
     if let Some(n) = note {
         append_note(&mut tasks[idx], n);
+    }
+    if tasks[idx].knowledge_candidate.is_none() {
+        tasks[idx].knowledge_candidate =
+            Some(make_knowledge_candidate(&tasks[idx].title, &tasks[idx].goal));
     }
     let cascaded = cascade_refs(&mut tasks, id, now);
     save_tasks(root, &tasks)?;

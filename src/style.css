@@ -646,6 +646,78 @@ select.input::-ms-expand {
   animation: breathe 1.4s var(--ease-effects) infinite;
 }
 
+/* ---------- 通用过渡：页面切换 / 列表增删移动 / 弹窗淡入淡出 ---------- */
+
+.view-enter-active {
+  transition:
+    opacity 200ms var(--ease-effects),
+    transform 300ms var(--ease-spatial);
+}
+
+.view-leave-active {
+  transition:
+    opacity 120ms var(--ease-effects),
+    transform 120ms var(--ease-effects);
+}
+
+.view-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.view-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* TransitionGroup：列表项进入上浮、离开淡出、重排平滑移动 */
+.list-enter-active {
+  transition:
+    opacity 220ms var(--ease-effects),
+    transform 300ms var(--ease-spatial);
+}
+
+.list-leave-active {
+  transition:
+    opacity 120ms var(--ease-effects),
+    transform 120ms var(--ease-effects);
+}
+
+.list-enter-from,
+.list-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.list-move {
+  transition: transform var(--dur-spatial) var(--ease-spatial);
+}
+
+/* 弹窗：遮罩与内容整体淡入淡出 */
+.modal-enter-active,
+.modal-leave-active {
+  transition: opacity 160ms var(--ease-effects);
+}
+
+.modal-enter-from,
+.modal-leave-to {
+  opacity: 0;
+}
+
+/* 折叠 / 展开区域（实时面板、详情等） */
+.expand-enter-active,
+.expand-leave-active {
+  transition:
+    opacity 180ms var(--ease-effects),
+    transform 240ms var(--ease-spatial);
+}
+
+.expand-enter-from,
+.expand-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pulse {
     animation: none;

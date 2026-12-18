@@ -1,7 +1,7 @@
 <script setup>
 defineProps({
   modelValue: { type: [String, Number], default: "" },
-  /* [{ value, label }] */
+  /* [{ value, label, icon? }] */
   options: { type: Array, default: () => [] },
   ariaLabel: { type: String, default: "" },
 });
@@ -21,7 +21,13 @@ const emit = defineEmits(["update:modelValue"]);
       :aria-selected="modelValue === o.value"
       @click="emit('update:modelValue', o.value)"
     >
-      {{ o.label }}
+      <span
+        v-if="o.icon"
+        class="m3-connected-group__icon"
+        :class="modelValue === o.value ? 'msr-fill' : 'msr'"
+        aria-hidden="true"
+      >{{ o.icon }}</span>
+      <span>{{ o.label }}</span>
     </button>
   </div>
 </template>
@@ -40,6 +46,9 @@ const emit = defineEmits(["update:modelValue"]);
 }
 
 .m3-connected-group__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   height: 36px;
   padding: 0 18px;
   border: none;
@@ -66,5 +75,14 @@ const emit = defineEmits(["update:modelValue"]);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
   font-weight: 600;
+}
+
+.m3-connected-group__icon {
+  font-size: 18px;
+  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+}
+
+.m3-connected-group__item:active .m3-connected-group__icon {
+  transform: scale(0.88);
 }
 </style>

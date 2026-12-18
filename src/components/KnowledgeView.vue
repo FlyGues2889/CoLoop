@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import M3PageHeader from "./m3/M3PageHeader.vue";
 import M3Button from "./m3/M3Button.vue";
 import M3Card from "./m3/M3Card.vue";
+import M3Chip from "./m3/M3Chip.vue";
 import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
@@ -13,13 +14,39 @@ import { showError } from "../composables/useSnackbar.js";
 const proj = inject("project");
 const go = inject("go", () => {});
 
+/* 知识库：存放项目共同规范和共识，派发任务时随任务书交给 Agent 遵守 */
+const KINDS = {
+  norm: { label: "规范", icon: "rule" },
+  consensus: { label: "共识", icon: "handshake" },
+};
+const FILTERS = [
+  { id: "all", label: "全部", icon: "apps" },
+  { id: "norm", label: "规范", icon: "rule" },
+  { id: "consensus", label: "共识", icon: "handshake" },
+];
+
 const items = ref([]);
 const text = ref("");
+const kind = ref("norm");
+const filter = ref("all");
 const busy = ref(false);
 const loading = ref(false);
 
-const candidates = computed(() => items.value.filter((x) => x.status !== "confirmed"));
-const confirmed = computed(() => items.value.filter((x) => x.status === "confirmed"));
+function normKind(k) {
+  return k === "consensus" ? "consensus" : "norm";
+}
+
+const counts = computed(() => {
+  const c = { all: items.value.length, norm: 0, consensus: 0 };
+  for (const it of items.value) c[normKind(it.kind)] += 1;
+  return c;
+});
+
+const shown = computed(() =>
+  filter.value === "all"
+    ? items.value
+    : items.value.filter((x) => normKind(x.kind) === filter.value)
+);
 
 function when(ts) {
   if (!ts) return "";
@@ -56,21 +83,13 @@ async function add() {
   try {
     items.value = await invoke("knowledge_upsert", {
       root: proj.root,
-      item: { id: "", text: text.value.trim(), status: "candidate", source: "manual" },
+      item: { id: "", text: text.value.trim(), kind: kind.value, source: "manual" },
     });
     text.value = "";
   } catch (e) {
     showError(e);
   } finally {
     busy.value = false;
-  }
-}
-
-async function setStatus(it, status) {
-  try {
-    items.value = await invoke("knowledge_upsert", { root: proj.root, item: { ...it, status } });
-  } catch (e) {
-    showError(e);
   }
 }
 
@@ -88,66 +107,89 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 <template>
   <div class="page kb-page">
     <M3LoadingOverlay :show="loading" label="正在加载知识库…" />
-    <M3PageHeader title="知识" />
+    <M3PageHeader title="知识库" />
 
     <M3EmptyState v-if="!proj.root" title="还没有项目">
       <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
     </M3EmptyState>
 
     <template v-else>
+      <p class="kb-intro">
+        存放这个项目的共同规范和共识；每次派发任务都会随任务书交给 Agent 遵守。
+      </p>
+
       <M3Card class="add-panel">
         <textarea
           v-model="text"
           class="input"
           rows="2"
-          aria-label="添加候选"
-          placeholder="写一条项目约定"
+          aria-label="添加知识库条目"
+          placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
         ></textarea>
-        <M3Button
-          class="add-btn"
-          variant="filled"
-          icon="add"
-          :disabled="!text.trim() || busy"
-          :loading="busy"
-          @click="add"
-        >添加候选</M3Button>
-      </M3Card>
-
-      <M3SectionLabel>
-        待确认
-        <template #trailing>
-          <M3Pill :tone="candidates.length ? 'warn' : 'neutral'">{{ candidates.length }}</M3Pill>
-        </template>
-      </M3SectionLabel>
-      <p v-if="!candidates.length" class="quiet">暂无候选</p>
-      <M3Card v-else class="list-panel" pad="10px">
-        <div v-for="it in candidates" :key="it.id" class="kitem">
-          <div class="grow">
-            <p class="ktext">{{ it.text }}</p>
-            <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
+        <div class="add-foot">
+          <div class="chips" role="group" aria-label="条目分类">
+            <M3Chip
+              v-for="k in ['norm', 'consensus']"
+              :key="k"
+              :selected="kind === k"
+              :icon="KINDS[k].icon"
+              @click="kind = k"
+            >{{ KINDS[k].label }}</M3Chip>
           </div>
-          <M3Button variant="tonal" size="sm" icon="check" @click="setStatus(it, 'confirmed')">确认</M3Button>
-          <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
+          <M3Button
+            class="add-btn"
+            variant="filled"
+            icon="add"
+            :disabled="!text.trim() || busy"
+            :loading="busy"
+            @click="add"
+          >加入知识库</M3Button>
         </div>
       </M3Card>
 
+      <div class="kb-bar">
+        <div class="chips" role="group" aria-label="筛选知识库">
+          <M3Chip
+            v-for="f in FILTERS"
+            :key="f.id"
+            :selected="filter === f.id"
+            :icon="f.icon"
+            :count="counts[f.id]"
+            @click="filter = f.id"
+          >{{ f.label }}</M3Chip>
+        </div>
+      </div>
+
       <M3SectionLabel>
-        已确认
+        {{ filter === "all" ? "全部条目" : KINDS[filter].label }}
         <template #trailing>
-          <M3Pill :tone="confirmed.length ? 'ok' : 'neutral'">{{ confirmed.length }}</M3Pill>
+          <M3Pill :tone="shown.length ? 'ok' : 'neutral'">{{ shown.length }}</M3Pill>
         </template>
       </M3SectionLabel>
-      <p v-if="!confirmed.length" class="quiet">暂无已确认</p>
+
+      <p v-if="!shown.length" class="quiet">
+        {{ filter === "all" ? "知识库还是空的，先写一条项目规范或共识吧" : `暂无${KINDS[filter].label}` }}
+      </p>
       <M3Card v-else class="list-panel" pad="10px">
-        <div v-for="it in confirmed" :key="it.id" class="kitem">
-          <div class="grow">
-            <p class="ktext">{{ it.text }}</p>
-            <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
+        <TransitionGroup name="list" tag="div" class="klist">
+          <div v-for="it in shown" :key="it.id" class="kitem">
+            <span class="kicon msr" :class="{ consensus: normKind(it.kind) === 'consensus' }" aria-hidden="true">
+              {{ KINDS[normKind(it.kind)].icon }}
+            </span>
+            <div class="grow">
+              <p class="ktext">{{ it.text }}</p>
+              <span class="tiny">
+                {{ KINDS[normKind(it.kind)].label }} · {{ sourceLabel(it) }} · {{ when(it.created_at) }}
+              </span>
+            </div>
+            <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
           </div>
-          <M3Button variant="text" size="sm" icon="undo" @click="setStatus(it, 'candidate')">退回候选</M3Button>
-          <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
-        </div>
+        </TransitionGroup>
       </M3Card>
+
+      <p class="tiny kb-hint">
+        任务完成时生成的知识候选会显示在对应任务的详情里，确认后才写入知识库。
+      </p>
     </template>
   </div>
 </template>
@@ -157,32 +199,49 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   max-width: 880px;
 }
 
-.add-panel {
-  display: flex;
-  align-items: flex-end;
-  gap: 8px;
+.kb-intro {
+  margin: -8px 0 14px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
 }
 
-.add-panel .input {
-  flex: 1;
-  min-width: 0;
+.add-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.add-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .add-btn {
   flex: none;
 }
 
+.kb-bar {
+  margin-top: 14px;
+}
+
 .list-panel {
+  padding: 10px;
+}
+
+.klist {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px;
 }
 
 .kitem {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r-lg);
   transition: background var(--dur-effects) var(--ease-effects);
@@ -192,11 +251,30 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   background: var(--surface-container-high);
 }
 
+.kicon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r-sm);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 17px;
+}
+
+.kicon.consensus {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
 .ktext {
   margin: 0 0 3px;
   font-size: 13.5px;
   line-height: 1.55;
   word-break: break-word;
   user-select: text;
+}
+
+.kb-hint {
+  margin-top: 14px;
 }
 </style>

@@ -178,18 +178,29 @@ const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
 const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
 
 const STATUS = {
-  draft: { label: "草稿", cls: "neutral" },
-  awaiting_approval: { label: "待审批", cls: "warn" },
-  running: { label: "执行中", cls: "accent" },
-  review: { label: "待审查", cls: "warn" },
-  merged: { label: "已合并", cls: "ok" },
-  completed: { label: "已完成", cls: "ok" },
-  terminated: { label: "已终止", cls: "neutral" },
-  failed: { label: "失败", cls: "bad" },
+  draft: { label: "草稿", cls: "neutral", icon: "draft" },
+  awaiting_approval: { label: "待审批", cls: "warn", icon: "pending_actions" },
+  running: { label: "执行中", cls: "accent", icon: "progress_activity" },
+  review: { label: "待审查", cls: "warn", icon: "rate_review" },
+  merged: { label: "已合并", cls: "ok", icon: "merge" },
+  completed: { label: "已完成", cls: "ok", icon: "task_alt" },
+  terminated: { label: "已终止", cls: "neutral", icon: "block" },
+  failed: { label: "失败", cls: "bad", icon: "error" },
 };
 const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed"];
 const DONE_STATUSES = ["merged", "completed"];
 const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
+const CATEGORY_ICONS = {
+  修复: "build",
+  新增: "add",
+  删除: "delete",
+  优化: "speed",
+  重构: "autorenew",
+  文档: "description",
+};
+function filterIcon(f) {
+  return f === "all" ? "apps" : statusOf(f).icon;
+}
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
 
@@ -454,6 +465,40 @@ const selReferencedBy = computed(() =>
   sel.value ? tasks.value.filter((t) => (t.refs || []).includes(sel.value.id)) : []
 );
 
+/* 引用任务展示正文内容：最多 8 个字，不足补全角空白占位对齐 */
+function refLabel(t) {
+  const raw = String(t?.goal || t?.title || "").replace(/\s+/g, " ").trim();
+  const chars = Array.from(raw).slice(0, 8);
+  return chars.join("") + "\u3000".repeat(Math.max(0, 8 - chars.length));
+}
+
+/* ---- 任务内的知识候选：确认后写入知识库（规范 / 共识），或忽略 ---- */
+const confirmingKb = ref({});
+async function confirmCandidate(t, kind) {
+  if (!t || confirmingKb.value[t.id]) return;
+  confirmingKb.value = { ...confirmingKb.value, [t.id]: true };
+  try {
+    const updated = await invoke("task_knowledge_confirm", { root: proj.root, id: t.id, kind });
+    tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
+    setFlash(t.id, `已写入知识库（${kind === "consensus" ? "共识" : "规范"}）`);
+  } catch (e) {
+    showError(e);
+  } finally {
+    const next = { ...confirmingKb.value };
+    delete next[t.id];
+    confirmingKb.value = next;
+  }
+}
+async function dismissCandidate(t) {
+  if (!t) return;
+  try {
+    const updated = await invoke("task_knowledge_dismiss", { root: proj.root, id: t.id });
+    tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
+  } catch (e) {
+    showError(e);
+  }
+}
+
 function pickCategory(c) {
   if (!editing.value) return;
   editing.value.customCategory = false;
@@ -710,11 +755,8 @@ function primaryLabel(t) {
 }
 
 function primaryIcon(t) {
-  if (
-    ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) ||
-    (t.status === "awaiting_approval" && !t.sector_approved)
-  ) {
-    return "fact_check";
+  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved && !t.proposal) {
+    return "psychology";
   }
   return "play_arrow";
 }
@@ -903,8 +945,8 @@ onUnmounted(() => {
         <M3Segmented
           v-model="mode"
           :options="[
-            { value: 'tasks', label: '任务' },
-            { value: 'activity', label: '活动' },
+            { value: 'tasks', label: '任务', icon: 'checklist' },
+            { value: 'activity', label: '活动', icon: 'timeline' },
           ]"
           aria-label="任务视图"
         />
@@ -921,6 +963,7 @@ onUnmounted(() => {
       <template v-else>
         <!-- 新建任务弹窗 -->
         <Teleport to="body">
+          <Transition name="modal">
           <ModalDialog
             v-if="editing"
             :title="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
@@ -934,11 +977,12 @@ onUnmounted(() => {
                   v-for="c in CATEGORIES"
                   :key="c"
                   :selected="!editing.customCategory && editing.title === c"
+                  :icon="CATEGORY_ICONS[c]"
                   @click="pickCategory(c)"
                 >
                   {{ c }}
                 </M3Chip>
-                <M3Chip :selected="editing.customCategory" @click="pickCustomCategory">自定义</M3Chip>
+                <M3Chip :selected="editing.customCategory" icon="edit_note" @click="pickCustomCategory">自定义</M3Chip>
               </div>
               <input
                 v-if="editing.customCategory"
@@ -973,12 +1017,14 @@ onUnmounted(() => {
                 <div class="chips">
                   <M3Chip
                     :selected="editing.sectorMode === 'fixed'"
+                    icon="view_module"
                     @click="editing.sectorMode = 'fixed'"
                   >
                     指定板块
                   </M3Chip>
                   <M3Chip
                     :selected="editing.sectorMode === 'agent'"
+                    icon="smart_toy"
                     @click="editing.sectorMode = 'agent'"
                   >
                     让 Agent 决定
@@ -1008,7 +1054,7 @@ onUnmounted(() => {
                           @click="toggleSector(k.s.id)"
                         >
                           <span class="sector-sec-top">
-                            <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">done</span>
+                            <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
                             <span class="sector-sec-name">{{ k.label }}</span>
                           </span>
                           <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
@@ -1027,7 +1073,7 @@ onUnmounted(() => {
                         @click="toggleSector(k.s.id)"
                       >
                         <span class="sector-sec-top">
-                          <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">done</span>
+                          <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
                           <span class="sector-sec-name">{{ k.label }}</span>
                         </span>
                         <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
@@ -1043,10 +1089,11 @@ onUnmounted(() => {
                   v-for="r in refCandidates"
                   :key="r.id"
                   :selected="(editing.refs || []).includes(r.id)"
-                  :title="`${r.id} · ${statusOf(r.status).label}`"
+                  icon="link"
+                  :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
                   @click="toggleRef(r.id)"
                 >
-                  {{ r.title }}
+                  <span class="ref-chip-text">{{ refLabel(r) }}</span>
                   <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
                 </M3Chip>
               </div>
@@ -1094,6 +1141,7 @@ onUnmounted(() => {
               </M3Button>
             </template>
           </ModalDialog>
+          </Transition>
         </Teleport>
 
         <!-- 状态筛选 -->
@@ -1102,6 +1150,7 @@ onUnmounted(() => {
             v-for="f in FILTERS"
             :key="f"
             :selected="filter === f"
+            :icon="filterIcon(f)"
             :count="countOf(f)"
             @click="filter = f"
           >
@@ -1116,6 +1165,7 @@ onUnmounted(() => {
               v-if="!visible.length"
               :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
             />
+            <TransitionGroup v-else name="list" tag="div" class="list-inner">
             <M3ListItem
               v-for="t in visible"
               :key="t.id"
@@ -1150,11 +1200,12 @@ onUnmounted(() => {
                 </span>
               </template>
             </M3ListItem>
+            </TransitionGroup>
           </div>
 
           <!-- 详情 -->
           <div class="detail-col">
-            <M3Card v-if="sel" class="detail" pad="0">
+            <M3Card v-if="sel" :key="sel.id" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
@@ -1168,7 +1219,7 @@ onUnmounted(() => {
                   <M3Button
                     v-if="sel.status === 'review' && sel.branch"
                     variant="tonal"
-                    icon="upload"
+                    icon="commit"
                     :loading="isCommitting(sel.id)"
                     :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
                     @click="commitTask(sel)"
@@ -1236,7 +1287,7 @@ onUnmounted(() => {
                       @click="openTask(r)"
                     >
                       <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
-                      <span class="ref-title">{{ r.title }}</span>
+                      <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
                       <span class="mono tiny">{{ r.id }}</span>
                     </button>
                   </div>
@@ -1255,7 +1306,7 @@ onUnmounted(() => {
                       @click="openTask(r)"
                     >
                       <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
-                      <span class="ref-title">{{ r.title }}</span>
+                      <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
                       <span class="mono tiny">{{ r.id }}</span>
                     </button>
                   </div>
@@ -1278,6 +1329,33 @@ onUnmounted(() => {
                   </button>
                 </div>
 
+                <!-- 知识候选：任务完成后的通知与判断留在任务内，确认后才写入知识库 -->
+                <M3Card v-if="sel.knowledge_candidate" variant="outlined" class="kb-cand" pad="12px 14px">
+                  <div class="row">
+                    <span class="msr kb-cand-ico" aria-hidden="true">library_books</span>
+                    <span class="flabel grow">知识候选</span>
+                    <M3Pill tone="warn">待确认</M3Pill>
+                  </div>
+                  <p class="kb-cand-text">{{ sel.knowledge_candidate.text }}</p>
+                  <div class="row kb-cand-actions">
+                    <M3Button
+                      variant="tonal"
+                      size="sm"
+                      icon="rule"
+                      :loading="!!confirmingKb[sel.id]"
+                      @click="confirmCandidate(sel, 'norm')"
+                    >存为规范</M3Button>
+                    <M3Button
+                      variant="tonal"
+                      size="sm"
+                      icon="handshake"
+                      :loading="!!confirmingKb[sel.id]"
+                      @click="confirmCandidate(sel, 'consensus')"
+                    >存为共识</M3Button>
+                    <M3Button variant="text" size="sm" icon="close" @click="dismissCandidate(sel)">忽略</M3Button>
+                  </div>
+                </M3Card>
+
                 <M3Card v-if="sel.sector_mode === 'agent'" variant="outlined" class="proposal-box" pad="12px 14px">
                   <div class="row">
                     <span class="flabel grow">Agent 板块建议</span>
@@ -1299,7 +1377,7 @@ onUnmounted(() => {
                       v-if="!sel.proposal"
                       variant="tonal"
                       size="sm"
-                      icon="fact_check"
+                      icon="psychology"
                       :loading="isDispatching(sel.id)"
                       :disabled="isDispatching(sel.id)"
                       @click="propose(sel)"
@@ -1320,7 +1398,7 @@ onUnmounted(() => {
                       <M3Button
                         variant="text"
                         size="sm"
-                        icon="undo"
+                        icon="autorenew"
                         :disabled="isDispatching(sel.id)"
                         @click="propose(sel)"
                       >
@@ -1364,6 +1442,7 @@ onUnmounted(() => {
 
                 <M3MetaList :items="selMeta" label-width="72px" />
 
+                <Transition name="expand">
                 <div v-if="isDispatching(sel.id) && selLive" class="live">
                   <div class="row live-head">
                     <span class="dot pulse" aria-hidden="true"></span>
@@ -1382,8 +1461,11 @@ onUnmounted(() => {
                   </div>
                   <p v-else-if="!selLive.reply && !selLive.thought" class="quiet">暂无事件</p>
                 </div>
+                </Transition>
 
-                <p v-if="flashOf(sel.id)" class="flash" style="margin: 0">{{ flashOf(sel.id) }}</p>
+                <Transition name="expand">
+                  <p v-if="flashOf(sel.id)" class="flash" style="margin: 0">{{ flashOf(sel.id) }}</p>
+                </Transition>
 
                 <!-- 任务结果：最终回复 + 改动文件 -->
                 <M3Card variant="outlined" class="result-card">
@@ -1601,6 +1683,18 @@ onUnmounted(() => {
   gap: 8px;
   min-width: 0;
   font-size: 12.5px;
+  animation: live-row-in 200ms var(--ease-effects) both;
+}
+
+@keyframes live-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .live-text {
@@ -1721,11 +1815,17 @@ onUnmounted(() => {
   text-align: left;
   overflow: hidden;
   transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects);
+    box-shadow var(--dur-effects) var(--ease-effects),
+    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
 }
 
 .sector-sec:hover {
   background: var(--surface-container-high);
+  transform: translateY(-1px);
+}
+
+.sector-sec:active {
+  transform: scale(0.98);
 }
 
 .sector-sec.on {
@@ -1766,6 +1866,35 @@ onUnmounted(() => {
 .sector-sec-check {
   flex: none;
   font-size: 14px;
+  animation: acc-check-in 200ms var(--ease-spatial-fast) both;
+}
+
+/* 任务内的知识候选卡片 */
+.kb-cand {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.kb-cand-ico {
+  font-size: 18px;
+  color: var(--primary);
+}
+
+.kb-cand-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+  user-select: text;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+}
+
+.kb-cand-actions {
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 @media (max-width: 780px) {
@@ -1802,6 +1931,24 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 0;
   overflow: hidden;
+  animation: detail-in 260ms var(--ease-spatial) both;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.list-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .detail-fixed {
@@ -1879,15 +2026,49 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   color: var(--on-primary);
+  transition: background var(--dur-effects) var(--ease-effects),
+    transform 220ms var(--ease-spatial-fast);
 }
 
 .box.on {
   background: var(--primary);
+  animation: box-pop 260ms var(--ease-spatial-fast);
+}
+
+@keyframes box-pop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.18);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.atext {
+  transition: color 180ms var(--ease-effects);
 }
 
 .acc-row.done .atext {
   color: var(--on-surface-variant);
   text-decoration: line-through;
+}
+
+.acc-check {
+  animation: acc-check-in 220ms var(--ease-spatial-fast) both;
+}
+
+@keyframes acc-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .dot {
@@ -1991,6 +2172,11 @@ onUnmounted(() => {
   padding: 2px 0;
 }
 
+.ref-chip-text {
+  white-space: pre;
+  font-variant-numeric: tabular-nums;
+}
+
 .ref-chip-st {
   margin-left: 4px;
   font-size: 11px;
@@ -2034,9 +2220,9 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .rel-note {

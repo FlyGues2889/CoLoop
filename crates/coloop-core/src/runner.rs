@@ -98,6 +98,7 @@ pub struct RunRequest {
     pub prompt: String,
     pub policy: Policy,
     pub mode: PermissionMode,
+    /// 任务整体超时（秒）；0 = 不限制总时长，只持续监控会话是否仍在运行
     pub timeout_secs: u64,
     pub model: Option<String>,
     /// 思考强度：(配置项 id, 取值)
@@ -138,6 +139,10 @@ struct State {
     sector_scopes: Vec<String>,
     /// 已批量放行的键（工具名，退化时用类别）
     auto_allow: Vec<String>,
+    /// 最近一次会话活动（通知 / 权限请求 / 权限应答）
+    last_activity: std::time::Instant,
+    /// 正在等待人工确认的权限请求数
+    pending_asks: usize,
 }
 
 /// 批量放行的判定键：优先工具名，退化到工具类别
@@ -355,6 +360,8 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         on_event: req.on_event.clone(),
         sector_scopes: req.sector_scopes.clone(),
         auto_allow: vec![],
+        last_activity: std::time::Instant::now(),
+        pending_asks: 0,
     }));
 
     let mut cfg = AcpAgentConfig::new(req.agent.bin());
@@ -391,6 +398,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 let (sid, ag, kind, payload, audit, handler) = {
                     let mut s = st_notif.lock().unwrap();
                     s.updates += 1;
+                    s.last_activity = std::time::Instant::now();
                     let upd = &n.update;
                     if s.session_id.is_empty() {
                         s.session_id = n.session_id.0.to_string();
@@ -497,9 +505,14 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                     reason: String::new(),
                 };
 
-                // 2) Ask 时：交互确认（不持锁）
+                // 2) Ask 时：交互确认（不持锁）；等待人工期间计入会话活跃状态
                 if decision == "ask" {
                     if let PermissionMode::Interactive { timeout_secs } = mode {
+                        {
+                            let mut s = st_perm.lock().unwrap();
+                            s.pending_asks += 1;
+                            s.last_activity = std::time::Instant::now();
+                        }
                         let ans = if let Some(handler) = &ask_handler {
                             let p = AskPrompt {
                                 tool: rec.tool.clone(),
@@ -522,6 +535,11 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                                 AskAnswer::deny(why)
                             }
                         };
+                        {
+                            let mut s = st_perm.lock().unwrap();
+                            s.pending_asks = s.pending_asks.saturating_sub(1);
+                            s.last_activity = std::time::Instant::now();
+                        }
                         decision = if ans.allow { "allow".to_string() } else { "deny".to_string() };
                         reason = ans.reason;
                         if ans.allow && ans.remember {
@@ -662,7 +680,56 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
             Ok(())
         });
 
-    let res = tokio::time::timeout(Duration::from_secs(req.timeout_secs), fut).await;
+    // 会话存活监控：timeout_secs = 0 时不限制总时长，只要连接尚未结束就认为会话仍在运行
+    // （任务耗时长不应被粗暴判失败；进程异常退出时 fut 会立即返回错误）。
+    let started_mono = std::time::Instant::now();
+    let mut outcome_error: Option<String> = None;
+    if req.timeout_secs == 0 {
+        let mut fut = Box::pin(fut);
+        let mut next_report = std::time::Instant::now() + Duration::from_secs(60);
+        loop {
+            tokio::select! {
+                r = &mut fut => {
+                    match r {
+                        Ok(()) => {}
+                        Err(e) => outcome_error = Some(format!("{e:?}")),
+                    }
+                    break;
+                }
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {
+                    let (updates, last_activity, pending) = {
+                        let s = state.lock().unwrap();
+                        (s.updates, s.last_activity, s.pending_asks)
+                    };
+                    if std::time::Instant::now() >= next_report {
+                        next_report = std::time::Instant::now() + Duration::from_secs(60);
+                        if !quiet {
+                            let silent = last_activity.elapsed().as_secs();
+                            let waiting = if pending > 0 {
+                                format!("，等待权限确认 {pending} 个")
+                            } else {
+                                String::new()
+                            };
+                            eprintln!(
+                                "[watch] 会话仍在运行：已持续 {}s，累计事件 {} 条，最近活动 {}s 前{}",
+                                started_mono.elapsed().as_secs(),
+                                updates,
+                                silent,
+                                waiting
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        let res = tokio::time::timeout(Duration::from_secs(req.timeout_secs), fut).await;
+        match res {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => outcome_error = Some(format!("{e:?}")),
+            Err(_) => outcome_error = Some(format!("任务超时（{}s）", req.timeout_secs)),
+        }
+    }
 
     let ended_at = chrono::Utc::now().to_rfc3339();
     let mut outcome = {
@@ -678,10 +745,6 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
             error: None,
         }
     };
-    match res {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => outcome.error = Some(format!("{e:?}")),
-        Err(_) => outcome.error = Some(format!("任务超时（{}s）", req.timeout_secs)),
-    }
+    outcome.error = outcome_error;
     outcome
 }

@@ -42,8 +42,8 @@ enum Cmd {
         /// 工作区目录（默认当前目录）
         #[arg(long)]
         workspace: Option<PathBuf>,
-        /// 任务整体超时（秒）
-        #[arg(long, default_value_t = 600)]
+        /// 任务整体超时（秒）；0 = 不限制总时长，只持续监控会话是否仍在运行
+        #[arg(long, default_value_t = 0)]
         timeout: u64,
         /// 权限请求交互等待超时（秒），超时自动拒绝
         #[arg(long, default_value_t = 60)]
