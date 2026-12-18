@@ -11,12 +11,12 @@
     ],
     "agent": "opencode",
     "sector": "docs",
-    "status": "review",
+    "status": "merged",
     "created_at": 1797582000,
-    "updated_at": 1797582716,
+    "updated_at": 1797582786,
     "session_id": "ses_d77ba119cffe65QlaAogOjLuyK",
     "branch": "task/docs/t-demo0001",
     "worktree": "C:\\Users\\LviFly\\AppData\\Local\\CoLoop\\worktrees\\Coloop\\t-demo0001",
-    "note": "已提交 1 个改动文件到 task/docs/t-demo0001；worktree C:\\Users\\LviFly\\AppData\\Local\\CoLoop\\worktrees\\Coloop\\t-demo0001"
+    "note": "已合并 task/docs/t-demo0001 到 main（2f9402e）"
   }
 ]
