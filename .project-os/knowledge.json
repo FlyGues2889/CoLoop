@@ -1,5 +1,12 @@
 [
   {
+    "id": "k-89dc6557",
+    "text": "任务「修复」完成：处理冲突分支：task/general/t-89912b62",
+    "status": "candidate",
+    "created_at": 1797609252,
+    "source": "t-89d662de"
+  },
+  {
     "id": "k-89b0c5e0",
     "text": "任务「优化」完成：不需要为项目设置安装配置，只需要编译为一个exe文件即可",
     "status": "candidate",
