@@ -3,13 +3,14 @@
 //! 全部走原生 `git`（探针结论：worktrunk 不能作库依赖）。
 //! 分支命名 `task/<板块 id>/<任务 id>`，与项目地图的板块 id 对齐。
 
-use crate::project::{clean_root, detect_main, git_exe, path_string};
+use crate::project::{clean_root, detect_main, git_exe, hidden_command, path_string};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 
 fn git_raw(root: &Path, args: &[&str]) -> Result<(String, String), String> {
-    let out = Command::new(git_exe())
+    let out = hidden_command(&git_exe())
         .current_dir(root)
         .args([
             "-c",
@@ -170,7 +171,7 @@ pub fn branch_precheck(root: &Path, branch: &str) -> PrecheckResult {
         conflicts: vec![],
         message: String::new(),
     };
-    let out = Command::new(git_exe())
+    let out = hidden_command(&git_exe())
         .current_dir(&root)
         .args([
             "-c",

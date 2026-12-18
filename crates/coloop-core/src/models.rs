@@ -17,6 +17,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ModelOption {
+    pub value: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AgentModelInfo {
     pub agent: String,
     /// Agent 会话当前的模型 id（来自 configOptions）
@@ -26,6 +32,9 @@ pub struct AgentModelInfo {
     /// 最终生效的模型（考虑派发时的显式覆盖）
     pub effective: Option<String>,
     pub candidates: u32,
+    /// 可选模型清单（来自 configOptions 的 model 选项）
+    #[serde(default)]
+    pub options: Vec<ModelOption>,
     pub ok: bool,
     pub note: String,
     pub probed_at: i64,
@@ -135,22 +144,27 @@ pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo 
                         let cur = sel.current_value.0.to_string();
                         let mut label = None;
                         let mut n = 0u32;
+                        let mut opts: Vec<ModelOption> = vec![];
                         match &sel.options {
                             SessionConfigSelectOptions::Ungrouped(v) => {
                                 n = v.len() as u32;
                                 for x in v {
-                                    if x.value.0.as_ref() == cur {
+                                    let val = x.value.0.to_string();
+                                    if val == cur {
                                         label = Some(x.name.clone());
                                     }
+                                    opts.push(ModelOption { value: val, label: x.name.clone() });
                                 }
                             }
                             SessionConfigSelectOptions::Grouped(gs) => {
                                 for g in gs {
                                     for x in &g.options {
                                         n += 1;
-                                        if x.value.0.as_ref() == cur {
+                                        let val = x.value.0.to_string();
+                                        if val == cur {
                                             label = Some(x.name.clone());
                                         }
+                                        opts.push(ModelOption { value: val, label: x.name.clone() });
                                     }
                                 }
                             }
@@ -160,6 +174,7 @@ pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo 
                         m.model = Some(cur);
                         m.label = label;
                         m.candidates = n;
+                        m.options = opts;
                         m.ok = true;
                         found = true;
                     }

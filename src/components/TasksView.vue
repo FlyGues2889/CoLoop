@@ -19,6 +19,8 @@ const dresult = ref(null);
 const flash = ref("");
 const error = ref("");
 const busy = ref(false);
+const agentModels = ref({});
+const modelLoading = ref({});
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral" },
@@ -104,6 +106,42 @@ async function loadAgents() {
   }
 }
 
+async function ensureModels(id) {
+  if (!id || agentModels.value[id] || modelLoading.value[id]) return;
+  modelLoading.value = { ...modelLoading.value, [id]: true };
+  try {
+    const m = await invoke("agent_models", { agent: id, refresh: false });
+    agentModels.value = { ...agentModels.value, [id]: m };
+  } catch (e) {
+    agentModels.value = {
+      ...agentModels.value,
+      [id]: { ok: false, options: [], note: String(e) },
+    };
+  } finally {
+    modelLoading.value = { ...modelLoading.value, [id]: false };
+  }
+}
+
+function modelOptions(id) {
+  return agentModels.value[id]?.options || [];
+}
+
+function defaultHint(id) {
+  const a = agents.value.find((x) => x.id === id);
+  return a?.model ? `（${a.model}）` : "";
+}
+
+function pickAgent(a) {
+  if (!(a.exists && a.ok === true)) return;
+  editing.value.agent = a.id;
+  editing.value.model = "";
+  ensureModels(a.id);
+}
+
+function setTaskModel(t, value) {
+  saveTask({ ...t, model: value || null });
+}
+
 function startNew() {
   error.value = "";
   flash.value = "";
@@ -113,8 +151,10 @@ function startNew() {
     goal: "",
     acceptanceText: "",
     agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
+    model: "",
     sector: "",
   };
+  ensureModels(editing.value.agent);
 }
 
 function cancelEdit() {
@@ -134,6 +174,7 @@ async function saveNew() {
       .filter(Boolean)
       .map((text) => ({ text, done: false })),
     agent: e.agent,
+    model: e.model || null,
     sector: e.sector || null,
     status: "draft",
   };
@@ -229,6 +270,12 @@ watch(
   },
   { immediate: true }
 );
+watch(
+  () => sel.value?.agent,
+  (id) => {
+    if (id) ensureModels(id);
+  }
+);
 onMounted(loadAgents);
 </script>
 
@@ -292,7 +339,7 @@ onMounted(loadAgents);
                   :class="{ on: editing.agent === a.id }"
                   :disabled="!(a.exists && a.ok === true)"
                   :title="a.ok === true ? '' : '未通过自检'"
-                  @click="editing.agent = a.id"
+                  @click="pickAgent(a)"
                 >
                   {{ a.display }}
                 </button>
@@ -307,6 +354,16 @@ onMounted(loadAgents);
                 </option>
               </select>
             </div>
+          </div>
+          <div class="field">
+            <label class="flabel" for="t-model">模型</label>
+            <select id="t-model" v-model="editing.model" class="input">
+              <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
+              <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
+                {{ o.label || o.value }}
+              </option>
+            </select>
+            <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
           </div>
           <div class="row">
             <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存草稿</button>
@@ -384,6 +441,22 @@ onMounted(loadAgents);
                   </span>
                   <span class="atext">{{ a.text }}</span>
                 </button>
+              </div>
+
+              <div class="field model-field">
+                <label class="flabel" for="d-model">模型</label>
+                <select
+                  id="d-model"
+                  class="input"
+                  :value="sel.model || ''"
+                  :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
+                  @change="setTaskModel(sel, $event.target.value)"
+                >
+                  <option value="">平台默认</option>
+                  <option v-for="o in modelOptions(sel.agent)" :key="o.value" :value="o.value">
+                    {{ o.label || o.value }}
+                  </option>
+                </select>
               </div>
 
               <div class="meta-grid">
@@ -733,5 +806,9 @@ onMounted(loadAgents);
 
 .acc-check {
   font-size: 14px;
+}
+
+.model-field {
+  margin: 12px 0;
 }
 </style>

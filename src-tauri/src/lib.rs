@@ -143,6 +143,7 @@ async fn dispatch_to_agent(
     workspace: PathBuf,
     policy_root: &Path,
     prompt: String,
+    model: Option<String>,
     sector_scope: Option<String>,
     ask_timeout: u64,
 ) -> RunOutcome {
@@ -164,7 +165,7 @@ async fn dispatch_to_agent(
             timeout_secs: ask_timeout,
         },
         timeout_secs: 900,
-        model: agent.default_model(),
+        model,
         env,
         audit,
         quiet: true,
@@ -241,6 +242,7 @@ async fn run_task(
         ws.clone(),
         &ws,
         prompt,
+        id.default_model(),
         None,
         ask_timeout.unwrap_or(60),
     )
@@ -387,7 +389,14 @@ async fn task_dispatch(
     t.status = "running".to_string();
     t.session_id = None;
     t.branch = branch.clone();
-    t.model = models::effective_model(agent).or_else(|| agent.default_model());
+    // 指定模型优先（任务新建时选择）；未指定时沿用平台默认（WorkBuddy 需显式切模型）
+    let chosen_model = t
+        .model
+        .clone()
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty());
+    let run_model = chosen_model.or_else(|| agent.default_model());
+    t.model = run_model.clone();
     t.worktree = worktree.as_ref().map(|p| p.to_string_lossy().to_string());
     t.note = if git {
         None
@@ -419,6 +428,7 @@ async fn task_dispatch(
         run_ws,
         &root_p,
         prompt,
+        run_model,
         scope,
         ask_timeout.unwrap_or(60),
     )

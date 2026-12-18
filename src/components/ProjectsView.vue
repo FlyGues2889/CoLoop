@@ -1,6 +1,7 @@
 <script setup>
 import { ref, computed, watch, inject, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import AgentLogo from "./AgentLogo.vue";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -24,14 +25,14 @@ const GROUP_TINTS = [
   "var(--grp-7)",
 ];
 const AGENTS = {
-  opencode: { name: "OpenCode", color: "var(--agent-opencode)", letter: "O" },
-  workbuddy: { name: "WorkBuddy", color: "var(--agent-workbuddy)", letter: "W" },
-  dsh: { name: "DSH", color: "var(--agent-dsh)", letter: "D" },
-  doubao: { name: "豆包", color: "var(--agent-doubao)", letter: "豆" },
+  opencode: { name: "OpenCode" },
+  workbuddy: { name: "WorkBuddy" },
+  dsh: { name: "DSH" },
+  doubao: { name: "豆包" },
 };
 
 function agentOf(id) {
-  return AGENTS[id] || { name: id || "未知", color: "var(--outline)", letter: (id || "?").slice(0, 1).toUpperCase() };
+  return AGENTS[id] || { name: id || "未知" };
 }
 
 /* 语言构成：按全项目字节数汇总取前 6，颜色按排名映射到主题色阶，图例与卡片色条同源 */
@@ -220,7 +221,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span class="legend-box" aria-label="经手 AI 图例">
             <span class="legend-title">经手 AI</span>
             <span v-for="(a, k) in AGENTS" :key="k" class="ag">
-              <i :style="{ background: a.color }">{{ a.letter }}</i>{{ a.name }}
+              <AgentLogo :agent="k" :size="18" />{{ a.name }}
             </span>
           </span>
           <span v-if="langRank.length" class="legend-box" aria-label="语言构成图例">
@@ -278,12 +279,13 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 </span>
                 <span class="sec-agents" :class="{ empty: !k.agents.length }">
                   <template v-if="k.agents.length">
-                    <i
+                    <AgentLogo
                       v-for="a in k.agents.slice(0, 4)"
                       :key="a.agent"
-                      :style="{ background: agentOf(a.agent).color }"
+                      :agent="a.agent"
+                      :size="18"
                       :title="agentOf(a.agent).name"
-                    >{{ agentOf(a.agent).letter }}</i>
+                    />
                     <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
                   </template>
                 </span>
@@ -359,7 +361,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             <span class="k">经手 AI</span>
             <span class="v agents-row">
               <span v-for="a in detailAgents" :key="a.agent" class="ag-chip">
-                <i :style="{ background: agentOf(a.agent).color }">{{ agentOf(a.agent).letter }}</i>
+                <AgentLogo :agent="a.agent" :size="18" />
                 {{ agentOf(a.agent).name }}
               </span>
             </span>
@@ -538,22 +540,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   flex: none;
 }
 
-.legend-box .ag i,
-.ag-chip i {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--on-agent-badge);
-  font-size: 10px;
-  font-weight: 700;
-  font-style: normal;
-  line-height: 1;
-  flex: none;
-}
-
 /* ---- 嵌套圆角矩形地图：项目 ⊃ 分组 ⊃ 板块 ---- */
 .atlas {
   background: var(--surface-container);
@@ -710,21 +696,6 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   height: 20px;
   margin-top: auto;
   flex: none;
-}
-
-.sec-agents i {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--on-agent-badge);
-  font-size: 9px;
-  font-weight: 700;
-  font-style: normal;
-  line-height: 1;
 }
 
 .sec-agents.empty {

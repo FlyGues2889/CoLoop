@@ -2,6 +2,7 @@
 import { ref, onMounted, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SecurityView from "./SecurityView.vue";
+import AgentLogo from "./AgentLogo.vue";
 
 const agents = ref([]);
 const checks = ref({});
@@ -122,7 +123,7 @@ onMounted(refresh);
             :aria-expanded="openId === a.id"
             @click="toggle(a.id)"
           >
-            <span class="glyph" aria-hidden="true">{{ a.display.slice(0, 1) }}</span>
+            <span class="glyph" aria-hidden="true"><AgentLogo :agent="a.id" :size="26" /></span>
             <span class="meta grow">
               <span class="name-row">
                 <span class="name">{{ a.display }}</span>
@@ -221,10 +222,8 @@ onMounted(refresh);
   align-items: center;
   justify-content: center;
   border-radius: var(--r-md);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-size: 16px;
-  font-weight: 600;
+  background: var(--surface-container-lowest);
+  padding: 6px;
 }
 
 .meta {

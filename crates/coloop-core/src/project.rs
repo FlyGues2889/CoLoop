@@ -348,8 +348,20 @@ pub(crate) fn git_exe() -> String {
     "git".to_string()
 }
 
+/// 创建不弹控制台窗口的子进程命令（Windows 下 GUI 程序启动 git/reg 等控制台程序必须带 CREATE_NO_WINDOW）
+pub(crate) fn hidden_command(program: &str) -> Command {
+    let mut c = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
+}
+
 pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new(git_exe())
+    let out = hidden_command(&git_exe())
         .current_dir(root)
         .args([
             "-c",

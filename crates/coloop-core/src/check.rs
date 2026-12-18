@@ -65,7 +65,7 @@ pub fn workbuddy_managed_json() -> String {
 
 /// 从 Windows 用户级环境变量读取（注册表 HKCU\Environment），仅用于把密钥传给子进程
 fn read_user_env(name: &str) -> Option<String> {
-    let mut cmd = std::process::Command::new("reg");
+    let mut cmd = crate::project::hidden_command("reg");
     cmd.args(["query", r"HKCU\Environment", "/v", name]);
     let out = cmd.output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout);
