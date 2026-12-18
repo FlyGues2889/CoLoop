@@ -1,5 +1,77 @@
 [
   {
+    "id": "t-8a55bd86",
+    "title": "优化",
+    "goal": "1.优化空时的布局排布，添加占位icon和居中布局\n2.在项目选择菜单的添加项目改为一个菜单项，单机选择本机文件夹\n3.加载遮罩是覆盖父容器的，不是当前的一个小卡片",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "running",
+    "created_at": 1797617211,
+    "updated_at": 1797617214,
+    "session_id": null,
+    "branch": "task/general/t-8a55bd86",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a55bd86",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-8a4c5175",
+    "title": "优化",
+    "goal": "1.重新排布任务具体内容标题处的操作按钮，左侧排头必为主要操作按钮。可以将按钮改为图标按钮以节省空间。同时检查项目所有地方的按钮和chip，保持文案精简以优化布局\n2.将板块的./改为.\\\n3.将编辑任务弹窗的保存按钮改为派发",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "review",
+    "created_at": 1797616963,
+    "updated_at": 1797617584,
+    "session_id": "c0ae159b-84d9-48ed-9f83-508f2c0200c2",
+    "branch": "task/general/t-8a4c5175",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a4c5175",
+    "note": "已提交 11 个改动文件到 task/general/t-8a4c5175；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8a4c5175",
+    "last_reply": "三项修改都已完成，前端构建验证通过。\n\n**1. 任务详情操作区重排与按钮、chip 文案精简**\n- 主操作按钮（派发 / 重新派发 / 批准开工 / Agent 评估）移到操作行最左侧，并使用实心按钮；提交、合并到主分支、标记完成、编辑、删除改为图标按钮（悬停显示提示）。\n- 同步精简各处文案：\n  - 任务页：「新建任务」→「新建」，「批准并开工」→「批准开工」，「让 Agent 评估」→「Agent 评估」，「让 Agent 决定」→「Agent 决定」，「存为规范/共识」→「存规范/存共识」；复制、事件流改为图标按钮，删除改为图标按钮。\n  - 分支页：筛选 chip 改为「任务 / 其他 / 历史」，「合并到主分支」→「合并」，标记完成与删除分支改为图标按钮。\n  - 知识库：「加入知识库」→「添加」，删除改为图标按钮。\n  - 地图 / 设置 / 安全 / 侧栏：「重新扫描」→「扫描」，「添加项目」→「添加」，「合并与预检」→「合并预检」，「知道了」→「关闭」，「生成策略模板」→「生成模板」，「移除当前项目」→「移除项目」。\n\n**2. 板块根目录标识**\n- 板块的 `./` 全部改为 `.\\`：前端地图、板块布局与板块详情弹窗，以及后端扫描生成的根板块名称和任务提示词中的对应标识。\n\n**3. 编辑任务弹窗按钮**\n- 编辑模式下的「保存」改为「派发」（图标同步改为发送图标）；新建模式仍为「暂存」。\n\n另外：构建时临时挂载了 `node_modules` 目录联接（用于复用上级依赖），删除时权限弹窗被拒，该联接目前仍在工作区根目录，未被 git 跟踪，需要的话可手动删除。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "crates/coloop-core/src/project.rs",
+      "src-tauri/src/lib.rs",
+      "src/App.vue",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/SecurityView.vue",
+      "src/components/SettingsView.vue",
+      "src/components/TasksView.vue",
+      "src/sectorLayout.js"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「优化」完成：1.重新排布任务具体内容标题处的操作按钮，左侧排头必为主要操作按钮。可以将按钮改为图标按钮以节省空间。同时检查项目所有地方的按钮和chip，保持文案精简以优化布局 2.将板块的./改为.\\ 3.将编辑任务弹窗的保存按钮改为派发",
+      "kind": "norm",
+      "at": 1797617584
+    }
+  },
+  {
     "id": "t-8a3c6156",
     "title": "修复",
     "goal": "合并冲突内容",
@@ -13,20 +85,21 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "review",
+    "status": "merged",
     "created_at": 1797615556,
-    "updated_at": 1797615684,
+    "updated_at": 1797615789,
     "session_id": "70c966a6-3e86-42d2-80f4-8e6833ce9cf4",
     "branch": "task/general/t-8a3c6156",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a3c6156",
-    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-8a3c6156): 修复 --quiet 失败：On branch task/general/t-8a3c6156\nnothing to commit, working tree clean",
+    "note": "已合并 task/general/t-8a3c6156 到 main（85d1854）",
     "last_reply": "合并完成，提交为 `5d9903b merge task/general/t-8a185d16`。\n\n- 冲突只在 `src/components/ProjectsView.vue` 的板块详情弹窗标题：保留任务分支的根目录显示 `./`，其余主分支的 UI 调整（板块标签、图例简化等）照旧保留。\n- 其余 17 个改动文件自动合并成功，`src/App.vue` 两侧改动也都保留。\n- 前端 `vite build` 验证通过。",
     "last_error": null,
     "changed_files": [],
     "refs": [
       "t-8a185d16"
     ],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-8a185d16",
@@ -44,11 +117,11 @@
     "proposal": null,
     "status": "completed",
     "created_at": 1797613452,
-    "updated_at": 1797615493,
+    "updated_at": 1797616075,
     "session_id": "6dacc6b9-8028-4de2-9cb9-4f9330cb481d",
     "branch": "task/general/t-8a185d16",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a185d16",
-    "note": "已提交 18 个改动文件到 task/general/t-8a185d16；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8a185d16；已手动标记完成",
+    "worktree": null,
+    "note": "已移除 worktree E:/demo/tauri/Coloop.worktrees/t-8a185d16；已删除分支 task/general/t-8a185d16；已手动标记完成",
     "last_reply": null,
     "last_error": "任务超时（900s）",
     "changed_files": [
@@ -72,7 +145,12 @@
       "src/style.css"
     ],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「优化」完成：修改一下： 1.板块的排序是先排文件夹，再排文件，再正常按照字母顺序排列。根目录改为./这样表示 2.引用之前的任务要显示正文内容，最多8个字，不足就补齐空白 3.为必要的分类chip和切换开关添加图标，同时检查所有图标的应用是不是真的正确",
+      "kind": "norm",
+      "at": 1797616075
+    }
   },
   {
     "id": "t-89e86e8f",
@@ -117,7 +195,8 @@
       "src/components/m3/M3LoadingOverlay.vue"
     ],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-89d662de",
@@ -144,7 +223,8 @@
     "last_error": null,
     "changed_files": [],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-8992795d",
@@ -175,7 +255,8 @@
       "src-tauri/tauri.conf.json"
     ],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-8968316d",
@@ -205,7 +286,8 @@
       "src/components/TasksView.vue"
     ],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-88e56b91",
@@ -232,7 +314,8 @@
     "last_error": null,
     "changed_files": [],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   },
   {
     "id": "t-demo0001",
@@ -264,6 +347,7 @@
     "last_error": null,
     "changed_files": [],
     "refs": [],
-    "resolved_by": null
+    "resolved_by": null,
+    "knowledge_candidate": null
   }
 ]
