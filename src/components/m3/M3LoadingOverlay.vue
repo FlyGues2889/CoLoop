@@ -2,39 +2,50 @@
 defineProps({
   show: { type: Boolean, default: false },
   label: { type: String, default: "加载中…" },
-  /* 覆盖父容器而非整页时传 true（父容器需自行设置 position: relative） */
+  /* 覆盖父容器而非整个内容区时传 true（父容器需自行设置 position: relative） */
   local: { type: Boolean, default: false },
 });
 </script>
 
 <template>
-  <Transition name="lo-fade">
-    <div
-      v-if="show"
-      class="m3-loading-overlay"
-      :class="{ 'is-local': local }"
-      role="status"
-      aria-live="polite"
-      :aria-label="label"
-    >
-      <div class="m3-loading-box">
-        <span class="m3-loading-spin msr" aria-hidden="true">progress_activity</span>
-        <span class="m3-loading-label">{{ label }}</span>
+  <Teleport to="body" :disabled="local">
+    <Transition name="lo-fade">
+      <div
+        v-if="show"
+        class="m3-loading-overlay"
+        :class="{ 'is-local': local }"
+        role="status"
+        aria-live="polite"
+        :aria-label="label"
+      >
+        <div class="m3-loading-box">
+          <span class="m3-loading-spin msr" aria-hidden="true">progress_activity</span>
+          <span class="m3-loading-label">{{ label }}</span>
+        </div>
       </div>
-    </div>
-  </Transition>
+    </Transition>
+  </Teleport>
 </template>
 
 <style scoped>
-/* 分页面加载遮罩：半透明 surface 覆盖内容区 + 居中进度指示 */
+/* 加载遮罩：默认铺满右侧内容区（父级页面容器），不局限于某一页当前内容高度；
+   local 时改为覆盖最近的定位父容器（卡片等局部区域）。 */
 .m3-loading-overlay {
-  position: absolute;
-  inset: 0;
+  position: fixed;
+  top: var(--titlebar-h, 40px);
+  left: var(--rail-w, 236px);
+  right: 0;
+  bottom: 0;
   z-index: 30;
   display: flex;
   align-items: center;
   justify-content: center;
   background: color-mix(in srgb, var(--surface) 72%, transparent);
+}
+
+.m3-loading-overlay.is-local {
+  position: absolute;
+  inset: 0;
   border-radius: inherit;
 }
 

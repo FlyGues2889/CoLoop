@@ -119,6 +119,10 @@
   --dur-effects: var(--dur-expressive-default-effects);
 
   --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
+
+  /* 应用外框尺寸：标题栏高度与侧边导航宽度（加载遮罩按此铺满右侧内容区） */
+  --titlebar-h: 40px;
+  --rail-w: 236px;
 }
 
 @media (prefers-color-scheme: dark) {

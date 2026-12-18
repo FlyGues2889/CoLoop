@@ -11,7 +11,6 @@ import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import M3Snackbar from "./components/m3/M3Snackbar.vue";
-import M3Button from "./components/m3/M3Button.vue";
 import { showError } from "./composables/useSnackbar.js";
 
 const tab = ref("map");
@@ -139,7 +138,6 @@ const VIEWS = {
 
 /* ---- 项目选择器 ---- */
 const pickerOpen = ref(false);
-const newPath = ref("");
 const adding = ref(false);
 
 const curName = computed(
@@ -162,12 +160,13 @@ async function pick(root) {
   await proj.switchTo(root);
 }
 
-async function addFromInput() {
-  if (!newPath.value.trim() || adding.value) return;
+async function addFromFolder() {
+  if (adding.value) return;
   adding.value = true;
   try {
-    await proj.add(newPath.value);
-    newPath.value = "";
+    const path = await invoke("pick_project_folder");
+    if (!path) return;
+    await proj.add(path);
     pickerOpen.value = false;
   } catch (e) {
     showError(e);
@@ -298,24 +297,18 @@ onUnmounted(() => {
               <span v-if="p.root === proj.root" class="msr-fill pick-check" aria-hidden="true">check</span>
             </button>
 
-            <form class="pick-add" @submit.prevent="addFromInput">
-              <input
-                v-model="newPath"
-                class="input mono pick-input"
-                placeholder="仓库路径"
-                spellcheck="false"
-                autocomplete="off"
-              />
-              <M3Button
-                class="pick-add-btn"
-                variant="filled"
-                size="sm"
-                icon="add"
-                type="submit"
-                :loading="adding"
-                :disabled="!newPath.trim() || adding"
-              >{{ adding ? "打开中" : "添加" }}</M3Button>
-            </form>
+            <div class="pick-sep" aria-hidden="true"></div>
+            <button
+              class="pick-item pick-add-item"
+              :disabled="adding"
+              @click="addFromFolder"
+            >
+              <span class="pick-avatar pick-add-ico" aria-hidden="true">
+                <span :class="adding ? 'msr is-spinning' : 'msr'">{{ adding ? "progress_activity" : "add" }}</span>
+              </span>
+              <span class="grow pick-name">{{ adding ? "正在打开…" : "添加项目" }}</span>
+              <span class="msr pick-add-hint" aria-hidden="true">folder_open</span>
+            </button>
             <button v-if="proj.root" class="pick-remove" @click="removeCurrent">
               <span class="msr" aria-hidden="true">delete</span>移除项目
             </button>
@@ -363,7 +356,7 @@ onUnmounted(() => {
 /* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */
 .titlebar {
   flex: none;
-  height: 40px;
+  height: var(--titlebar-h, 40px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -476,7 +469,7 @@ onUnmounted(() => {
 
 /* 展开式导航轨道：surface container 色，无分隔线 */
 .rail {
-  width: 236px;
+  width: var(--rail-w, 236px);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -654,25 +647,50 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.pick-add {
-  display: flex;
-  gap: 6px;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--outline-variant);
+.pick-sep {
+  height: 1px;
+  margin: 6px 4px;
+  background: var(--outline-variant);
 }
 
-.pick-input {
-  flex: 1;
-  min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  font-size: 12px;
-  border-radius: var(--r-sm);
+.pick-add-item {
+  width: 100%;
 }
 
-.pick-add-btn {
+.pick-add-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pick-add-ico {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.pick-add-ico .msr {
+  font-size: 16px;
+}
+
+.pick-add-ico .is-spinning {
+  animation: pick-spin 0.9s linear infinite;
+}
+
+@keyframes pick-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.pick-add-hint {
   flex: none;
+  font-size: 18px;
+  color: var(--on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pick-add-ico .is-spinning {
+    animation: none;
+  }
 }
 
 .pick-remove {
