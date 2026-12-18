@@ -124,7 +124,9 @@ onMounted(load);
   <div class="page set-page">
     <header class="page-head">
       <h1>设置</h1>
-      <button class="btn btn-tonal" :disabled="loading" @click="load">刷新</button>
+      <button class="btn btn-tonal" :disabled="loading" @click="load">
+        <span class="msr" aria-hidden="true">refresh</span>刷新
+      </button>
     </header>
 
     <p v-if="error" class="err">{{ error }}</p>
@@ -151,9 +153,11 @@ onMounted(load);
           <p v-if="inited && s.n === 4" class="tiny ok-text">{{ inited }}</p>
         </div>
         <button v-if="s.n === 4 && !s.done && proj.root" class="btn btn-tonal btn-sm" @click="initPolicy">
-          生成策略模板
+          <span class="msr" aria-hidden="true">description</span>生成策略模板
         </button>
-        <button v-else-if="s.action" class="btn btn-ghost btn-sm" @click="go(s.tab)">{{ s.action }}</button>
+        <button v-else-if="s.action" class="btn btn-ghost btn-sm" @click="go(s.tab)">
+          {{ s.action }}<span class="msr" aria-hidden="true">chevron_right</span>
+        </button>
       </div>
     </section>
 
@@ -167,7 +171,9 @@ onMounted(load);
         </div>
         <input v-model.number="askTimeout" class="input num" type="number" min="10" max="600" aria-label="权限确认超时秒数" />
         <span class="tiny">秒</span>
-        <button class="btn btn-tonal btn-sm" @click="saveTimeout">保存</button>
+        <button class="btn btn-tonal btn-sm" @click="saveTimeout">
+          <span class="msr" aria-hidden="true">save</span>保存
+        </button>
       </div>
       <p v-if="savedHint" class="flash" style="margin: 0">{{ savedHint }}</p>
     </section>

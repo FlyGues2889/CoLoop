@@ -293,6 +293,12 @@ function primaryLabel(t) {
   return t.status === "draft" ? "派发" : "重新派发";
 }
 
+function primaryIcon(t) {
+  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) return "fact_check";
+  if (t.status === "awaiting_approval") return "fact_check";
+  return "play_arrow";
+}
+
 async function dispatch(t) {
   if (dispatching.value) return;
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
@@ -365,18 +371,20 @@ onMounted(loadAgents);
     <header class="page-head">
       <h1>任务</h1>
       <div class="page-actions">
+        <template v-if="mode === 'tasks'">
+          <button class="btn btn-tonal" :disabled="busy || !proj.root" @click="loadProject(proj.root)">
+            <span class="msr" aria-hidden="true">refresh</span>
+            {{ busy ? "刷新中" : "刷新" }}
+          </button>
+          <button class="btn btn-primary" :disabled="!proj.root || !!editing" @click="startNew">
+            <span class="msr" aria-hidden="true">add</span>
+            新建任务
+          </button>
+        </template>
         <div class="seg" role="tablist" aria-label="任务视图">
           <button class="seg-btn" :class="{ on: mode === 'tasks' }" role="tab" :aria-selected="mode === 'tasks'" @click="mode = 'tasks'">任务</button>
           <button class="seg-btn" :class="{ on: mode === 'activity' }" role="tab" :aria-selected="mode === 'activity'" @click="mode = 'activity'">活动</button>
         </div>
-        <template v-if="mode === 'tasks'">
-          <button class="btn btn-tonal" :disabled="busy || !proj.root" @click="loadProject(proj.root)">
-            {{ busy ? "刷新中" : "刷新" }}
-          </button>
-          <button class="btn btn-primary" :disabled="!proj.root || !!editing" @click="startNew">
-            新建任务
-          </button>
-        </template>
       </div>
     </header>
 
@@ -389,7 +397,9 @@ onMounted(loadAgents);
         <p class="empty-title">还没有项目</p>
         <p class="empty-sub">从左上角选择或添加项目</p>
         <div class="empty-actions">
-          <button class="btn btn-primary" @click="go('map')">去地图</button>
+          <button class="btn btn-primary" @click="go('map')">
+            <span class="msr" aria-hidden="true">map</span>去地图
+          </button>
         </div>
       </div>
 
@@ -399,6 +409,9 @@ onMounted(loadAgents);
         <div v-if="editing" class="modal-overlay" @click.self="cancelEdit">
           <section class="panel form modal-card" role="dialog" aria-modal="true" aria-label="新建任务">
             <h3 class="panel-title">新建任务</h3>
+            <button class="modal-close" aria-label="关闭" @click="cancelEdit">
+              <span class="msr" aria-hidden="true">close</span>
+            </button>
             <div class="field">
               <label class="flabel" for="t-title">标题</label>
               <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
@@ -474,8 +487,12 @@ onMounted(loadAgents);
               <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
             </div>
             <div class="row">
-              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存草稿</button>
-              <button class="btn btn-ghost" @click="cancelEdit">取消</button>
+              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">
+                <span class="msr" aria-hidden="true">save</span>保存草稿
+              </button>
+              <button class="btn btn-ghost" @click="cancelEdit">
+                <span class="msr" aria-hidden="true">close</span>取消
+              </button>
             </div>
           </section>
         </div>
@@ -607,6 +624,11 @@ onMounted(loadAgents);
                   :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
                   @click="onPrimary(sel)"
                 >
+                  <span
+                    class="msr"
+                    :class="{ 'spin-icon': dispatching === sel.id }"
+                    aria-hidden="true"
+                  >{{ dispatching === sel.id ? "progress_activity" : primaryIcon(sel) }}</span>
                   {{ primaryLabel(sel) }}
                 </button>
                 <button
@@ -615,10 +637,13 @@ onMounted(loadAgents);
                   :disabled="!!merging || !!dispatching"
                   @click="mergeTask(sel)"
                 >
+                  <span class="msr" aria-hidden="true">merge</span>
                   {{ merging === sel.id ? "合并中" : "合并到主分支" }}
                 </button>
                 <span class="grow"></span>
-                <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">删除</button>
+                <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">
+                  <span class="msr" aria-hidden="true">delete</span>删除
+                </button>
               </div>
 
               <p v-if="dispatching === sel.id" class="hint">
@@ -671,6 +696,9 @@ onMounted(loadAgents);
     <div v-if="approval" class="modal-overlay" @click.self="closeApproval">
       <section class="panel modal-card approval-card" role="dialog" aria-modal="true" aria-label="审批板块建议">
         <h3 class="panel-title">审批板块建议</h3>
+        <button class="modal-close" aria-label="关闭" @click="closeApproval">
+          <span class="msr" aria-hidden="true">close</span>
+        </button>
         <div class="approval-title">{{ approval.title }}</div>
         <p class="goal">{{ approval.goal }}</p>
         <div class="field">
@@ -685,8 +713,12 @@ onMounted(loadAgents);
         <div v-if="approval.proposal?.raw" class="proposal-raw tiny">{{ approval.proposal.raw }}</div>
         <p class="tiny">批准后按以上板块范围开工；退回则不产生任何修改。</p>
         <div class="row">
-          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">批准并开工</button>
-          <button class="btn btn-ghost" @click="closeApproval">退回</button>
+          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">
+            <span class="msr" aria-hidden="true">play_arrow</span>批准并开工
+          </button>
+          <button class="btn btn-ghost" @click="closeApproval">
+            <span class="msr" aria-hidden="true">undo</span>退回
+          </button>
         </div>
       </section>
     </div>
@@ -750,12 +782,45 @@ onMounted(loadAgents);
 }
 
 .modal-card {
+  position: relative;
   width: 640px;
   max-width: 100%;
   max-height: calc(100vh - 64px);
   margin: 0;
   overflow-y: auto;
   box-shadow: var(--elevation-3);
+}
+
+.modal-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--on-surface-variant);
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.modal-close:hover {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+}
+
+.spin-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .approval-card {

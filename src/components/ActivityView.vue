@@ -143,6 +143,7 @@ onMounted(load);
     <header v-if="!embedded" class="page-head">
       <h1>活动</h1>
       <button class="btn btn-tonal" :disabled="loading" @click="load">
+        <span class="msr" aria-hidden="true">refresh</span>
         {{ loading ? "加载中" : "刷新" }}
       </button>
     </header>
@@ -153,7 +154,9 @@ onMounted(load);
       <p class="empty-title">还没有执行记录</p>
       <p class="empty-sub">派发任务后在这里回放事件与权限裁决</p>
       <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('tasks')">去任务</button>
+        <button class="btn btn-primary" @click="go('tasks')">
+          <span class="msr" aria-hidden="true">checklist</span>去任务
+        </button>
       </div>
     </div>
 

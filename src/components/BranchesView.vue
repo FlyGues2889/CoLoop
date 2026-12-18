@@ -105,7 +105,7 @@ const sections = computed(() => {
         kind: "history",
         task: t,
         branchName: t.branch,
-        pill: statusOf(t.status),
+        pill: { cls: statusOf(t.status).cls, text: statusOf(t.status).label },
         sub: t.title,
         time: t.updated_at,
       })),
@@ -278,6 +278,7 @@ watch(
       <h1>分支</h1>
       <div v-if="proj.root" class="page-actions">
         <button class="btn btn-tonal" :disabled="loading" @click="refresh(true)">
+          <span class="msr" :class="{ 'spin-icon': loading }" aria-hidden="true">refresh</span>
           {{ loading ? "预检中" : "重新预检" }}
         </button>
       </div>
@@ -290,7 +291,9 @@ watch(
       <p class="empty-title">还没有项目</p>
       <p class="empty-sub">从左上角选择或添加项目</p>
       <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('map')">去地图</button>
+        <button class="btn btn-primary" @click="go('map')">
+          <span class="msr" aria-hidden="true">map</span>去地图
+        </button>
       </div>
     </div>
 
@@ -400,6 +403,7 @@ watch(
                     :disabled="!canMerge(sel.branch.name) || !!merging"
                     @click="doMerge(sel.branch.name)"
                   >
+                    <span class="msr" aria-hidden="true">merge</span>
                     {{ merging === sel.branch.name ? "合并中" : "合并到主分支" }}
                   </button>
                   <button
@@ -408,6 +412,7 @@ watch(
                     :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
                     @click="precheckOne(sel.branch.name, proj.root)"
                   >
+                    <span class="msr" aria-hidden="true">rule</span>
                     {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
                   </button>
                 </div>
@@ -419,6 +424,7 @@ watch(
                     :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
                     @click="precheckOne(sel.branch.name, proj.root)"
                   >
+                    <span class="msr" aria-hidden="true">rule</span>
                     {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
                   </button>
                   <span v-if="pre[sel.branch.name] && !pre[sel.branch.name].loading" class="tiny">
@@ -700,5 +706,15 @@ watch(
 
 .group-label {
   margin: 6px 2px 0;
+}
+
+.spin-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 </style>

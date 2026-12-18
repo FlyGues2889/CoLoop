@@ -103,6 +103,7 @@ onMounted(refresh);
       <div class="page-actions">
         <button class="btn btn-tonal" :disabled="anyRunning" @click="runAll">
           <span v-if="anyRunning" class="dot accent pulse" aria-hidden="true"></span>
+          <span v-else class="msr" aria-hidden="true">fact_check</span>
           {{ anyRunning ? "自检中" : "全部自检" }}
         </button>
       </div>
@@ -156,7 +157,17 @@ onMounted(refresh);
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
           >
+            <span v-if="running[a.id]" class="dot accent pulse" aria-hidden="true"></span>
+            <span v-else class="msr" aria-hidden="true">fact_check</span>
             {{ running[a.id] ? "自检中" : "自检" }}
+          </button>
+          <button
+            class="icon-toggle"
+            :aria-expanded="openId === a.id"
+            :aria-label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
+            @click="toggle(a.id)"
+          >
+            <span class="msr" aria-hidden="true">{{ openId === a.id ? "close" : "expand_more" }}</span>
           </button>
         </div>
 
@@ -260,10 +271,30 @@ onMounted(refresh);
 
 .probes {
   margin-top: 6px;
-  padding: 4px 6px 6px 58px;
+  padding: 4px 48px 6px 58px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.icon-toggle {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--on-surface-variant);
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.icon-toggle:hover {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
 }
 
 .probe {

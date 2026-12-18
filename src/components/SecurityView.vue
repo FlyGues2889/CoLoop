@@ -134,6 +134,7 @@ onMounted(load);
     <header v-if="!embedded" class="page-head">
       <h1>安全</h1>
       <button class="btn btn-tonal" :disabled="loading" @click="load">
+        <span class="msr" aria-hidden="true">refresh</span>
         {{ loading ? "刷新中" : "刷新" }}
       </button>
     </header>
@@ -169,7 +170,9 @@ onMounted(load);
     <section v-if="pinfo" class="panel pol">
       <div class="row" style="flex-wrap: wrap">
         <span class="mono ppath grow">{{ pinfo.path }}</span>
-        <button v-if="!pinfo.exists" class="btn btn-tonal btn-sm" @click="initPolicy">生成策略模板</button>
+        <button v-if="!pinfo.exists" class="btn btn-tonal btn-sm" @click="initPolicy">
+          <span class="msr" aria-hidden="true">description</span>生成策略模板
+        </button>
       </div>
       <p v-if="inited" class="flash" style="margin: 0">{{ inited }}</p>
       <p class="tiny" style="margin: 0">默认 {{ actionLabel(pinfo.policy.default) }}，自上而下先命中先生效</p>

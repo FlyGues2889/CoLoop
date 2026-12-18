@@ -46,8 +46,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <p class="note">{{ req.timeoutSecs }} 秒后自动拒绝</p>
 
       <div class="actions">
-        <button class="btn btn-ghost" @click="emit('answer', false)">拒绝</button>
-        <button class="btn btn-primary" @click="emit('answer', true)">允许一次</button>
+        <button class="btn btn-ghost" @click="emit('answer', false)">
+          <span class="msr" aria-hidden="true">close</span>拒绝
+        </button>
+        <button class="btn btn-primary" @click="emit('answer', true)">
+          <span class="msr" aria-hidden="true">check</span>允许一次
+        </button>
       </div>
     </div>
   </div>

@@ -195,7 +195,7 @@ onUnmounted(() => {
             <span class="proj-name">{{ curName }}</span>
             <span class="proj-sub">{{ curSub }}</span>
           </span>
-          <span class="msr caret" aria-hidden="true">expand_more</span>
+          <span class="msr caret" aria-hidden="true">{{ pickerOpen ? "close" : "expand_more" }}</span>
         </button>
 
         <template v-if="pickerOpen">
@@ -225,11 +225,14 @@ onUnmounted(() => {
                 autocomplete="off"
               />
               <button class="btn btn-primary btn-sm" type="submit" :disabled="!newPath.trim() || adding">
+                <span class="msr" aria-hidden="true">add</span>
                 {{ adding ? "打开中" : "添加" }}
               </button>
             </form>
             <p v-if="pickerErr" class="pick-err">{{ pickerErr }}</p>
-            <button v-if="proj.root" class="pick-remove" @click="removeCurrent">移除当前项目</button>
+            <button v-if="proj.root" class="pick-remove" @click="removeCurrent">
+              <span class="msr" aria-hidden="true">delete</span>移除当前项目
+            </button>
           </div>
         </template>
       </div>
@@ -361,11 +364,9 @@ onUnmounted(() => {
   flex: none;
   font-size: 20px;
   color: var(--on-surface-variant);
-  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
 }
 
 .proj-btn.open .caret {
-  transform: rotate(180deg);
   color: var(--on-primary-container);
 }
 
@@ -475,6 +476,9 @@ onUnmounted(() => {
 }
 
 .pick-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   margin-top: 4px;
   height: 32px;
   border: none;
@@ -485,6 +489,10 @@ onUnmounted(() => {
   text-align: left;
   padding: 0 10px;
   transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
+}
+
+.pick-remove .msr {
+  font-size: 16px;
 }
 
 .pick-remove:hover {

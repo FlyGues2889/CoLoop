@@ -88,7 +88,9 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       <p class="empty-title">还没有项目</p>
       <p class="empty-sub">从左上角选择或添加项目</p>
       <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('map')">去地图</button>
+        <button class="btn btn-primary" @click="go('map')">
+          <span class="msr" aria-hidden="true">map</span>去地图
+        </button>
       </div>
     </div>
 
@@ -101,7 +103,9 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           aria-label="添加候选"
           placeholder="写一条项目约定"
         ></textarea>
-        <button class="btn btn-primary add-btn" :disabled="!text.trim() || busy" @click="add">添加候选</button>
+        <button class="btn btn-primary add-btn" :disabled="!text.trim() || busy" @click="add">
+          <span class="msr" aria-hidden="true">add</span>添加候选
+        </button>
       </section>
 
       <div class="group-label">
@@ -115,8 +119,12 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             <p class="ktext">{{ it.text }}</p>
             <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
           </div>
-          <button class="btn btn-tonal btn-sm" @click="setStatus(it, 'confirmed')">确认</button>
-          <button class="btn btn-ghost btn-sm" @click="remove(it)">删除</button>
+          <button class="btn btn-tonal btn-sm" @click="setStatus(it, 'confirmed')">
+            <span class="msr" aria-hidden="true">check</span>确认
+          </button>
+          <button class="btn btn-ghost btn-sm" @click="remove(it)">
+            <span class="msr" aria-hidden="true">delete</span>删除
+          </button>
         </div>
       </section>
 
@@ -131,8 +139,12 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             <p class="ktext">{{ it.text }}</p>
             <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
           </div>
-          <button class="btn btn-ghost btn-sm" @click="setStatus(it, 'candidate')">退回候选</button>
-          <button class="btn btn-ghost btn-sm" @click="remove(it)">删除</button>
+          <button class="btn btn-ghost btn-sm" @click="setStatus(it, 'candidate')">
+            <span class="msr" aria-hidden="true">undo</span>退回候选
+          </button>
+          <button class="btn btn-ghost btn-sm" @click="remove(it)">
+            <span class="msr" aria-hidden="true">delete</span>删除
+          </button>
         </div>
       </section>
     </template>

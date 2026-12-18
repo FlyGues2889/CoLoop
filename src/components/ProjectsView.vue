@@ -211,6 +211,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <h1>地图</h1>
       <div v-if="proj.root" class="page-actions">
         <button class="btn btn-tonal" :disabled="busy" @click="scan">
+          <span class="msr" :class="{ 'spin-icon': busy }" aria-hidden="true">refresh</span>
           {{ busy ? "扫描中" : "重新扫描" }}
         </button>
       </div>
@@ -231,6 +232,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           autocomplete="off"
         />
         <button class="btn btn-primary" type="submit" :disabled="!input.trim() || adding">
+          <span class="msr" aria-hidden="true">add</span>
           {{ adding ? "打开中" : "添加项目" }}
         </button>
       </form>
@@ -289,8 +291,24 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
               >
                 <span class="sec-top">
                   <span class="sec-name">{{ k.label }}</span>
-                  <span v-if="k.s.tasks.length" class="sec-dot busy-dot" aria-hidden="true"></span>
-                  <span v-else-if="k.s.dirty.length" class="sec-dot dirty-dot" aria-hidden="true"></span>
+                  <span
+                    v-if="k.s.tasks.length"
+                    class="sec-state busy"
+                    role="img"
+                    title="任务分支进行中"
+                    aria-label="有任务分支进行中"
+                  >
+                    <span class="msr-fill" aria-hidden="true">progress_activity</span>
+                  </span>
+                  <span
+                    v-else-if="k.s.dirty.length"
+                    class="sec-state dirty"
+                    role="img"
+                    title="有未提交改动"
+                    aria-label="有未提交改动"
+                  >
+                    <span class="msr" aria-hidden="true">edit_note</span>
+                  </span>
                 </span>
                 <span class="sec-meta">
                   {{ k.s.files }} 文件 · {{ size(k.s.bytes) }}
@@ -333,8 +351,24 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
               >
                 <span class="sec-top">
                   <span class="sec-name">{{ k.label }}</span>
-                  <span v-if="k.s.tasks.length" class="sec-dot busy-dot" aria-hidden="true"></span>
-                  <span v-else-if="k.s.dirty.length" class="sec-dot dirty-dot" aria-hidden="true"></span>
+                  <span
+                    v-if="k.s.tasks.length"
+                    class="sec-state busy"
+                    role="img"
+                    title="任务分支进行中"
+                    aria-label="有任务分支进行中"
+                  >
+                    <span class="msr-fill" aria-hidden="true">progress_activity</span>
+                  </span>
+                  <span
+                    v-else-if="k.s.dirty.length"
+                    class="sec-state dirty"
+                    role="img"
+                    title="有未提交改动"
+                    aria-label="有未提交改动"
+                  >
+                    <span class="msr" aria-hidden="true">edit_note</span>
+                  </span>
                 </span>
                 <span class="sec-meta">
                   {{ k.s.files }} 文件 · {{ size(k.s.bytes) }}
@@ -380,6 +414,21 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span class="legend-items">
             <span v-for="ln in langRank" :key="ln" class="lg">
               <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+            </span>
+          </span>
+        </div>
+        <div class="legend-row">
+          <span class="legend-title">板块状态</span>
+          <span class="legend-items">
+            <span class="lg">
+              <span class="sec-state busy" aria-hidden="true">
+                <span class="msr-fill">progress_activity</span>
+              </span>任务分支进行中
+            </span>
+            <span class="lg">
+              <span class="sec-state dirty" aria-hidden="true">
+                <span class="msr">edit_note</span>
+              </span>未提交改动
             </span>
           </span>
         </div>
@@ -735,9 +784,12 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: flex;
   align-items: center;
   gap: 6px;
+  min-height: 22px;
 }
 
 .sec-name {
+  flex: 1;
+  min-width: 0;
   font-size: 13.5px;
   line-height: 20px;
   font-weight: 600;
@@ -746,19 +798,40 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   white-space: nowrap;
 }
 
-.sec-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
+/* 板块状态指示灯：放大为带图标的色块徽标，悬停有说明 */
+.sec-state {
+  width: 22px;
+  height: 22px;
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
 }
 
-.busy-dot {
-  background: var(--tertiary);
+.sec-state .msr,
+.sec-state .msr-fill {
+  font-size: 15px;
 }
 
-.dirty-dot {
-  background: var(--warn);
+.sec-state.busy {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.sec-state.dirty {
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+}
+
+.legend-items .sec-state {
+  width: 20px;
+  height: 20px;
+}
+
+.legend-items .sec-state .msr,
+.legend-items .sec-state .msr-fill {
+  font-size: 14px;
 }
 
 .sec-meta {
@@ -1020,6 +1093,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 
 .link:hover {
   background: var(--surface-container-high);
+}
+
+.spin-icon {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .branches {
