@@ -1,6 +1,13 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import M3MetaList from "./m3/M3MetaList.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -13,7 +20,6 @@ const sessionCount = ref(0);
 const askTimeout = ref(60);
 const savedHint = ref("");
 const inited = ref("");
-const error = ref("");
 const loading = ref(false);
 
 const installed = computed(() => agents.value.filter((a) => a.exists));
@@ -86,7 +92,6 @@ async function loadProject(r) {
 
 async function load() {
   loading.value = true;
-  error.value = "";
   try {
     agents.value = await invoke("list_agents");
     paths.value = await invoke("app_paths", { root: proj.root || null });
@@ -94,7 +99,7 @@ async function load() {
     if (v >= 10 && v <= 600) askTimeout.value = v;
     await loadProject(proj.root);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -112,13 +117,12 @@ function saveTimeout() {
 
 async function initPolicy() {
   if (!proj.root) return;
-  error.value = "";
   try {
     const p = await invoke("policy_init", { root: proj.root });
     inited.value = `已生成 ${p}`;
     pinfo.value = await invoke("policy_info", { root: proj.root });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -128,21 +132,20 @@ onMounted(load);
 
 <template>
   <div class="page set-page">
-    <header class="page-head">
-      <h1>设置</h1>
-      <button class="btn btn-tonal" :disabled="loading" @click="load">
-        <span class="msr" aria-hidden="true">refresh</span>刷新
-      </button>
-    </header>
-
-    <p v-if="error" class="err">{{ error }}</p>
+    <M3PageHeader title="设置">
+      <template #actions>
+        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">刷新</M3Button>
+      </template>
+    </M3PageHeader>
 
     <!-- 接入 -->
-    <div class="group-label">
-      <span>接入</span>
-      <span class="tiny">{{ doneCount }}/{{ steps.length }}</span>
-    </div>
-    <section class="panel setup-panel">
+    <M3SectionLabel>
+      接入
+      <template #trailing>
+        <span class="tiny">{{ doneCount }}/{{ steps.length }}</span>
+      </template>
+    </M3SectionLabel>
+    <M3Card class="setup-panel">
       <div class="track" role="progressbar" :aria-valuenow="doneCount" aria-valuemin="0" :aria-valuemax="steps.length">
         <span class="fill" :style="{ width: (doneCount / steps.length) * 100 + '%' }"></span>
       </div>
@@ -158,18 +161,22 @@ onMounted(load);
           </div>
           <p v-if="inited && s.n === 4" class="tiny ok-text">{{ inited }}</p>
         </div>
-        <button v-if="s.n === 4 && !s.done && proj.root" class="btn btn-tonal btn-sm" @click="initPolicy">
-          <span class="msr" aria-hidden="true">description</span>生成策略模板
-        </button>
-        <button v-else-if="s.action" class="btn btn-ghost btn-sm" @click="go(s.tab)">
-          {{ s.action }}<span class="msr" aria-hidden="true">chevron_right</span>
-        </button>
+        <M3Button
+          v-if="s.n === 4 && !s.done && proj.root"
+          variant="tonal"
+          size="sm"
+          icon="description"
+          @click="initPolicy"
+        >生成策略模板</M3Button>
+        <M3Button v-else-if="s.action" variant="text" size="sm" @click="go(s.tab)">
+          {{ s.action }}
+        </M3Button>
       </div>
-    </section>
+    </M3Card>
 
     <!-- 行为 -->
-    <div class="group-label"><span>行为</span></div>
-    <section class="panel set-panel">
+    <M3SectionLabel>行为</M3SectionLabel>
+    <M3Card class="set-panel">
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">权限确认超时</b>
@@ -177,38 +184,40 @@ onMounted(load);
         </div>
         <input v-model.number="askTimeout" class="input num" type="number" min="10" max="600" aria-label="权限确认超时秒数" />
         <span class="tiny">秒</span>
-        <button class="btn btn-tonal btn-sm" @click="saveTimeout">
-          <span class="msr" aria-hidden="true">save</span>保存
-        </button>
+        <M3Button variant="tonal" size="sm" icon="save" @click="saveTimeout">保存</M3Button>
       </div>
       <p v-if="savedHint" class="flash" style="margin: 0">{{ savedHint }}</p>
-    </section>
+    </M3Card>
 
     <!-- Agent -->
-    <div class="group-label"><span>Agent</span></div>
-    <section class="panel set-panel">
+    <M3SectionLabel>Agent</M3SectionLabel>
+    <M3Card class="set-panel">
       <div v-for="a in agents" :key="a.id" class="agent">
         <div class="row wrap">
           <b class="rowtitle">{{ a.display }}</b>
-          <span class="pill" :class="a.exists ? 'ok' : 'bad'">{{ a.exists ? "已安装" : "未安装" }}</span>
-          <span v-if="a.model" class="pill neutral mono">{{ a.model }}</span>
+          <M3Pill :tone="a.exists ? 'ok' : 'bad'">{{ a.exists ? "已安装" : "未安装" }}</M3Pill>
+          <M3Pill v-if="a.model" tone="neutral" mono>{{ a.model }}</M3Pill>
         </div>
-        <div class="kv"><span class="k">可执行</span><span class="v mono">{{ a.bin }}</span></div>
-        <div class="kv"><span class="k">参数</span><span class="v mono">{{ a.args.join(" ") || "—" }}</span></div>
+        <M3MetaList :items="[
+          { k: '可执行', v: a.bin, mono: true },
+          { k: '参数', v: a.args.join(' ') || '—', mono: true },
+        ]" />
       </div>
-    </section>
+    </M3Card>
 
     <!-- 存储 -->
-    <div class="group-label"><span>存储</span></div>
-    <section v-if="paths" class="panel set-panel">
-      <div class="kv"><span class="k">审计库</span><span class="v mono">{{ paths.audit_db }}</span></div>
-      <div class="kv"><span class="k">自检记录</span><span class="v mono">{{ paths.checks_dir }}</span></div>
-      <div class="kv"><span class="k">项目注册表</span><span class="v mono">{{ paths.projects_file }}</span></div>
-      <div class="kv"><span class="k">隔离目录</span><span class="v mono">{{ paths.worktrees_dir || "选择项目后显示" }}</span></div>
-      <div class="kv"><span class="k">受管配置</span><span class="v mono">{{ paths.managed_dir }}</span></div>
-      <div class="kv"><span class="k">探测工作区</span><span class="v mono">{{ paths.probe_dir }}</span></div>
-      <div class="kv"><span class="k">自检工作区</span><span class="v mono">{{ paths.check_dir }}</span></div>
-    </section>
+    <M3SectionLabel>存储</M3SectionLabel>
+    <M3Card v-if="paths" class="set-panel">
+      <M3MetaList :items="[
+        { k: '审计库', v: paths.audit_db, mono: true },
+        { k: '自检记录', v: paths.checks_dir, mono: true },
+        { k: '项目注册表', v: paths.projects_file, mono: true },
+        { k: '隔离目录', v: paths.worktrees_dir || '选择项目后显示', mono: true },
+        { k: '受管配置', v: paths.managed_dir, mono: true },
+        { k: '探测工作区', v: paths.probe_dir, mono: true },
+        { k: '自检工作区', v: paths.check_dir, mono: true },
+      ]" />
+    </M3Card>
 
     <p class="about tiny">CoLoop v0.1.0</p>
   </div>
@@ -327,23 +336,6 @@ onMounted(load);
   padding: 12px 14px;
   border-radius: var(--r-lg);
   background: var(--surface-container-lowest);
-}
-
-.kv {
-  display: grid;
-  grid-template-columns: 78px 1fr;
-  gap: 10px;
-  font-size: 12.5px;
-}
-
-.kv .k {
-  color: var(--on-surface-variant);
-}
-
-.kv .v {
-  color: var(--on-surface);
-  word-break: break-all;
-  user-select: text;
 }
 
 .about {

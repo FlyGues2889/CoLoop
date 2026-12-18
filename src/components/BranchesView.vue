@@ -2,6 +2,15 @@
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import ModalDialog from "./ModalDialog.vue";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3Chip from "./m3/M3Chip.vue";
+import M3EmptyState from "./m3/M3EmptyState.vue";
+import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import M3ListItem from "./m3/M3ListItem.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -14,7 +23,6 @@ const merging = ref(null);
 const deleting = ref(null);
 const confirmDel = ref(null);
 const flash = ref("");
-const error = ref("");
 const loading = ref(false);
 const selectedKey = ref("");
 const filter = ref("all");
@@ -120,6 +128,11 @@ const visibleSections = computed(() =>
   sections.value.filter((sec) => filter.value === "all" || filter.value === sec.id)
 );
 
+function filterCount(id) {
+  if (id === "all") return sections.value.reduce((n, s) => n + s.items.length, 0);
+  return sections.value.find((s) => s.id === id)?.items.length || 0;
+}
+
 const sel = computed(() => {
   if (!selectedKey.value) return null;
   const idx = selectedKey.value.indexOf(":");
@@ -217,7 +230,6 @@ async function loadLog(branch) {
 }
 
 async function refresh(showFlash = false) {
-  error.value = "";
   if (!proj.root) {
     info.value = null;
     return;
@@ -235,7 +247,7 @@ async function refresh(showFlash = false) {
     ensureSelection();
     if (selBranchName.value) loadLog(selBranchName.value);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -246,10 +258,9 @@ async function mergeBranch(branch) {
   if (merging.value || deleting.value) return;
   const reason = mergeBlockReason(branch);
   if (reason) {
-    error.value = reason;
+    showError(reason);
     return;
   }
-  error.value = "";
   flash.value = "";
   merging.value = branch;
   try {
@@ -257,7 +268,7 @@ async function mergeBranch(branch) {
     const p = pre.value[branch];
     if (!p || p.loading || !p.clean) {
       const conflicts = (p?.conflicts || []).join("、");
-      error.value = `冲突预检未通过，已中止合并：${conflicts || p?.error || p?.message || "未知原因"}`;
+      showError(`冲突预检未通过，已中止合并：${conflicts || p?.error || p?.message || "未知原因"}`);
       return;
     }
     const res = await invoke("branch_merge_run", { root: proj.root, branch });
@@ -265,7 +276,7 @@ async function mergeBranch(branch) {
     selectedKey.value = "";
     await refresh();
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     merging.value = null;
   }
@@ -279,7 +290,6 @@ async function removeBranch(force) {
   const branch = confirmDel.value?.branch;
   if (!branch || deleting.value) return;
   confirmDel.value = null;
-  error.value = "";
   flash.value = "";
   deleting.value = branch;
   try {
@@ -288,7 +298,7 @@ async function removeBranch(force) {
     selectedKey.value = "";
     await refresh();
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     deleting.value = null;
   }
@@ -324,33 +334,32 @@ watch(
 
 <template>
   <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
-    <header class="page-head">
-      <h1>分支</h1>
-      <div v-if="proj.root" class="page-actions">
-        <button class="btn btn-tonal" :disabled="loading" @click="refresh(true)">
-          <span class="msr" :class="{ 'spin-icon': loading }" aria-hidden="true">refresh</span>
+    <M3PageHeader title="分支">
+      <template #actions>
+        <M3Button
+          v-if="proj.root"
+          variant="tonal"
+          icon="refresh"
+          :loading="loading"
+          @click="refresh(true)"
+        >
           {{ loading ? "刷新中" : "刷新" }}
-        </button>
-      </div>
-    </header>
+        </M3Button>
+      </template>
+    </M3PageHeader>
 
-    <p v-if="error" class="err">{{ error }}</p>
     <p v-if="flash" class="flash">{{ flash }}</p>
 
-    <div v-if="!proj.root" class="empty-card">
-      <p class="empty-title">还没有项目</p>
-      <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('map')">
-          <span class="msr" aria-hidden="true">map</span>去地图
-        </button>
-      </div>
-    </div>
+    <M3EmptyState v-if="!proj.root" title="还没有项目">
+      <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
+    </M3EmptyState>
 
     <template v-else-if="info">
-      <div v-if="!info.is_git" class="empty-card">
-        <p class="empty-title">{{ info.name }} 还不是 Git 仓库</p>
-        <p class="empty-sub">在项目目录执行 <code>git init</code> 并首次提交</p>
-      </div>
+      <M3EmptyState
+        v-if="!info.is_git"
+        :title="`${info.name} 还不是 Git 仓库`"
+        sub="在项目目录执行 git init 并首次提交"
+      />
 
       <template v-else>
         <div class="stats">
@@ -361,16 +370,15 @@ watch(
         </div>
 
         <div class="chips filter-row">
-          <button
+          <M3Chip
             v-for="f in FILTERS"
             :key="f.id"
-            class="chip-btn"
-            :class="{ on: filter === f.id }"
+            :selected="filter === f.id"
+            :count="filterCount(f.id)"
             @click="filter = f.id"
           >
             {{ f.label }}
-            <span class="cnt">{{ f.id === "all" ? sections.reduce((n, s) => n + s.items.length, 0) : sections.find((s) => s.id === f.id)?.items.length || 0 }}</span>
-          </button>
+          </M3Chip>
         </div>
 
         <div class="br-split">
@@ -378,77 +386,80 @@ watch(
           <div class="br-list">
             <template v-if="visibleSections.some((s) => s.items.length)">
               <div v-for="sec in visibleSections" :key="sec.id" class="br-section">
-                <div class="br-sec-head">
-                  <span>{{ sec.label }}</span>
-                  <span class="br-sec-count">{{ sec.items.length }}</span>
-                </div>
+                <M3SectionLabel>
+                  {{ sec.label }}
+                  <template #trailing>
+                    <M3Pill tone="neutral">{{ sec.items.length }}</M3Pill>
+                  </template>
+                </M3SectionLabel>
                 <div class="list">
-                  <button
+                  <M3ListItem
                     v-for="it in sec.items"
                     :key="it.key"
-                    class="item-btn"
-                    :class="{ on: selectedKey === it.key }"
+                    :selected="selectedKey === it.key"
                     @click="selectItem(it.key)"
                   >
-                    <div class="row">
+                    <template #title>
                       <span class="ttl mono">{{ it.kind === "branch" ? it.branch.name : it.branchName }}</span>
-                      <span class="grow"></span>
-                      <span class="pill" :class="it.pill.cls">{{ it.pill.text }}</span>
-                    </div>
-                    <div class="tmeta">
-                      <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
-                      <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
-                      <span v-else>{{ it.task.title }}</span>
-                      <span class="grow"></span>
-                      <span>{{ ago(it.time) }}</span>
-                    </div>
-                  </button>
+                    </template>
+                    <template #trailing>
+                      <M3Pill :tone="it.pill.cls">{{ it.pill.text }}</M3Pill>
+                    </template>
+                    <template #meta>
+                      <span class="tmeta">
+                        <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
+                        <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
+                        <span v-else>{{ it.task.title }}</span>
+                        <span class="grow"></span>
+                        <span>{{ ago(it.time) }}</span>
+                      </span>
+                    </template>
+                  </M3ListItem>
                 </div>
               </div>
             </template>
-            <div v-else class="empty-card">
-              <p class="empty-title">{{ filter === "history" ? "还没有历史记录" : "没有该类分支" }}</p>
-            </div>
+            <M3EmptyState
+              v-else
+              :title="filter === 'history' ? '还没有历史记录' : '没有该类分支'"
+            />
           </div>
 
           <!-- 右侧：详情 + 提交历史 -->
           <div class="detail-col">
-            <section v-if="sel && sel.kind === 'branch'" class="panel detail">
+            <M3Card v-if="sel && sel.kind === 'branch'" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
                     <h3 class="mono">{{ sel.branch.name }}</h3>
                   </div>
-                  <span class="pill" :class="sel.branch.name === info.branch ? 'ok' : 'accent'">
+                  <M3Pill :tone="sel.branch.name === info.branch ? 'ok' : 'accent'">
                     {{ sel.branch.name === info.branch ? "当前" : "分支" }}
-                  </span>
+                  </M3Pill>
                 </div>
 
                 <div class="row ops">
-                  <button
-                    class="btn btn-primary"
+                  <M3Button
+                    variant="filled"
+                    icon="merge"
+                    :loading="merging === sel.branch.name"
                     :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
                     @click="mergeBranch(sel.branch.name)"
                   >
-                    <span
-                      class="msr"
-                      :class="{ 'spin-icon': merging === sel.branch.name }"
-                      aria-hidden="true"
-                    >{{ merging === sel.branch.name ? "progress_activity" : "merge" }}</span>
                     {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
-                  </button>
-                  <button
-                    class="btn btn-tonal"
+                  </M3Button>
+                  <M3Button
+                    variant="tonal"
+                    icon="delete"
+                    :loading="deleting === sel.branch.name"
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
                   >
-                    <span class="msr" aria-hidden="true">delete</span>
                     {{ deleting === sel.branch.name ? "删除中" : "删除分支" }}
-                  </button>
+                  </M3Button>
                   <span class="grow"></span>
-                  <button v-if="sel.task" class="btn btn-ghost btn-sm" @click="go('tasks')">
-                    <span class="msr" aria-hidden="true">checklist</span>去任务
-                  </button>
+                  <M3Button v-if="sel.task" variant="text" size="sm" icon="checklist" @click="go('tasks')">
+                    去任务
+                  </M3Button>
                 </div>
                 <p v-if="mergeBlockReason(sel.branch.name)" class="tiny op-hint">
                   {{ mergeBlockReason(sel.branch.name) }}
@@ -466,17 +477,17 @@ watch(
 
                 <template v-if="sel.task">
                   <div class="task-line">
-                    <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+                    <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
                     <b>{{ sel.task.title }}</b>
                   </div>
                   <div class="gates">
-                    <div class="gate"><span class="gk">冲突预检</span><span class="pill" :class="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</span></div>
-                    <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</span></div>
-                    <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
+                    <div class="gate"><span class="gk">冲突预检</span><M3Pill :tone="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</M3Pill></div>
+                    <div class="gate"><span class="gk">验收标准</span><M3Pill :tone="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</M3Pill></div>
+                    <div class="gate"><span class="gk">测试通过</span><M3Pill :tone="gateTest().cls">{{ gateTest().text }}</M3Pill></div>
                   </div>
                 </template>
 
-                <div class="group-label"><span>提交历史</span></div>
+                <M3SectionLabel>提交历史</M3SectionLabel>
                 <div v-if="selLog?.loading" class="quiet">读取中…</div>
                 <div v-else-if="selLog?.commits?.length" class="commits">
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
@@ -487,16 +498,16 @@ watch(
                 </div>
                 <p v-else class="quiet">暂无提交记录</p>
               </div>
-            </section>
+            </M3Card>
 
-            <section v-else-if="sel && sel.kind === 'history'" class="panel detail">
+            <M3Card v-else-if="sel && sel.kind === 'history'" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
                     <h3>{{ sel.task.title }}</h3>
                     <span class="mono tiny">{{ sel.task.id }}</span>
                   </div>
-                  <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+                  <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
                 </div>
               </div>
               <div class="detail-scroll scroll-y">
@@ -508,7 +519,7 @@ watch(
                   <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
                   <div><span class="mk">更新时间</span><span class="mv">{{ ago(sel.task.updated_at) }}</span></div>
                 </div>
-                <div class="group-label"><span>分支提交历史</span></div>
+                <M3SectionLabel>分支提交历史</M3SectionLabel>
                 <div v-if="selLog?.loading" class="quiet">读取中…</div>
                 <div v-else-if="selLog?.commits?.length" class="commits">
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
@@ -519,19 +530,15 @@ watch(
                 </div>
                 <p v-else class="quiet">分支已清理</p>
               </div>
-            </section>
+            </M3Card>
 
-            <div v-else class="empty-card">
-              <p class="empty-title">选择一个分支</p>
-            </div>
+            <M3EmptyState v-else title="选择一个分支" />
           </div>
         </div>
       </template>
     </template>
 
-    <section v-else class="empty-card">
-      <p class="empty-title">正在扫描…</p>
-    </section>
+    <M3EmptyState v-else title="正在扫描…" />
 
     <ModalDialog
       v-if="confirmDel"
@@ -547,9 +554,9 @@ watch(
         强制删除会丢失未合并的提交。
       </p>
       <template #foot>
-        <button class="btn btn-ghost" @click="confirmDel = null">取消</button>
-        <button class="btn btn-tonal" @click="removeBranch(false)">安全删除</button>
-        <button class="btn btn-primary" @click="removeBranch(true)">强制删除</button>
+        <M3Button variant="text" @click="confirmDel = null">取消</M3Button>
+        <M3Button variant="tonal" @click="removeBranch(false)">安全删除</M3Button>
+        <M3Button variant="filled" @click="removeBranch(true)">强制删除</M3Button>
       </template>
     </ModalDialog>
   </div>
@@ -684,23 +691,6 @@ watch(
   gap: 6px;
 }
 
-.br-sec-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 4px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--on-surface-variant);
-}
-
-.br-sec-count {
-  font-size: 11px;
-  font-weight: 500;
-  opacity: 0.75;
-}
-
 .ttl {
   font-size: 13px;
   font-weight: 600;
@@ -710,7 +700,9 @@ watch(
   min-width: 0;
 }
 
-.br-split .item-btn .ttl.mono {
+.br-split .m3-list-item .ttl.mono {
+  display: inline-block;
+  vertical-align: bottom;
   max-width: 150px;
 }
 
@@ -718,8 +710,7 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
-  color: var(--on-surface-variant);
+  flex: 1;
   min-width: 0;
 }
 
@@ -734,7 +725,6 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0;
   overflow: hidden;
 }
 
@@ -843,11 +833,6 @@ watch(
   color: var(--on-surface-variant);
 }
 
-.pill.wait {
-  background: var(--surface-container-highest);
-  color: var(--on-surface-variant);
-}
-
 .commits {
   display: flex;
   flex-direction: column;
@@ -880,19 +865,5 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-}
-
-.group-label {
-  margin: 2px 2px 0;
-}
-
-.spin-icon {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 </style>

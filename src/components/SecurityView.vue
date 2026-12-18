@@ -1,6 +1,12 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const proj = inject("project");
@@ -9,7 +15,6 @@ const go = inject("go", () => {});
 const agents = ref([]);
 const stats = ref({ allow: 0, deny: 0, total: 0 });
 const pinfo = ref(null);
-const error = ref("");
 const loading = ref(false);
 const inited = ref("");
 
@@ -100,14 +105,13 @@ async function loadPolicy(r) {
 
 async function load() {
   loading.value = true;
-  error.value = "";
   try {
     const [ag, st] = await Promise.all([invoke("list_agents"), invoke("audit_stats")]);
     agents.value = ag;
     stats.value = st;
     await loadPolicy(proj.root);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -115,13 +119,12 @@ async function load() {
 
 async function initPolicy() {
   if (!proj.root) return;
-  error.value = "";
   try {
     const p = await invoke("policy_init", { root: proj.root });
     inited.value = `已生成 ${p}`;
     await loadPolicy(proj.root);
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -131,28 +134,28 @@ onMounted(load);
 
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
-    <header v-if="!embedded" class="page-head">
-      <h1>安全</h1>
-      <button class="btn btn-tonal" :disabled="loading" @click="load">
-        <span class="msr" aria-hidden="true">refresh</span>
-        {{ loading ? "刷新中" : "刷新" }}
-      </button>
-    </header>
-
-    <p v-if="error" class="err">{{ error }}</p>
+    <M3PageHeader v-if="!embedded" title="安全">
+      <template #actions>
+        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
+          {{ loading ? "刷新中" : "刷新" }}
+        </M3Button>
+      </template>
+    </M3PageHeader>
 
     <!-- 防线 -->
-    <div class="group-label">
-      <span>防线</span>
-      <span class="tiny">{{ okCount }}/{{ agents.length || 3 }} 通过自检</span>
-    </div>
-    <section class="panel layer-panel">
+    <M3SectionLabel>
+      防线
+      <template #trailing>
+        <span class="tiny">{{ okCount }}/{{ agents.length || 3 }} 通过自检</span>
+      </template>
+    </M3SectionLabel>
+    <M3Card class="layer-panel" pad="10px">
       <div v-for="l in layers" :key="l.lv" class="layer">
         <span class="lv" :class="l.cls">{{ l.lv }}</span>
         <div class="grow">
           <div class="lhead">
             <b class="ltitle">{{ l.title }}</b>
-            <span class="pill" :class="l.cls">{{ l.tag }}</span>
+            <M3Pill :tone="l.cls">{{ l.tag }}</M3Pill>
             <span v-if="l.extra" class="tiny">{{
               l.lv === "L0" ? l.extra.replace(/ 通过$/, "") + " 通过" : l.extra
             }}</span>
@@ -160,30 +163,32 @@ onMounted(load);
           <p class="ltext">{{ l.text }}</p>
         </div>
       </div>
-    </section>
+    </M3Card>
 
     <!-- 策略 -->
-    <div class="group-label">
-      <span>策略</span>
-      <span v-if="pinfo" class="tiny">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</span>
-    </div>
-    <section v-if="pinfo" class="panel pol">
+    <M3SectionLabel>
+      策略
+      <template #trailing>
+        <span v-if="pinfo" class="tiny">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</span>
+      </template>
+    </M3SectionLabel>
+    <M3Card v-if="pinfo" class="pol">
       <div class="row" style="flex-wrap: wrap">
         <span class="mono ppath grow">{{ pinfo.path }}</span>
-        <button v-if="!pinfo.exists" class="btn btn-tonal btn-sm" @click="initPolicy">
-          <span class="msr" aria-hidden="true">description</span>生成策略模板
-        </button>
+        <M3Button v-if="!pinfo.exists" variant="tonal" size="sm" icon="description" @click="initPolicy">
+          生成策略模板
+        </M3Button>
       </div>
       <p v-if="inited" class="flash" style="margin: 0">{{ inited }}</p>
       <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }} · 先命中先生效</p>
       <div class="rules">
         <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">
-          <span class="pill" :class="actionCls(r.action)">{{ actionLabel(r.action) }}</span>
+          <M3Pill :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</M3Pill>
           <span class="rtool mono">{{ r.tool || "任意" }}</span>
           <span class="rtarget mono">{{ r.path || r.command || "任意" }}</span>
         </div>
       </div>
-    </section>
+    </M3Card>
     <p v-else class="quiet">选择项目后显示其策略</p>
   </div>
 </template>
@@ -197,7 +202,6 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px;
 }
 
 .layer {

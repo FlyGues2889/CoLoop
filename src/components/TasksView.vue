@@ -5,8 +5,19 @@ import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import ModalDialog from "./ModalDialog.vue";
 import SelectBox from "./SelectBox.vue";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3Chip from "./m3/M3Chip.vue";
+import M3EmptyState from "./m3/M3EmptyState.vue";
+import M3ListItem from "./m3/M3ListItem.vue";
+import M3Field from "./m3/M3Field.vue";
+import M3Segmented from "./m3/M3Segmented.vue";
+import M3MetaList from "./m3/M3MetaList.vue";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -19,14 +30,11 @@ const tasks = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const editing = ref(null);
-const approval = ref(null);
 const dispatching = ref(null);
 const merging = ref(null);
 const committing = ref(null);
-const cardId = ref(null);
 const dresult = ref(null);
 const flash = ref("");
-const error = ref("");
 const busy = ref(false);
 const agentModels = ref({});
 const modelLoading = ref({});
@@ -154,6 +162,29 @@ const visible = computed(() =>
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
 
+const selMeta = computed(() => {
+  const t = sel.value;
+  if (!t) return [];
+  const rows = [
+    { k: "Agent", v: agentName(t.agent) },
+    {
+      k: "板块",
+      v: taskSectors(t).length
+        ? taskSectors(t).map(sectorName).join("、")
+        : t.sector_mode === "agent"
+          ? "Agent 决定"
+          : "不限",
+      mono: true,
+    },
+  ];
+  if (t.branch) rows.push({ k: "分支", v: t.branch, mono: true });
+  if (t.worktree) rows.push({ k: "Worktree", v: t.worktree, mono: true });
+  if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
+  if (t.note) rows.push({ k: "备注", v: t.note });
+  rows.push({ k: "更新", v: ago(t.updated_at) });
+  return rows;
+});
+
 const editingCanSave = computed(
   () =>
     editing.value &&
@@ -187,7 +218,6 @@ async function loadProject(r) {
     tasks.value = [];
     return;
   }
-  error.value = "";
   busy.value = true;
   try {
     info.value = await invoke("project_open", { root: r });
@@ -196,7 +226,7 @@ async function loadProject(r) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     busy.value = false;
   }
@@ -206,7 +236,7 @@ async function loadAgents() {
   try {
     agents.value = await invoke("list_agents");
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -284,7 +314,6 @@ function setTaskModel(t, value) {
 }
 
 function startNew() {
-  error.value = "";
   flash.value = "";
   dresult.value = null;
   autosaveNote.value = "";
@@ -393,7 +422,7 @@ function requestDraftSave() {
       } catch (err) {
         ok = false;
         autosaveNote.value = "";
-        error.value = String(err);
+        showError(err);
       } finally {
         autosavePromise = null;
       }
@@ -441,7 +470,7 @@ async function saveTask(t) {
   try {
     tasks.value = await invoke("task_upsert", { root: proj.root, task: t });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -461,50 +490,56 @@ async function removeTask(t) {
     }
     dresult.value = null;
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
 async function propose(t) {
   if (dispatching.value) return;
-  error.value = "";
   flash.value = "";
   dresult.value = null;
   dispatching.value = t.id;
   selectedId.value = t.id;
   try {
-    const updated = await invoke("task_propose", { root: proj.root, id: t.id });
-    approval.value = updated;
+    await invoke("task_propose", { root: proj.root, id: t.id });
     tasks.value = await invoke("tasks_list", { root: proj.root });
+    flash.value = "已生成板块建议，请在右侧确认";
   } catch (e) {
-    error.value = String(e);
-    tasks.value = await invoke("tasks_list", { root: proj.root });
+    showError(e);
+    try {
+      tasks.value = await invoke("tasks_list", { root: proj.root });
+    } catch (_) {}
   } finally {
     dispatching.value = null;
   }
 }
 
 async function approveAndStart(t) {
-  error.value = "";
+  if (dispatching.value) return;
+  flash.value = "";
+  dresult.value = null;
+  selectedId.value = t.id;
+  resetLive(t.id);
+  dispatching.value = t.id;
   try {
     const updated = await invoke("task_approve", { root: proj.root, id: t.id, sectors: null });
-    approval.value = null;
     tasks.value = await invoke("tasks_list", { root: proj.root });
     selectedId.value = t.id;
-    await dispatch(updated);
+    await dispatch(updated, true);
   } catch (e) {
-    error.value = String(e);
+    dispatching.value = null;
+    showError(e);
   }
-}
-
-function closeApproval() {
-  approval.value = null;
 }
 
 function onPrimary(t) {
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    if (t.proposal) approval.value = t;
+    if (t.proposal) approveAndStart(t);
     else propose(t);
+    return;
+  }
+  if (t.status === "awaiting_approval" && !t.sector_approved) {
+    approveAndStart(t);
     return;
   }
   dispatch(t);
@@ -512,29 +547,34 @@ function onPrimary(t) {
 
 function primaryLabel(t) {
   if (dispatching.value === t.id) {
-    if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) return "评估中";
+    if (((t.sector_mode || "fixed") === "agent" && !t.sector_approved) || t.status === "awaiting_approval") {
+      return t.proposal ? "启动中" : "评估中";
+    }
     return "执行中";
   }
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    return t.proposal ? "审批板块" : "让 Agent 评估";
+    return t.proposal ? "批准并开工" : "让 Agent 评估";
   }
-  if (t.status === "awaiting_approval") return "审批板块";
+  if (t.status === "awaiting_approval" && !t.sector_approved) return "批准并开工";
   return t.status === "draft" ? "派发" : "重新派发";
 }
 
 function primaryIcon(t) {
-  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) return "fact_check";
-  if (t.status === "awaiting_approval") return "fact_check";
+  if (
+    ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) ||
+    (t.status === "awaiting_approval" && !t.sector_approved)
+  ) {
+    return "fact_check";
+  }
   return "play_arrow";
 }
 
-async function dispatch(t) {
-  if (dispatching.value) return;
-  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
+async function dispatch(t, approved = false) {
+  if (dispatching.value && !approved) return;
+  if (!approved && (t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
     await propose(t);
     return;
   }
-  error.value = "";
   flash.value = "";
   dresult.value = null;
   dispatching.value = t.id;
@@ -552,7 +592,7 @@ async function dispatch(t) {
       info.value = await invoke("project_open", { root: proj.root });
     } catch (_) {}
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     dispatching.value = null;
     try {
@@ -563,7 +603,6 @@ async function dispatch(t) {
 
 async function mergeTask(t) {
   if (merging.value) return;
-  error.value = "";
   flash.value = "";
   merging.value = t.id;
   try {
@@ -572,7 +611,7 @@ async function mergeTask(t) {
     tasks.value = await invoke("tasks_list", { root: proj.root });
     info.value = await invoke("project_open", { root: proj.root });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     merging.value = null;
   }
@@ -581,7 +620,6 @@ async function mergeTask(t) {
 /* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
 async function commitTask(t) {
   if (committing.value) return;
-  error.value = "";
   flash.value = "";
   committing.value = t.id;
   try {
@@ -589,29 +627,17 @@ async function commitTask(t) {
     flash.value = res.note || "已提交";
     tasks.value = await invoke("tasks_list", { root: proj.root });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     committing.value = null;
   }
 }
 
-/* ---- 任务卡片弹窗：最终回复 + 改动文件 ---- */
-const cardTask = computed(() => tasks.value.find((t) => t.id === cardId.value) || null);
-
 function openTask(t) {
   selectedId.value = t.id;
   dresult.value = null;
   flash.value = "";
-  cardId.value = t.id;
 }
-
-const cardFiles = computed(() => {
-  const f = cardTask.value?.changed_files || [];
-  return f.slice(0, 6);
-});
-const cardFilesRest = computed(() =>
-  Math.max(0, (cardTask.value?.changed_files?.length || 0) - 6)
-);
 
 function baseName(p) {
   const s = String(p || "");
@@ -619,8 +645,8 @@ function baseName(p) {
   return i >= 0 ? s.slice(i + 1) : s;
 }
 
-function copyReply() {
-  const txt = cardTask.value?.last_reply || "";
+function copyReply(t) {
+  const txt = t?.last_reply || "";
   if (txt) {
     navigator.clipboard?.writeText(txt).catch(() => {});
   }
@@ -676,39 +702,39 @@ onUnmounted(() => {
 
 <template>
   <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'tasks' && !!proj.root }">
-    <header class="page-head">
-      <h1>任务</h1>
-      <div class="page-actions">
+    <M3PageHeader title="任务">
+      <template #actions>
         <template v-if="mode === 'tasks'">
-          <button class="btn btn-tonal" :disabled="busy || !proj.root" @click="loadProject(proj.root)">
-            <span class="msr" aria-hidden="true">refresh</span>
+          <M3Button
+            variant="tonal"
+            icon="refresh"
+            :loading="busy"
+            :disabled="busy || !proj.root"
+            @click="loadProject(proj.root)"
+          >
             {{ busy ? "刷新中" : "刷新" }}
-          </button>
-          <button class="btn btn-primary" :disabled="!proj.root || !!editing" @click="startNew">
-            <span class="msr" aria-hidden="true">add</span>
+          </M3Button>
+          <M3Button variant="filled" icon="add" :disabled="!proj.root || !!editing" @click="startNew">
             新建任务
-          </button>
+          </M3Button>
         </template>
-        <div class="seg" role="tablist" aria-label="任务视图">
-          <button class="seg-btn" :class="{ on: mode === 'tasks' }" role="tab" :aria-selected="mode === 'tasks'" @click="mode = 'tasks'">任务</button>
-          <button class="seg-btn" :class="{ on: mode === 'activity' }" role="tab" :aria-selected="mode === 'activity'" @click="mode = 'activity'">活动</button>
-        </div>
-      </div>
-    </header>
-
-    <p v-if="error" class="err">{{ error }}</p>
+        <M3Segmented
+          v-model="mode"
+          :options="[
+            { value: 'tasks', label: '任务' },
+            { value: 'activity', label: '活动' },
+          ]"
+          aria-label="任务视图"
+        />
+      </template>
+    </M3PageHeader>
 
     <ActivityView v-if="mode === 'activity'" embedded />
 
     <template v-else>
-      <div v-if="!proj.root" class="empty-card">
-        <p class="empty-title">还没有项目</p>
-        <div class="empty-actions">
-          <button class="btn btn-primary" @click="go('map')">
-            <span class="msr" aria-hidden="true">map</span>去地图
-          </button>
-        </div>
-      </div>
+      <M3EmptyState v-if="!proj.root" title="还没有项目">
+        <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
+      </M3EmptyState>
 
       <template v-else>
         <!-- 新建任务弹窗 -->
@@ -720,25 +746,17 @@ onUnmounted(() => {
             aria-label="新建任务"
             @close="cancelEdit"
           >
-            <div class="field">
-              <span class="flabel">分类</span>
+            <M3Field label="分类">
               <div class="chips">
-                <button
+                <M3Chip
                   v-for="c in CATEGORIES"
                   :key="c"
-                  class="chip-btn"
-                  :class="{ on: !editing.customCategory && editing.title === c }"
+                  :selected="!editing.customCategory && editing.title === c"
                   @click="pickCategory(c)"
                 >
                   {{ c }}
-                </button>
-                <button
-                  class="chip-btn"
-                  :class="{ on: editing.customCategory }"
-                  @click="pickCustomCategory"
-                >
-                  自定义
-                </button>
+                </M3Chip>
+                <M3Chip :selected="editing.customCategory" @click="pickCustomCategory">自定义</M3Chip>
               </div>
               <input
                 v-if="editing.customCategory"
@@ -747,57 +765,46 @@ onUnmounted(() => {
                 placeholder="例如：性能优化"
                 aria-label="自定义分类"
               />
-            </div>
-            <div class="field">
-              <label class="flabel" for="t-goal">任务说明</label>
+            </M3Field>
+            <M3Field label="任务说明" for-id="t-goal">
               <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
-            </div>
-            <div class="field">
-              <label class="flabel" for="t-acc">验收标准</label>
+            </M3Field>
+            <M3Field label="验收标准" for-id="t-acc">
               <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="每行一条"></textarea>
-            </div>
+            </M3Field>
             <div class="two">
-              <div class="field">
-                <span class="flabel">Agent</span>
+              <M3Field label="Agent">
                 <div class="chips">
-                  <button
+                  <M3Chip
                     v-for="a in agents"
                     :key="a.id"
-                    class="chip-btn"
-                    :class="{ on: editing.agent === a.id }"
+                    :selected="editing.agent === a.id"
                     :disabled="!(a.exists && a.ok === true)"
                     :title="a.ok === true ? '' : '未通过自检'"
                     @click="pickAgent(a)"
                   >
                     {{ a.display }}
-                  </button>
+                  </M3Chip>
                 </div>
-              </div>
-              <div class="field">
-                <span class="flabel">板块决定方式</span>
+              </M3Field>
+              <M3Field label="板块决定方式">
                 <div class="chips">
-                  <button
-                    class="chip-btn"
-                    :class="{ on: editing.sectorMode === 'fixed' }"
+                  <M3Chip
+                    :selected="editing.sectorMode === 'fixed'"
                     @click="editing.sectorMode = 'fixed'"
                   >
                     指定板块
-                  </button>
-                  <button
-                    class="chip-btn"
-                    :class="{ on: editing.sectorMode === 'agent' }"
+                  </M3Chip>
+                  <M3Chip
+                    :selected="editing.sectorMode === 'agent'"
                     @click="editing.sectorMode = 'agent'"
                   >
                     让 Agent 决定
-                  </button>
+                  </M3Chip>
                 </div>
-              </div>
+              </M3Field>
             </div>
-            <div v-if="editing.sectorMode === 'fixed'" class="field">
-              <div class="row sector-label">
-                <span class="flabel">板块</span>
-                <span class="tiny">不选 = 整个项目</span>
-              </div>
+            <M3Field v-if="editing.sectorMode === 'fixed'" label="板块（不选 = 整个项目）">
               <div class="sector-atlas">
                 <div class="sector-blocks">
                   <template v-for="(blk, bi) in sectorBlocks" :key="bi">
@@ -847,21 +854,20 @@ onUnmounted(() => {
                   </template>
                 </div>
               </div>
-            </div>
+            </M3Field>
             <div class="two">
-              <div class="field">
-                <label class="flabel" for="t-model">模型</label>
+              <M3Field label="模型" for-id="t-model">
                 <SelectBox
                   id="t-model"
                   v-model="editing.model"
                   :options="modelSelectOptions(editing.agent)"
                   aria-label="模型"
                 />
-              </div>
-              <div class="field">
-                <label class="flabel" for="t-thought">
-                  思考强度{{ thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : "" }}
-                </label>
+              </M3Field>
+              <M3Field
+                :label="`思考强度${thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : ''}`"
+                for-id="t-thought"
+              >
                 <SelectBox
                   id="t-thought"
                   v-model="editing.thoughtLevel"
@@ -869,11 +875,10 @@ onUnmounted(() => {
                   :disabled="!thoughtOptions(editing.agent).length"
                   aria-label="思考强度"
                 />
-              </div>
+              </M3Field>
             </div>
 
-            <div class="field">
-              <span class="flabel">工作区</span>
+            <M3Field label="工作区">
               <div class="path-preview mono">
                 <template v-if="info && !info.is_git">
                   非 Git 仓库：直接在项目目录执行
@@ -881,111 +886,110 @@ onUnmounted(() => {
                 <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
                 <template v-else>读取中…</template>
               </div>
-            </div>
+            </M3Field>
 
             <template #foot>
               <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
-              <button class="btn btn-ghost" @click="cancelEdit">
-                <span class="msr" aria-hidden="true">close</span>取消
-              </button>
-              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">
-                <span class="msr" aria-hidden="true">save</span>暂存
-              </button>
+              <M3Button variant="text" icon="close" @click="cancelEdit">取消</M3Button>
+              <M3Button variant="filled" icon="save" :disabled="!editingCanSave" @click="saveNew">
+                暂存
+              </M3Button>
             </template>
           </ModalDialog>
         </Teleport>
 
         <!-- 状态筛选 -->
         <div class="chips filter-row">
-          <button
+          <M3Chip
             v-for="f in FILTERS"
             :key="f"
-            class="chip-btn"
-            :class="{ on: filter === f }"
+            :selected="filter === f"
+            :count="countOf(f)"
             @click="filter = f"
           >
             {{ f === "all" ? "全部" : statusOf(f).label }}
-            <span class="cnt">{{ countOf(f) }}</span>
-          </button>
+          </M3Chip>
         </div>
 
         <div class="split">
           <!-- 列表 -->
           <div class="list">
-            <p v-if="!visible.length" class="quiet list-empty">
-              {{ tasks.length ? "没有该状态的任务" : "还没有任务" }}
-            </p>
-            <button
+            <M3EmptyState
+              v-if="!visible.length"
+              :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
+            />
+            <M3ListItem
               v-for="t in visible"
               :key="t.id"
-              class="item-btn"
-              :class="{ on: selectedId === t.id }"
+              :selected="selectedId === t.id"
               @click="openTask(t)"
             >
-              <div class="row">
+              <template #title>
                 <span class="ttl">{{ t.title }}</span>
-                <span class="grow"></span>
-                <span class="pill" :class="statusOf(t.status).cls">{{ statusOf(t.status).label }}</span>
-              </div>
-              <div class="tmeta">
-                <span>{{ agentName(t.agent) }}</span>
-                <span v-if="taskSectors(t).length" class="mono">· {{ taskSectors(t).map(sectorName).join("、") }}</span>
-                <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
-                <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
-                <span class="grow"></span>
-                <span>{{ ago(t.updated_at) }}</span>
-              </div>
-            </button>
+              </template>
+              <template #trailing>
+                <M3Pill :tone="statusOf(t.status).cls">{{ statusOf(t.status).label }}</M3Pill>
+              </template>
+              <template #meta>
+                <span class="tmeta">
+                  <span>{{ agentName(t.agent) }}</span>
+                  <span v-if="taskSectors(t).length" class="mono">· {{ taskSectors(t).map(sectorName).join("、") }}</span>
+                  <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
+                  <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
+                  <span class="grow"></span>
+                  <span>{{ ago(t.updated_at) }}</span>
+                </span>
+              </template>
+            </M3ListItem>
           </div>
 
           <!-- 详情 -->
           <div class="detail-col">
-            <section v-if="sel" class="panel detail">
+            <M3Card v-if="sel" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
                     <h3>{{ sel.title }}</h3>
                     <span class="mono tiny">{{ sel.id }}</span>
                   </div>
-                  <span class="pill" :class="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</span>
+                  <M3Pill :tone="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</M3Pill>
                 </div>
 
                 <div class="row action-row">
-                  <button
+                  <M3Button
                     v-if="sel.status === 'review' && sel.branch"
-                    class="btn btn-tonal"
+                    variant="tonal"
+                    icon="upload"
+                    :loading="committing === sel.id"
                     :disabled="!!committing || !!merging || !!dispatching"
                     @click="commitTask(sel)"
                   >
-                    <span class="msr" aria-hidden="true">{{ committing === sel.id ? "progress_activity" : "upload" }}</span>
                     {{ committing === sel.id ? "提交中" : "提交" }}
-                  </button>
-                  <button
+                  </M3Button>
+                  <M3Button
                     v-if="sel.status === 'review' && sel.branch"
-                    class="btn btn-primary"
+                    variant="filled"
+                    icon="merge"
+                    :loading="merging === sel.id"
                     :disabled="!!merging || !!committing || !!dispatching"
                     @click="mergeTask(sel)"
                   >
-                    <span class="msr" aria-hidden="true">{{ merging === sel.id ? "progress_activity" : "merge" }}</span>
                     {{ merging === sel.id ? "合并中" : "合并到主分支" }}
-                  </button>
-                  <button
-                    class="btn btn-primary"
+                  </M3Button>
+                  <M3Button
+                    variant="filled"
+                    :icon="primaryIcon(sel)"
+                    :loading="dispatching === sel.id"
                     :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
                     :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
                     @click="onPrimary(sel)"
                   >
-                    <span
-                      class="msr"
-                      :class="{ 'spin-icon': dispatching === sel.id }"
-                      aria-hidden="true"
-                    >{{ dispatching === sel.id ? "progress_activity" : primaryIcon(sel) }}</span>
                     {{ primaryLabel(sel) }}
-                  </button>
+                  </M3Button>
                   <span class="grow"></span>
-                  <button class="btn btn-ghost btn-sm" :disabled="!!dispatching" @click="removeTask(sel)">
-                    <span class="msr" aria-hidden="true">delete</span>删除
-                  </button>
+                  <M3Button variant="text" size="sm" icon="delete" :disabled="!!dispatching" @click="removeTask(sel)">
+                    删除
+                  </M3Button>
                 </div>
               </div>
 
@@ -1009,25 +1013,60 @@ onUnmounted(() => {
                   </button>
                 </div>
 
-                <div v-if="sel.sector_mode === 'agent'" class="proposal-box">
+                <M3Card v-if="sel.sector_mode === 'agent'" variant="outlined" class="proposal-box" pad="12px 14px">
                   <div class="row">
                     <span class="flabel grow">Agent 板块建议</span>
-                    <span class="pill" :class="sel.sector_approved ? 'ok' : 'warn'">
+                    <M3Pill :tone="sel.sector_approved ? 'ok' : sel.proposal ? 'warn' : 'neutral'">
                       {{ sel.sector_approved ? "已审批" : sel.proposal ? "待审批" : "未评估" }}
-                    </span>
+                    </M3Pill>
                   </div>
                   <template v-if="sel.proposal">
                     <div class="chips">
-                      <span v-for="sid in sel.proposal.sectors" :key="sid" class="pill accent">{{ sectorName(sid) }}</span>
+                      <M3Pill v-for="sid in sel.proposal.sectors" :key="sid" tone="accent">
+                        {{ sectorName(sid) }}
+                      </M3Pill>
                       <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
                     </div>
                     <div v-if="sel.proposal.raw" class="proposal-raw tiny">{{ sel.proposal.raw }}</div>
                   </template>
-                </div>
+                  <div v-if="!sel.sector_approved" class="row proposal-actions">
+                    <M3Button
+                      v-if="!sel.proposal"
+                      variant="tonal"
+                      size="sm"
+                      icon="fact_check"
+                      :loading="dispatching === sel.id"
+                      :disabled="!!dispatching"
+                      @click="propose(sel)"
+                    >
+                      让 Agent 评估
+                    </M3Button>
+                    <template v-else>
+                      <M3Button
+                        variant="filled"
+                        size="sm"
+                        icon="play_arrow"
+                        :loading="dispatching === sel.id"
+                        :disabled="!!dispatching"
+                        @click="approveAndStart(sel)"
+                      >
+                        批准并开工
+                      </M3Button>
+                      <M3Button
+                        variant="text"
+                        size="sm"
+                        icon="undo"
+                        :disabled="!!dispatching"
+                        @click="propose(sel)"
+                      >
+                        重新评估
+                      </M3Button>
+                    </template>
+                  </div>
+                </M3Card>
 
                 <div class="two model-row">
-                  <div class="field model-field">
-                    <label class="flabel" for="d-model">模型</label>
+                  <M3Field class="model-field" label="模型" for-id="d-model">
                     <SelectBox
                       id="d-model"
                       :model-value="sel.model || ''"
@@ -1036,11 +1075,12 @@ onUnmounted(() => {
                       aria-label="模型"
                       @update:model-value="setTaskModel(sel, $event)"
                     />
-                  </div>
-                  <div class="field model-field">
-                    <label class="flabel" for="d-thought">
-                      思考强度{{ thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : "" }}
-                    </label>
+                  </M3Field>
+                  <M3Field
+                    class="model-field"
+                    :label="`思考强度${thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : ''}`"
+                    for-id="d-thought"
+                  >
                     <SelectBox
                       id="d-thought"
                       :model-value="sel.thought_level || ''"
@@ -1054,20 +1094,10 @@ onUnmounted(() => {
                       aria-label="思考强度"
                       @update:model-value="setTaskThought(sel, $event)"
                     />
-                  </div>
+                  </M3Field>
                 </div>
 
-                <div class="meta-grid">
-                  <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
-                  <div>
-                    <span class="mk">板块</span>
-                    <span class="mv mono">{{ taskSectors(sel).length ? taskSectors(sel).map(sectorName).join("、") : (sel.sector_mode === "agent" ? "Agent 决定" : "不限") }}</span>
-                  </div>
-                  <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
-                  <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
-                  <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
-                  <div v-if="sel.note"><span class="mk">备注</span><span class="mv">{{ sel.note }}</span></div>
-                </div>
+                <M3MetaList :items="selMeta" label-width="72px" />
 
                 <div v-if="dispatching === sel.id" class="live">
                   <div class="row live-head">
@@ -1080,7 +1110,7 @@ onUnmounted(() => {
                   <div v-if="live.reply" class="live-reply">{{ live.reply }}</div>
                   <div v-if="live.events.length" class="live-list">
                     <div v-for="(e, i) in live.events" :key="i" class="live-row">
-                      <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
+                      <M3Pill :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</M3Pill>
                       <span class="live-text">{{ e.text }}</span>
                       <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                     </div>
@@ -1090,12 +1120,50 @@ onUnmounted(() => {
 
                 <p v-if="flash" class="flash" style="margin: 0">{{ flash }}</p>
 
-                <!-- 最近一次派发结果 -->
-                <section v-if="dresult" class="panel result">
+                <!-- 任务结果：最终回复 + 改动文件 -->
+                <M3Card variant="outlined" class="result-card">
                   <div class="row">
-                    <span class="pill" :class="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
-                      {{ stopLabel(dresult.outcome.stop_reason) }}
+                    <span class="flabel grow">最终回复</span>
+                    <M3Button
+                      v-if="sel.last_reply"
+                      variant="text"
+                      size="sm"
+                      icon="content_copy"
+                      @click="copyReply(sel)"
+                    >
+                      复制
+                    </M3Button>
+                  </div>
+                  <pre v-if="sel.last_reply" class="answer big">{{ sel.last_reply }}</pre>
+                  <p v-else class="quiet">
+                    {{ sel.status === "running" ? "执行中" : "暂无回复" }}
+                  </p>
+                  <p v-if="sel.last_error" class="err" style="margin: 0">{{ sel.last_error }}</p>
+
+                  <div class="row result-files-head">
+                    <span class="flabel grow">改动文件 · {{ sel.changed_files?.length || 0 }}</span>
+                  </div>
+                  <div v-if="sel.changed_files?.length" class="file-strip">
+                    <span v-for="f in (sel.changed_files || []).slice(0, 6)" :key="f" class="file-chip" :title="f">
+                      <span class="msr" aria-hidden="true">description</span>{{ baseName(f) }}
                     </span>
+                    <span v-if="sel.changed_files.length > 6" class="file-more">
+                      +{{ sel.changed_files.length - 6 }}
+                    </span>
+                  </div>
+                  <p v-else class="quiet">无改动</p>
+
+                  <M3Button variant="text" size="sm" icon="timeline" class="result-link" @click="mode = 'activity'">
+                    事件流
+                  </M3Button>
+                </M3Card>
+
+                <!-- 最近一次派发结果 -->
+                <M3Card v-if="dresult" variant="outlined" class="result">
+                  <div class="row">
+                    <M3Pill :tone="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
+                      {{ stopLabel(dresult.outcome.stop_reason) }}
+                    </M3Pill>
                     <span class="mono tiny sid">{{ dresult.outcome.session_id }}</span>
                     <span class="grow"></span>
                     <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
@@ -1105,9 +1173,9 @@ onUnmounted(() => {
                   <p v-else-if="!dresult.outcome.error" class="quiet">无文字回复</p>
                   <div v-if="dresult.outcome.perms?.length" class="verdicts">
                     <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
-                      <span class="pill" :class="p.decision === 'allow' ? 'ok' : 'bad'">
+                      <M3Pill :tone="p.decision === 'allow' ? 'ok' : 'bad'">
                         {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
-                      </span>
+                      </M3Pill>
                       <span class="vtext">
                         {{ p.tool || p.kind }}
                         <span class="muted">{{ p.title || p.command || "" }}</span>
@@ -1115,116 +1183,18 @@ onUnmounted(() => {
                       <span class="tiny vreason">{{ p.reason }}</span>
                     </div>
                   </div>
-                  <button class="link-inline" @click="mode = 'activity'">事件流</button>
-                </section>
+                  <M3Button variant="text" size="sm" icon="timeline" class="result-link" @click="mode = 'activity'">
+                    事件流
+                  </M3Button>
+                </M3Card>
               </div>
-            </section>
+            </M3Card>
 
-            <div v-else class="empty-card">
-              <p class="empty-title">还没有任务</p>
-            </div>
+            <M3EmptyState v-else title="还没有任务" />
           </div>
         </div>
       </template>
     </template>
-
-    <!-- 板块提案审批弹窗 -->
-    <Teleport to="body">
-      <ModalDialog
-        v-if="approval"
-        title="审批板块建议"
-        :subtitle="approval.title"
-        :width="580"
-        aria-label="审批板块建议"
-        @close="closeApproval"
-      >
-        <p class="goal">{{ approval.goal }}</p>
-        <div class="field">
-          <span class="flabel">Agent 建议的板块</span>
-          <div class="chips">
-            <span v-for="sid in approval.proposal?.sectors || []" :key="sid" class="pill accent">
-              {{ sectorName(sid) }} · {{ sid }}
-            </span>
-            <span v-if="!(approval.proposal?.sectors || []).length" class="tiny">整个项目</span>
-          </div>
-        </div>
-        <div v-if="approval.proposal?.raw" class="proposal-raw tiny">{{ approval.proposal.raw }}</div>
-
-        <template #foot>
-          <button class="btn btn-ghost" @click="closeApproval">
-            <span class="msr" aria-hidden="true">undo</span>退回
-          </button>
-          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">
-            <span class="msr" aria-hidden="true">play_arrow</span>批准并开工
-          </button>
-        </template>
-      </ModalDialog>
-    </Teleport>
-
-    <!-- 任务结果弹窗：AI 最终回复 + 改动文件 -->
-    <Teleport to="body">
-      <ModalDialog
-        v-if="cardTask"
-        :title="cardTask.title"
-        :width="700"
-        :aria-label="`任务结果：${cardTask.title}`"
-        @close="cardId = null"
-      >
-        <template #head>
-          <div class="card-meta">
-            <span class="pill" :class="statusOf(cardTask.status).cls">{{ statusOf(cardTask.status).label }}</span>
-            <span class="tiny">{{ agentName(cardTask.agent) }}</span>
-            <span v-if="taskSectors(cardTask).length" class="tiny mono">
-              · {{ taskSectors(cardTask).map(sectorName).join("、") }}
-            </span>
-            <span class="tiny">· {{ ago(cardTask.updated_at) }}</span>
-          </div>
-        </template>
-
-        <div class="field">
-          <div class="row">
-            <span class="flabel grow">最终回复</span>
-            <button v-if="cardTask.last_reply" class="btn btn-ghost btn-sm" @click="copyReply">
-              <span class="msr" aria-hidden="true">content_copy</span>复制
-            </button>
-          </div>
-          <pre v-if="cardTask.last_reply" class="answer big">{{ cardTask.last_reply }}</pre>
-          <p v-else class="quiet">
-            {{ cardTask.status === "running" ? "执行中" : "暂无回复" }}
-          </p>
-        </div>
-
-        <p v-if="cardTask.last_error" class="err" style="margin: 0">{{ cardTask.last_error }}</p>
-
-        <div class="field">
-          <span class="flabel">改动文件 · {{ cardTask.changed_files?.length || 0 }}</span>
-          <div v-if="cardTask.changed_files?.length" class="file-strip">
-            <span v-for="f in cardFiles" :key="f" class="file-chip" :title="f">
-              <span class="msr" aria-hidden="true">description</span>{{ baseName(f) }}
-            </span>
-            <span v-if="cardFilesRest" class="file-more">+{{ cardFilesRest }}</span>
-          </div>
-          <p v-else class="quiet">无改动</p>
-        </div>
-
-        <template #foot>
-          <button class="btn btn-ghost" @click="cardId = null">
-            <span class="msr" aria-hidden="true">close</span>关闭
-          </button>
-          <button class="btn btn-tonal" @click="mode = 'activity'; cardId = null">
-            <span class="msr" aria-hidden="true">timeline</span>事件流
-          </button>
-          <button
-            v-if="cardTask.status === 'review' && cardTask.branch"
-            class="btn btn-primary"
-            :disabled="!!committing || !!merging"
-            @click="commitTask(cardTask)"
-          >
-            <span class="msr" aria-hidden="true">upload</span>提交
-          </button>
-        </template>
-      </ModalDialog>
-    </Teleport>
   </div>
 </template>
 
@@ -1387,57 +1357,6 @@ onUnmounted(() => {
   user-select: text;
 }
 
-/* M3 segmented button：任务 | 活动 */
-.seg {
-  display: inline-flex;
-  height: 36px;
-  padding: 2px;
-  border-radius: var(--r-full);
-  background: var(--surface-container);
-}
-
-.seg-btn {
-  height: 32px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--r-full);
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 13px;
-  font-weight: 500;
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.seg-btn:hover:not(.on) {
-  color: var(--on-surface);
-}
-
-.seg-btn.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
-}
-
-.spin-icon {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* 卡片弹窗顶部补充信息 */
-.card-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  flex-wrap: wrap;
-}
-
 .model-row {
   margin: 12px 0;
 }
@@ -1461,9 +1380,11 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   margin: 12px 0;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+}
+
+.proposal-actions {
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .proposal-raw {
@@ -1482,10 +1403,6 @@ onUnmounted(() => {
 }
 
 /* 新建任务弹窗：与地图页一致的板块包裹与并行布局 */
-.sector-label {
-  gap: 8px;
-}
-
 .sector-atlas {
   padding: 12px;
   border-radius: var(--r-xl);
@@ -1596,10 +1513,6 @@ onUnmounted(() => {
   margin-bottom: 12px;
 }
 
-.list-empty {
-  padding: 6px 4px;
-}
-
 .ttl {
   font-size: 14px;
   font-weight: 600;
@@ -1612,8 +1525,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex: 1;
   font-size: 12px;
-  color: var(--on-surface-variant);
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -1623,7 +1536,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding: 0;
   overflow: hidden;
 }
 
@@ -1713,44 +1625,26 @@ onUnmounted(() => {
   text-decoration: line-through;
 }
 
-.meta-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 12.5px;
-}
-
-.meta-grid > div {
-  display: grid;
-  grid-template-columns: 68px 1fr;
-  gap: 10px;
-  align-items: start;
-}
-
-.mk {
-  color: var(--on-surface-variant);
-}
-
-.mv {
-  word-break: break-all;
-  user-select: text;
-}
-
-.hint {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-size: 13px;
-  color: var(--on-surface-variant);
-}
-
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--primary);
   flex: none;
+}
+
+.result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.result-files-head {
+  margin-top: 2px;
+}
+
+.result-link {
+  align-self: flex-start;
 }
 
 .result {
@@ -1807,16 +1701,6 @@ onUnmounted(() => {
 
 .vreason {
   flex: none;
-}
-
-.link-inline {
-  align-self: flex-start;
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 4px 0;
 }
 
 .acc-check {

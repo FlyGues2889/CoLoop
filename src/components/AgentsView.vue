@@ -3,6 +3,12 @@ import { ref, onMounted, computed, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SecurityView from "./SecurityView.vue";
 import AgentLogo from "./AgentLogo.vue";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3IconButton from "./m3/M3IconButton.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project", null);
 const agents = ref([]);
@@ -10,7 +16,6 @@ const checks = ref({});
 const models = ref({});
 const running = ref({});
 const openId = ref(null);
-const error = ref("");
 
 function fmt(ts) {
   if (!ts) return "";
@@ -62,13 +67,12 @@ async function refresh() {
     }
     loadModels();
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
 async function runOne(a, expand = true) {
   if (running.value[a.id]) return;
-  error.value = "";
   running.value = { ...running.value, [a.id]: true };
   try {
     const res = await invoke("run_check", { agent: a.id, root: proj?.root || null });
@@ -79,7 +83,7 @@ async function runOne(a, expand = true) {
     );
     if (expand) openId.value = a.id;
   } catch (e) {
-    error.value = `${a.display} 自检失败：${e}`;
+    showError(`${a.display} 自检失败：${e}`);
   } finally {
     running.value = { ...running.value, [a.id]: false };
   }
@@ -103,25 +107,21 @@ onMounted(refresh);
 
 <template>
   <div class="page agents-page">
-    <header class="page-head">
-      <h1>Agent</h1>
-      <div class="page-actions">
-        <button class="btn btn-tonal" :disabled="anyRunning" @click="runAll">
-          <span v-if="anyRunning" class="dot accent pulse" aria-hidden="true"></span>
-          <span v-else class="msr" aria-hidden="true">fact_check</span>
+    <M3PageHeader title="Agent">
+      <template #actions>
+        <M3Button variant="tonal" icon="fact_check" :loading="anyRunning" :disabled="anyRunning" @click="runAll">
           {{ anyRunning ? "自检中" : "全部自检" }}
-        </button>
-      </div>
-    </header>
-
-    <p v-if="error" class="err">{{ error }}</p>
+        </M3Button>
+      </template>
+    </M3PageHeader>
 
     <div class="stack">
-      <section
+      <M3Card
         v-for="a in agents"
         :key="a.id"
-        class="panel agent-card"
-        :class="{ open: openId === a.id }"
+        class="agent-card"
+        :variant="openId === a.id ? 'elevated' : 'filled'"
+        pad="10px 14px 10px 12px"
       >
         <div class="row">
           <button
@@ -133,47 +133,47 @@ onMounted(refresh);
             <span class="meta grow">
               <span class="name-row">
                 <span class="name">{{ a.display }}</span>
-                <span
+                <M3Pill
                   v-if="models[a.id]?.effective || a.model"
-                  class="pill neutral mono model-pill"
+                  class="model-pill"
+                  tone="neutral"
+                  mono
                   :title="[models[a.id]?.label, models[a.id]?.note].filter(Boolean).join(' · ') || models[a.id]?.model || ''"
                 >
                   {{ models[a.id]?.effective || a.model }}
-                </span>
-                <span
+                </M3Pill>
+                <M3Pill
                   v-else-if="models[a.id] && !models[a.id].ok"
-                  class="pill neutral"
+                  tone="neutral"
                   :title="models[a.id].note || ''"
                 >
                   模型未知
-                </span>
+                </M3Pill>
               </span>
               <span class="tiny mono path">{{ a.bin }}</span>
             </span>
           </button>
 
-          <span class="pill" :class="status(a).cls">
+          <M3Pill :tone="status(a).cls">
             <span v-if="running[a.id]" class="dot accent pulse" aria-hidden="true"></span>
             {{ status(a).text }}
-          </span>
+          </M3Pill>
 
-          <button
-            class="btn btn-tonal btn-sm"
+          <M3Button
+            variant="tonal"
+            size="sm"
+            icon="fact_check"
+            :loading="running[a.id]"
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
           >
-            <span v-if="running[a.id]" class="dot accent pulse" aria-hidden="true"></span>
-            <span v-else class="msr" aria-hidden="true">fact_check</span>
             {{ running[a.id] ? "自检中" : "自检" }}
-          </button>
-          <button
-            class="icon-toggle"
-            :aria-expanded="openId === a.id"
-            :aria-label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
+          </M3Button>
+          <M3IconButton
+            :icon="openId === a.id ? 'close' : 'expand_more'"
+            :label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
             @click="toggle(a.id)"
-          >
-            <span class="msr" aria-hidden="true">{{ openId === a.id ? "close" : "expand_more" }}</span>
-          </button>
+          />
         </div>
 
         <div v-if="openId === a.id || running[a.id]" class="probes">
@@ -188,7 +188,7 @@ onMounted(refresh);
               <div class="probe-text">
                 <div class="pname">
                   {{ p.name }}
-                  <span class="pill" :class="p.passed ? 'ok' : 'bad'">{{ p.passed ? "通过" : "未通过" }}</span>
+                  <M3Pill :tone="p.passed ? 'ok' : 'bad'">{{ p.passed ? "通过" : "未通过" }}</M3Pill>
                 </div>
                 <div class="pdetail">{{ p.detail }}</div>
               </div>
@@ -198,7 +198,7 @@ onMounted(refresh);
 
           <p v-else class="quiet">还没有自检记录</p>
         </div>
-      </section>
+      </M3Card>
     </div>
 
     <SecurityView embedded />
@@ -211,12 +211,7 @@ onMounted(refresh);
 }
 
 .agent-card {
-  padding: 10px 14px 10px 12px;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.agent-card.open {
-  background: var(--surface-container-high);
+  transition: background var(--dur-expressive-default-effects) var(--ease-expressive-default-effects);
 }
 
 .agent-main {
@@ -280,26 +275,6 @@ onMounted(refresh);
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.icon-toggle {
-  width: 36px;
-  height: 36px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--on-surface-variant);
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.icon-toggle:hover {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
 }
 
 .probe {

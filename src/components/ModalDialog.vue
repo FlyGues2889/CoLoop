@@ -2,6 +2,7 @@
 /* 统一弹窗骨架：头部与底部操作固定，仅中间内容滚动；
    内容溢出时在头/底分界处出现 1px 细分界线。 */
 import { ref, onMounted, onUnmounted, nextTick } from "vue";
+import M3IconButton from "./m3/M3IconButton.vue";
 
 const props = defineProps({
   title: { type: String, default: "" },
@@ -61,9 +62,7 @@ onUnmounted(() => {
           <slot name="head" />
         </div>
         <slot name="head-actions" />
-        <button v-if="closable" class="md-x" aria-label="关闭" @click="emit('close')">
-          <span class="msr" aria-hidden="true">close</span>
-        </button>
+        <M3IconButton v-if="closable" icon="close" label="关闭" size="sm" @click="emit('close')" />
       </header>
 
       <div ref="bodyEl" class="md-body" @scroll.passive="measure">
@@ -147,26 +146,6 @@ onUnmounted(() => {
   font-size: 13px;
   line-height: 18px;
   color: var(--on-surface-variant);
-}
-
-.md-x {
-  flex: none;
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--on-surface-variant);
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.md-x:hover {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
 }
 
 .md-body {
