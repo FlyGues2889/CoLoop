@@ -1,5 +1,12 @@
 [
   {
+    "id": "k-8a3e8b47",
+    "text": "任务「修复」完成：合并冲突内容",
+    "status": "candidate",
+    "created_at": 1797615684,
+    "source": "t-8a3c6156"
+  },
+  {
     "id": "k-8846515b",
     "text": "任务「写一页演示文档」完成：在 docs/m2-demo.md 新建文件，内容为一行：# CoLoop M2 演示。只做这一件事，不要修改其他文件。",
     "status": "confirmed",

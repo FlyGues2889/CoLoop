@@ -1,5 +1,34 @@
 [
   {
+    "id": "t-8a3c6156",
+    "title": "修复",
+    "goal": "合并冲突内容",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "review",
+    "created_at": 1797615556,
+    "updated_at": 1797615684,
+    "session_id": "70c966a6-3e86-42d2-80f4-8e6833ce9cf4",
+    "branch": "task/general/t-8a3c6156",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a3c6156",
+    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-8a3c6156): 修复 --quiet 失败：On branch task/general/t-8a3c6156\nnothing to commit, working tree clean",
+    "last_reply": "合并完成，提交为 `5d9903b merge task/general/t-8a185d16`。\n\n- 冲突只在 `src/components/ProjectsView.vue` 的板块详情弹窗标题：保留任务分支的根目录显示 `./`，其余主分支的 UI 调整（板块标签、图例简化等）照旧保留。\n- 其余 17 个改动文件自动合并成功，`src/App.vue` 两侧改动也都保留。\n- 前端 `vite build` 验证通过。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [
+      "t-8a185d16"
+    ],
+    "resolved_by": null
+  },
+  {
     "id": "t-8a185d16",
     "title": "优化",
     "goal": "修改一下：\n1.板块的排序是先排文件夹，再排文件，再正常按照字母顺序排列。根目录改为./这样表示\n2.引用之前的任务要显示正文内容，最多8个字，不足就补齐空白\n3.为必要的分类chip和切换开关添加图标，同时检查所有图标的应用是不是真的正确符合使用习惯\n4.在更多地方添加合适的动画，但不要过于夸张\n5.会话应该一直查看它是否真的还在运行，而不是粗暴地超过15分钟自动失败，有可能是因为任务所需时间长\n6.知识页改为知识库页面，存放项目共同规范和共识。此前的通知和状态判断放到任务里",
