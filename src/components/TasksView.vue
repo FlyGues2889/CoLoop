@@ -29,6 +29,7 @@ const busy = ref(false);
 const agentModels = ref({});
 const modelLoading = ref({});
 const paths = ref(null);
+const autosaveNote = ref("");
 
 /* ---- 派发过程中的实时状态（后端每条事件都会推 task-event） ---- */
 const live = ref({ taskId: null, startedAt: 0, events: [], reply: "", thought: "", last: "" });
@@ -259,7 +260,9 @@ function startNew() {
   error.value = "";
   flash.value = "";
   dresult.value = null;
+  autosaveNote.value = "";
   editing.value = {
+    id: "",
     title: "",
     goal: "",
     acceptanceText: "",
@@ -293,23 +296,22 @@ const workspacePreview = computed(() => {
   return dir ? `${dir}\\<任务 ID>` : "";
 });
 
-function cancelEdit() {
-  editing.value = null;
+function hasDraftContent(e) {
+  return !!(e && (e.title.trim() || e.goal.trim() || e.acceptanceText.trim()));
 }
 
-async function saveNew() {
-  if (!editingCanSave.value) return;
-  const e = editing.value;
-  const task = {
-    id: "",
-    title: e.title.trim(),
+function draftTask(e) {
+  const title = e.title.trim();
+  return {
+    id: e.id || "",
+    title: title || "未命名任务",
     goal: e.goal.trim(),
     acceptance: e.acceptanceText
       .split("\n")
       .map((x) => x.trim())
       .filter(Boolean)
       .map((text) => ({ text, done: false })),
-    agent: e.agent,
+    agent: e.agent || "",
     model: e.model || null,
     thought_config_id: e.thoughtLevel ? thoughtInfo(e.agent)?.id || null : null,
     thought_level: e.thoughtLevel || null,
@@ -318,14 +320,81 @@ async function saveNew() {
     sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
     status: "draft",
   };
-  try {
-    const list = await invoke("task_upsert", { root: proj.root, task });
-    tasks.value = list;
-    editing.value = null;
-    if (list.length) selectedId.value = list[0].id;
-  } catch (err) {
-    error.value = String(err);
+}
+
+let autosaveTimer = null;
+let autosavePromise = null;
+let autosaveQueued = false;
+
+async function saveDraftNow(e, root) {
+  const task = draftTask(e);
+  const wasNew = !task.id;
+  const list = await invoke("task_upsert", { root, task });
+  if (wasNew && list.length) e.id = list[0].id;
+  if (proj.root === root) tasks.value = list;
+  return list;
+}
+
+/* 串行执行暂存，避免连续输入时并发创建出多个草稿 */
+function requestDraftSave() {
+  autosaveQueued = true;
+  if (!autosavePromise) {
+    autosavePromise = (async () => {
+      let ok = true;
+      try {
+        while (autosaveQueued) {
+          autosaveQueued = false;
+          const e = editing.value;
+          if (!e || !hasDraftContent(e) || !proj.root) break;
+          autosaveNote.value = "自动暂存中…";
+          await saveDraftNow(e, proj.root);
+          autosaveNote.value = "已自动暂存";
+        }
+      } catch (err) {
+        ok = false;
+        autosaveNote.value = "";
+        error.value = String(err);
+      } finally {
+        autosavePromise = null;
+      }
+      return ok;
+    })();
   }
+  return autosavePromise;
+}
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  if (!editing.value) return;
+  autosaveNote.value = "";
+  autosaveTimer = setTimeout(() => {
+    autosaveTimer = null;
+    if (editing.value && hasDraftContent(editing.value)) requestDraftSave();
+  }, 600);
+}
+
+async function cancelEdit() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  if (editing.value && hasDraftContent(editing.value)) {
+    await requestDraftSave();
+  }
+  editing.value = null;
+  autosaveNote.value = "";
+}
+
+async function saveNew() {
+  if (!editingCanSave.value) return;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  const e = editing.value;
+  const ok = await requestDraftSave();
+  if (!ok || editing.value !== e) return;
+  editing.value = null;
+  autosaveNote.value = "";
+  if (e.id) selectedId.value = e.id;
+  else if (tasks.value.length) selectedId.value = tasks.value[0].id;
 }
 
 async function saveTask(t) {
@@ -532,6 +601,24 @@ watch(
     if (id) ensureModels(id);
   }
 );
+watch(
+  () =>
+    editing.value
+      ? JSON.stringify([
+          editing.value.title,
+          editing.value.goal,
+          editing.value.acceptanceText,
+          editing.value.agent,
+          editing.value.model,
+          editing.value.thoughtLevel,
+          editing.value.sectorMode,
+          editing.value.sectors || [],
+        ])
+      : "",
+  () => {
+    if (editing.value) scheduleAutosave();
+  }
+);
 onMounted(async () => {
   loadAgents();
   timer = setInterval(() => (now.value = Date.now()), 1000);
@@ -539,6 +626,9 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  if (editing.value && hasDraftContent(editing.value)) void requestDraftSave();
   if (unlisten) unlisten();
   if (timer) clearInterval(timer);
 });
@@ -587,7 +677,7 @@ onUnmounted(() => {
           <ModalDialog
             v-if="editing"
             title="新建任务"
-            subtitle="先存草稿，再单独派发给 Agent"
+            subtitle="先暂存，再单独派发给 Agent"
             :width="660"
             aria-label="新建任务"
             @close="cancelEdit"
@@ -701,11 +791,12 @@ onUnmounted(() => {
             </div>
 
             <template #foot>
+              <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
               <button class="btn btn-ghost" @click="cancelEdit">
                 <span class="msr" aria-hidden="true">close</span>取消
               </button>
               <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">
-                <span class="msr" aria-hidden="true">save</span>保存草稿
+                <span class="msr" aria-hidden="true">save</span>暂存
               </button>
             </template>
           </ModalDialog>
