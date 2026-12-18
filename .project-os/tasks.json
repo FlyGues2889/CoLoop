@@ -1,11 +1,41 @@
 [
   {
+    "id": "t-8968316d",
+    "title": "增加功能",
+    "goal": "为新建任务在没有点击保存草稿的时候自动保存，将保存草稿改为暂存",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "review",
+    "created_at": 1797601636,
+    "updated_at": 1797601846,
+    "session_id": "0ea94db9-cbd7-46d1-8555-53841f8eeec3",
+    "branch": "task/general/t-8968316d",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8968316d",
+    "note": "已提交 2 个改动文件到 task/general/t-8968316d；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8968316d",
+    "last_reply": "修改已完成，涉及 `src/components/TasksView.vue`：\n\n- 新建任务时，输入内容 600ms 后会自动暂存为草稿；未触发防抖时，点「取消」或关闭弹窗也会先保存。只打开不填写则不会生成空草稿。\n- 同一份草稿会持续更新同一个任务，不会重复创建；弹窗底部会显示「自动暂存中…」或「已自动暂存」。\n- 「保存草稿」按钮改为「暂存」。点击它仍会立即保存并关闭弹窗；副标题也同步改为「先暂存，再单独派发给 Agent」。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/TasksView.vue"
+    ]
+  },
+  {
     "id": "t-88e56b91",
     "title": "检查文档",
     "goal": "检查文档的表述与项目是否保持统一，同时删除冗余内容",
     "acceptance": [],
     "agent": "doubao",
     "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
     "sector": null,
     "sectors": [],
     "sector_mode": "fixed",
@@ -17,7 +47,10 @@
     "session_id": "88921fa7-0259-469f-8da9-13f7c329a1b9",
     "branch": "task/general/t-88e56b91",
     "worktree": "C:\\Users\\LviFly\\AppData\\Local\\CoLoop\\worktrees\\Coloop\\t-88e56b91",
-    "note": "已合并 task/general/t-88e56b91 到 main（803a911）"
+    "note": "已合并 task/general/t-88e56b91 到 main（803a911）",
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": []
   },
   {
     "id": "t-demo0001",
@@ -31,6 +64,8 @@
     ],
     "agent": "opencode",
     "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
     "sector": "docs",
     "sectors": [],
     "sector_mode": "",
@@ -42,6 +77,9 @@
     "session_id": "ses_d77ba119cffe65QlaAogOjLuyK",
     "branch": "task/docs/t-demo0001",
     "worktree": "C:\\Users\\LviFly\\AppData\\Local\\CoLoop\\worktrees\\Coloop\\t-demo0001",
-    "note": "已合并 task/docs/t-demo0001 到 main（2f9402e）"
+    "note": "已合并 task/docs/t-demo0001 到 main（2f9402e）",
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": []
   }
 ]
