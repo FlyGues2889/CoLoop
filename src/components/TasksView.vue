@@ -956,7 +956,7 @@ onUnmounted(() => {
     <ActivityView v-if="mode === 'activity'" embedded />
 
     <template v-else>
-      <M3EmptyState v-if="!proj.root" title="还没有项目">
+      <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
         <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
       </M3EmptyState>
 
@@ -1163,6 +1163,7 @@ onUnmounted(() => {
           <div class="list">
             <M3EmptyState
               v-if="!visible.length"
+              :icon="tasks.length ? 'filter_alt_off' : 'checklist'"
               :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
             />
             <TransitionGroup v-else name="list" tag="div" class="list-inner">
@@ -1537,7 +1538,7 @@ onUnmounted(() => {
               </div>
             </M3Card>
 
-            <M3EmptyState v-else title="还没有任务" />
+            <M3EmptyState v-else icon="checklist" title="还没有任务" />
           </div>
         </div>
       </template>

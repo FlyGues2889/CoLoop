@@ -114,7 +114,7 @@ onUnmounted(() => {
       </template>
     </M3PageHeader>
 
-    <M3EmptyState v-if="!sessions.length && !loading" title="还没有执行记录">
+    <M3EmptyState v-if="!sessions.length && !loading" icon="history" title="还没有执行记录" sub="任务派发并开始执行后，这里会出现会话与事件记录" fill>
       <M3Button variant="filled" icon="checklist" @click="go('tasks')">去任务</M3Button>
     </M3EmptyState>
 

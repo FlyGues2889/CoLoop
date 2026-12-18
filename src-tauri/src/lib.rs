@@ -450,6 +450,21 @@ fn project_forget(root: String) -> Vec<ProjectEntry> {
     forget_project(&root)
 }
 
+/// 弹出系统文件夹选择框，返回选中的本机文件夹路径；取消返回 None
+#[tauri::command]
+async fn pick_project_folder(window: tauri::WebviewWindow) -> Option<String> {
+    tokio::task::spawn_blocking(move || {
+        rfd::FileDialog::new()
+            .set_title("选择项目文件夹")
+            .set_parent(&window)
+            .pick_folder()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 // ---------------- 任务 ----------------
 
 #[tauri::command]
@@ -1328,6 +1343,7 @@ pub fn run() {
             projects_list,
             project_open,
             project_forget,
+            pick_project_folder,
             tasks_list,
             task_upsert,
             task_delete,

@@ -400,15 +400,17 @@ watch(
 
     <p v-if="flash" class="flash">{{ flash }}</p>
 
-    <M3EmptyState v-if="!proj.root" title="还没有项目">
+    <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
       <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
     </M3EmptyState>
 
     <template v-else-if="info">
       <M3EmptyState
         v-if="!info.is_git"
+        icon="call_split"
         :title="`${info.name} 还不是 Git 仓库`"
         sub="在项目目录执行 git init 并首次提交"
+        fill
       />
 
       <template v-else>
@@ -481,6 +483,7 @@ watch(
             </template>
             <M3EmptyState
               v-else
+              :icon="filter === 'history' ? 'history' : 'call_split'"
               :title="filter === 'history' ? '还没有历史记录' : '没有该类分支'"
             />
           </div>
@@ -616,13 +619,13 @@ watch(
               </div>
             </M3Card>
 
-            <M3EmptyState v-else title="选择一个分支" />
+            <M3EmptyState v-else icon="touch_app" title="选择一个分支" />
           </div>
         </div>
       </template>
     </template>
 
-    <M3EmptyState v-else title="正在扫描…" />
+    <M3EmptyState v-else title="正在扫描…" icon="manage_search" fill />
 
     <Transition name="modal">
     <ModalDialog
