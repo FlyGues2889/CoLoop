@@ -27,7 +27,7 @@ const safeTone = computed(() => {
   gap: 5px;
   height: 24px;
   padding: 0 10px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--surface-container-highest);
   color: var(--on-surface-variant);
   font-size: 12px;

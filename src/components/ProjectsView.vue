@@ -410,7 +410,7 @@ onUnmounted(() => {
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <!-- 嵌套圆角矩形项目地图 -->
-      <M3SectionLabel>板块包含</M3SectionLabel>
+      <M3SectionLabel>板块</M3SectionLabel>
 
       <section class="atlas" :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`">
         <div class="atlas-title">
@@ -476,7 +476,6 @@ onUnmounted(() => {
                     />
                     <span class="tiny sec-agent-names">
                       <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
-                        <span :class="a.active ? 'ag-active' : 'ag-past'">{{ agentOf(a.agent).name }}</span>
                         <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
                       </template>
                     </span>
@@ -535,7 +534,6 @@ onUnmounted(() => {
                     />
                     <span class="tiny sec-agent-names">
                       <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
-                        <span :class="a.active ? 'ag-active' : 'ag-past'">{{ agentOf(a.agent).name }}</span>
                         <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
                       </template>
                     </span>
@@ -544,58 +542,19 @@ onUnmounted(() => {
               </button>
             </div>
           </template>
-        </div>
-      </section>
-
-      <!-- 图例：移至底部，分类各占一行 -->
-      <section class="map-legend" aria-label="图例">
-        <div class="legend-row">
-          <span class="legend-title">经手 AI</span>
-          <span class="legend-items">
-            <span v-for="(a, k) in AGENTS" :key="k" class="ag">
-              <AgentLogo :agent="k" :size="18" />{{ a.name }}
-            </span>
-            <span class="lg legend-note">实色 = 执行中 · 低透明度 = 经手过</span>
-          </span>
-        </div>
-        <div v-if="langRank.length" class="legend-row">
-          <span class="legend-title">语言构成</span>
+          <div v-if="langRank.length" class="legend-row">
           <span class="legend-items">
             <span v-for="ln in langRank" :key="ln" class="lg">
               <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
             </span>
           </span>
         </div>
-        <div class="legend-row">
-          <span class="legend-title">板块状态</span>
-          <span class="legend-items">
-            <span class="lg">
-              <span class="sec-state busy" aria-hidden="true">
-                <span class="msr-fill">progress_activity</span>
-              </span>执行中
-            </span>
-            <span class="lg">
-              <span class="sec-state wait" aria-hidden="true">
-                <span class="msr">fact_check</span>
-              </span>待审批
-            </span>
-            <span class="lg">
-              <span class="sec-state review" aria-hidden="true">
-                <span class="msr">rate_review</span>
-              </span>待审查
-            </span>
-            <span class="lg">
-              <span class="sec-state failed" aria-hidden="true">
-                <span class="msr">error</span>
-              </span>任务失败
-            </span>
-            <span class="lg">
-              <span class="sec-state dirty" aria-hidden="true">
-                <span class="msr">edit_note</span>
-              </span>未提交改动
-            </span>
-          </span>
         </div>
+      </section>
+
+      <!-- 图例：移至底部，分类各占一行 -->
+      <section class="map-legend" aria-label="图例">
+        
       </section>
 
       <!-- 分支 -->
@@ -642,7 +601,7 @@ onUnmounted(() => {
       <ModalDialog
         v-if="detail"
         :title="detail.name"
-        :subtitle="`${detail.dir === '.' ? '根目录' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
+        :subtitle="`${detail.dir === '.' ? './' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
         :width="540"
         :aria-label="`${detail.name} 板块详情`"
         @close="detail = null"
@@ -819,7 +778,6 @@ onUnmounted(() => {
   margin-top: 12px;
   padding: 14px 18px;
   border-radius: var(--r-xl);
-  background: var(--surface-container);
 }
 
 .legend-row {
@@ -893,6 +851,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 12px;
+
+  margin-left: 4px;
 }
 
 /* 未被包裹的独立板块：同一行内顶部对齐 */

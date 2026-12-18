@@ -242,9 +242,6 @@ onUnmounted(() => {
       <div class="tb-brand" data-tauri-drag-region>
         <span class="tb-mark" aria-hidden="true"><img src="/appIcon.png" alt="" /></span>
         <span class="tb-name" data-tauri-drag-region>CoLoop</span>
-        <span class="tb-div" aria-hidden="true"></span>
-        <span class="tb-proj" data-tauri-drag-region>{{ curName }}</span>
-        <span class="tb-branch" data-tauri-drag-region>{{ curSub }}</span>
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
@@ -391,8 +388,6 @@ onUnmounted(() => {
   justify-content: center;
   border-radius: 6px;
   overflow: hidden;
-  background: var(--surface-container-lowest);
-  box-shadow: inset 0 0 0 1px var(--outline-variant);
 }
 
 .tb-mark img {

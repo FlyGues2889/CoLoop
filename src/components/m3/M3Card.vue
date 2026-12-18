@@ -22,7 +22,7 @@ defineProps({
 }
 
 .m3-card--filled {
-  background: var(--surface-container-highest);
+  background: var(--surface-container-low);
 }
 
 .m3-card--outlined {
