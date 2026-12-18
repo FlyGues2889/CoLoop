@@ -2,17 +2,35 @@
 defineProps({
   selected: { type: Boolean, default: false },
 });
+const emit = defineEmits(["click"]);
+
+function onKey(e) {
+  // 卡片内的图标按钮自己处理键盘事件，不触发选中
+  if (e.target !== e.currentTarget) return;
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    emit("click", e);
+  }
+}
 </script>
 
 <template>
-  <button type="button" class="m3-list-item" :class="{ 'is-selected': selected }">
+  <div
+    class="m3-list-item"
+    :class="{ 'is-selected': selected }"
+    role="button"
+    tabindex="0"
+    @click="emit('click', $event)"
+    @keydown.enter="onKey"
+    @keydown.space="onKey"
+  >
     <span class="m3-li-top">
       <span class="m3-li-title"><slot name="title" /></span>
       <span class="m3-li-spacer"></span>
       <slot name="trailing" />
     </span>
     <span v-if="$slots.meta" class="m3-li-meta"><slot name="meta" /></span>
-  </button>
+  </div>
 </template>
 
 <style scoped>

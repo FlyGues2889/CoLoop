@@ -39,20 +39,15 @@ defineProps({
   letter-spacing: 0.007em;
   white-space: nowrap;
   transition:
-    background-color var(--dur-expressive-fast-effects) var(--ease-expressive-fast-effects),
-    color var(--dur-expressive-fast-effects) var(--ease-expressive-fast-effects),
-    border-color var(--dur-expressive-fast-effects) var(--ease-expressive-fast-effects),
-    border-radius var(--dur-expressive-fast-spatial) var(--ease-expressive-fast-spatial),
-    opacity var(--dur-expressive-fast-effects) var(--ease-expressive-fast-effects);
+    background-color 140ms var(--ease-effects),
+    color 140ms var(--ease-effects),
+    border-color 140ms var(--ease-effects),
+    opacity 140ms var(--ease-effects);
 }
 
 .m3-chip:hover:not(:disabled) {
   background: color-mix(in srgb, var(--on-surface) 8%, transparent);
   color: var(--on-surface);
-}
-
-.m3-chip:active:not(:disabled) {
-  border-radius: var(--r-sm);
 }
 
 .m3-chip.is-selected {

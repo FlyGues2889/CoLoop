@@ -6,6 +6,7 @@ import M3Button from "./m3/M3Button.vue";
 import M3Card from "./m3/M3Card.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -134,6 +135,7 @@ onMounted(load);
 
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
+    <M3LoadingOverlay :show="loading" label="正在加载安全信息…" />
     <M3PageHeader v-if="!embedded" title="安全">
       <template #actions>
         <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
@@ -196,6 +198,10 @@ onMounted(load);
 <style scoped>
 .sec-page {
   max-width: 920px;
+}
+
+.sec-embed {
+  position: relative;
 }
 
 .layer-panel {

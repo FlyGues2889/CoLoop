@@ -7,6 +7,7 @@ import M3Card from "./m3/M3Card.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3MetaList from "./m3/M3MetaList.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -132,6 +133,7 @@ onMounted(load);
 
 <template>
   <div class="page set-page">
+    <M3LoadingOverlay :show="loading" label="正在加载设置…" />
     <M3PageHeader title="设置">
       <template #actions>
         <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">刷新</M3Button>

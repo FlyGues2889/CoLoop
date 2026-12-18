@@ -15,7 +15,9 @@ import M3Button from "./components/m3/M3Button.vue";
 import { showError } from "./composables/useSnackbar.js";
 
 const tab = ref("map");
-const perm = ref(null);
+/* 并行任务可能同时请求权限：按到达顺序排队，一次显示一个 */
+const permQueue = ref([]);
+const perm = computed(() => permQueue.value[0] || null);
 let unlisten = null;
 let unWinState = null;
 
@@ -187,20 +189,22 @@ async function removeCurrent() {
 provide("perm", perm);
 
 async function answer(allow, remember = false) {
-  const req = perm.value;
-  perm.value = null;
-  if (req) {
-    try {
-      await invoke("answer_permission", { id: req.id, allow, remember });
-    } catch (e) {
-      console.error("answer_permission failed", e);
-    }
+  const req = permQueue.value[0];
+  if (!req) return;
+  permQueue.value = permQueue.value.slice(1);
+  try {
+    await invoke("answer_permission", { id: req.id, allow, remember });
+  } catch (e) {
+    console.error("answer_permission failed", e);
   }
 }
 
 onMounted(async () => {
   unlisten = await listen("permission-request", (event) => {
-    perm.value = event.payload;
+    const p = event.payload;
+    if (!p || !p.id) return;
+    if (permQueue.value.some((x) => x.id === p.id)) return;
+    permQueue.value = [...permQueue.value, p];
   });
   if (appWindow) {
     try {

@@ -10,6 +10,8 @@ import M3Chip from "./m3/M3Chip.vue";
 import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3ListItem from "./m3/M3ListItem.vue";
+import M3IconButton from "./m3/M3IconButton.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -21,7 +23,7 @@ const pre = ref({});
 const logs = ref({});
 const merging = ref(null);
 const deleting = ref(null);
-const completing = ref(null);
+const completing = ref({});
 const confirmDel = ref(null);
 const flash = ref("");
 const loading = ref(false);
@@ -39,6 +41,19 @@ const STATUS = {
   failed: { label: "失败", cls: "bad" },
 };
 const DONE_STATUSES = ["merged", "completed"];
+
+function canMarkComplete(status) {
+  return !["merged", "completed", "running"].includes(status);
+}
+function isCompleting(key) {
+  return !!completing.value[key];
+}
+function setCompleting(key, on) {
+  const next = { ...completing.value };
+  if (on) next[key] = true;
+  else delete next[key];
+  completing.value = next;
+}
 
 function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral" };
@@ -285,11 +300,11 @@ async function mergeBranch(branch) {
   }
 }
 
-/* 手动标记完成：系统未识别到完成时兜底 */
+/* 手动标记完成：系统未识别到完成时兜底（引用的旧任务由后端一并完成） */
 async function markCompleteBranch(branch) {
-  if (!branch || completing.value) return;
+  if (!branch || isCompleting(branch)) return;
   flash.value = "";
-  completing.value = branch;
+  setCompleting(branch, true);
   try {
     const res = await invoke("branch_mark_complete", { root: proj.root, branch });
     flash.value = res.message || `已标记完成：${branch}`;
@@ -297,14 +312,14 @@ async function markCompleteBranch(branch) {
   } catch (e) {
     showError(e);
   } finally {
-    completing.value = null;
+    setCompleting(branch, false);
   }
 }
 
 async function markCompleteTask(t) {
-  if (!t || completing.value) return;
+  if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
   flash.value = "";
-  completing.value = t.branch || t.id;
+  setCompleting(t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
     flash.value = `「${res.title || t.title}」已标记完成`;
@@ -312,7 +327,7 @@ async function markCompleteTask(t) {
   } catch (e) {
     showError(e);
   } finally {
-    completing.value = null;
+    setCompleting(t.id, false);
   }
 }
 
@@ -368,6 +383,7 @@ watch(
 
 <template>
   <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
+    <M3LoadingOverlay :show="loading" label="正在加载分支…" />
     <M3PageHeader title="分支">
       <template #actions>
         <M3Button
@@ -437,7 +453,17 @@ watch(
                       <span class="ttl mono">{{ it.kind === "branch" ? it.branch.name : it.branchName }}</span>
                     </template>
                     <template #trailing>
-                      <M3Pill :tone="it.pill.cls">{{ it.pill.text }}</M3Pill>
+                      <span class="trail">
+                        <M3Pill :tone="it.pill.cls">{{ it.pill.text }}</M3Pill>
+                        <M3IconButton
+                          v-if="it.task && canMarkComplete(it.task.status)"
+                          icon="task_alt"
+                          label="标记完成"
+                          size="xs"
+                          :loading="isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)"
+                          @click.stop="it.kind === 'branch' ? markCompleteBranch(it.branch.name) : markCompleteTask(it.task)"
+                        />
+                      </span>
                     </template>
                     <template #meta>
                       <span class="tmeta">
@@ -482,15 +508,15 @@ watch(
                     {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
                   </M3Button>
                   <M3Button
-                    v-if="sel.task && !DONE_STATUSES.includes(sel.task.status)"
-                    variant="tonal"
+                    v-if="sel.task && canMarkComplete(sel.task.status)"
+                    variant="text"
                     icon="task_alt"
-                    :loading="completing === sel.branch.name"
-                    :disabled="!!merging || !!deleting || completing === sel.branch.name"
+                    :loading="isCompleting(sel.branch.name)"
+                    :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
                     title="系统未识别完成时，手动把分支关联的任务标记为已完成"
                     @click="markCompleteBranch(sel.branch.name)"
                   >
-                    {{ completing === sel.branch.name ? "标记中" : "标记完成" }}
+                    {{ isCompleting(sel.branch.name) ? "标记中" : "标记完成" }}
                   </M3Button>
                   <M3Button
                     variant="tonal"
@@ -554,16 +580,16 @@ watch(
                   </div>
                   <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
                 </div>
-                <div v-if="!DONE_STATUSES.includes(sel.task.status)" class="row ops">
+                <div v-if="canMarkComplete(sel.task.status)" class="row ops">
                   <M3Button
-                    variant="tonal"
+                    variant="text"
                     icon="task_alt"
-                    :loading="completing === (sel.task.branch || sel.task.id)"
-                    :disabled="completing === (sel.task.branch || sel.task.id)"
+                    :loading="isCompleting(sel.task.id)"
+                    :disabled="isCompleting(sel.task.id)"
                     title="系统未识别完成时，手动把任务标记为已完成"
                     @click="markCompleteTask(sel.task)"
                   >
-                    {{ completing === (sel.task.branch || sel.task.id) ? "标记中" : "标记完成" }}
+                    {{ isCompleting(sel.task.id) ? "标记中" : "标记完成" }}
                   </M3Button>
                 </div>
               </div>
@@ -922,5 +948,12 @@ watch(
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
 }
 </style>

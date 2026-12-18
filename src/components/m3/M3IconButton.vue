@@ -8,6 +8,7 @@ defineProps({
   size: { type: String, default: "sm" },
   iconFilled: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
+  loading: { type: Boolean, default: false },
 });
 </script>
 
@@ -17,10 +18,15 @@ defineProps({
     class="m3-icon-btn"
     :class="[`m3-icon-btn--${variant}`, `m3-icon-btn--${size}`]"
     :aria-label="label"
+    :aria-busy="loading ? 'true' : undefined"
     :title="label"
-    :disabled="disabled"
+    :disabled="disabled || loading"
   >
-    <span class="m3-icon-btn__icon" :class="iconFilled ? 'msr-fill' : 'msr'" aria-hidden="true">{{ icon }}</span>
+    <span
+      class="m3-icon-btn__icon"
+      :class="[iconFilled && !loading ? 'msr-fill' : 'msr', { 'is-spinning': loading }]"
+      aria-hidden="true"
+    >{{ loading ? "progress_activity" : icon }}</span>
   </button>
 </template>
 
@@ -66,6 +72,22 @@ defineProps({
 
 .m3-icon-btn--xs .m3-icon-btn__icon {
   font-size: 20px;
+}
+
+.m3-icon-btn__icon.is-spinning {
+  animation: m3-icon-spin 0.9s linear infinite;
+}
+
+@keyframes m3-icon-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m3-icon-btn__icon.is-spinning {
+    animation: none;
+  }
 }
 
 .m3-icon-btn--standard:hover:not(:disabled) {

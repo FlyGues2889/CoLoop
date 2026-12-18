@@ -10,6 +10,7 @@ import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3Chip from "./m3/M3Chip.vue";
 import M3ListItem from "./m3/M3ListItem.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -104,6 +105,7 @@ onUnmounted(() => {
 
 <template>
   <div :class="embedded ? 'act-embed' : 'page act-page'">
+    <M3LoadingOverlay :show="loading || eventsLoading" :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'" />
     <M3PageHeader v-if="!embedded" title="活动">
       <template #actions>
         <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
@@ -202,6 +204,10 @@ onUnmounted(() => {
 <style scoped>
 .act-page {
   max-width: 1020px;
+}
+
+.act-embed {
+  position: relative;
 }
 
 .act-split {
