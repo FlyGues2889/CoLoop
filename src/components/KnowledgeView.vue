@@ -1,13 +1,19 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3EmptyState from "./m3/M3EmptyState.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
 
 const items = ref([]);
 const text = ref("");
-const error = ref("");
 const busy = ref(false);
 
 const candidates = computed(() => items.value.filter((x) => x.status !== "confirmed"));
@@ -32,18 +38,16 @@ async function load(r) {
     items.value = [];
     return;
   }
-  error.value = "";
   try {
     items.value = await invoke("knowledge_list", { root: r });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
 async function add() {
   if (!text.value.trim() || busy.value) return;
   busy.value = true;
-  error.value = "";
   try {
     items.value = await invoke("knowledge_upsert", {
       root: proj.root,
@@ -51,7 +55,7 @@ async function add() {
     });
     text.value = "";
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     busy.value = false;
   }
@@ -61,7 +65,7 @@ async function setStatus(it, status) {
   try {
     items.value = await invoke("knowledge_upsert", { root: proj.root, item: { ...it, status } });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -69,7 +73,7 @@ async function remove(it) {
   try {
     items.value = await invoke("knowledge_delete", { root: proj.root, id: it.id });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   }
 }
 
@@ -78,23 +82,14 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 <template>
   <div class="page kb-page">
-    <header class="page-head">
-      <h1>知识</h1>
-    </header>
+    <M3PageHeader title="知识" />
 
-    <p v-if="error" class="err">{{ error }}</p>
-
-    <div v-if="!proj.root" class="empty-card">
-      <p class="empty-title">还没有项目</p>
-      <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('map')">
-          <span class="msr" aria-hidden="true">map</span>去地图
-        </button>
-      </div>
-    </div>
+    <M3EmptyState v-if="!proj.root" title="还没有项目">
+      <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
+    </M3EmptyState>
 
     <template v-else>
-      <section class="panel add-panel">
+      <M3Card class="add-panel">
         <textarea
           v-model="text"
           class="input"
@@ -102,50 +97,51 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           aria-label="添加候选"
           placeholder="写一条项目约定"
         ></textarea>
-        <button class="btn btn-primary add-btn" :disabled="!text.trim() || busy" @click="add">
-          <span class="msr" aria-hidden="true">add</span>添加候选
-        </button>
-      </section>
+        <M3Button
+          class="add-btn"
+          variant="filled"
+          icon="add"
+          :disabled="!text.trim() || busy"
+          :loading="busy"
+          @click="add"
+        >添加候选</M3Button>
+      </M3Card>
 
-      <div class="group-label">
-        <span>待确认</span>
-        <span class="pill" :class="candidates.length ? 'warn' : 'neutral'">{{ candidates.length }}</span>
-      </div>
+      <M3SectionLabel>
+        待确认
+        <template #trailing>
+          <M3Pill :tone="candidates.length ? 'warn' : 'neutral'">{{ candidates.length }}</M3Pill>
+        </template>
+      </M3SectionLabel>
       <p v-if="!candidates.length" class="quiet">暂无候选</p>
-      <section v-else class="panel list-panel">
+      <M3Card v-else class="list-panel" pad="10px">
         <div v-for="it in candidates" :key="it.id" class="kitem">
           <div class="grow">
             <p class="ktext">{{ it.text }}</p>
             <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
           </div>
-          <button class="btn btn-tonal btn-sm" @click="setStatus(it, 'confirmed')">
-            <span class="msr" aria-hidden="true">check</span>确认
-          </button>
-          <button class="btn btn-ghost btn-sm" @click="remove(it)">
-            <span class="msr" aria-hidden="true">delete</span>删除
-          </button>
+          <M3Button variant="tonal" size="sm" icon="check" @click="setStatus(it, 'confirmed')">确认</M3Button>
+          <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
         </div>
-      </section>
+      </M3Card>
 
-      <div class="group-label">
-        <span>已确认</span>
-        <span class="pill" :class="confirmed.length ? 'ok' : 'neutral'">{{ confirmed.length }}</span>
-      </div>
+      <M3SectionLabel>
+        已确认
+        <template #trailing>
+          <M3Pill :tone="confirmed.length ? 'ok' : 'neutral'">{{ confirmed.length }}</M3Pill>
+        </template>
+      </M3SectionLabel>
       <p v-if="!confirmed.length" class="quiet">暂无已确认</p>
-      <section v-else class="panel list-panel">
+      <M3Card v-else class="list-panel" pad="10px">
         <div v-for="it in confirmed" :key="it.id" class="kitem">
           <div class="grow">
             <p class="ktext">{{ it.text }}</p>
             <span class="tiny">{{ sourceLabel(it) }} · {{ when(it.created_at) }}</span>
           </div>
-          <button class="btn btn-ghost btn-sm" @click="setStatus(it, 'candidate')">
-            <span class="msr" aria-hidden="true">undo</span>退回候选
-          </button>
-          <button class="btn btn-ghost btn-sm" @click="remove(it)">
-            <span class="msr" aria-hidden="true">delete</span>删除
-          </button>
+          <M3Button variant="text" size="sm" icon="undo" @click="setStatus(it, 'candidate')">退回候选</M3Button>
+          <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
         </div>
-      </section>
+      </M3Card>
     </template>
   </div>
 </template>

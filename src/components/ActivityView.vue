@@ -3,6 +3,14 @@ import { ref, computed, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3EmptyState from "./m3/M3EmptyState.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3Chip from "./m3/M3Chip.vue";
+import M3ListItem from "./m3/M3ListItem.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const go = inject("go", () => {});
@@ -12,7 +20,6 @@ const selectedId = ref(null);
 const events = ref([]);
 const loading = ref(false);
 const eventsLoading = ref(false);
-const error = ref("");
 const kindFilter = ref("all");
 const autoFollow = ref(true);
 let unlisten = null;
@@ -41,7 +48,7 @@ async function pick(id, manual = true) {
   try {
     events.value = await invoke("audit_events", { sessionId: id, limit: 600 });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     eventsLoading.value = false;
   }
@@ -49,7 +56,6 @@ async function pick(id, manual = true) {
 
 async function load() {
   loading.value = true;
-  error.value = "";
   try {
     sessions.value = await invoke("audit_sessions", { limit: 40 });
     if (sessions.value.length) {
@@ -61,7 +67,7 @@ async function load() {
       events.value = [];
     }
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     loading.value = false;
   }
@@ -98,56 +104,49 @@ onUnmounted(() => {
 
 <template>
   <div :class="embedded ? 'act-embed' : 'page act-page'">
-    <header v-if="!embedded" class="page-head">
-      <h1>活动</h1>
-      <button class="btn btn-tonal" :disabled="loading" @click="load">
-        <span class="msr" aria-hidden="true">refresh</span>
-        {{ loading ? "加载中" : "刷新" }}
-      </button>
-    </header>
+    <M3PageHeader v-if="!embedded" title="活动">
+      <template #actions>
+        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
+          {{ loading ? "加载中" : "刷新" }}
+        </M3Button>
+      </template>
+    </M3PageHeader>
 
-    <p v-if="error" class="err">{{ error }}</p>
-
-    <div v-if="!sessions.length && !loading" class="empty-card">
-      <p class="empty-title">还没有执行记录</p>
-      <div class="empty-actions">
-        <button class="btn btn-primary" @click="go('tasks')">
-          <span class="msr" aria-hidden="true">checklist</span>去任务
-        </button>
-      </div>
-    </div>
+    <M3EmptyState v-if="!sessions.length && !loading" title="还没有执行记录">
+      <M3Button variant="filled" icon="checklist" @click="go('tasks')">去任务</M3Button>
+    </M3EmptyState>
 
     <div v-else class="split act-split">
       <!-- 会话 -->
       <div class="list act-list">
-        <button
+        <M3ListItem
           v-for="s in sessions"
           :key="s.session_id"
-          class="item-btn"
-          :class="{ on: selectedId === s.session_id }"
+          :selected="selectedId === s.session_id"
           @click="pick(s.session_id)"
         >
-          <div class="row">
+          <template #title>
             <span class="aname">{{ NAMES[s.agent] || s.agent }}</span>
+          </template>
+          <template #trailing>
+            <M3Pill :tone="s.verdict_count ? 'accent' : 'neutral'">{{ s.verdict_count }} 裁决</M3Pill>
+          </template>
+          <template #meta>
+            <span class="mono">{{ s.session_id.slice(0, 8) }}…</span>
             <span class="grow"></span>
-            <span class="pill" :class="s.verdict_count ? 'accent' : 'neutral'">{{ s.verdict_count }} 裁决</span>
-          </div>
-          <div class="row">
-            <span class="mono tiny">{{ s.session_id.slice(0, 8) }}…</span>
-            <span class="grow"></span>
-            <span class="tiny">{{ fmtDay(s.last_at) }}</span>
-          </div>
-        </button>
+            <span>{{ fmtDay(s.last_at) }}</span>
+          </template>
+        </M3ListItem>
       </div>
 
       <!-- 详情 -->
       <div v-if="sel" class="act-detail">
-        <section class="panel">
+        <M3Card as="section" pad="18px 20px">
           <div class="row">
             <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
             <span class="grow"></span>
-            <span class="pill neutral">{{ sel.event_count }} 事件</span>
-            <span class="pill" :class="sel.verdict_count ? 'accent' : 'neutral'">{{ sel.verdict_count }} 裁决</span>
+            <M3Pill tone="neutral">{{ sel.event_count }} 事件</M3Pill>
+            <M3Pill :tone="sel.verdict_count ? 'accent' : 'neutral'">{{ sel.verdict_count }} 裁决</M3Pill>
           </div>
           <div class="tiny" style="margin-top: 6px; user-select: text">
             {{ sel.session_id }}
@@ -158,9 +157,9 @@ onUnmounted(() => {
 
           <div v-if="sel.verdicts.length" class="verdicts">
             <div v-for="(v, i) in sel.verdicts" :key="i" class="verdict">
-              <span class="pill" :class="v.decision === 'allow' ? 'ok' : 'bad'">
+              <M3Pill :tone="v.decision === 'allow' ? 'ok' : 'bad'">
                 {{ v.decision === "allow" ? "允许" : "拒绝" }}
-              </span>
+              </M3Pill>
               <span class="vmain">
                 <span class="vtool">{{ v.tool || v.kind }}</span>
                 <span class="mono vtarget">{{ v.target }}</span>
@@ -169,20 +168,20 @@ onUnmounted(() => {
             </div>
           </div>
           <p v-else class="quiet" style="margin-top: 10px">无权限裁决</p>
-        </section>
+        </M3Card>
 
-        <section class="panel events">
+        <M3Card as="section" class="events" pad="18px 20px">
           <div class="chips" style="margin-bottom: 10px">
-            <button
+            <M3Chip
               v-for="k in KINDS"
               :key="k[0]"
-              class="chip-btn sm"
-              :class="{ on: kindFilter === k[0] }"
+              :selected="kindFilter === k[0]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
+              :count="k[0] !== 'all' ? kindCounts[k[0]] || 0 : null"
               @click="kindFilter = k[0]"
             >
-              {{ k[1] }}<span v-if="k[0] !== 'all'" class="cnt">{{ kindCounts[k[0]] || 0 }}</span>
-            </button>
+              {{ k[1] }}
+            </M3Chip>
           </div>
 
           <p v-if="eventsLoading" class="quiet">读取事件…</p>
@@ -190,11 +189,11 @@ onUnmounted(() => {
           <div v-else class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="i" class="ev">
               <span class="etime mono">{{ fmtTime(e.ts) }}</span>
-              <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
+              <M3Pill :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</M3Pill>
               <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
             </div>
           </div>
-        </section>
+        </M3Card>
       </div>
     </div>
   </div>

@@ -1,6 +1,7 @@
 <script setup>
 /* 权限请求：单次允许 / 本任务内批量放行 / 拒绝 */
 import ModalDialog from "./ModalDialog.vue";
+import M3Button from "./m3/M3Button.vue";
 
 const props = defineProps({
   req: { type: Object, required: true },
@@ -41,15 +42,9 @@ const kindLabels = {
     </div>
 
     <template #foot>
-      <button class="btn btn-ghost" @click="emit('answer', false, false)">
-        <span class="msr" aria-hidden="true">close</span>拒绝
-      </button>
-      <button class="btn btn-tonal" @click="emit('answer', true, true)">
-        <span class="msr" aria-hidden="true">done_all</span>批量允许
-      </button>
-      <button class="btn btn-primary" @click="emit('answer', true, false)">
-        <span class="msr" aria-hidden="true">check</span>允许一次
-      </button>
+      <M3Button variant="text" icon="close" @click="emit('answer', false, false)">拒绝</M3Button>
+      <M3Button variant="tonal" icon="done_all" @click="emit('answer', true, true)">批量允许</M3Button>
+      <M3Button variant="filled" icon="check" @click="emit('answer', true, false)">允许一次</M3Button>
     </template>
   </ModalDialog>
 </template>

@@ -10,6 +10,9 @@ import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
+import M3Snackbar from "./components/m3/M3Snackbar.vue";
+import M3Button from "./components/m3/M3Button.vue";
+import { showError } from "./composables/useSnackbar.js";
 
 const tab = ref("map");
 const perm = ref(null);
@@ -135,7 +138,6 @@ const VIEWS = {
 /* ---- 项目选择器 ---- */
 const pickerOpen = ref(false);
 const newPath = ref("");
-const pickerErr = ref("");
 const adding = ref(false);
 
 const curName = computed(
@@ -150,7 +152,6 @@ const initial = computed(() => (curName.value || "C").slice(0, 1).toUpperCase())
 
 function togglePicker() {
   pickerOpen.value = !pickerOpen.value;
-  pickerErr.value = "";
   if (pickerOpen.value) proj.refresh().catch(() => {});
 }
 
@@ -162,13 +163,12 @@ async function pick(root) {
 async function addFromInput() {
   if (!newPath.value.trim() || adding.value) return;
   adding.value = true;
-  pickerErr.value = "";
   try {
     await proj.add(newPath.value);
     newPath.value = "";
     pickerOpen.value = false;
   } catch (e) {
-    pickerErr.value = String(e);
+    showError(e);
   } finally {
     adding.value = false;
   }
@@ -179,7 +179,7 @@ async function removeCurrent() {
     await proj.removeCurrent();
     pickerOpen.value = false;
   } catch (e) {
-    pickerErr.value = String(e);
+    showError(e);
   }
 }
 
@@ -236,7 +236,7 @@ onUnmounted(() => {
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
-        <span class="tb-mark" aria-hidden="true">C</span>
+        <span class="tb-mark" aria-hidden="true"><img src="/appIcon.png" alt="" /></span>
         <span class="tb-name" data-tauri-drag-region>CoLoop</span>
         <span class="tb-div" aria-hidden="true"></span>
         <span class="tb-proj" data-tauri-drag-region>{{ curName }}</span>
@@ -305,12 +305,16 @@ onUnmounted(() => {
                 spellcheck="false"
                 autocomplete="off"
               />
-              <button class="btn btn-primary btn-sm" type="submit" :disabled="!newPath.trim() || adding">
-                <span class="msr" aria-hidden="true">add</span>
-                {{ adding ? "打开中" : "添加" }}
-              </button>
+              <M3Button
+                class="pick-add-btn"
+                variant="filled"
+                size="sm"
+                icon="add"
+                type="submit"
+                :loading="adding"
+                :disabled="!newPath.trim() || adding"
+              >{{ adding ? "打开中" : "添加" }}</M3Button>
             </form>
-            <p v-if="pickerErr" class="pick-err">{{ pickerErr }}</p>
             <button v-if="proj.root" class="pick-remove" @click="removeCurrent">
               <span class="msr" aria-hidden="true">delete</span>移除当前项目
             </button>
@@ -341,6 +345,7 @@ onUnmounted(() => {
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
+    <M3Snackbar />
   </div>
 </template>
 
@@ -374,18 +379,23 @@ onUnmounted(() => {
 }
 
 .tb-mark {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border-radius: 6px;
-  background: var(--primary);
-  color: var(--on-primary);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0;
+  overflow: hidden;
+  background: var(--surface-container-lowest);
+  box-shadow: inset 0 0 0 1px var(--outline-variant);
+}
+
+.tb-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .tb-name {
@@ -660,13 +670,8 @@ onUnmounted(() => {
   border-radius: var(--r-sm);
 }
 
-.pick-err {
-  margin: 4px 2px 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--error);
-  word-break: break-word;
-  user-select: text;
+.pick-add-btn {
+  flex: none;
 }
 
 .pick-remove {

@@ -1,7 +1,8 @@
 /* CoLoop — Material 3 Expressive。
    配色由 m3-theme 生成器的官方算法 (material-color-utilities SchemeTonalSpot) 从种子色 #3f6e91 生成：
    全部 --md-sys 角色成对给出，明暗两套；
-   表面用 surface-container-* 五级 tone 分层；形状与动效遵循 M3 Expressive，动效曲线不过冲。 */
+   表面用 surface-container-* 五级 tone 分层；形状与动效按 m3-expressive skill 的 tokens 落地：
+   位移/缩放/形状用 spatial spring（可过冲），颜色/透明度用 effects spring（不过冲）。 */
 
 :root {
   color-scheme: light dark;
@@ -87,22 +88,35 @@
   --grp-6: #3a7a86;
   --grp-7: #7a6a54;
 
-  /* 形状比例：M3 十级圆角 */
+  /* 形状比例：M3 Expressive 十级圆角（0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 / full） */
   --r-xs: 4px;
   --r-sm: 8px;
   --r-md: 12px;
   --r-lg: 16px;
   --r-xl: 20px;
   --r-2xl: 28px;
+  --r-3xl: 32px;
+  --r-4xl: 48px;
   --r-full: 999px;
 
-  /* 动效：标准 emphasized 曲线（无过冲回弹），保持稳定、不出现果冻效果 */
-  --ease-spatial: cubic-bezier(0.2, 0, 0, 1);
-  --dur-spatial: 300ms;
-  --ease-spatial-fast: cubic-bezier(0.2, 0, 0, 1);
-  --dur-spatial-fast: 220ms;
-  --ease-effects: cubic-bezier(0.2, 0, 0, 1);
-  --dur-effects: 180ms;
+  /* 动效：M3 Expressive spring → web cubic-bezier + duration（来自 tokens.md）
+     spatial 允许回弹（y1 > 1）；effects 恒不过冲（damping 1.0）。 */
+  --ease-expressive-fast-spatial: cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --dur-expressive-fast-spatial: 350ms;
+  --ease-expressive-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --dur-expressive-default-spatial: 500ms;
+  --ease-expressive-fast-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
+  --dur-expressive-fast-effects: 150ms;
+  --ease-expressive-default-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
+  --dur-expressive-default-effects: 200ms;
+
+  /* 语义别名：位移/形状走 spatial，颜色/透明度走 effects */
+  --ease-spatial: var(--ease-expressive-default-spatial);
+  --dur-spatial: var(--dur-expressive-default-spatial);
+  --ease-spatial-fast: var(--ease-expressive-fast-spatial);
+  --dur-spatial-fast: var(--dur-expressive-fast-spatial);
+  --ease-effects: var(--ease-expressive-default-effects);
+  --dur-effects: var(--dur-expressive-default-effects);
 
   --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
@@ -283,131 +297,6 @@ textarea {
   font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
 }
 
-/* ---------- 按钮（M3 common button，stadium 形状） ---------- */
-
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 22px;
-  border: none;
-  border-radius: var(--r-full);
-  background: transparent;
-  font-size: 14px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects),
-    opacity var(--dur-effects) var(--ease-effects);
-}
-
-.btn:active:not(:disabled) {
-  filter: brightness(0.96);
-}
-
-.btn:disabled {
-  opacity: 0.38;
-  pointer-events: none;
-}
-
-/* 主要操作：primary */
-.btn-primary {
-  background: var(--primary);
-  color: var(--on-primary);
-  font-weight: 600;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 90%, var(--on-primary));
-}
-
-/* 次要操作：secondary-container */
-.btn-tonal {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.btn-tonal:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
-}
-
-/* 弱操作：文本按钮 */
-.btn-ghost {
-  color: var(--primary);
-}
-
-.btn-ghost:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 10%, transparent);
-}
-
-.btn-sm {
-  height: 32px;
-  padding: 0 14px;
-  font-size: 12.5px;
-  gap: 6px;
-}
-
-.btn .msr,
-.btn .msr-fill {
-  font-size: 18px;
-}
-
-.btn-sm .msr,
-.btn-sm .msr-fill {
-  font-size: 16px;
-}
-
-/* ---------- 状态药丸（tonal 容器对） ---------- */
-
-.pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 10px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  white-space: nowrap;
-  background: var(--surface-container-highest);
-  color: var(--on-surface-variant);
-}
-
-.pill.ok {
-  background: var(--ok-container);
-  color: var(--on-ok-container);
-}
-
-.pill.bad {
-  background: var(--error-container);
-  color: var(--on-error-container);
-}
-
-.pill.warn {
-  background: var(--warn-container);
-  color: var(--on-warn-container);
-}
-
-.pill.accent {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-}
-
-.pill.neutral {
-  background: var(--surface-container-highest);
-  color: var(--on-surface-variant);
-}
-
-.pill.tertiary {
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-}
-
 /* ---------- 页面排版 ---------- */
 
 .page {
@@ -428,51 +317,10 @@ textarea {
   }
 }
 
-.page-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 20px;
-}
-
-.page-head h1 {
-  margin: 0;
-  font-size: 28px;
-  line-height: 36px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-
-.page-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .stack {
   display: flex;
   flex-direction: column;
   gap: 12px;
-}
-
-.panel {
-  background: var(--surface-container);
-  border-radius: var(--r-2xl);
-  padding: 18px 20px;
-}
-
-.group-label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 22px 4px 8px;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--on-surface-variant);
 }
 
 .panel-title {
@@ -665,12 +513,6 @@ select.input::-ms-expand {
   font-weight: 600;
 }
 
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .flabel {
   font-size: 12px;
   line-height: 16px;
@@ -680,7 +522,7 @@ select.input::-ms-expand {
   padding-left: 2px;
 }
 
-/* ---------- 过滤 / 选择片（M3 chips） ---------- */
+/* ---------- 过滤 / 选择片容器 ---------- */
 
 .chips {
   display: flex;
@@ -689,89 +531,7 @@ select.input::-ms-expand {
   gap: 8px;
 }
 
-.chip-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 14px;
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--r-sm);
-  background: var(--surface-container);
-  color: var(--on-surface-variant);
-  font-size: 13px;
-  font-weight: 500;
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects),
-    border-color var(--dur-effects) var(--ease-effects);
-}
-
-.chip-btn:hover:not(:disabled) {
-  background: var(--surface-container-highest);
-  border-color: var(--outline);
-  color: var(--on-surface);
-}
-
-.chip-btn:active:not(:disabled) {
-  background: color-mix(in srgb, var(--surface-container-highest) 88%, var(--on-surface));
-}
-
-.chip-btn.on {
-  border-color: transparent;
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
-}
-
-/* 所有选中的 chip 左侧统一显示 done 图标 */
-.chip-btn.on::before {
-  content: "done";
-  font-family: "Material Symbols Rounded";
-  font-weight: normal;
-  font-style: normal;
-  font-size: 16px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  direction: ltr;
-  flex: none;
-  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 20;
-  font-feature-settings: "liga";
-  -webkit-font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-}
-
-.chip-btn.sm.on::before {
-  font-size: 14px;
-}
-
-.chip-btn.on:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
-  color: var(--on-secondary-container);
-}
-
-.chip-btn:disabled {
-  opacity: 0.38;
-}
-
-.chip-btn .cnt {
-  margin-left: 2px;
-  opacity: 0.7;
-  font-weight: 500;
-}
-
-.chip-btn.sm {
-  height: 28px;
-  padding: 0 10px;
-  font-size: 12px;
-}
-
-/* ---------- 列表项 / 主按钮卡 ---------- */
+/* ---------- 列表容器 ---------- */
 
 .list {
   display: flex;
@@ -779,36 +539,7 @@ select.input::-ms-expand {
   gap: 6px;
 }
 
-.item-btn {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 100%;
-  padding: 12px 14px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: var(--surface-container);
-  color: var(--on-surface);
-  text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.item-btn:hover {
-  background: var(--surface-container-high);
-}
-
-.item-btn.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.item-btn.on .tiny,
-.item-btn.on .dim {
-  color: var(--on-secondary-container);
-  opacity: 0.75;
-}
-
-/* ---------- 空态 / 错误 / 反馈 ---------- */
+/* ---------- 错误 / 反馈（上下文内嵌，页面级报错走 Snackbar） ---------- */
 
 .err {
   margin: 0 0 12px;
@@ -830,35 +561,6 @@ select.input::-ms-expand {
   color: var(--on-ok-container);
   font-size: 13px;
   word-break: break-word;
-}
-
-.empty-card {
-  background: var(--surface-container);
-  border-radius: var(--r-2xl);
-  padding: 34px 24px;
-  text-align: center;
-}
-
-.empty-title {
-  margin: 0 0 6px;
-  font-size: 18px;
-  line-height: 24px;
-  font-weight: 600;
-}
-
-.empty-sub {
-  margin: 0 auto;
-  max-width: 420px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-}
-
-.empty-actions {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 16px;
 }
 
 .quiet {

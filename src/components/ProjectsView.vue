@@ -3,6 +3,13 @@ import { ref, computed, watch, inject, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import AgentLogo from "./AgentLogo.vue";
 import ModalDialog from "./ModalDialog.vue";
+import M3PageHeader from "./m3/M3PageHeader.vue";
+import M3Button from "./m3/M3Button.vue";
+import M3Card from "./m3/M3Card.vue";
+import M3Pill from "./m3/M3Pill.vue";
+import M3EmptyState from "./m3/M3EmptyState.vue";
+import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -12,7 +19,6 @@ const tasks = ref([]);
 const input = ref("");
 const busy = ref(false);
 const adding = ref(false);
-const error = ref("");
 const detail = ref(null); // 弹窗中展示的板块
 
 /* 布局块：字母序下，文件夹（多板块容器）各自成一行，未被包裹的独立板块在行内对齐 */
@@ -221,13 +227,12 @@ async function scan() {
   const r = proj.root;
   if (!r || busy.value) return;
   busy.value = true;
-  error.value = "";
   try {
     const res = await invoke("project_open", { root: r });
     info.value = res;
     tasks.value = await invoke("tasks_list", { root: r });
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     busy.value = false;
   }
@@ -236,12 +241,11 @@ async function scan() {
 async function addFirst() {
   if (!input.value.trim() || adding.value) return;
   adding.value = true;
-  error.value = "";
   try {
     await proj.add(input.value);
     input.value = "";
   } catch (e) {
-    error.value = String(e);
+    showError(e);
   } finally {
     adding.value = false;
   }
@@ -300,21 +304,16 @@ onUnmounted(() => {
 
 <template>
   <div class="page map-page">
-    <header class="page-head">
-      <h1>地图</h1>
-      <div v-if="proj.root" class="page-actions">
-        <button class="btn btn-tonal" :disabled="busy" @click="scan">
-          <span class="msr" :class="{ 'spin-icon': busy }" aria-hidden="true">refresh</span>
+    <M3PageHeader title="地图">
+      <template #actions>
+        <M3Button v-if="proj.root" variant="tonal" icon="refresh" :loading="busy" @click="scan">
           {{ busy ? "扫描中" : "重新扫描" }}
-        </button>
-      </div>
-    </header>
-
-    <p v-if="error" class="err">{{ error }}</p>
+        </M3Button>
+      </template>
+    </M3PageHeader>
 
     <!-- 无项目 -->
-    <section v-if="!proj.root" class="empty-card">
-      <p class="empty-title">添加项目</p>
+    <M3EmptyState v-if="!proj.root" title="添加项目">
       <form class="add-row" @submit.prevent="addFirst">
         <input
           v-model="input"
@@ -323,21 +322,26 @@ onUnmounted(() => {
           spellcheck="false"
           autocomplete="off"
         />
-        <button class="btn btn-primary" type="submit" :disabled="!input.trim() || adding">
-          <span class="msr" aria-hidden="true">add</span>
+        <M3Button
+          variant="filled"
+          icon="add"
+          type="submit"
+          :loading="adding"
+          :disabled="!input.trim() || adding"
+        >
           {{ adding ? "打开中" : "添加项目" }}
-        </button>
+        </M3Button>
       </form>
-    </section>
+    </M3EmptyState>
 
     <template v-else-if="info">
       <!-- 仓库 -->
-      <section class="panel repo">
+      <M3Card class="repo" pad="20px 22px">
         <div class="repo-title">
           <span class="repo-name">{{ info.name }}</span>
-          <span v-if="info.is_git" class="pill accent mono">{{ info.branch || "无分支" }}</span>
-          <span v-if="info.dirty_total" class="pill warn">{{ info.dirty_total }} 处未提交</span>
-          <span class="pill neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</span>
+          <M3Pill v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</M3Pill>
+          <M3Pill v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</M3Pill>
+          <M3Pill tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</M3Pill>
         </div>
         <div class="repo-path mono">{{ info.root }}</div>
         <div v-if="info.head_subject" class="repo-head">
@@ -345,14 +349,12 @@ onUnmounted(() => {
           <span class="head-subject">{{ info.head_subject }}</span>
           <span class="tiny">{{ info.head_author }} · {{ ago(info.head_time) }}</span>
         </div>
-      </section>
+      </M3Card>
 
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <!-- 嵌套圆角矩形项目地图 -->
-      <div class="group-label">
-        <span>板块包含</span>
-      </div>
+      <M3SectionLabel>板块包含</M3SectionLabel>
 
       <section class="atlas" :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`">
         <div class="atlas-title">
@@ -527,15 +529,16 @@ onUnmounted(() => {
 
       <!-- 分支 -->
       <template v-if="info.is_git && info.branches.length">
-        <div class="group-label">
-          <span>分支</span>
-          <button class="link" @click="go('branches')">合并与预检</button>
-        </div>
-        <section class="panel branches">
+        <M3SectionLabel>
+          分支
+          <template #trailing>
+            <M3Button variant="text" size="sm" @click="go('branches')">合并与预检</M3Button>
+          </template>
+        </M3SectionLabel>
+        <M3Card class="branches" pad="10px">
           <button v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
-            <span
-              class="pill"
-              :class="
+            <M3Pill
+              :tone="
                 b.name === info.branch
                   ? 'accent'
                   : b.name.startsWith('task/')
@@ -550,20 +553,18 @@ onUnmounted(() => {
                   ? "任务"
                   : "分支"
               }}
-            </span>
+            </M3Pill>
             <span class="mono bname">{{ b.name }}</span>
             <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
             <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
             <span class="bsub grow">{{ b.subject || "无提交" }}</span>
             <span class="tiny">{{ ago(b.time) }}</span>
           </button>
-        </section>
+        </M3Card>
       </template>
     </template>
 
-    <section v-else class="empty-card">
-      <p class="empty-title">正在扫描…</p>
-    </section>
+    <M3EmptyState v-else title="正在扫描…" />
 
     <!-- 板块详情弹窗 -->
     <Teleport to="body">
@@ -629,7 +630,7 @@ onUnmounted(() => {
             <div v-for="t in detail.tasks" :key="t.branch" class="task">
               <div class="row">
                 <span class="mono branch">{{ t.branch }}</span>
-                <span class="pill accent">领先 {{ t.ahead }}</span>
+                <M3Pill tone="accent">领先 {{ t.ahead }}</M3Pill>
               </div>
               <div class="task-sub">{{ t.subject }} · {{ ago(t.time) }}</div>
               <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
@@ -642,12 +643,8 @@ onUnmounted(() => {
         </p>
 
         <template #foot>
-          <button class="btn btn-tonal" @click="detail = null; go('tasks')">
-            <span class="msr" aria-hidden="true">checklist</span>去任务
-          </button>
-          <button class="btn btn-primary" @click="detail = null">
-            <span class="msr" aria-hidden="true">check</span>知道了
-          </button>
+          <M3Button variant="tonal" icon="checklist" @click="detail = null; go('tasks')">去任务</M3Button>
+          <M3Button variant="filled" icon="check" @click="detail = null">知道了</M3Button>
         </template>
       </ModalDialog>
     </Teleport>
@@ -671,11 +668,14 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.add-row :deep(.m3-btn) {
+  flex: none;
+}
+
 .repo {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 20px 22px;
 }
 
 .repo-title {
@@ -1136,35 +1136,10 @@ onUnmounted(() => {
   user-select: text;
 }
 
-.link {
-  border: none;
-  background: transparent;
-  padding: 4px 10px;
-  border-radius: var(--r-full);
-  color: var(--primary);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.link:hover {
-  background: var(--surface-container-high);
-}
-
-.spin-icon {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 .branches {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px;
 }
 
 .brow {
