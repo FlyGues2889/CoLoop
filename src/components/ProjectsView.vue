@@ -22,25 +22,19 @@ const busy = ref(false);
 const adding = ref(false);
 const detail = ref(null); // 弹窗中展示的板块
 
-/* 布局块：字母序下，文件夹（多板块容器）各自成一行，未被包裹的独立板块在行内对齐 */
+/* 布局块：先排文件夹（多板块分组），再排文件（独立板块），同类按字母顺序 */
 const blocks = computed(() => {
   const out = [];
-  let pend = [];
-  const flush = () => {
-    if (pend.length) {
-      out.push({ type: "singles", kids: pend });
-      pend = [];
-    }
-  };
+  const singles = [];
   for (const g of tree.value) {
     if (g.single) {
-      pend.push(g.kids[0]);
+      singles.push(g.kids[0]);
     } else {
-      flush();
       out.push({ type: "group", key: g.key, name: g.name, tint: g.tint, kids: g.kids });
     }
   }
-  flush();
+  singles.sort((a, b) => cmpName(a.label, b.label));
+  if (singles.length) out.push({ type: "singles", kids: singles });
   return out;
 });
 
@@ -187,7 +181,7 @@ function sectorState(s) {
   const list = sectorTasks.value[s.id] || [];
   const has = (st) => list.some((t) => t.status === st);
   if (has("running")) {
-    return { cls: "busy", icon: "progress_activity", fill: true, label: "执行中" };
+    return { cls: "busy", icon: "progress_activity", fill: true, spin: true, label: "执行中" };
   }
   if (has("awaiting_approval")) {
     return { cls: "wait", icon: "fact_check", label: "待审批" };
@@ -202,7 +196,7 @@ function sectorState(s) {
     return { cls: "dirty", icon: "edit_note", label: "未提交改动" };
   }
   if (s.tasks.length) {
-    return { cls: "busy", icon: "progress_activity", fill: true, label: "任务分支进行中" };
+    return { cls: "busy", icon: "call_split", label: "任务分支进行中" };
   }
   return null;
 }
@@ -212,7 +206,7 @@ function cmpName(a, b) {
 }
 
 /* 包含关系树：项目 ⊃ 分组（如 src、crates）⊃ 板块；单板块目录直接是板块。
-   分组与组内板块均按字母顺序排序（根目录排在最后）。 */
+   先文件夹（分组）后文件（独立板块），同类按字母顺序；根目录用 ./ 表示。 */
 const tree = computed(() => {
   if (!info.value) return [];
   const gmap = new Map();
@@ -220,7 +214,7 @@ const tree = computed(() => {
     const dir = s.dir === "." ? "root" : s.dir;
     const parts = dir === "root" ? [] : dir.split("/");
     const key = parts.length > 1 ? parts[0] : dir;
-    const gname = parts.length > 1 ? parts[0] : s.name;
+    const gname = dir === "root" ? "./" : parts.length > 1 ? parts[0] : s.name;
     if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
     gmap.get(key).sectors.push(s);
   }
@@ -234,15 +228,23 @@ const tree = computed(() => {
       })
       .map((s) => ({
         s,
-        label: s.name === g.name && g.sectors.length > 1 ? "直属" : s.name,
+        label:
+          s.dir === "."
+            ? "./"
+            : s.name === g.name && g.sectors.length > 1
+            ? "直属"
+            : s.name,
         agents: sectorAgents.value[s.id] || [],
       }));
     return { ...g, kids, single: g.sectors.length === 1 };
   });
   groups.sort((a, b) => {
-    if (a.key === "root") return 1;
-    if (b.key === "root") return -1;
-    return cmpName(a.name, b.name);
+    const af = a.single ? 1 : 0;
+    const bf = b.single ? 1 : 0;
+    if (af !== bf) return af - bf;
+    const an = a.single ? a.kids[0].label : a.name;
+    const bn = b.single ? b.kids[0].label : b.name;
+    return cmpName(an, bn);
   });
   return groups.map((g, gi) => ({
     ...g,
@@ -423,7 +425,7 @@ onUnmounted(() => {
             <div
               v-if="blk.type === 'group'"
               class="grp"
-              :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+              :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)`, '--bi': bi }"
             >
               <span class="grp-name">{{ blk.name }}</span>
               <div class="grp-kids">
@@ -447,7 +449,7 @@ onUnmounted(() => {
                     :aria-label="sectorState(k.s).label"
                   >
                     <span
-                      :class="sectorState(k.s).fill ? 'msr-fill' : 'msr'"
+                      :class="[sectorState(k.s).fill ? 'msr-fill' : 'msr', sectorState(k.s).spin ? 'is-spinning' : '']"
                       aria-hidden="true"
                     >{{ sectorState(k.s).icon }}</span>
                   </span>
@@ -484,7 +486,7 @@ onUnmounted(() => {
               </button>
               </div>
             </div>
-            <div v-else class="solo-row">
+            <div v-else class="solo-row" :style="{ '--bi': bi }">
               <button
                 v-for="k in blk.kids"
                 :key="k.s.id"
@@ -505,7 +507,7 @@ onUnmounted(() => {
                     :aria-label="sectorState(k.s).label"
                   >
                     <span
-                      :class="sectorState(k.s).fill ? 'msr-fill' : 'msr'"
+                      :class="[sectorState(k.s).fill ? 'msr-fill' : 'msr', sectorState(k.s).spin ? 'is-spinning' : '']"
                       aria-hidden="true"
                     >{{ sectorState(k.s).icon }}</span>
                   </span>
@@ -598,12 +600,13 @@ onUnmounted(() => {
 
     <!-- 板块详情弹窗 -->
     <Teleport to="body">
+      <Transition name="modal">
       <ModalDialog
         v-if="detail"
-        :title="detail.name"
+:title="detail.dir === '.' ? './' : detail.name"
         :subtitle="`${detail.dir === '.' ? './' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
         :width="540"
-        :aria-label="`${detail.name} 板块详情`"
+        :aria-label="`${detail.dir === '.' ? './' : detail.name} 板块详情`"
         @close="detail = null"
       >
         <div class="kv">
@@ -683,6 +686,7 @@ onUnmounted(() => {
           <M3Button variant="filled" icon="check" @click="detail = null">知道了</M3Button>
         </template>
       </ModalDialog>
+      </Transition>
     </Teleport>
   </div>
 </template>
@@ -855,6 +859,22 @@ onUnmounted(() => {
   margin-left: 4px;
 }
 
+.atlas-blocks > * {
+  animation: block-in 280ms var(--ease-spatial) both;
+  animation-delay: calc(var(--bi, 0) * 26ms);
+}
+
+@keyframes block-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 /* 未被包裹的独立板块：同一行内顶部对齐 */
 .solo-row {
   display: flex;
@@ -901,15 +921,18 @@ onUnmounted(() => {
   text-align: left;
   overflow: hidden;
   transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects);
+    box-shadow var(--dur-effects) var(--ease-effects),
+    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
 }
 
 .sec:hover {
   background: var(--surface-container-high);
+  transform: translateY(-1px);
 }
 
 .sec:active {
   background: color-mix(in srgb, var(--primary) 10%, var(--surface-container-high));
+  transform: scale(0.98);
 }
 
 .sec.busy {
@@ -979,9 +1002,8 @@ onUnmounted(() => {
   color: var(--on-error-container);
 }
 
-/* 执行中的板块：状态图标缓慢旋转，表明任务正在跑 */
-.sec-state.busy .msr,
-.sec-state.busy .msr-fill {
+/* 执行中的板块：状态图标缓慢旋转，表明任务正在跑；分支进行中的图标保持静止 */
+.sec-state .is-spinning {
   animation: sec-spin 1.6s linear infinite;
 }
 

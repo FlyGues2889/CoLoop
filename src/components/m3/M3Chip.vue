@@ -3,6 +3,8 @@ defineProps({
   selected: { type: Boolean, default: false },
   disabled: { type: Boolean, default: false },
   count: { type: [String, Number], default: null },
+  /* Material Symbols 图标名；选中时按 M3 规范替换为 check */
+  icon: { type: String, default: "" },
 });
 </script>
 
@@ -14,7 +16,8 @@ defineProps({
     :disabled="disabled"
     :aria-pressed="selected ? 'true' : 'false'"
   >
-    <span v-if="selected" class="m3-chip__check msr-fill" aria-hidden="true">done</span>
+    <span v-if="selected" class="m3-chip__check msr-fill" aria-hidden="true">check</span>
+    <span v-else-if="icon" class="m3-chip__icon msr" aria-hidden="true">{{ icon }}</span>
     <span class="m3-chip__label"><slot /></span>
     <span v-if="count !== null && count !== ''" class="m3-chip__count">{{ count }}</span>
   </button>
@@ -42,6 +45,7 @@ defineProps({
     background-color 140ms var(--ease-effects),
     color 140ms var(--ease-effects),
     border-color 140ms var(--ease-effects),
+    border-radius var(--dur-spatial-fast) var(--ease-spatial-fast),
     opacity 140ms var(--ease-effects);
 }
 
@@ -72,6 +76,36 @@ defineProps({
   flex: none;
   font-size: 18px;
   line-height: 1;
+  animation: chip-check-in 220ms var(--ease-expressive-fast-spatial) both;
+}
+
+.m3-chip__icon {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+  animation: chip-icon-in 180ms var(--ease-effects) both;
+}
+
+@keyframes chip-check-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4) rotate(-40deg);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes chip-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .m3-chip__count {

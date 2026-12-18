@@ -115,7 +115,7 @@ onMounted(refresh);
     <M3LoadingOverlay :show="loading" label="正在加载 Agent…" />
     <M3PageHeader title="Agent">
       <template #actions>
-        <M3Button variant="tonal" icon="fact_check" :loading="anyRunning" :disabled="anyRunning" @click="runAll">
+        <M3Button variant="tonal" icon="health_and_safety" :loading="anyRunning" :disabled="anyRunning" @click="runAll">
           {{ anyRunning ? "自检中" : "全部自检" }}
         </M3Button>
       </template>
@@ -123,9 +123,10 @@ onMounted(refresh);
 
     <div class="stack">
       <M3Card
-        v-for="a in agents"
+        v-for="(a, i) in agents"
         :key="a.id"
         class="agent-card"
+        :style="{ '--ai': i }"
         :variant="openId === a.id ? 'elevated' : 'filled'"
         pad="10px 14px 10px 12px"
       >

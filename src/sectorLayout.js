@@ -1,4 +1,4 @@
-/* 板块布局：与地图页一致的字母序分组、文件夹包裹与独立板块并行排布 */
+/* 板块布局：与地图页一致——先排文件夹（分组），再排文件（独立板块），同类按字母顺序 */
 export const GROUP_TINTS = [
   "var(--grp-1)",
   "var(--grp-2)",
@@ -19,7 +19,7 @@ export function buildSectorBlocks(sectors) {
     const dir = s.dir === "." ? "root" : s.dir;
     const parts = dir === "root" ? [] : dir.split("/");
     const key = parts.length > 1 ? parts[0] : dir;
-    const gname = parts.length > 1 ? parts[0] : s.name;
+    const gname = dir === "root" ? "./" : parts.length > 1 ? parts[0] : s.name;
     if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
     gmap.get(key).sectors.push(s);
   }
@@ -28,21 +28,31 @@ export function buildSectorBlocks(sectors) {
     const kids = g.sectors
       .slice()
       .sort((a, b) => {
+        // 组内先排文件夹（子目录板块），再排文件（容器直属文件），同类按字母顺序
         const al = a.dir === g.key ? 1 : 0;
         const bl = b.dir === g.key ? 1 : 0;
         return al - bl || cmpName(a.dir, b.dir);
       })
       .map((s) => ({
         s,
-        label: s.name === g.name && g.sectors.length > 1 ? "直属" : s.name,
+        label:
+          s.dir === "."
+            ? "./"
+            : s.name === g.name && g.sectors.length > 1
+            ? "直属"
+            : s.name,
       }));
     return { ...g, kids, single: g.sectors.length === 1 };
   });
 
+  // 文件夹文件夹（多板块分组）在前，独立板块（文件）在后，各自按字母顺序
   groups.sort((a, b) => {
-    if (a.key === "root") return 1;
-    if (b.key === "root") return -1;
-    return cmpName(a.name, b.name);
+    const af = a.single ? 1 : 0;
+    const bf = b.single ? 1 : 0;
+    if (af !== bf) return af - bf;
+    const an = a.single ? a.kids[0].label : a.name;
+    const bn = b.single ? b.kids[0].label : b.name;
+    return cmpName(an, bn);
   });
 
   const tinted = groups.map((g, gi) => ({
@@ -51,21 +61,14 @@ export function buildSectorBlocks(sectors) {
   }));
 
   const blocks = [];
-  let pend = [];
-  const flush = () => {
-    if (pend.length) {
-      blocks.push({ type: "singles", kids: pend });
-      pend = [];
-    }
-  };
+  const singles = [];
   for (const g of tinted) {
     if (g.single) {
-      pend.push(g.kids[0]);
+      singles.push(g.kids[0]);
     } else {
-      flush();
       blocks.push({ type: "group", key: g.key, name: g.name, tint: g.tint, kids: g.kids });
     }
   }
-  flush();
+  if (singles.length) blocks.push({ type: "singles", kids: singles });
   return blocks;
 }
