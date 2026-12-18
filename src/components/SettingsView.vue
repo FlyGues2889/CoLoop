@@ -140,7 +140,7 @@ onMounted(load);
       </div>
       <div v-for="s in steps" :key="s.n" class="step">
         <span class="no" :class="{ done: s.done }" aria-hidden="true">
-          <svg v-if="s.done" viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
+          <span v-if="s.done" class="msr-fill step-check" aria-hidden="true">check</span>
           <template v-else>{{ s.n }}</template>
         </span>
         <div class="grow">
@@ -334,5 +334,9 @@ onMounted(load);
 
 .about {
   margin: 24px 4px 0;
+}
+
+.step-check {
+  font-size: 15px;
 }
 </style>

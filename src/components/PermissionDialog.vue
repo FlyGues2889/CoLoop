@@ -61,7 +61,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--scrim);
+  background: var(--scrim-color);
 }
 
 .dialog {
@@ -70,7 +70,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   background: var(--surface-container-high);
   border-radius: var(--r-2xl);
   padding: 24px 24px 20px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  box-shadow: var(--elevation-3);
   animation: dlg-in var(--dur-spatial-fast) var(--ease-spatial-fast) both;
 }
 

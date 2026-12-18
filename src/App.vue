@@ -71,12 +71,12 @@ const proj = reactive({
 provide("project", proj);
 
 const tabs = [
-  { id: "map", label: "地图" },
-  { id: "tasks", label: "任务" },
-  { id: "agents", label: "Agent" },
-  { id: "branches", label: "分支" },
-  { id: "knowledge", label: "知识" },
-  { id: "settings", label: "设置" },
+  { id: "map", label: "地图", icon: "map" },
+  { id: "tasks", label: "任务", icon: "checklist" },
+  { id: "agents", label: "Agent", icon: "smart_toy" },
+  { id: "branches", label: "分支", icon: "call_split" },
+  { id: "knowledge", label: "知识", icon: "menu_book" },
+  { id: "settings", label: "设置", icon: "settings" },
 ];
 
 const VIEWS = {
@@ -86,17 +86,6 @@ const VIEWS = {
   branches: BranchesView,
   knowledge: KnowledgeView,
   settings: SettingsView,
-};
-
-const ICONS = {
-  map: "M3 3.4h3.7v3.7H3zM9.3 3.4h3.7v3.7H9.3zM3 9.3h3.7v3.7H3zM9.3 9.3h3.7v3.7H9.3z",
-  tasks: "M3.4 4.4l1 1 1.8-2M7.6 4.4h5M3.4 8.4l1 1 1.8-2M7.6 8.4h5M3.6 12.2h3.2M8.8 12.2h3.8",
-  agents:
-    "M8 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3.2 13.2c.5-2.4 2.4-3.9 4.8-3.9s4.3 1.5 4.8 3.9",
-  branches: "M4.6 3v10M4.6 5.4c3 0 5.8 1 5.8 5.2M11.4 3.2v2.6M11.4 12.6v.4",
-  knowledge: "M4 3.2h8v9.6H4zM6.2 6.2h3.6M6.2 8.6h3.6M6.2 11h2",
-  settings:
-    "M8 9.9a1.9 1.9 0 1 0 0-3.8 1.9 1.9 0 0 0 0 3.8zM8 2.4v1.6M8 12v1.6M2.4 8h1.6M12 8h1.6M4 4l1.1 1.1M10.9 10.9 12 12M12 4l-1.1 1.1M5.1 10.9 4 12",
 };
 
 /* ---- 项目选择器 ---- */
@@ -206,9 +195,7 @@ onUnmounted(() => {
             <span class="proj-name">{{ curName }}</span>
             <span class="proj-sub">{{ curSub }}</span>
           </span>
-          <svg class="caret" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4.5 6.5 8 10l3.5-3.5" />
-          </svg>
+          <span class="msr caret" aria-hidden="true">expand_more</span>
         </button>
 
         <template v-if="pickerOpen">
@@ -226,9 +213,7 @@ onUnmounted(() => {
             >
               <span class="pick-avatar" aria-hidden="true">{{ p.name.slice(0, 1).toUpperCase() }}</span>
               <span class="grow pick-name">{{ p.name }}</span>
-              <svg v-if="p.root === proj.root" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3.5 8.4 6.6 11.4 12.5 5" />
-              </svg>
+              <span v-if="p.root === proj.root" class="msr-fill pick-check" aria-hidden="true">check</span>
             </button>
 
             <form class="pick-add" @submit.prevent="addFromInput">
@@ -259,19 +244,7 @@ onUnmounted(() => {
           @click="tab = t.id"
         >
           <span class="ind">
-            <svg
-              viewBox="0 0 16 16"
-              width="18"
-              height="18"
-              fill="none"
-              stroke="currentColor"
-              :stroke-width="tab === t.id ? 2 : 1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <path :d="ICONS[t.id]" />
-            </svg>
+            <span class="rail-ico" :class="tab === t.id ? 'msr-fill' : 'msr'" aria-hidden="true">{{ t.icon }}</span>
             <span class="rl">{{ t.label }}</span>
           </span>
         </button>
@@ -333,10 +306,6 @@ onUnmounted(() => {
   color: var(--on-primary-container);
 }
 
-.proj-btn:active {
-  transform: scale(0.98);
-}
-
 .proj-avatar {
   width: 36px;
   height: 36px;
@@ -390,6 +359,7 @@ onUnmounted(() => {
 
 .caret {
   flex: none;
+  font-size: 20px;
   color: var(--on-surface-variant);
   transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
 }
@@ -414,7 +384,7 @@ onUnmounted(() => {
   padding: 8px;
   border-radius: var(--r-xl);
   background: var(--surface-container-high);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--elevation-3);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -553,8 +523,18 @@ onUnmounted(() => {
 .rail-item .ind {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
+}
+
+.rail-ico {
+  font-size: 22px;
+}
+
+.pick-check {
+  font-size: 16px;
+  color: var(--primary);
+  flex: none;
 }
 
 .rail-item.active {
@@ -577,6 +557,8 @@ onUnmounted(() => {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   background: var(--surface);
 }
 </style>

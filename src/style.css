@@ -1,52 +1,91 @@
-/* CoLoop — Material 3 Expressive.
-   色彩角色取自 M3 tonal 角色对；形状与动效用 tokens.md 公布的数值；
-   Expressive 方案：spatial 用带轻微过冲的弹簧曲线，effects 不过冲。 */
+/* CoLoop — Material 3 Expressive。
+   配色由 m3-theme 生成器的官方算法 (material-color-utilities SchemeTonalSpot) 从种子色 #3f6e91 生成：
+   全部 --md-sys 角色成对给出，明暗两套；
+   表面用 surface-container-* 五级 tone 分层；形状与动效遵循 M3 Expressive，动效曲线不过冲。 */
 
 :root {
   color-scheme: light dark;
 
-  /* ---- 莫奈色系（固定）：睡莲蓝为主色，鼠尾草绿、紫藤紫为辅，罂粟玫瑰仅作错误 ---- */
-  --primary: #3f6e91; /* 睡莲蓝 */
+  /* ---- 主要角色（m3-theme 生成 · 浅色） ---- */
+  --primary: #29638a;
   --on-primary: #ffffff;
-  --primary-container: #d3e4f0;
-  --on-primary-container: #0e2c40;
-  --secondary: #5e7f70; /* 鼠尾草绿 */
+  --primary-container: #cbe6ff;
+  --on-primary-container: #004b71;
+  --secondary: #50606f;
   --on-secondary: #ffffff;
-  --secondary-container: #d9e7dd;
-  --on-secondary-container: #17281f;
-  --tertiary: #77689b; /* 紫藤紫 */
+  --secondary-container: #d4e4f6;
+  --on-secondary-container: #394956;
+  --tertiary: #65587b;
   --on-tertiary: #ffffff;
-  --tertiary-container: #e6dff5;
-  --on-tertiary-container: #241a3d;
-
-  /* 语义状态：柔和化的成功 / 提醒 / 错误 */
-  --error: #a8564e;
+  --tertiary-container: #ebdcff;
+  --on-tertiary-container: #4d4162;
+  --error: #ba1a1a;
   --on-error: #ffffff;
-  --error-container: #f5ddd8;
-  --on-error-container: #3e120e;
-  --ok-container: #d5e7d8;
-  --on-ok-container: #18351f;
-  --warn-container: #f2e4c4;
-  --on-warn-container: #4a3712;
+  --error-container: #ffdad6;
+  --on-error-container: #93000a;
 
-  /* Agent 固定标识色（莫奈三色） */
-  --agent-opencode: #5b8cad;
-  --agent-workbuddy: #6fa08e;
-  --agent-dsh: #9384bc;
+  /* ---- 表面与轮廓 ---- */
+  --background: #f7f9ff;
+  --on-background: #181c20;
+  --surface: #f7f9ff;
+  --on-surface: #181c20;
+  --surface-variant: #dde3ea;
+  --on-surface-variant: #41474d;
+  --outline: #72787e;
+  --outline-variant: #c1c7ce;
+  --shadow: #000000;
+  --scrim: #000000;
+  --inverse-surface: #2d3135;
+  --inverse-on-surface: #eef1f6;
+  --inverse-primary: #97ccf8;
+  --surface-tint: #29638a;
+  --surface-dim: #d7dadf;
+  --surface-bright: #f7f9ff;
+  --surface-container-lowest: #ffffff;
+  --surface-container-low: #f1f4f9;
+  --surface-container: #ebeef3;
+  --surface-container-high: #e5e8ed;
+  --surface-container-highest: #e0e3e8;
 
-  /* 表面：暖象牙底色，五级 tone 分层 */
-  --surface: #f7f6f2;
-  --on-surface: #23262b;
-  --surface-variant: #e3e2da;
-  --on-surface-variant: #5c6168;
-  --surface-container-lowest: #fcfbf8;
-  --surface-container-low: #f1efe9;
-  --surface-container: #eae8e1;
-  --surface-container-high: #e2e0d8;
-  --surface-container-highest: #d9d7ce;
-  --outline: #8a8f95;
-  --outline-variant: #c9c7bf;
-  --scrim: rgba(35, 38, 43, 0.3);
+  /* 遮罩用纯黑带透明度（scrim 角色） */
+  --scrim-color: rgba(0, 0, 0, 0.32);
+  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.16), 0 1px 3px 1px rgba(0, 0, 0, 0.08);
+  --elevation-2: 0 1px 2px rgba(0, 0, 0, 0.16), 0 2px 6px 2px rgba(0, 0, 0, 0.1);
+  --elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.2);
+
+  /* 扩展语义：成功 / 提醒（同一算法从绿 / 琥珀种子生成） */
+  --ok: #2f6a43;
+  --on-ok: #ffffff;
+  --ok-container: #b2f1c0;
+  --on-ok-container: #13512d;
+  --warn: #785a0b;
+  --on-warn: #ffffff;
+  --warn-container: #ffdea0;
+  --on-warn-container: #5c4300;
+
+  /* 身份色：Agent 标识（固定，与主题协调的莫奈色；用于徽标圆点） */
+  --agent-opencode: #36739c;
+  --agent-workbuddy: #3f7f63;
+  --agent-dsh: #6f5aa0;
+  --agent-doubao: #b0573f;
+  --on-agent-badge: #ffffff;
+
+  /* 数据可视化色阶：语言构成（主题色板 tone 40/50/60/70，与 Agent 身份色区分） */
+  --lang-1: #29638a;
+  --lang-2: #7f7195;
+  --lang-3: #697988;
+  --lang-4: #6096c0;
+  --lang-5: #b4a4cb;
+  --lang-6: #8b9198;
+
+  /* 分组底色（主题色低饱和淡色） */
+  --grp-1: #29638a;
+  --grp-2: #50606f;
+  --grp-3: #65587b;
+  --grp-4: #785a0b;
+  --grp-5: #2f6a43;
+  --grp-6: #3a7a86;
+  --grp-7: #7a6a54;
 
   /* 形状比例：M3 十级圆角 */
   --r-xs: 4px;
@@ -57,58 +96,92 @@
   --r-2xl: 28px;
   --r-full: 999px;
 
-  /* 动效：Expressive 弹簧（web 降级曲线，tokens.md 公布值） */
-  --ease-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
-  --dur-spatial: 500ms;
-  --ease-spatial-fast: cubic-bezier(0.42, 1.67, 0.21, 0.9);
-  --dur-spatial-fast: 350ms;
-  --ease-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
-  --dur-effects: 200ms;
+  /* 动效：标准 emphasized 曲线（无过冲回弹），保持稳定、不出现果冻效果 */
+  --ease-spatial: cubic-bezier(0.2, 0, 0, 1);
+  --dur-spatial: 300ms;
+  --ease-spatial-fast: cubic-bezier(0.2, 0, 0, 1);
+  --dur-spatial-fast: 220ms;
+  --ease-effects: cubic-bezier(0.2, 0, 0, 1);
+  --dur-effects: 180ms;
 
   --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    /* 暮色庭园：同一组莫奈色在深色下的低饱和版本 */
-    --primary: #9dc3de;
-    --on-primary: #0f2f44;
-    --primary-container: #2c4e66;
-    --on-primary-container: #d3e4f0;
-    --secondary: #a9c7b7;
-    --on-secondary: #143124;
-    --secondary-container: #33493f;
-    --on-secondary-container: #d9e7dd;
-    --tertiary: #c3b4e3;
-    --on-tertiary: #2d2148;
-    --tertiary-container: #463a63;
-    --on-tertiary-container: #e6dff5;
+    /* ---- 主要角色（m3-theme 生成 · 深色） ---- */
+    --primary: #97ccf8;
+    --on-primary: #00344f;
+    --primary-container: #004b71;
+    --on-primary-container: #cbe6ff;
+    --secondary: #b8c8d9;
+    --on-secondary: #22323f;
+    --secondary-container: #394956;
+    --on-secondary-container: #d4e4f6;
+    --tertiary: #d0bfe8;
+    --on-tertiary: #362b4a;
+    --tertiary-container: #4d4162;
+    --on-tertiary-container: #ebdcff;
+    --error: #ffb4ab;
+    --on-error: #690005;
+    --error-container: #93000a;
+    --on-error-container: #ffdad6;
 
-    --error: #e9a9a1;
-    --on-error: #4f1310;
-    --error-container: #6b2c26;
-    --on-error-container: #f5ddd8;
-    --ok-container: #2c4a35;
-    --on-ok-container: #d5e7d8;
-    --warn-container: #4e3e1b;
-    --on-warn-container: #f2e4c4;
+    --background: #101417;
+    --on-background: #e0e3e8;
+    --surface: #101417;
+    --on-surface: #e0e3e8;
+    --surface-variant: #41474d;
+    --on-surface-variant: #c1c7ce;
+    --outline: #8b9198;
+    --outline-variant: #41474d;
+    --shadow: #000000;
+    --scrim: #000000;
+    --inverse-surface: #e0e3e8;
+    --inverse-on-surface: #2d3135;
+    --inverse-primary: #29638a;
+    --surface-tint: #97ccf8;
+    --surface-dim: #101417;
+    --surface-bright: #363a3e;
+    --surface-container-lowest: #0b0f12;
+    --surface-container-low: #181c20;
+    --surface-container: #1c2024;
+    --surface-container-high: #262a2e;
+    --surface-container-highest: #313539;
 
-    --agent-opencode: #7aa3c2;
-    --agent-workbuddy: #86b3a3;
-    --agent-dsh: #a99bcb;
+    --scrim-color: rgba(0, 0, 0, 0.6);
+    --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px 1px rgba(0, 0, 0, 0.24);
+    --elevation-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 6px 2px rgba(0, 0, 0, 0.28);
+    --elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.4);
 
-    --surface: #14181d;
-    --on-surface: #e7e9e6;
-    --surface-variant: #3a434b;
-    --on-surface-variant: #b4bcc0;
-    --surface-container-lowest: #101318;
-    --surface-container-low: #1c2228;
-    --surface-container: #222930;
-    --surface-container-high: #2b333b;
-    --surface-container-highest: #343d46;
-    --outline: #88929a;
-    --outline-variant: #454e56;
-    --scrim: rgba(8, 10, 13, 0.55);
+    --ok: #96d5a6;
+    --on-ok: #00391b;
+    --ok-container: #13512d;
+    --on-ok-container: #b2f1c0;
+    --warn: #eac16c;
+    --on-warn: #402d00;
+    --warn-container: #5c4300;
+    --on-warn-container: #ffdea0;
+
+    --agent-opencode: #5b9bc4;
+    --agent-workbuddy: #62a888;
+    --agent-dsh: #9280c4;
+    --agent-doubao: #d07a5f;
+
+    --lang-1: #7bb1dc;
+    --lang-2: #b4a4cb;
+    --lang-3: #9cadbd;
+    --lang-4: #6096c0;
+    --lang-5: #d0bfe8;
+    --lang-6: #8b9198;
+
+    --grp-1: #7bb1dc;
+    --grp-2: #9cadbd;
+    --grp-3: #b4a4cb;
+    --grp-4: #eac16c;
+    --grp-5: #96d5a6;
+    --grp-6: #6fc3cf;
+    --grp-7: #c4b49a;
   }
 }
 
@@ -121,6 +194,8 @@ body,
 #app {
   height: 100%;
   margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 body {
@@ -134,6 +209,7 @@ body {
   font-synthesis: none;
   cursor: default;
   user-select: none;
+  overscroll-behavior: none;
 }
 
 button,
@@ -148,6 +224,17 @@ button {
   cursor: default;
 }
 
+input,
+textarea {
+  accent-color: var(--primary);
+  caret-color: var(--primary);
+}
+
+::selection {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
 :focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
@@ -155,6 +242,45 @@ button {
 
 .mono {
   font-family: var(--mono);
+}
+
+/* 禁用滚动回弹与过滚动链（WebView 内不出现果冻回弹） */
+.main,
+.dlg-body,
+.scroll-y {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ---------- Material Symbols（rounded 系列） ---------- */
+
+.msr,
+.msr-fill {
+  font-family: "Material Symbols Rounded";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 20px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  flex: none;
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  -webkit-font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  user-select: none;
+  vertical-align: middle;
+}
+
+/* rounded-fill 变体：基于 rounded，仅 FILL 轴为 1 */
+.msr-fill {
+  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
 }
 
 /* ---------- 按钮（M3 common button，stadium 形状） ---------- */
@@ -173,14 +299,13 @@ button {
   font-weight: 500;
   letter-spacing: 0.01em;
   white-space: nowrap;
-  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast),
-    background var(--dur-effects) var(--ease-effects),
+  transition: background var(--dur-effects) var(--ease-effects),
     color var(--dur-effects) var(--ease-effects),
     opacity var(--dur-effects) var(--ease-effects);
 }
 
 .btn:active:not(:disabled) {
-  transform: scale(0.96);
+  filter: brightness(0.96);
 }
 
 .btn:disabled {
@@ -188,32 +313,34 @@ button {
   pointer-events: none;
 }
 
+/* 主要操作：primary */
 .btn-primary {
   background: var(--primary);
   color: var(--on-primary);
   font-weight: 600;
 }
 
-.btn-primary:hover {
-  filter: brightness(1.06);
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 90%, var(--on-primary));
 }
 
+/* 次要操作：secondary-container */
 .btn-tonal {
   background: var(--secondary-container);
   color: var(--on-secondary-container);
 }
 
-.btn-tonal:hover {
-  background: var(--surface-container-highest);
+.btn-tonal:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
 }
 
+/* 弱操作：文本按钮 */
 .btn-ghost {
-  color: var(--on-surface-variant);
+  color: var(--primary);
 }
 
-.btn-ghost:hover {
-  background: var(--surface-container-high);
-  color: var(--on-surface);
+.btn-ghost:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
 }
 
 .btn-sm {
@@ -221,6 +348,16 @@ button {
   padding: 0 14px;
   font-size: 12.5px;
   gap: 6px;
+}
+
+.btn .msr,
+.btn .msr-fill {
+  font-size: 18px;
+}
+
+.btn-sm .msr,
+.btn-sm .msr-fill {
+  font-size: 16px;
 }
 
 /* ---------- 状态药丸（tonal 容器对） ---------- */
@@ -266,6 +403,11 @@ button {
   color: var(--on-surface-variant);
 }
 
+.pill.tertiary {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
 /* ---------- 页面排版 ---------- */
 
 .page {
@@ -278,7 +420,7 @@ button {
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -363,14 +505,14 @@ button {
   gap: 10px;
 }
 
-/* ---------- 输入（M3 filled text field 降级为色块字段） ---------- */
+/* ---------- 输入（M3 filled text field） ---------- */
 
 .input {
   width: 100%;
   padding: 11px 14px;
   border: none;
   border-radius: var(--r-md);
-  background: var(--surface-container-high);
+  background: var(--surface-container-highest);
   color: var(--on-surface);
   font-size: 14px;
   line-height: 20px;
@@ -427,6 +569,7 @@ select.input {
 .chip-btn {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   height: 32px;
   padding: 0 14px;
   border: none;
@@ -436,8 +579,7 @@ select.input {
   font-size: 13px;
   font-weight: 500;
   transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+    color var(--dur-effects) var(--ease-effects);
 }
 
 .chip-btn:hover:not(:disabled) {
@@ -446,7 +588,7 @@ select.input {
 }
 
 .chip-btn:active:not(:disabled) {
-  transform: scale(0.96);
+  background: color-mix(in srgb, var(--surface-container-highest) 88%, var(--on-surface));
 }
 
 .chip-btn.on {
@@ -455,12 +597,17 @@ select.input {
   font-weight: 600;
 }
 
+.chip-btn.on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
+  color: var(--on-secondary-container);
+}
+
 .chip-btn:disabled {
   opacity: 0.38;
 }
 
 .chip-btn .cnt {
-  margin-left: 6px;
+  margin-left: 2px;
   opacity: 0.7;
   font-weight: 500;
 }
@@ -490,16 +637,11 @@ select.input {
   background: var(--surface-container);
   color: var(--on-surface);
   text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+  transition: background var(--dur-effects) var(--ease-effects);
 }
 
 .item-btn:hover {
   background: var(--surface-container-high);
-}
-
-.item-btn:active {
-  transform: scale(0.985);
 }
 
 .item-btn.on {
@@ -606,16 +748,11 @@ select.input {
   background: var(--surface-container);
   color: var(--on-surface);
   text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+  transition: background var(--dur-effects) var(--ease-effects);
 }
 
 .stat.clickable:hover {
   background: var(--surface-container-high);
-}
-
-.stat:active {
-  transform: scale(0.97);
 }
 
 .stat .num {
@@ -637,12 +774,12 @@ select.input {
   }
 }
 
-/* ---------- 动效：自检 / 等待中的呼吸点（effects 曲线，不过冲） ---------- */
+/* ---------- 动效：等待中的呼吸点（不过冲） ---------- */
 
 @keyframes breathe {
   0%,
   100% {
-    opacity: 0.3;
+    opacity: 0.35;
   }
   50% {
     opacity: 1;
@@ -650,7 +787,7 @@ select.input {
 }
 
 .pulse {
-  animation: breathe 1.3s var(--ease-effects) infinite;
+  animation: breathe 1.4s var(--ease-effects) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

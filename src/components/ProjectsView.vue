@@ -13,17 +13,42 @@ const adding = ref(false);
 const error = ref("");
 const detail = ref(null); // 弹窗中展示的板块
 
-/* 莫奈固定色：语言构成 + 经手 AI 标识 + 分组底色 */
-const MONET = ["#5b8cad", "#6fa08e", "#c9a46a", "#9384bc", "#c68c82"];
-const GROUP_TINTS = ["#5b8cad", "#6fa08e", "#9384bc", "#c9a46a", "#c68c82", "#4f8f9e", "#8f9e6b"];
+/* 颜色全部取自主题角色：Agent 身份色 / 语言构成色阶（各自独立图例） */
+const GROUP_TINTS = [
+  "var(--grp-1)",
+  "var(--grp-2)",
+  "var(--grp-3)",
+  "var(--grp-4)",
+  "var(--grp-5)",
+  "var(--grp-6)",
+  "var(--grp-7)",
+];
 const AGENTS = {
-  opencode: { name: "OpenCode", color: "#5b8cad", letter: "O" },
-  workbuddy: { name: "WorkBuddy Code", color: "#6fa08e", letter: "W" },
-  dsh: { name: "DSH", color: "#9384bc", letter: "D" },
+  opencode: { name: "OpenCode", color: "var(--agent-opencode)", letter: "O" },
+  workbuddy: { name: "WorkBuddy", color: "var(--agent-workbuddy)", letter: "W" },
+  dsh: { name: "DSH", color: "var(--agent-dsh)", letter: "D" },
+  doubao: { name: "豆包", color: "var(--agent-doubao)", letter: "豆" },
 };
 
 function agentOf(id) {
-  return AGENTS[id] || { name: id || "未知", color: "#8a8f95", letter: (id || "?").slice(0, 1).toUpperCase() };
+  return AGENTS[id] || { name: id || "未知", color: "var(--outline)", letter: (id || "?").slice(0, 1).toUpperCase() };
+}
+
+/* 语言构成：按全项目字节数汇总取前 6，颜色按排名映射到主题色阶，图例与卡片色条同源 */
+const langRank = computed(() => {
+  const agg = {};
+  for (const s of info.value?.sectors || []) {
+    for (const l of s.langs || []) agg[l.name] = (agg[l.name] || 0) + (l.bytes || 0);
+  }
+  return Object.entries(agg)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([name]) => name);
+});
+
+function colorFor(name) {
+  const i = langRank.value.indexOf(name);
+  return `var(--lang-${i < 0 ? 6 : i + 1})`;
 }
 
 /* 哪些 AI 经手过哪些板块（任务书：任务归属板块 + 执行 Agent，草稿不算） */
@@ -67,13 +92,9 @@ function pct(l) {
   return Math.max(3, Math.round((l.share || 0) * 100)) + "%";
 }
 
-function color(i) {
-  return MONET[i % MONET.length];
-}
-
 function secStyle(s) {
-  const w = 104 + Math.min(72, Math.sqrt(s.files || 0) * 9);
-  return { minWidth: Math.round(w) + "px" };
+  const w = 128 + Math.min(56, Math.sqrt(s.files || 0) * 7);
+  return { width: Math.round(w) + "px" };
 }
 
 function size(b) {
@@ -193,11 +214,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <!-- 嵌套圆角矩形项目地图 -->
-      <div class="group-label">
+      <div class="group-label ledger-head">
         <span>板块包含</span>
-        <span class="legend">
-          <span v-for="(a, k) in AGENTS" :key="k" class="ag">
-            <i :style="{ background: a.color }">{{ a.letter }}</i>{{ a.name }}
+        <span class="legends">
+          <span class="legend-box" aria-label="经手 AI 图例">
+            <span class="legend-title">经手 AI</span>
+            <span v-for="(a, k) in AGENTS" :key="k" class="ag">
+              <i :style="{ background: a.color }">{{ a.letter }}</i>{{ a.name }}
+            </span>
+          </span>
+          <span v-if="langRank.length" class="legend-box" aria-label="语言构成图例">
+            <span class="legend-title">语言构成</span>
+            <span v-for="ln in langRank" :key="ln" class="lg">
+              <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+            </span>
           </span>
         </span>
       </div>
@@ -214,7 +244,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
             :key="g.key"
             class="grp"
             :class="{ single: g.single }"
-            :style="{ background: g.single ? 'transparent' : g.tint + '1f' }"
+            :style="{ background: g.single ? 'transparent' : `color-mix(in srgb, ${g.tint} 12%, transparent)` }"
           >
             <span v-if="!g.single" class="grp-name">{{ g.name }}</span>
             <div class="grp-kids">
@@ -242,18 +272,20 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                   <span
                     v-for="(l, i) in k.s.langs"
                     :key="l.name"
-                    :style="{ width: pct(l), background: color(i) }"
+                    :style="{ width: pct(l), background: colorFor(l.name) }"
                   ></span>
                   <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
                 </span>
-                <span v-if="k.agents.length" class="sec-agents">
-                  <i
-                    v-for="a in k.agents.slice(0, 3)"
-                    :key="a.agent"
-                    :style="{ background: agentOf(a.agent).color }"
-                    :title="agentOf(a.agent).name"
-                  >{{ agentOf(a.agent).letter }}</i>
-                  <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
+                <span class="sec-agents" :class="{ empty: !k.agents.length }">
+                  <template v-if="k.agents.length">
+                    <i
+                      v-for="a in k.agents.slice(0, 4)"
+                      :key="a.agent"
+                      :style="{ background: agentOf(a.agent).color }"
+                      :title="agentOf(a.agent).name"
+                    >{{ agentOf(a.agent).letter }}</i>
+                    <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
+                  </template>
                 </span>
               </button>
             </div>
@@ -311,9 +343,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           </div>
           <span class="pill neutral">{{ detail.files }} 文件 · {{ size(detail.bytes) }}</span>
           <button class="icon-btn" aria-label="关闭" @click="detail = null">
-            <svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
+            <span class="msr" aria-hidden="true">close</span>
           </button>
         </header>
 
@@ -338,8 +368,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <div v-if="detail.langs.length" class="kv">
             <span class="k">构成</span>
             <span class="v langs">
-              <span v-for="(l, i) in detail.langs" :key="l.name" class="lang">
-                <i :style="{ background: color(i) }"></i>
+              <span v-for="l in detail.langs" :key="l.name" class="lang">
+                <i :style="{ background: colorFor(l.name) }"></i>
                 {{ l.name }}
                 <span class="muted">{{ Math.round(l.share * 100) }}%</span>
               </span>
@@ -458,23 +488,57 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   font-size: 13px;
 }
 
-/* ---- 图例 ---- */
-.legend {
+/* ---- 图例：经手 AI 与 语言构成分列，互不混淆 ---- */
+.ledger-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.legends {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 18px;
+  font-weight: 500;
+}
+
+.legend-box {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.legend-title {
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--on-surface-variant);
+  padding: 0 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-high);
+}
+
+.ag,
+.lg {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  gap: 5px;
   font-size: 12px;
-  font-weight: 500;
+  line-height: 18px;
   color: var(--on-surface-variant);
 }
 
-.ag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.lg i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+  flex: none;
 }
 
-.legend .ag i,
+.legend-box .ag i,
 .ag-chip i {
   width: 18px;
   height: 18px;
@@ -482,7 +546,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--on-agent-badge);
   font-size: 10px;
   font-weight: 700;
   font-style: normal;
@@ -551,15 +615,16 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: flex;
   flex-direction: column;
   gap: 5px;
+  height: 112px;
   padding: 10px 12px 9px;
   border: none;
   border-radius: var(--r-lg);
   background: var(--surface-container-lowest);
   color: var(--on-surface);
   text-align: left;
+  overflow: hidden;
   transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+    box-shadow var(--dur-effects) var(--ease-effects);
 }
 
 .sec:hover {
@@ -567,7 +632,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .sec:active {
-  transform: scale(0.98);
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface-container-high));
 }
 
 .sec.busy {
@@ -575,7 +640,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .sec.dirty {
-  box-shadow: inset 0 0 0 2px #c9a46a;
+  box-shadow: inset 0 0 0 2px var(--warn);
 }
 
 .sec-top {
@@ -605,7 +670,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
 }
 
 .dirty-dot {
-  background: #c9a46a;
+  background: var(--warn);
 }
 
 .sec-meta {
@@ -636,27 +701,34 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   opacity: 0.5;
 }
 
+/* 底部 AI 徽标区固定高度：0 个、1 个、3 个平台徽标都不改变卡片高度与内容位置 */
 .sec-agents {
   display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  margin-top: 1px;
+  height: 20px;
+  margin-top: auto;
+  flex: none;
 }
 
 .sec-agents i {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--on-agent-badge);
   font-size: 9px;
   font-weight: 700;
   font-style: normal;
   line-height: 1;
+}
+
+.sec-agents.empty {
+  visibility: hidden;
 }
 
 .sec-agents .tiny {
@@ -674,7 +746,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--scrim);
+  background: var(--scrim-color);
   padding: 24px;
 }
 
@@ -687,7 +759,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   background: var(--surface-container-high);
   border-radius: var(--r-2xl);
   padding: 22px 22px 20px;
-  box-shadow: 0 10px 34px rgba(0, 0, 0, 0.24);
+  box-shadow: var(--elevation-3);
   animation: dlg-in var(--dur-spatial-fast) var(--ease-spatial-fast) both;
 }
 
@@ -824,7 +896,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #c9a46a;
+  background: var(--warn);
   flex: none;
 }
 

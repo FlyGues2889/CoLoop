@@ -500,6 +500,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         )
         .connect_with(agent, move |cx: ConnectionTo<Agent>| async move {
             let mut init_req = InitializeRequest::new(ProtocolVersion::V1);
+            init_req.client_info = Some(agent_client_protocol::v1::schema::Implementation::new("CoLoop", "0.1.0"));
             init_req.client_capabilities.elicitation = Some(
                 ElicitationCapabilities::new()
                     .form(ElicitationFormCapabilities::new())

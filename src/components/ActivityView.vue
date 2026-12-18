@@ -13,7 +13,7 @@ const eventsLoading = ref(false);
 const error = ref("");
 const kindFilter = ref("all");
 
-const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH" };
+const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", doubao: "豆包" };
 
 const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
 

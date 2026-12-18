@@ -380,7 +380,7 @@ onMounted(loadAgents);
                   @click="toggleAcceptance(sel, i)"
                 >
                   <span class="box" :class="{ on: a.done }" aria-hidden="true">
-                    <svg v-if="a.done" viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.2 5 8.6l4.5-5" /></svg>
+                    <span v-if="a.done" class="msr-fill acc-check" aria-hidden="true">check</span>
                   </span>
                   <span class="atext">{{ a.text }}</span>
                 </button>
@@ -729,5 +729,9 @@ onMounted(loadAgents);
   font-size: 13px;
   font-weight: 600;
   padding: 4px 0;
+}
+
+.acc-check {
+  font-size: 14px;
 }
 </style>

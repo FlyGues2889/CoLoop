@@ -2,7 +2,7 @@
   {
     "id": "k-8846515b",
     "text": "任务「写一页演示文档」完成：在 docs/m2-demo.md 新建文件，内容为一行：# CoLoop M2 演示。只做这一件事，不要修改其他文件。",
-    "status": "candidate",
+    "status": "confirmed",
     "created_at": 1797582639,
     "source": "t-demo0001"
   }

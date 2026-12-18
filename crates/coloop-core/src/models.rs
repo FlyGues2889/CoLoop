@@ -115,6 +115,7 @@ pub async fn probe_agent_model(agent: AgentId, refresh: bool) -> AgentModelInfo 
     let ws_c = ws.clone();
     let fut = Client.v1().connect_with(acp, move |cx: ConnectionTo<Agent>| async move {
         let mut init = InitializeRequest::new(ProtocolVersion::V1);
+        init.client_info = Some(agent_client_protocol::v1::schema::Implementation::new("CoLoop", "0.1.0"));
         init.client_capabilities.elicitation = Some(
             ElicitationCapabilities::new()
                 .form(ElicitationFormCapabilities::new())

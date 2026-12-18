@@ -6,14 +6,15 @@
     "acceptance": [
       {
         "text": "docs/m2-demo.md 已创建，内容是一行标题",
-        "done": true
+        "done": false
       }
     ],
     "agent": "opencode",
+    "model": null,
     "sector": "docs",
     "status": "merged",
     "created_at": 1797582000,
-    "updated_at": 1797582786,
+    "updated_at": 1797585012,
     "session_id": "ses_d77ba119cffe65QlaAogOjLuyK",
     "branch": "task/docs/t-demo0001",
     "worktree": "C:\\Users\\LviFly\\AppData\\Local\\CoLoop\\worktrees\\Coloop\\t-demo0001",
