@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 pub const STATUSES: &[&str] = &[
     "draft",
+    "awaiting_approval",
     "running",
     "review",
     "merged",
@@ -18,6 +19,16 @@ pub struct AcceptanceItem {
     pub text: String,
     #[serde(default)]
     pub done: bool,
+}
+
+/// Agent 提出的板块建议（需人工审批后才允许开工）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SectorProposal {
+    /// 建议的板块 id（必须来自项目地图的板块 id）
+    pub sectors: Vec<String>,
+    /// Agent 原始回复（截断保存）
+    pub raw: String,
+    pub at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -34,9 +45,21 @@ pub struct Task {
     /// 最近一次派发时该 Agent 生效的模型
     #[serde(default)]
     pub model: Option<String>,
-    /// 板块 id（来自项目地图）；None = 不限板块（仅工作区根沙箱）
+    /// 主板块 id（来自项目地图；兼容旧任务，取多选列表第一个）
     #[serde(default)]
     pub sector: Option<String>,
+    /// 多选板块 id 列表
+    #[serde(default)]
+    pub sectors: Vec<String>,
+    /// 板块决定方式：fixed（人工选择，默认）| agent（Agent 提案 + 人工审批）
+    #[serde(default)]
+    pub sector_mode: String,
+    /// Agent 模式下是否已审批通过
+    #[serde(default)]
+    pub sector_approved: bool,
+    /// Agent 提出的板块建议
+    #[serde(default)]
+    pub proposal: Option<SectorProposal>,
     /// draft | running | review | merged | terminated | failed
     #[serde(default)]
     pub status: String,

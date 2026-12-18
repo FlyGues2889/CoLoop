@@ -13,6 +13,7 @@ const tasks = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const editing = ref(null);
+const approval = ref(null);
 const dispatching = ref(null);
 const merging = ref(null);
 const dresult = ref(null);
@@ -24,13 +25,14 @@ const modelLoading = ref({});
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral" },
+  awaiting_approval: { label: "待审批", cls: "warn" },
   running: { label: "执行中", cls: "accent" },
   review: { label: "待审查", cls: "warn" },
   merged: { label: "已合并", cls: "ok" },
   terminated: { label: "已终止", cls: "neutral" },
   failed: { label: "失败", cls: "bad" },
 };
-const FILTERS = ["all", "draft", "running", "review", "merged", "terminated", "failed"];
+const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "terminated", "failed"];
 
 function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral" };
@@ -38,6 +40,21 @@ function statusOf(s) {
 
 function agentName(id) {
   return agents.value.find((a) => a.id === id)?.display || id || "—";
+}
+
+function sectorName(id) {
+  return info.value?.sectors?.find((s) => s.id === id)?.name || id;
+}
+
+function taskSectors(t) {
+  if (t.sectors && t.sectors.length) return t.sectors;
+  return t.sector ? [t.sector] : [];
+}
+
+function toggleSector(id) {
+  if (!editing.value) return;
+  const cur = editing.value.sectors || [];
+  editing.value.sectors = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
 }
 
 function countOf(f) {
@@ -152,7 +169,8 @@ function startNew() {
     acceptanceText: "",
     agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
     model: "",
-    sector: "",
+    sectorMode: "fixed",
+    sectors: [],
   };
   ensureModels(editing.value.agent);
 }
@@ -175,7 +193,9 @@ async function saveNew() {
       .map((text) => ({ text, done: false })),
     agent: e.agent,
     model: e.model || null,
-    sector: e.sector || null,
+    sector_mode: e.sectorMode || "fixed",
+    sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
+    sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
     status: "draft",
   };
   try {
@@ -216,8 +236,69 @@ async function removeTask(t) {
   }
 }
 
+async function propose(t) {
+  if (dispatching.value) return;
+  error.value = "";
+  flash.value = "";
+  dresult.value = null;
+  dispatching.value = t.id;
+  selectedId.value = t.id;
+  try {
+    const updated = await invoke("task_propose", { root: proj.root, id: t.id });
+    approval.value = updated;
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+  } catch (e) {
+    error.value = String(e);
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+  } finally {
+    dispatching.value = null;
+  }
+}
+
+async function approveAndStart(t) {
+  error.value = "";
+  try {
+    const updated = await invoke("task_approve", { root: proj.root, id: t.id, sectors: null });
+    approval.value = null;
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+    selectedId.value = t.id;
+    await dispatch(updated);
+  } catch (e) {
+    error.value = String(e);
+  }
+}
+
+function closeApproval() {
+  approval.value = null;
+}
+
+function onPrimary(t) {
+  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
+    if (t.proposal) approval.value = t;
+    else propose(t);
+    return;
+  }
+  dispatch(t);
+}
+
+function primaryLabel(t) {
+  if (dispatching.value === t.id) {
+    if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) return "评估中";
+    return "执行中";
+  }
+  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
+    return t.proposal ? "审批板块" : "让 Agent 评估";
+  }
+  if (t.status === "awaiting_approval") return "审批板块";
+  return t.status === "draft" ? "派发" : "重新派发";
+}
+
 async function dispatch(t) {
   if (dispatching.value) return;
+  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
+    await propose(t);
+    return;
+  }
   error.value = "";
   flash.value = "";
   dresult.value = null;
@@ -313,63 +394,92 @@ onMounted(loadAgents);
       </div>
 
       <template v-else>
-        <!-- 新建任务 -->
-        <section v-if="editing" class="panel form">
-          <h3 class="panel-title">新建任务</h3>
-          <div class="field">
-            <label class="flabel" for="t-title">标题</label>
-            <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
-          </div>
-          <div class="field">
-            <label class="flabel" for="t-goal">任务说明</label>
-            <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
-          </div>
-          <div class="field">
-            <label class="flabel" for="t-acc">验收标准 · 每行一条</label>
-            <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="完成后逐条勾选"></textarea>
-          </div>
-          <div class="two">
+        <!-- 新建任务弹窗 -->
+        <Teleport to="body">
+        <div v-if="editing" class="modal-overlay" @click.self="cancelEdit">
+          <section class="panel form modal-card" role="dialog" aria-modal="true" aria-label="新建任务">
+            <h3 class="panel-title">新建任务</h3>
             <div class="field">
-              <span class="flabel">Agent</span>
+              <label class="flabel" for="t-title">标题</label>
+              <input id="t-title" v-model="editing.title" class="input" placeholder="要完成什么" />
+            </div>
+            <div class="field">
+              <label class="flabel" for="t-goal">任务说明</label>
+              <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
+            </div>
+            <div class="field">
+              <label class="flabel" for="t-acc">验收标准 · 每行一条</label>
+              <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="完成后逐条勾选"></textarea>
+            </div>
+            <div class="two">
+              <div class="field">
+                <span class="flabel">Agent</span>
+                <div class="chips">
+                  <button
+                    v-for="a in agents"
+                    :key="a.id"
+                    class="chip-btn"
+                    :class="{ on: editing.agent === a.id }"
+                    :disabled="!(a.exists && a.ok === true)"
+                    :title="a.ok === true ? '' : '未通过自检'"
+                    @click="pickAgent(a)"
+                  >
+                    {{ a.display }}
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <span class="flabel">板块决定方式</span>
+                <div class="chips">
+                  <button
+                    class="chip-btn"
+                    :class="{ on: editing.sectorMode === 'fixed' }"
+                    @click="editing.sectorMode = 'fixed'"
+                  >
+                    指定板块
+                  </button>
+                  <button
+                    class="chip-btn"
+                    :class="{ on: editing.sectorMode === 'agent' }"
+                    @click="editing.sectorMode = 'agent'"
+                  >
+                    让 Agent 决定
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div v-if="editing.sectorMode === 'fixed'" class="field">
+              <span class="flabel">板块（可多选，不选 = 不限）</span>
               <div class="chips">
                 <button
-                  v-for="a in agents"
-                  :key="a.id"
-                  class="chip-btn"
-                  :class="{ on: editing.agent === a.id }"
-                  :disabled="!(a.exists && a.ok === true)"
-                  :title="a.ok === true ? '' : '未通过自检'"
-                  @click="pickAgent(a)"
+                  v-for="s in info?.sectors || []"
+                  :key="s.id"
+                  class="chip-btn sm"
+                  :class="{ on: (editing.sectors || []).includes(s.id) }"
+                  @click="toggleSector(s.id)"
                 >
-                  {{ a.display }}
+                  {{ s.name }}
                 </button>
               </div>
             </div>
+            <p v-else class="tiny">派发前会先让 Agent 提出板块建议，由你审批后才会开工。</p>
             <div class="field">
-              <label class="flabel" for="t-sector">板块</label>
-              <select id="t-sector" v-model="editing.sector" class="input">
-                <option value="">不限</option>
-                <option v-for="s in info?.sectors || []" :key="s.id" :value="s.id">
-                  {{ s.name }} · {{ s.paths[0] }}
+              <label class="flabel" for="t-model">模型</label>
+              <select id="t-model" v-model="editing.model" class="input">
+                <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
+                <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
+                  {{ o.label || o.value }}
                 </option>
               </select>
+              <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
             </div>
-          </div>
-          <div class="field">
-            <label class="flabel" for="t-model">模型</label>
-            <select id="t-model" v-model="editing.model" class="input">
-              <option value="">平台默认{{ defaultHint(editing.agent) }}</option>
-              <option v-for="o in modelOptions(editing.agent)" :key="o.value" :value="o.value">
-                {{ o.label || o.value }}
-              </option>
-            </select>
-            <span v-if="!modelOptions(editing.agent).length" class="tiny">未读到候选模型，将沿用平台当前模型</span>
-          </div>
-          <div class="row">
-            <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存草稿</button>
-            <button class="btn btn-ghost" @click="cancelEdit">取消</button>
-          </div>
-        </section>
+            <div class="row">
+              <button class="btn btn-primary" :disabled="!editingCanSave" @click="saveNew">保存草稿</button>
+              <button class="btn btn-ghost" @click="cancelEdit">取消</button>
+            </div>
+          </section>
+        </div>
+        </Teleport>
 
         <!-- 状态筛选 -->
         <div class="chips filter-row">
@@ -405,7 +515,8 @@ onMounted(loadAgents);
               </div>
               <div class="tmeta">
                 <span>{{ agentName(t.agent) }}</span>
-                <span v-if="t.sector" class="mono">· {{ t.sector }}</span>
+                <span v-if="taskSectors(t).length" class="mono">· {{ taskSectors(t).map(sectorName).join("、") }}</span>
+                <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
                 <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
                 <span class="grow"></span>
                 <span>{{ ago(t.updated_at) }}</span>
@@ -443,6 +554,23 @@ onMounted(loadAgents);
                 </button>
               </div>
 
+              <div v-if="sel.sector_mode === 'agent'" class="proposal-box">
+                <div class="row">
+                  <span class="flabel grow">Agent 板块建议</span>
+                  <span class="pill" :class="sel.sector_approved ? 'ok' : 'warn'">
+                    {{ sel.sector_approved ? "已审批" : sel.proposal ? "待审批" : "未评估" }}
+                  </span>
+                </div>
+                <template v-if="sel.proposal">
+                  <div class="chips">
+                    <span v-for="sid in sel.proposal.sectors" :key="sid" class="pill accent">{{ sectorName(sid) }}</span>
+                    <span v-if="!sel.proposal.sectors.length" class="tiny">不限定板块（整个项目）</span>
+                  </div>
+                  <div v-if="sel.proposal.raw" class="proposal-raw tiny">{{ sel.proposal.raw }}</div>
+                </template>
+                <p v-else class="tiny">点下方按钮让 Agent 评估需要的板块，审批通过后才会开工。</p>
+              </div>
+
               <div class="field model-field">
                 <label class="flabel" for="d-model">模型</label>
                 <select
@@ -462,7 +590,10 @@ onMounted(loadAgents);
               <div class="meta-grid">
                 <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
                 <div v-if="sel.model"><span class="mk">模型</span><span class="mv mono">{{ sel.model }}</span></div>
-                <div><span class="mk">板块</span><span class="mv mono">{{ sel.sector || "不限" }}</span></div>
+                <div>
+                  <span class="mk">板块</span>
+                  <span class="mv mono">{{ taskSectors(sel).length ? taskSectors(sel).map(sectorName).join("、") : (sel.sector_mode === "agent" ? "Agent 决定" : "不限") }}</span>
+                </div>
                 <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
                 <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
                 <div v-if="sel.session_id"><span class="mk">Session</span><span class="mv mono">{{ sel.session_id }}</span></div>
@@ -474,9 +605,9 @@ onMounted(loadAgents);
                   class="btn btn-primary"
                   :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
                   :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
-                  @click="dispatch(sel)"
+                  @click="onPrimary(sel)"
                 >
-                  {{ dispatching === sel.id ? "执行中" : sel.status === "draft" ? "派发" : "重新派发" }}
+                  {{ primaryLabel(sel) }}
                 </button>
                 <button
                   v-if="sel.status === 'review' && sel.branch"
@@ -534,6 +665,32 @@ onMounted(loadAgents);
         </div>
       </template>
     </template>
+
+    <!-- 板块提案审批弹窗 -->
+    <Teleport to="body">
+    <div v-if="approval" class="modal-overlay" @click.self="closeApproval">
+      <section class="panel modal-card approval-card" role="dialog" aria-modal="true" aria-label="审批板块建议">
+        <h3 class="panel-title">审批板块建议</h3>
+        <div class="approval-title">{{ approval.title }}</div>
+        <p class="goal">{{ approval.goal }}</p>
+        <div class="field">
+          <span class="flabel">Agent 建议的板块</span>
+          <div class="chips">
+            <span v-for="sid in approval.proposal?.sectors || []" :key="sid" class="pill accent">
+              {{ sectorName(sid) }} · {{ sid }}
+            </span>
+            <span v-if="!(approval.proposal?.sectors || []).length" class="tiny">不限定板块（整个项目）</span>
+          </div>
+        </div>
+        <div v-if="approval.proposal?.raw" class="proposal-raw tiny">{{ approval.proposal.raw }}</div>
+        <p class="tiny">批准后按以上板块范围开工；退回则不产生任何修改。</p>
+        <div class="row">
+          <button class="btn btn-primary" :disabled="!!dispatching" @click="approveAndStart(approval)">批准并开工</button>
+          <button class="btn btn-ghost" @click="closeApproval">退回</button>
+        </div>
+      </section>
+    </div>
+    </Teleport>
   </div>
 </template>
 
@@ -579,6 +736,56 @@ onMounted(loadAgents);
   flex-direction: column;
   gap: 14px;
   margin-bottom: 14px;
+}
+
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--scrim-color);
+}
+
+.modal-card {
+  width: 640px;
+  max-width: 100%;
+  max-height: calc(100vh - 64px);
+  margin: 0;
+  overflow-y: auto;
+  box-shadow: var(--elevation-3);
+}
+
+.approval-card {
+  width: 560px;
+  gap: 12px;
+}
+
+.approval-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.proposal-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+}
+
+.proposal-raw {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--on-surface-variant);
+  user-select: text;
 }
 
 .two {

@@ -14,6 +14,28 @@ const adding = ref(false);
 const error = ref("");
 const detail = ref(null); // 弹窗中展示的板块
 
+/* 布局块：字母序下，文件夹（多板块容器）各自成一行，未被包裹的独立板块在行内对齐 */
+const blocks = computed(() => {
+  const out = [];
+  let pend = [];
+  const flush = () => {
+    if (pend.length) {
+      out.push({ type: "singles", kids: pend });
+      pend = [];
+    }
+  };
+  for (const g of tree.value) {
+    if (g.single) {
+      pend.push(g.kids[0]);
+    } else {
+      flush();
+      out.push({ type: "group", key: g.key, name: g.name, tint: g.tint, kids: g.kids });
+    }
+  }
+  flush();
+  return out;
+});
+
 /* 颜色全部取自主题角色：Agent 身份色 / 语言构成色阶（各自独立图例） */
 const GROUP_TINTS = [
   "var(--grp-1)",
@@ -63,7 +85,12 @@ const sectorAgents = computed(() => {
   return m;
 });
 
-/* 包含关系树：项目 ⊃ 分组（如 src、crates）⊃ 板块；单板块目录直接是板块 */
+function cmpName(a, b) {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+}
+
+/* 包含关系树：项目 ⊃ 分组（如 src、crates）⊃ 板块；单板块目录直接是板块。
+   分组与组内板块均按字母顺序排序（根目录排在最后）。 */
 const tree = computed(() => {
   if (!info.value) return [];
   const gmap = new Map();
@@ -75,15 +102,29 @@ const tree = computed(() => {
     if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
     gmap.get(key).sectors.push(s);
   }
-  return [...gmap.values()].map((g, gi) => ({
+  const groups = [...gmap.values()].map((g) => {
+    const kids = g.sectors
+      .slice()
+      .sort((a, b) => {
+        const al = a.dir === g.key ? 1 : 0; // 容器直属文件排在组内最后
+        const bl = b.dir === g.key ? 1 : 0;
+        return al - bl || cmpName(a.dir, b.dir);
+      })
+      .map((s) => ({
+        s,
+        label: s.name === g.name && g.sectors.length > 1 ? "直属" : s.name,
+        agents: sectorAgents.value[s.id] || [],
+      }));
+    return { ...g, kids, single: g.sectors.length === 1 };
+  });
+  groups.sort((a, b) => {
+    if (a.key === "root") return 1;
+    if (b.key === "root") return -1;
+    return cmpName(a.name, b.name);
+  });
+  return groups.map((g, gi) => ({
     ...g,
     tint: GROUP_TINTS[gi % GROUP_TINTS.length],
-    single: g.sectors.length === 1,
-    kids: g.sectors.map((s) => ({
-      s,
-      label: s.name === g.name && g.sectors.length > 1 ? "直属" : s.name,
-      agents: sectorAgents.value[s.id] || [],
-    })),
   }));
 });
 
@@ -215,22 +256,8 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <!-- 嵌套圆角矩形项目地图 -->
-      <div class="group-label ledger-head">
+      <div class="group-label">
         <span>板块包含</span>
-        <span class="legends">
-          <span class="legend-box" aria-label="经手 AI 图例">
-            <span class="legend-title">经手 AI</span>
-            <span v-for="(a, k) in AGENTS" :key="k" class="ag">
-              <AgentLogo :agent="k" :size="18" />{{ a.name }}
-            </span>
-          </span>
-          <span v-if="langRank.length" class="legend-box" aria-label="语言构成图例">
-            <span class="legend-title">语言构成</span>
-            <span v-for="ln in langRank" :key="ln" class="lg">
-              <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
-            </span>
-          </span>
-        </span>
       </div>
 
       <section class="atlas" :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`">
@@ -239,18 +266,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
           <span class="tiny">{{ info.sectors.length }} 板块</span>
         </div>
 
-        <div class="atlas-groups">
-          <div
-            v-for="g in tree"
-            :key="g.key"
-            class="grp"
-            :class="{ single: g.single }"
-            :style="{ background: g.single ? 'transparent' : `color-mix(in srgb, ${g.tint} 12%, transparent)` }"
-          >
-            <span v-if="!g.single" class="grp-name">{{ g.name }}</span>
-            <div class="grp-kids">
+        <div class="atlas-blocks">
+          <template v-for="(blk, bi) in blocks" :key="bi">
+            <div
+              v-if="blk.type === 'group'"
+              class="grp"
+              :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+            >
+              <span class="grp-name">{{ blk.name }}</span>
+              <div class="grp-kids">
               <button
-                v-for="k in g.kids"
+                v-for="k in blk.kids"
                 :key="k.s.id"
                 class="sec"
                 :class="{
@@ -271,7 +297,51 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 </span>
                 <span class="sec-bar" aria-hidden="true">
                   <span
-                    v-for="(l, i) in k.s.langs"
+                    v-for="l in k.s.langs"
+                    :key="l.name"
+                    :style="{ width: pct(l), background: colorFor(l.name) }"
+                  ></span>
+                  <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
+                </span>
+                <span class="sec-agents" :class="{ empty: !k.agents.length }">
+                  <template v-if="k.agents.length">
+                    <AgentLogo
+                      v-for="a in k.agents.slice(0, 4)"
+                      :key="a.agent"
+                      :agent="a.agent"
+                      :size="18"
+                      :title="agentOf(a.agent).name"
+                    />
+                    <span class="tiny">{{ k.agents.map((a) => agentOf(a.agent).name).join(" · ") }}</span>
+                  </template>
+                </span>
+              </button>
+              </div>
+            </div>
+            <div v-else class="solo-row">
+              <button
+                v-for="k in blk.kids"
+                :key="k.s.id"
+                class="sec"
+                :class="{
+                  busy: k.s.tasks.length,
+                  dirty: k.s.dirty.length && !k.s.tasks.length,
+                }"
+                :style="secStyle(k.s)"
+                :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
+                @click="detail = k.s"
+              >
+                <span class="sec-top">
+                  <span class="sec-name">{{ k.label }}</span>
+                  <span v-if="k.s.tasks.length" class="sec-dot busy-dot" aria-hidden="true"></span>
+                  <span v-else-if="k.s.dirty.length" class="sec-dot dirty-dot" aria-hidden="true"></span>
+                </span>
+                <span class="sec-meta">
+                  {{ k.s.files }} 文件 · {{ size(k.s.bytes) }}
+                </span>
+                <span class="sec-bar" aria-hidden="true">
+                  <span
+                    v-for="l in k.s.langs"
                     :key="l.name"
                     :style="{ width: pct(l), background: colorFor(l.name) }"
                   ></span>
@@ -291,7 +361,27 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
                 </span>
               </button>
             </div>
-          </div>
+          </template>
+        </div>
+      </section>
+
+      <!-- 图例：移至底部，分类各占一行 -->
+      <section class="map-legend" aria-label="图例">
+        <div class="legend-row">
+          <span class="legend-title">经手 AI</span>
+          <span class="legend-items">
+            <span v-for="(a, k) in AGENTS" :key="k" class="ag">
+              <AgentLogo :agent="k" :size="18" />{{ a.name }}
+            </span>
+          </span>
+        </div>
+        <div v-if="langRank.length" class="legend-row">
+          <span class="legend-title">语言构成</span>
+          <span class="legend-items">
+            <span v-for="ln in langRank" :key="ln" class="lg">
+              <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+            </span>
+          </span>
         </div>
       </section>
 
@@ -336,6 +426,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
     </section>
 
     <!-- 板块详情弹窗 -->
+    <Teleport to="body">
     <div v-if="detail" class="dlg-overlay" @click.self="detail = null">
       <div class="dlg" role="dialog" aria-modal="true" :aria-label="`${detail.name} 板块详情`">
         <header class="dlg-head">
@@ -407,6 +498,7 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
         </div>
       </div>
     </div>
+    </Teleport>
   </div>
 </template>
 
@@ -490,28 +582,35 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   font-size: 13px;
 }
 
-/* ---- 图例：经手 AI 与 语言构成分列，互不混淆 ---- */
-.ledger-head {
-  align-items: flex-start;
-  flex-wrap: wrap;
+/* ---- 图例：置于地图底部，分类换行显示 ---- */
+.map-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px 18px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container);
 }
 
-.legends {
+.legend-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.legend-items {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px 18px;
-  font-weight: 500;
-}
-
-.legend-box {
-  display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
+  gap: 6px 14px;
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
 }
 
 .legend-title {
+  flex: none;
   font-size: 11px;
   line-height: 18px;
   font-weight: 600;
@@ -561,10 +660,17 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   font-weight: 600;
 }
 
-.atlas-groups {
+.atlas-blocks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 未被包裹的独立板块：同一行内顶部对齐 */
+.solo-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
+  align-items: flex-start;
   gap: 12px;
 }
 
@@ -572,14 +678,10 @@ onUnmounted(() => window.removeEventListener("keydown", onKey));
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
   padding: 12px;
   border-radius: 22px;
   min-width: 0;
-}
-
-.grp.single {
-  padding: 0;
-  border-radius: var(--r-lg);
 }
 
 .grp-name {

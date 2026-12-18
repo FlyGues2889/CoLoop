@@ -240,7 +240,7 @@ async fn probe_once(
         audit,
         quiet: tag != "verbose",
         ask_handler: None,
-        sector_scope: None,
+        sector_scopes: vec![],
     })
     .await
 }

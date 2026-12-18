@@ -54,15 +54,15 @@ const single = computed(() => {
   pointer-events: none;
 }
 
-.only-dark {
+.alogo img.only-dark {
   display: none;
 }
 
 @media (prefers-color-scheme: dark) {
-  .only-light {
+  .alogo img.only-light {
     display: none;
   }
-  .only-dark {
+  .alogo img.only-dark {
     display: block;
   }
 }

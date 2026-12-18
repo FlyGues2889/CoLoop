@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "default": "ask",
+  "rules": [
+    {
+      "action": "deny",
+      "path": ".project-os/**"
+    },
+    {
+      "action": "deny",
+      "path": ".codebuddy/**"
+    },
+    {
+      "action": "allow",
+      "tool": "read",
+      "path": "**"
+    },
+    {
+      "action": "deny",
+      "tool": "execute",
+      "command": "rm -rf*"
+    },
+    {
+      "action": "deny",
+      "tool": "execute",
+      "command": "git push --force*"
+    },
+    {
+      "action": "deny",
+      "tool": "execute",
+      "command": "*curl *| sh*"
+    }
+  ]
+}

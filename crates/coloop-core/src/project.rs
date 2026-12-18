@@ -378,6 +378,39 @@ pub(crate) fn git_cmd(root: &Path, args: &[&str]) -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).to_string())
 }
 
+/// 分支提交历史条目（给分支页展示）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CommitInfo {
+    pub hash: String,
+    pub author: String,
+    pub time: i64,
+    pub subject: String,
+}
+
+/// 读取某分支最近 limit 条提交历史（refs/heads/<branch>；空 branch = HEAD）
+pub fn branch_log(root: &Path, branch: &str, limit: usize) -> Vec<CommitInfo> {
+    let limit = limit.clamp(1, 200);
+    let r = if branch.trim().is_empty() {
+        "HEAD".to_string()
+    } else {
+        format!("refs/heads/{}", branch.trim())
+    };
+    let n = format!("-n{}", limit);
+    let Some(out) = git_cmd(root, &["log", &n, "--format=%h%x1f%an%x1f%at%x1f%s", &r]) else {
+        return vec![];
+    };
+    out.lines()
+        .filter_map(|line| {
+            let mut it = line.split('\u{1f}');
+            let hash = it.next()?.to_string();
+            let author = it.next()?.to_string();
+            let time = it.next()?.parse::<i64>().ok()?;
+            let subject = it.next().unwrap_or("").to_string();
+            Some(CommitInfo { hash, author, time, subject })
+        })
+        .collect()
+}
+
 pub(crate) fn detect_main(root: &Path, current: &str) -> String {
     if let Some(s) = git_cmd(root, &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
         let s = s.trim();

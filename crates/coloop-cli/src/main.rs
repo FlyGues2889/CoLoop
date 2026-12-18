@@ -287,7 +287,7 @@ async fn cmd_run(
         audit: audit.clone(),
         quiet: json,
         ask_handler: None,
-        sector_scope: None,
+        sector_scopes: vec![],
     })
     .await;
 

@@ -13,12 +13,13 @@ use coloop_core::knowledge::{self, KnowledgeItem};
 use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
 use coloop_core::project::{
-    self, forget_project, load_projects, remember_project, scan_project, ProjectEntry, ProjectInfo,
+    self, forget_project, load_projects, remember_project, scan_project, CommitInfo, ProjectEntry,
+    ProjectInfo,
 };
 use coloop_core::runner::{
     run_session, AskHandler, AskPrompt, PermissionMode, RunOutcome, RunRequest,
 };
-use coloop_core::task::{self, Task};
+use coloop_core::task::{self, SectorProposal, Task};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -144,7 +145,7 @@ async fn dispatch_to_agent(
     policy_root: &Path,
     prompt: String,
     model: Option<String>,
-    sector_scope: Option<String>,
+    sector_scopes: Vec<String>,
     ask_timeout: u64,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
@@ -170,7 +171,7 @@ async fn dispatch_to_agent(
         audit,
         quiet: true,
         ask_handler: Some(ask_handler),
-        sector_scope,
+        sector_scopes,
     })
     .await
 }
@@ -243,7 +244,7 @@ async fn run_task(
         &ws,
         prompt,
         id.default_model(),
-        None,
+        vec![],
         ask_timeout.unwrap_or(60),
     )
     .await;
@@ -339,6 +340,130 @@ struct DispatchResult {
     outcome: RunOutcome,
 }
 
+/// 从 Agent 回复里提取 JSON 字符串数组
+fn extract_json_array(text: &str) -> Option<Vec<String>> {
+    let start = text.find('[')?;
+    let end = text[start..].find(']')? + start;
+    serde_json::from_str::<Vec<String>>(&text[start..=end]).ok()
+}
+
+/// 让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件
+#[tauri::command]
+async fn task_propose(root: String, id: String) -> Result<Task, String> {
+    let root_p = clean_dir(&root);
+    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
+    ensure_agent_ready(agent)?;
+    workbuddy_guard(agent, &root_p)?;
+    if t.status == "running" {
+        return Err("任务正在执行中".to_string());
+    }
+    let info = scan_project(&root_p);
+    let mut table = String::new();
+    for s in &info.sectors {
+        table.push_str(&format!(
+            "- id: {} | 名称: {} | 路径: {} | 文件数: {}\n",
+            s.id,
+            s.name,
+            if s.dir == "." { "根目录直属文件" } else { s.dir.as_str() },
+            s.files
+        ));
+    }
+    let prompt = format!(
+        "你是任务分诊助手。下面是项目「{}」的板块列表（每行：id | 名称 | 路径 | 文件数）：\n{}\n任务标题：{}\n任务说明：{}\n只判断完成这个任务需要修改哪些板块，不要执行任务，不要读写或修改任何文件。\n只输出一个 JSON 字符串数组，元素必须来自上面的 id，例如 [\"docs\"]；若无需限定板块则输出 []。不要输出其他文字。",
+        info.name, table, t.title, t.goal
+    );
+    let managed = data_dir().join("managed");
+    let _ = std::fs::create_dir_all(&managed);
+    let env = setup_env(agent, &managed);
+    let outcome = run_session(RunRequest {
+        agent,
+        workspace: root_p.clone(),
+        prompt,
+        policy: Policy::builtin(),
+        mode: PermissionMode::RejectAll,
+        timeout_secs: 150,
+        model: agent.default_model(),
+        env,
+        audit: None,
+        quiet: true,
+        ask_handler: None,
+        sector_scopes: vec![],
+    })
+    .await;
+    let raw = outcome.assistant_text.trim().to_string();
+    if raw.is_empty() {
+        if let Some(e) = &outcome.error {
+            return Err(format!("Agent 评估板块失败：{e}"));
+        }
+        return Err("Agent 没有返回板块建议，请重试".to_string());
+    }
+    let valid: Vec<String> = info.sectors.iter().map(|s| s.id.clone()).collect();
+    let mut proposed: Vec<String> = Vec::new();
+    if let Some(arr) = extract_json_array(&raw) {
+        for v in arr {
+            if valid.contains(&v) && !proposed.contains(&v) {
+                proposed.push(v);
+            }
+        }
+    }
+    if proposed.is_empty() {
+        for idv in &valid {
+            let quoted = format!("\"{idv}\"");
+            if raw.contains(&quoted) && !proposed.contains(idv) {
+                proposed.push(idv.clone());
+            }
+        }
+    }
+    t.proposal = Some(SectorProposal {
+        sectors: proposed,
+        raw: raw.chars().take(1500).collect(),
+        at: chrono::Utc::now().timestamp(),
+    });
+    t.status = "awaiting_approval".to_string();
+    t.sector_approved = false;
+    t.updated_at = chrono::Utc::now().timestamp();
+    let _ = task::upsert_task(&root_p, &t)?;
+    Ok(t)
+}
+
+/// 审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）
+#[tauri::command]
+fn task_approve(root: String, id: String, sectors: Option<Vec<String>>) -> Result<Task, String> {
+    let root_p = clean_dir(&root);
+    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let info = scan_project(&root_p);
+    let chosen: Vec<String> = match sectors {
+        Some(v) => v,
+        None => t
+            .proposal
+            .as_ref()
+            .map(|p| p.sectors.clone())
+            .unwrap_or_default(),
+    };
+    for sid in &chosen {
+        if !info.sectors.iter().any(|s| s.id == *sid) {
+            return Err(format!("板块不存在：{sid}"));
+        }
+    }
+    t.sectors = chosen.clone();
+    t.sector = chosen.first().cloned();
+    t.sector_approved = true;
+    if t.status == "awaiting_approval" {
+        t.status = "draft".to_string();
+    }
+    t.updated_at = chrono::Utc::now().timestamp();
+    let _ = task::upsert_task(&root_p, &t)?;
+    Ok(t)
+}
+
+/// 分支提交历史
+#[tauri::command]
+fn branch_log(root: String, branch: String, limit: Option<usize>) -> Vec<CommitInfo> {
+    let root_p = clean_dir(&root);
+    project::branch_log(&root_p, &branch, limit.unwrap_or(30))
+}
+
 /// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行
 #[tauri::command]
 async fn task_dispatch(
@@ -360,19 +485,31 @@ async fn task_dispatch(
         return Err("任务正在执行中".to_string());
     }
 
-    // 板块 → 路径沙箱范围
+    // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
     let info = scan_project(&root_p);
-    let scope: Option<String> = match &t.sector {
-        Some(sid) if !sid.is_empty() => {
-            let sec = info
-                .sectors
-                .iter()
-                .find(|s| s.id == *sid)
-                .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
-            Some(sec.dir.clone())
+    let agent_mode = t.sector_mode == "agent";
+    if agent_mode && !t.sector_approved {
+        return Err("该任务由 Agent 决定板块：请先让 Agent 评估并审批后再开工".to_string());
+    }
+    let mut chosen_ids: Vec<String> = t.sectors.clone();
+    if chosen_ids.is_empty() {
+        if let Some(s) = &t.sector {
+            if !s.trim().is_empty() {
+                chosen_ids.push(s.clone());
+            }
         }
-        _ => None,
-    };
+    }
+    let mut scope_dirs: Vec<String> = Vec::new();
+    for sid in &chosen_ids {
+        let sec = info
+            .sectors
+            .iter()
+            .find(|s| s.id == *sid)
+            .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
+        scope_dirs.push(sec.dir.clone());
+    }
+    t.sectors = chosen_ids.clone();
+    t.sector = chosen_ids.first().cloned();
 
     // 任务分支与 worktree
     let git = is_git_repo(&root_p);
@@ -413,10 +550,20 @@ async fn task_dispatch(
             prompt.push_str(&format!("- [ ] {}\n", a.text));
         }
     }
-    if let Some(scope_dir) = &scope {
+    if !scope_dirs.is_empty() {
+        let list: Vec<String> = scope_dirs
+            .iter()
+            .map(|d| {
+                if d == "." {
+                    "(根目录直属文件)".to_string()
+                } else {
+                    format!("`{d}`")
+                }
+            })
+            .collect();
         prompt.push_str(&format!(
-            "\n注意：只允许修改板块路径 `{}` 内的文件，板块外的读写会被拒绝。\n",
-            if scope_dir == "." { "(根目录直属文件)" } else { scope_dir.as_str() }
+            "\n注意：只允许修改这些板块路径内的文件：{}；板块外的读写会被拒绝。\n",
+            list.join("、")
         ));
     }
 
@@ -429,7 +576,7 @@ async fn task_dispatch(
         &root_p,
         prompt,
         run_model,
-        scope,
+        scope_dirs,
         ask_timeout.unwrap_or(60),
     )
     .await;
@@ -611,8 +758,11 @@ pub fn run() {
             task_upsert,
             task_delete,
             task_dispatch,
+            task_propose,
+            task_approve,
             task_merge,
             branch_check,
+            branch_log,
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,

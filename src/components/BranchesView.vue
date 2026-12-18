@@ -8,15 +8,44 @@ const go = inject("go", () => {});
 const info = ref(null);
 const tasks = ref([]);
 const pre = ref({});
+const logs = ref({});
 const merging = ref(null);
 const flash = ref("");
 const error = ref("");
 const loading = ref(false);
-const firstLoad = ref(true);
+const selectedKey = ref("");
+const filter = ref("all");
+
+const STATUS = {
+  draft: { label: "草稿", cls: "neutral" },
+  awaiting_approval: { label: "待审批", cls: "warn" },
+  running: { label: "执行中", cls: "accent" },
+  review: { label: "待审查", cls: "warn" },
+  merged: { label: "已合并", cls: "ok" },
+  terminated: { label: "已终止", cls: "neutral" },
+  failed: { label: "失败", cls: "bad" },
+};
+
+function statusOf(s) {
+  return STATUS[s] || { label: s || "未知", cls: "neutral" };
+}
+
+const FILTERS = [
+  { id: "all", label: "全部" },
+  { id: "task", label: "任务分支" },
+  { id: "other", label: "其他分支" },
+  { id: "history", label: "历史记录" },
+];
 
 const taskBranches = computed(() => (info.value?.branches || []).filter((b) => b.name.startsWith("task/")));
 const otherBranches = computed(() => (info.value?.branches || []).filter((b) => !b.name.startsWith("task/")));
 const worktreeCount = computed(() => (info.value?.branches || []).filter((b) => b.worktree).length);
+const historyTasks = computed(() =>
+  tasks.value
+    .filter((t) => t.branch && ["merged", "terminated", "failed"].includes(t.status))
+    .slice()
+    .sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0))
+);
 
 function taskFor(branch) {
   return tasks.value.find((t) => t.branch === branch) || null;
@@ -31,6 +60,93 @@ function ago(ts) {
   if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
   return d.toLocaleDateString("zh-CN");
+}
+
+const sections = computed(() => {
+  if (!info.value) return [];
+  return [
+    {
+      id: "task",
+      label: "任务分支",
+      items: taskBranches.value.map((b) => {
+        const t = taskFor(b.name);
+        return {
+          key: `b:${b.name}`,
+          kind: "branch",
+          branch: b,
+          task: t,
+          pill: { cls: "accent", text: "任务分支" },
+          sub: t ? t.title : "未关联任务",
+          time: b.time,
+        };
+      }),
+    },
+    {
+      id: "other",
+      label: "其他分支",
+      items: otherBranches.value.map((b) => ({
+        key: `b:${b.name}`,
+        kind: "branch",
+        branch: b,
+        task: taskFor(b.name),
+        pill:
+          b.name === info.value.branch
+            ? { cls: "ok", text: "当前" }
+            : { cls: "neutral", text: "分支" },
+        sub: b.subject || "无提交",
+        time: b.time,
+      })),
+    },
+    {
+      id: "history",
+      label: "历史记录",
+      items: historyTasks.value.map((t) => ({
+        key: `h:${t.id}`,
+        kind: "history",
+        task: t,
+        branchName: t.branch,
+        pill: statusOf(t.status),
+        sub: t.title,
+        time: t.updated_at,
+      })),
+    },
+  ];
+});
+
+const visibleSections = computed(() =>
+  sections.value.filter((sec) => filter.value === "all" || filter.value === sec.id)
+);
+
+const sel = computed(() => {
+  if (!selectedKey.value) return null;
+  const idx = selectedKey.value.indexOf(":");
+  const kind = selectedKey.value.slice(0, idx);
+  const key = selectedKey.value.slice(idx + 1);
+  if (kind === "b") {
+    const b = (info.value?.branches || []).find((x) => x.name === key);
+    return b ? { kind: "branch", key: selectedKey.value, branch: b, task: taskFor(key) } : null;
+  }
+  const t = tasks.value.find((x) => x.id === key);
+  return t ? { kind: "history", key: selectedKey.value, task: t } : null;
+});
+
+const selLog = computed(() => {
+  const name = sel.value?.kind === "branch" ? sel.value.branch.name : sel.value?.task?.branch || "";
+  return name ? logs.value[name] || null : null;
+});
+
+const selBranchName = computed(() =>
+  sel.value?.kind === "branch" ? sel.value.branch.name : sel.value?.task?.branch || ""
+);
+
+function selectItem(key) {
+  selectedKey.value = key;
+}
+
+function ensureSelection() {
+  const keys = [];
+  for (const sec of sections.value) for (const it of sec.items) keys.push(it.key);
+  if (!keys.includes(selectedKey.value)) selectedKey.value = keys[0] || "";
 }
 
 function gatePre(branch) {
@@ -74,10 +190,15 @@ async function precheckOne(branch, root) {
   }
 }
 
-async function precheckAll() {
-  const root = proj.root;
-  for (const b of info.value?.branches || []) {
-    await precheckOne(b.name, root);
+async function loadLog(branch) {
+  if (!branch || !proj.root) return;
+  if (logs.value[branch] && !logs.value[branch].error) return;
+  logs.value = { ...logs.value, [branch]: { loading: true, commits: [] } };
+  try {
+    const commits = await invoke("branch_log", { root: proj.root, branch, limit: 50 });
+    logs.value = { ...logs.value, [branch]: { loading: false, commits } };
+  } catch (e) {
+    logs.value = { ...logs.value, [branch]: { loading: false, commits: [], error: String(e) } };
   }
 }
 
@@ -93,12 +214,16 @@ async function refresh(showFlash = false) {
     info.value = await invoke("project_open", { root: proj.root });
     tasks.value = await invoke("tasks_list", { root: proj.root });
     pre.value = {};
-    if (info.value.is_git) await precheckAll();
+    logs.value = {};
+    if (info.value.is_git) {
+      for (const b of taskBranches.value) await precheckOne(b.name, proj.root);
+    }
+    ensureSelection();
+    if (selBranchName.value) loadLog(selBranchName.value);
   } catch (e) {
     error.value = String(e);
   } finally {
     loading.value = false;
-    firstLoad.value = false;
   }
 }
 
@@ -120,9 +245,27 @@ async function doMerge(branch) {
 }
 
 watch(
+  () => selBranchName.value,
+  (b) => {
+    if (b) loadLog(b);
+  }
+);
+
+watch(filter, () => {
+  const first = visibleSections.value.find((s) => s.items.length)?.items[0];
+  if (first) selectedKey.value = first.key;
+  else if (filter.value !== "all" && !visibleSections.value.some((s) => s.items.length)) {
+    selectedKey.value = "";
+  }
+});
+
+watch(
   () => proj.root,
   () => {
     flash.value = "";
+    selectedKey.value = "";
+    info.value = null;
+    tasks.value = [];
     refresh();
   },
   { immediate: true }
@@ -162,72 +305,174 @@ watch(
           <div class="stat"><span class="num">{{ info.branches.length }}</span><span class="lab">分支</span></div>
           <div class="stat"><span class="num">{{ taskBranches.length }}</span><span class="lab">任务分支</span></div>
           <div class="stat"><span class="num">{{ worktreeCount }}</span><span class="lab">Worktree</span></div>
-          <div class="stat"><span class="num">{{ info.dirty_total }}</span><span class="lab">未提交</span></div>
+          <div class="stat"><span class="num">{{ historyTasks.length }}</span><span class="lab">历史记录</span></div>
         </div>
 
-        <!-- 任务分支：门槛 + 合并 -->
-        <template v-if="taskBranches.length">
-          <div class="group-label"><span>待审查</span></div>
-          <div class="stack">
-            <section v-for="b in taskBranches" :key="b.name" class="panel tcard">
-              <div class="row wrap">
-                <span class="mono bname">{{ b.name }}</span>
-                <span v-if="b.ahead" class="pill neutral">领先 {{ b.ahead }}</span>
-                <span v-if="b.changed" class="pill neutral">改 {{ b.changed }} 文件</span>
-                <span class="grow"></span>
-                <span class="tiny">{{ ago(b.time) }}</span>
-              </div>
-              <div class="subj">{{ b.subject || "无提交" }}</div>
+        <div class="chips filter-row">
+          <button
+            v-for="f in FILTERS"
+            :key="f.id"
+            class="chip-btn"
+            :class="{ on: filter === f.id }"
+            @click="filter = f.id"
+          >
+            {{ f.label }}
+            <span class="cnt">{{ f.id === "all" ? sections.reduce((n, s) => n + s.items.length, 0) : sections.find((s) => s.id === f.id)?.items.length || 0 }}</span>
+          </button>
+        </div>
 
-              <div class="gates">
-                <div class="gate"><span class="gk">无冲突</span><span class="pill" :class="gatePre(b.name).cls">{{ gatePre(b.name).text }}</span></div>
-                <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(b.name).cls">{{ gateAcceptance(b.name).text }}</span></div>
-                <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
+        <div class="br-split">
+          <!-- 左侧：按分支分类的列表 -->
+          <div class="br-list">
+            <template v-if="visibleSections.some((s) => s.items.length)">
+              <div v-for="sec in visibleSections" :key="sec.id" class="br-section">
+                <div class="br-sec-head">
+                  <span>{{ sec.label }}</span>
+                  <span class="br-sec-count">{{ sec.items.length }}</span>
+                </div>
+                <div class="list">
+                  <button
+                    v-for="it in sec.items"
+                    :key="it.key"
+                    class="item-btn"
+                    :class="{ on: selectedKey === it.key }"
+                    @click="selectItem(it.key)"
+                  >
+                    <div class="row">
+                      <span class="ttl mono">{{ it.kind === "branch" ? it.branch.name : it.branchName }}</span>
+                      <span class="grow"></span>
+                      <span class="pill" :class="it.pill.cls">{{ it.pill.text }}</span>
+                    </div>
+                    <div class="tmeta">
+                      <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
+                      <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
+                      <span v-else>{{ it.task.title }}</span>
+                      <span class="grow"></span>
+                      <span>{{ ago(it.time) }}</span>
+                    </div>
+                  </button>
+                </div>
               </div>
-
-              <div class="row">
-                <button class="btn btn-primary" :disabled="!canMerge(b.name) || !!merging" @click="doMerge(b.name)">
-                  {{ merging === b.name ? "合并中" : "合并到主分支" }}
-                </button>
-                <span class="tiny">{{ taskFor(b.name) ? taskFor(b.name).title : "未关联任务" }}</span>
-              </div>
-            </section>
-          </div>
-        </template>
-
-        <!-- 其他分支 -->
-        <template v-if="otherBranches.length">
-          <div class="group-label"><span>其他分支</span></div>
-          <section class="panel list-panel">
-            <div v-for="b in otherBranches" :key="b.name" class="brow-wrap">
-              <div class="brow">
-                <span class="pill" :class="b.name === info.branch ? 'accent' : 'neutral'">
-                  {{ b.name === info.branch ? "当前" : "分支" }}
-                </span>
-                <span class="mono bname">{{ b.name }}</span>
-                <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
-                <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
-                <span class="bsub grow">{{ b.subject || "无提交" }}</span>
-                <span class="tiny">{{ ago(b.time) }}</span>
-                <button
-                  class="btn btn-tonal btn-sm"
-                  :disabled="pre[b.name]?.loading || b.name === info.branch"
-                  :title="b.name === info.branch ? '当前分支' : ''"
-                  @click="precheckOne(b.name, proj.root)"
-                >
-                  {{ pre[b.name]?.loading ? "预检中" : "冲突预检" }}
-                </button>
-              </div>
-              <div v-if="b.worktree" class="wt mono">{{ b.worktree }}</div>
-              <div v-if="pre[b.name] && !pre[b.name].loading" class="preres">
-                <span class="pill" :class="gatePre(b.name).cls">{{ gatePre(b.name).text }}</span>
-                <span v-if="pre[b.name].message && pre[b.name].clean" class="tiny">{{ pre[b.name].message }}</span>
-              </div>
+            </template>
+            <div v-else class="empty-card">
+              <p class="empty-title">{{ filter === "history" ? "还没有历史记录" : "没有该类分支" }}</p>
+              <p class="empty-sub">{{ filter === "history" ? "合并、终止或失败的任务会保留在这里" : "切换上方分类查看" }}</p>
             </div>
-          </section>
-        </template>
+          </div>
 
-        <p v-if="!info.branches.length && !loading" class="quiet" style="margin-top: 16px">还没有分支</p>
+          <!-- 右侧：详情 + 提交历史 -->
+          <div>
+            <section v-if="sel && sel.kind === 'branch'" class="panel detail">
+              <div class="detail-head">
+                <div class="grow">
+                  <h3 class="mono">{{ sel.branch.name }}</h3>
+                  <span class="tiny">
+                    {{ sel.branch.name === info.branch ? "当前分支" : sel.branch.name.startsWith("task/") ? "任务分支" : "分支" }}
+                  </span>
+                </div>
+                <span class="pill" :class="sel.branch.name === info.branch ? 'ok' : 'accent'">
+                  {{ sel.branch.name === info.branch ? "当前" : "分支" }}
+                </span>
+              </div>
+
+              <div class="meta-grid">
+                <div v-if="sel.branch.ahead"><span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span></div>
+                <div v-if="sel.branch.changed"><span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span></div>
+                <div><span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span></div>
+                <div><span class="mk">时间</span><span class="mv">{{ ago(sel.branch.time) }}</span></div>
+                <div v-if="sel.branch.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span></div>
+              </div>
+
+              <template v-if="sel.task">
+                <div class="task-line">
+                  <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+                  <b>{{ sel.task.title }}</b>
+                </div>
+                <div class="gates">
+                  <div class="gate"><span class="gk">无冲突</span><span class="pill" :class="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</span></div>
+                  <div class="gate"><span class="gk">验收标准</span><span class="pill" :class="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</span></div>
+                  <div class="gate"><span class="gk">测试通过</span><span class="pill" :class="gateTest().cls">{{ gateTest().text }}</span></div>
+                </div>
+                <div class="row">
+                  <button
+                    v-if="sel.task.status === 'review'"
+                    class="btn btn-primary"
+                    :disabled="!canMerge(sel.branch.name) || !!merging"
+                    @click="doMerge(sel.branch.name)"
+                  >
+                    {{ merging === sel.branch.name ? "合并中" : "合并到主分支" }}
+                  </button>
+                  <button
+                    v-else
+                    class="btn btn-tonal"
+                    :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
+                    @click="precheckOne(sel.branch.name, proj.root)"
+                  >
+                    {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <div class="row">
+                  <button
+                    class="btn btn-tonal"
+                    :disabled="pre[sel.branch.name]?.loading || sel.branch.name === info.branch"
+                    @click="precheckOne(sel.branch.name, proj.root)"
+                  >
+                    {{ pre[sel.branch.name]?.loading ? "预检中" : "冲突预检" }}
+                  </button>
+                  <span v-if="pre[sel.branch.name] && !pre[sel.branch.name].loading" class="tiny">
+                    {{ pre[sel.branch.name].message || gatePre(sel.branch.name).text }}
+                  </span>
+                </div>
+              </template>
+
+              <div class="group-label"><span>提交历史</span></div>
+              <div v-if="selLog?.loading" class="quiet">读取中…</div>
+              <div v-else-if="selLog?.commits?.length" class="commits">
+                <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
+                  <span class="mono chash">{{ c.hash }}</span>
+                  <span class="csub grow">{{ c.subject }}</span>
+                  <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                </div>
+              </div>
+              <p v-else class="quiet">暂无提交记录</p>
+            </section>
+
+            <section v-else-if="sel && sel.kind === 'history'" class="panel detail">
+              <div class="detail-head">
+                <div class="grow">
+                  <h3>{{ sel.task.title }}</h3>
+                  <span class="mono tiny">{{ sel.task.id }}</span>
+                </div>
+                <span class="pill" :class="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</span>
+              </div>
+              <p class="goal">{{ sel.task.goal }}</p>
+              <div class="meta-grid">
+                <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
+                <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
+                <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
+                <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
+                <div><span class="mk">更新时间</span><span class="mv">{{ ago(sel.task.updated_at) }}</span></div>
+              </div>
+              <div class="group-label"><span>分支提交历史</span></div>
+              <div v-if="selLog?.loading" class="quiet">读取中…</div>
+              <div v-else-if="selLog?.commits?.length" class="commits">
+                <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
+                  <span class="mono chash">{{ c.hash }}</span>
+                  <span class="csub grow">{{ c.subject }}</span>
+                  <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                </div>
+              </div>
+              <p v-else class="quiet">分支已合并或清理，保留任务记录</p>
+            </section>
+
+            <div v-else class="empty-card">
+              <p class="empty-title">选择一个分支</p>
+              <p class="empty-sub">左侧按分类列出分支与历史记录</p>
+            </div>
+          </div>
+        </div>
       </template>
     </template>
 
@@ -239,32 +484,157 @@ watch(
 
 <style scoped>
 .br-page {
-  max-width: 960px;
+  max-width: 1020px;
 }
 
-.wrap {
-  flex-wrap: wrap;
+.filter-row {
+  margin: 14px 0 12px;
 }
 
-.tcard {
+.br-split {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .br-split {
+    grid-template-columns: 1fr;
+  }
+}
+
+.br-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
-.bname {
-  font-size: 13.5px;
+.br-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.br-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--on-surface-variant);
+}
+
+.br-sec-count {
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.75;
+}
+
+.ttl {
+  font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 300px;
+  min-width: 0;
+}
+
+.br-split .item-btn .ttl.mono {
+  max-width: 150px;
+}
+
+.tmeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  min-width: 0;
+}
+
+.tmeta > span:not(.grow) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 20px;
+}
+
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.detail-head h3 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.goal {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  word-break: break-word;
   user-select: text;
 }
 
-.subj {
-  font-size: 13px;
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+}
+
+.meta-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mk {
+  font-size: 11px;
+  line-height: 16px;
   color: var(--on-surface-variant);
+}
+
+.mv {
+  font-size: 12.5px;
+  line-height: 18px;
+  word-break: break-word;
+  min-width: 0;
+}
+
+.task-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.task-line b {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .gates {
@@ -294,54 +664,41 @@ watch(
   color: var(--on-surface-variant);
 }
 
-.list-panel {
+.commits {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 10px;
+  gap: 2px;
 }
 
-.brow-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 0;
-}
-
-.brow {
+.commit-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 8px;
+  padding: 7px 10px;
   border-radius: var(--r-md);
+  font-size: 12.5px;
   min-width: 0;
 }
 
-.brow:hover {
-  background: var(--surface-container-high);
+.commit-row:hover {
+  background: var(--surface-container-lowest);
 }
 
-.bsub {
-  color: var(--on-surface-variant);
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.wt {
-  padding: 0 8px;
+.chash {
+  flex: none;
   font-size: 12px;
-  color: var(--on-surface-variant);
-  word-break: break-all;
+  color: var(--primary);
   user-select: text;
 }
 
-.preres {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 0 8px;
-  flex-wrap: wrap;
+.csub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.group-label {
+  margin: 6px 2px 0;
 }
 </style>

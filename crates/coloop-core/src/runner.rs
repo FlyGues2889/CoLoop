@@ -70,8 +70,8 @@ pub struct RunRequest {
     pub audit: Option<Arc<AuditStore>>,
     pub quiet: bool,
     pub ask_handler: Option<AskHandler>,
-    /// 板块沙箱：非空时，工具请求的相对路径必须落在该板块目录内（"." = 根目录直属文件）
-    pub sector_scope: Option<String>,
+    /// 板块沙箱：非空时，工具请求的相对路径必须落在这些板块目录之一内（"." = 根目录直属文件）
+    pub sector_scopes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -96,7 +96,7 @@ struct State {
     updates: usize,
     stop_reason: String,
     audit: Option<Arc<AuditStore>>,
-    sector_scope: Option<String>,
+    sector_scopes: Vec<String>,
 }
 
 fn kind_from_str(k: &str) -> Option<&'static str> {
@@ -303,7 +303,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         updates: 0,
         stop_reason: String::new(),
         audit: req.audit.clone(),
-        sector_scope: req.sector_scope.clone(),
+        sector_scopes: req.sector_scopes.clone(),
     }));
 
     let mut cfg = AcpAgentConfig::new(req.agent.bin());
@@ -390,13 +390,15 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         decision = "deny".to_string();
                         reason = "自检模式：一律拒绝".to_string();
                     }
-                    // 板块沙箱：路径超出板块范围 → 直接拒绝（策略不能放开板块外）
-                    if let Some(scope) = &s.sector_scope {
-                        if !info.rel_paths.is_empty()
-                            && info.rel_paths.iter().any(|rp| !path_in_scope(scope, rp))
-                        {
+                    // 板块沙箱：路径超出所选板块范围 → 直接拒绝（策略不能放开板块外）
+                    if !s.sector_scopes.is_empty() && !info.rel_paths.is_empty() {
+                        let outside = info
+                            .rel_paths
+                            .iter()
+                            .any(|rp| !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp)));
+                        if outside {
                             decision = "deny".to_string();
-                            reason = format!("超出板块范围（沙箱收窄到 {scope}）");
+                            reason = format!("超出板块范围（沙箱收窄到 {}）", s.sector_scopes.join("、"));
                         }
                     }
                     (
