@@ -46,7 +46,7 @@ pub fn new_item_id() -> String {
     )
 }
 
-/// 新建或更新条目（id 为空则新建，默认候选）
+/// 新建或更新条目（id 为空则新建；知识库条目默认直接生效为规范）
 pub fn upsert_item(root: &Path, item: &KnowledgeItem) -> Result<Vec<KnowledgeItem>, String> {
     let mut items = load_knowledge(root);
     let now = chrono::Utc::now().timestamp();
@@ -55,12 +55,15 @@ pub fn upsert_item(root: &Path, item: &KnowledgeItem) -> Result<Vec<KnowledgeIte
     if it.text.is_empty() {
         return Err("内容不能为空".to_string());
     }
+    if it.kind.trim().is_empty() {
+        it.kind = "norm".to_string();
+    }
+    if it.status.trim().is_empty() {
+        it.status = "confirmed".to_string();
+    }
     if it.id.trim().is_empty() {
         it.id = new_item_id();
         it.created_at = now;
-        if it.status.trim().is_empty() {
-            it.status = "candidate".to_string();
-        }
         items.insert(0, it);
     } else if let Some(slot) = items.iter_mut().find(|x| x.id == it.id) {
         *slot = it;
@@ -78,28 +81,15 @@ pub fn delete_item(root: &Path, id: &str) -> Result<Vec<KnowledgeItem>, String> 
     Ok(items)
 }
 
-/// 任务完成后自动追加一条候选记忆（去重：同一任务只加一次）
-pub fn append_candidate(root: &Path, source: &str, text: &str) {
-    let text = text.trim();
-    if text.is_empty() {
-        return;
-    }
-    let mut items = load_knowledge(root);
-    if items
-        .iter()
-        .any(|x| x.source.as_deref() == Some(source) && x.status == "candidate")
-    {
-        return;
-    }
-    items.insert(
-        0,
-        KnowledgeItem {
-            id: new_item_id(),
-            text: text.chars().take(200).collect(),
-            status: "candidate".to_string(),
-            created_at: chrono::Utc::now().timestamp(),
-            source: Some(source.to_string()),
-        },
-    );
-    let _ = save_knowledge(root, &items);
+/// 任务完成时的知识候选：由任务页确认或忽略，确认后以规范条目写入知识库
+pub fn confirm_from_task(root: &Path, source: &str, text: &str, kind: &str) -> Result<Vec<KnowledgeItem>, String> {
+    let item = KnowledgeItem {
+        id: String::new(),
+        text: text.chars().take(200).collect(),
+        status: "confirmed".to_string(),
+        kind: if kind.trim().is_empty() { "norm".to_string() } else { kind.to_string() },
+        created_at: 0,
+        source: Some(source.to_string()),
+    };
+    upsert_item(root, &item)
 }

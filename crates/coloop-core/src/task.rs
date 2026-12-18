@@ -123,6 +123,9 @@ pub struct Task {
     /// 被后续任务引用并一并完成时，记录来源任务 id
     #[serde(default)]
     pub resolved_by: Option<String>,
+    /// 任务完成时生成的知识候选（在任务内确认或忽略）
+    #[serde(default)]
+    pub knowledge_candidate: Option<KnowledgeCandidate>,
 }
 
 pub fn tasks_path(root: &Path) -> PathBuf {
