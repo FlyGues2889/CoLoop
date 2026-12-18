@@ -1,5 +1,51 @@
 [
   {
+    "id": "t-8a185d16",
+    "title": "优化",
+    "goal": "修改一下：\n1.板块的排序是先排文件夹，再排文件，再正常按照字母顺序排列。根目录改为./这样表示\n2.引用之前的任务要显示正文内容，最多8个字，不足就补齐空白\n3.为必要的分类chip和切换开关添加图标，同时检查所有图标的应用是不是真的正确符合使用习惯\n4.在更多地方添加合适的动画，但不要过于夸张\n5.会话应该一直查看它是否真的还在运行，而不是粗暴地超过15分钟自动失败，有可能是因为任务所需时间长\n6.知识页改为知识库页面，存放项目共同规范和共识。此前的通知和状态判断放到任务里",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "completed",
+    "created_at": 1797613452,
+    "updated_at": 1797615493,
+    "session_id": "6dacc6b9-8028-4de2-9cb9-4f9330cb481d",
+    "branch": "task/general/t-8a185d16",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8a185d16",
+    "note": "已提交 18 个改动文件到 task/general/t-8a185d16；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8a185d16；已手动标记完成",
+    "last_reply": null,
+    "last_error": "任务超时（900s）",
+    "changed_files": [
+      "crates/coloop-cli/src/main.rs",
+      "crates/coloop-core/src/knowledge.rs",
+      "crates/coloop-core/src/project.rs",
+      "crates/coloop-core/src/runner.rs",
+      "crates/coloop-core/src/task.rs",
+      "src-tauri/src/lib.rs",
+      "src/App.vue",
+      "src/components/ActivityView.vue",
+      "src/components/AgentsView.vue",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/TasksView.vue",
+      "src/components/m3/M3Chip.vue",
+      "src/components/m3/M3Segmented.vue",
+      "src/eventFormat.js",
+      "src/sectorLayout.js",
+      "src/style.css"
+    ],
+    "refs": [],
+    "resolved_by": null
+  },
+  {
     "id": "t-89e86e8f",
     "title": "修复",
     "goal": "修改一下：\n1.项目应该可以并行更改，新建和编辑任务时应该可以引用之前的任务，这样可以更高效地解决状态问题并一并处理状态错误等问题，你可以自行考虑发散解决这些或更多功能。例如现在有一个卡片显示分支冲突，我新建任务并引用这个旧任务，它在这个新任务完成后一并完成\n2.不要为chip添加夸张的动画\n3.标记完成按钮改为图标按钮并为文字按钮形式，并且需要在非已完成或执行中的所有卡片上显示\n4.加载遮罩没有在各分页面应用\n5.地图页面的板块区域对于执行中等任何状态都要显示经手AI是谁",
@@ -13,13 +59,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "completed",
+    "status": "merged",
     "created_at": 1797610231,
-    "updated_at": 1797611500,
+    "updated_at": 1797611528,
     "session_id": "8d6d2773-5c1c-4dc3-865b-a41046afa561",
     "branch": "task/general/t-89e86e8f",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-89e86e8f",
-    "note": "已提交 17 个改动文件到 task/general/t-89e86e8f；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-89e86e8f；已手动标记完成",
+    "worktree": null,
+    "note": "已合并 task/general/t-89e86e8f 到 main（645043a）",
     "last_reply": null,
     "last_error": "任务超时（900s）",
     "changed_files": [
@@ -40,7 +86,9 @@
       "src/components/m3/M3ListItem.vue",
       "src/style.css",
       "src/components/m3/M3LoadingOverlay.vue"
-    ]
+    ],
+    "refs": [],
+    "resolved_by": null
   },
   {
     "id": "t-89d662de",
@@ -65,7 +113,9 @@
     "note": "已合并 task/general/t-89d662de 到 main（f0b46a5）",
     "last_reply": "冲突已处理并完成合并提交，提交为 `54b6058 merge task/general/t-89912b62`。\n\n- 已解决 `BranchesView.vue`、`TasksView.vue` 的冲突：保留主分支的新版 M3 界面，同时把“标记完成”功能合并到新版组件中。\n- 已适配新版错误处理（`showError`），并移除分支上已不存在的旧弹窗代码。\n- `ProjectsView.vue` 的自动化合并已保留地图中“执行中实色展示、经手过低透明度展示”的区分。\n- 已验证：`pnpm build`、`cargo check`（core 与 src-tauri）均通过。\n- 未提交的 `.project-os/policy.json` 仍保留在工作区，与本次合并无关。",
     "last_error": null,
-    "changed_files": []
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null
   },
   {
     "id": "t-8992795d",
@@ -94,7 +144,9 @@
     "last_error": null,
     "changed_files": [
       "src-tauri/tauri.conf.json"
-    ]
+    ],
+    "refs": [],
+    "resolved_by": null
   },
   {
     "id": "t-8968316d",
@@ -122,7 +174,9 @@
     "changed_files": [
       ".project-os/policy.json",
       "src/components/TasksView.vue"
-    ]
+    ],
+    "refs": [],
+    "resolved_by": null
   },
   {
     "id": "t-88e56b91",
@@ -147,7 +201,9 @@
     "note": "已合并 task/general/t-88e56b91 到 main（803a911）",
     "last_reply": null,
     "last_error": null,
-    "changed_files": []
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null
   },
   {
     "id": "t-demo0001",
@@ -177,6 +233,8 @@
     "note": "已合并 task/docs/t-demo0001 到 main（2f9402e）",
     "last_reply": null,
     "last_error": null,
-    "changed_files": []
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null
   }
 ]
