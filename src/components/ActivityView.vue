@@ -120,7 +120,7 @@ onUnmounted(() => {
 
     <div v-else class="split act-split">
       <!-- 会话 -->
-      <div class="list act-list">
+      <TransitionGroup name="list" tag="div" class="list act-list">
         <M3ListItem
           v-for="s in sessions"
           :key="s.session_id"
@@ -139,10 +139,10 @@ onUnmounted(() => {
             <span>{{ fmtDay(s.last_at) }}</span>
           </template>
         </M3ListItem>
-      </div>
+      </TransitionGroup>
 
       <!-- 详情 -->
-      <div v-if="sel" class="act-detail">
+      <div v-if="sel" :key="sel.session_id" class="act-detail">
         <M3Card as="section" pad="18px 20px">
           <div class="row">
             <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
@@ -178,6 +178,7 @@ onUnmounted(() => {
               v-for="k in KINDS"
               :key="k[0]"
               :selected="kindFilter === k[0]"
+              :icon="k[2]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
               :count="k[0] !== 'all' ? kindCounts[k[0]] || 0 : null"
               @click="kindFilter = k[0]"
@@ -188,13 +189,13 @@ onUnmounted(() => {
 
           <p v-if="eventsLoading" class="quiet">读取事件…</p>
           <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
-          <div v-else class="timeline">
-            <div v-for="(e, i) in visibleEvents" :key="i" class="ev">
+          <TransitionGroup v-else name="list" tag="div" class="timeline">
+            <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
               <span class="etime mono">{{ fmtTime(e.ts) }}</span>
               <M3Pill :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</M3Pill>
               <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
             </div>
-          </div>
+          </TransitionGroup>
         </M3Card>
       </div>
     </div>
@@ -208,6 +209,22 @@ onUnmounted(() => {
 
 .act-embed {
   position: relative;
+}
+
+.act-detail {
+  min-width: 0;
+  animation: act-detail-in 260ms var(--ease-spatial) both;
+}
+
+@keyframes act-detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .act-split {

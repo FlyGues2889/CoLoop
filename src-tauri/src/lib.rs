@@ -270,7 +270,7 @@ async fn dispatch_to_agent(
         mode: PermissionMode::Interactive {
             timeout_secs: ask_timeout,
         },
-        timeout_secs: 900,
+        timeout_secs: 0,
         model,
         thought,
         env,
@@ -505,7 +505,7 @@ async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, 
             "- id: {} | 名称: {} | 路径: {} | 文件数: {}\n",
             s.id,
             s.name,
-            if s.dir == "." { "根目录直属文件" } else { s.dir.as_str() },
+            if s.dir == "." { "./（根目录直属文件）" } else { s.dir.as_str() },
             s.files
         ));
     }
@@ -685,11 +685,17 @@ async fn task_dispatch(
         Some("当前项目不是 Git 仓库：直接在工作区执行，不建任务分支".to_string())
     };
     t.last_error = None;
+    t.knowledge_candidate = None;
     task::upsert_task(&root_p, &t)?;
     notify_status(&app, &t);
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
+    // 项目知识库：把共同规范与共识随任务书交给 Agent 遵守
+    if let Some(kb) = knowledge::prompt_section(&root_p) {
+        prompt.push_str("\n\n");
+        prompt.push_str(&kb);
+    }
     if !t.acceptance.is_empty() {
         prompt.push_str("\n\n验收标准：\n");
         for a in &t.acceptance {
@@ -701,7 +707,7 @@ async fn task_dispatch(
             .iter()
             .map(|d| {
                 if d == "." {
-                    "(根目录直属文件)".to_string()
+                    "./（根目录直属文件）".to_string()
                 } else {
                     format!("`{d}`")
                 }
@@ -786,7 +792,7 @@ async fn task_dispatch(
     )
     .await;
 
-    // 收尾：提交改动、判定状态、追加候选记忆
+    // 收尾：提交改动、判定状态；知识候选留在任务里（由任务页确认或忽略），不直接写入知识库
     let mut note_parts: Vec<String> = Vec::new();
     let mut changed_files: Vec<String> = Vec::new();
     if !git {
@@ -816,15 +822,15 @@ async fn task_dispatch(
     };
 
     if next_status == "review" {
-        let brief: String = t.goal.chars().take(120).collect();
-        knowledge::append_candidate(
-            &root_p,
-            &t.id,
-            &format!("任务「{}」完成：{}", t.title, brief.replace('\n', " ")),
-        );
+        t.knowledge_candidate = Some(task::make_knowledge_candidate(&t.title, &t.goal));
     }
 
     // 收尾按 id 回读最新任务再写入结果：执行期间用户可能编辑了任务或并行完成了其他任务
+    let candidate = if next_status == "review" {
+        t.knowledge_candidate.clone()
+    } else {
+        None
+    };
     let reply = outcome.assistant_text.trim().to_string();
     let outcome_error = outcome.error.clone();
     let outcome_session = outcome.session_id.clone();
@@ -863,6 +869,9 @@ async fn task_dispatch(
             Some(reply.clone())
         };
         cur.last_error = outcome_error;
+        if let Some(c) = &candidate {
+            cur.knowledge_candidate = Some(c.clone());
+        }
         if !changed_files.is_empty() {
             cur.changed_files = changed_files.clone();
         }
@@ -1212,6 +1221,41 @@ fn knowledge_delete(root: String, id: String) -> Result<Vec<KnowledgeItem>, Stri
     knowledge::delete_item(&clean_dir(&root), &id)
 }
 
+/// 在任务内确认知识候选：以规范（norm）或共识（consensus）写入知识库，并清空候选
+#[tauri::command]
+fn task_knowledge_confirm(root: String, id: String, kind: Option<String>) -> Result<Task, String> {
+    let root_p = clean_dir(&root);
+    let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let cand = t
+        .knowledge_candidate
+        .clone()
+        .ok_or_else(|| "该任务没有待确认的知识候选".to_string())?;
+    let kind = kind
+        .filter(|k| !k.trim().is_empty())
+        .unwrap_or_else(|| {
+            if cand.kind.trim().is_empty() {
+                "norm".to_string()
+            } else {
+                cand.kind.clone()
+            }
+        });
+    knowledge::confirm_from_task(&root_p, &t.id, &cand.text, &kind)?;
+    task::update_task(&root_p, &id, |cur| {
+        cur.knowledge_candidate = None;
+    })?
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))
+}
+
+/// 在任务内忽略知识候选
+#[tauri::command]
+fn task_knowledge_dismiss(root: String, id: String) -> Result<Task, String> {
+    let root_p = clean_dir(&root);
+    task::update_task(&root_p, &id, |cur| {
+        cur.knowledge_candidate = None;
+    })?
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))
+}
+
 // ---------------- 策略与路径 ----------------
 
 #[derive(Serialize)]
@@ -1301,6 +1345,8 @@ pub fn run() {
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,
+            task_knowledge_confirm,
+            task_knowledge_dismiss,
             policy_info,
             policy_init,
             app_paths,

@@ -60,10 +60,10 @@ function statusOf(s) {
 }
 
 const FILTERS = [
-  { id: "all", label: "全部" },
-  { id: "task", label: "任务分支" },
-  { id: "other", label: "其他分支" },
-  { id: "history", label: "历史记录" },
+  { id: "all", label: "全部", icon: "apps" },
+  { id: "task", label: "任务分支", icon: "call_split" },
+  { id: "other", label: "其他分支", icon: "alt_route" },
+  { id: "history", label: "历史记录", icon: "history" },
 ];
 
 const taskBranches = computed(() => (info.value?.branches || []).filter((b) => b.name.startsWith("task/")));
@@ -424,6 +424,7 @@ watch(
             v-for="f in FILTERS"
             :key="f.id"
             :selected="filter === f.id"
+            :icon="f.icon"
             :count="filterCount(f.id)"
             @click="filter = f.id"
           >
@@ -442,7 +443,7 @@ watch(
                     <M3Pill tone="neutral">{{ sec.items.length }}</M3Pill>
                   </template>
                 </M3SectionLabel>
-                <div class="list">
+                <TransitionGroup name="list" tag="div" class="list">
                   <M3ListItem
                     v-for="it in sec.items"
                     :key="it.key"
@@ -475,7 +476,7 @@ watch(
                       </span>
                     </template>
                   </M3ListItem>
-                </div>
+                </TransitionGroup>
               </div>
             </template>
             <M3EmptyState
@@ -486,7 +487,7 @@ watch(
 
           <!-- 右侧：详情 + 提交历史 -->
           <div class="detail-col">
-            <M3Card v-if="sel && sel.kind === 'branch'" class="detail" pad="0">
+            <M3Card v-if="sel && sel.kind === 'branch'" :key="sel.key" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
@@ -571,7 +572,7 @@ watch(
               </div>
             </M3Card>
 
-            <M3Card v-else-if="sel && sel.kind === 'history'" class="detail" pad="0">
+            <M3Card v-else-if="sel && sel.kind === 'history'" :key="sel.key" class="detail" pad="0">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
@@ -623,6 +624,7 @@ watch(
 
     <M3EmptyState v-else title="正在扫描…" />
 
+    <Transition name="modal">
     <ModalDialog
       v-if="confirmDel"
       title="删除分支"
@@ -642,6 +644,7 @@ watch(
         <M3Button variant="filled" @click="removeBranch(true)">强制删除</M3Button>
       </template>
     </ModalDialog>
+    </Transition>
   </div>
 </template>
 
@@ -809,6 +812,18 @@ watch(
   flex-direction: column;
   gap: 0;
   overflow: hidden;
+  animation: detail-in 260ms var(--ease-spatial) both;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .detail-fixed {

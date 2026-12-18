@@ -1,14 +1,15 @@
 /* 会话事件的展示工具：审计回放（ActivityView）与实时推送（TasksView）共用 */
 
+/* [kind, 标签, 图标] */
 export const KINDS = [
-  ["all", "全部"],
-  ["tool_call", "工具"],
-  ["tool_call_update", "更新"],
-  ["agent_message", "回复"],
-  ["agent_thought", "思考"],
-  ["permission_request", "权限"],
-  ["usage", "用量"],
-  ["update", "其它"],
+  ["all", "全部", "apps"],
+  ["tool_call", "工具", "build"],
+  ["tool_call_update", "更新", "sync"],
+  ["agent_message", "回复", "chat"],
+  ["agent_thought", "思考", "psychology"],
+  ["permission_request", "权限", "shield"],
+  ["usage", "用量", "data_usage"],
+  ["update", "其它", "more_horiz"],
 ];
 
 export function kindLabel(k) {
