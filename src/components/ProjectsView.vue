@@ -9,6 +9,7 @@ import M3Card from "./m3/M3Card.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -102,16 +103,66 @@ function taskSectorIds(t) {
   return t.sector ? [t.sector] : [];
 }
 
-/* 哪些 AI 经手过哪些板块（任务归属板块 + 执行 Agent；草稿与尚未开工的提案不算）。
+function relInDir(file, dir) {
+  const f = String(file || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  if (!f) return false;
+  if (dir === ".") return !f.includes("/");
+  return f === dir || f.startsWith(dir + "/");
+}
+
+/* 任务实际经手的板块集合：显式板块 + 待审批提案板块 + 分支/改动文件命中的板块；
+   不限定板块的整项目任务在活跃状态下覆盖所有板块，保证任何状态的板块都能看到经手 AI。 */
+const ACTIVE_SECTOR_STATUS = new Set(["running", "awaiting_approval", "review", "failed"]);
+const sectorIdsByTask = computed(() => {
+  const sectors = info.value?.sectors || [];
+  const map = {};
+  for (const t of tasks.value) {
+    if (!t.agent) continue;
+    if (t.status === "draft" && !t.branch && !t.session_id) continue;
+    const set = new Set();
+    const explicit = taskSectorIds(t);
+    for (const sid of explicit) set.add(sid);
+    if (t.status === "awaiting_approval" && t.proposal?.sectors?.length) {
+      for (const sid of t.proposal.sectors) set.add(sid);
+    }
+    for (const s of sectors) {
+      if (t.branch && (s.tasks || []).some((x) => x.branch === t.branch)) set.add(s.id);
+      if ((t.changed_files || []).some((f) => relInDir(f, s.dir))) set.add(s.id);
+    }
+    if (!explicit.length && !set.size && ACTIVE_SECTOR_STATUS.has(t.status)) {
+      for (const s of sectors) set.add(s.id);
+    }
+    if (set.size) map[t.id] = set;
+  }
+  return map;
+});
+
+/* 每个板块上的任务（草稿之外），用于推断板块状态 */
+const sectorTasks = computed(() => {
+  const m = {};
+  for (const t of tasks.value) {
+    if (t.status === "draft" && !t.branch && !t.session_id) continue;
+    const ids = sectorIdsByTask.value[t.id];
+    if (!ids) continue;
+    for (const sid of ids) {
+      if (!m[sid]) m[sid] = [];
+      m[sid].push(t);
+    }
+  }
+  return m;
+});
+
+/* 哪些 AI 经手过哪些板块：任何状态（执行中 / 待审批 / 待审查 / 失败 / 已合并 / 已完成…）都显示。
    active = 当前有执行中的任务（地图上实色显示）；past = 经手过但当前未运行（低透明度显示）。 */
 const sectorAgents = computed(() => {
   const m = {};
   for (const t of tasks.value) {
     if (!t.agent) continue;
-    if (t.status === "draft") continue;
-    if (t.status === "awaiting_approval" && !t.branch && !t.session_id) continue;
+    if (t.status === "draft" && !t.branch && !t.session_id) continue;
+    const ids = sectorIdsByTask.value[t.id];
+    if (!ids) continue;
     const active = t.status === "running";
-    for (const sid of taskSectorIds(t)) {
+    for (const sid of ids) {
       if (!m[sid]) m[sid] = [];
       let entry = m[sid].find((x) => x.agent === t.agent);
       if (!entry) {
@@ -127,19 +178,6 @@ const sectorAgents = computed(() => {
   }
   for (const sid of Object.keys(m)) {
     m[sid].sort((a, b) => Number(b.active) - Number(a.active) || b.running - a.running);
-  }
-  return m;
-});
-
-/* 每个板块上的活跃任务（草稿之外），用于推断板块状态 */
-const sectorTasks = computed(() => {
-  const m = {};
-  for (const t of tasks.value) {
-    if (t.status === "draft") continue;
-    for (const sid of taskSectorIds(t)) {
-      if (!m[sid]) m[sid] = [];
-      m[sid].push(t);
-    }
   }
   return m;
 });
@@ -321,6 +359,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page map-page">
+    <M3LoadingOverlay :show="busy" :label="info ? '正在重新扫描…' : '正在扫描项目…'" />
     <M3PageHeader title="地图">
       <template #actions>
         <M3Button v-if="proj.root" variant="tonal" icon="refresh" :loading="busy" @click="scan">

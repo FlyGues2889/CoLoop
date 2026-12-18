@@ -15,6 +15,8 @@ import M3ListItem from "./m3/M3ListItem.vue";
 import M3Field from "./m3/M3Field.vue";
 import M3Segmented from "./m3/M3Segmented.vue";
 import M3MetaList from "./m3/M3MetaList.vue";
+import M3IconButton from "./m3/M3IconButton.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError } from "../composables/useSnackbar.js";
@@ -30,37 +32,98 @@ const tasks = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const editing = ref(null);
-const dispatching = ref(null);
-const merging = ref(null);
-const committing = ref(null);
-const completing = ref(null);
-const dresult = ref(null);
-const flash = ref("");
+/* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
+const dispatching = ref({});
+const merging = ref({});
+const committing = ref({});
+const completing = ref({});
+const dresults = ref({});
+const flashes = ref({});
 const busy = ref(false);
 const agentModels = ref({});
 const modelLoading = ref({});
 const paths = ref(null);
 const autosaveNote = ref("");
 
-/* ---- 派发过程中的实时状态（后端每条事件都会推 task-event） ---- */
-const live = ref({ taskId: null, startedAt: 0, events: [], reply: "", thought: "", last: "" });
+function setFlag(mapRef, id, on) {
+  const next = { ...mapRef.value };
+  if (on) next[id] = true;
+  else delete next[id];
+  mapRef.value = next;
+}
+function isDispatching(id) {
+  return !!dispatching.value[id];
+}
+function isMerging(id) {
+  return !!merging.value[id];
+}
+function isCommitting(id) {
+  return !!committing.value[id];
+}
+function isCompleting(id) {
+  return !!completing.value[id];
+}
+function taskBusy(id) {
+  return !!(
+    dispatching.value[id] ||
+    merging.value[id] ||
+    committing.value[id] ||
+    completing.value[id]
+  );
+}
+function setFlash(id, msg) {
+  flashes.value = { ...flashes.value, [id]: msg };
+}
+function clearFlash(id) {
+  const next = { ...flashes.value };
+  delete next[id];
+  flashes.value = next;
+}
+function flashOf(id) {
+  return flashes.value[id] || "";
+}
+function setResult(id, res) {
+  if (res) dresults.value = { ...dresults.value, [id]: res };
+  else {
+    const next = { ...dresults.value };
+    delete next[id];
+    dresults.value = next;
+  }
+}
+function resultOf(id) {
+  return dresults.value[id] || null;
+}
+
+function canMarkComplete(status) {
+  return !["merged", "completed", "running"].includes(status);
+}
+function canEditTask(t) {
+  return !!t && t.status !== "running" && !taskBusy(t.id);
+}
+
+/* ---- 派发过程中的实时状态（后端每条事件都会推 task-event；按任务 id 并存） ---- */
+const lives = ref({});
 const now = ref(Date.now());
 let unlisten = null;
 let timer = null;
 
 function resetLive(taskId) {
-  live.value = { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", last: "" };
+  lives.value = {
+    ...lives.value,
+    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", last: "" },
+  };
 }
 
 function pushLive(ev) {
-  if (!ev || !ev.taskId || ev.taskId !== live.value.taskId) return;
-  const l = live.value;
+  if (!ev || !ev.taskId) return;
+  const l = lives.value[ev.taskId];
+  if (!l) return;
   if (ev.kind === "agent_message") {
-    live.value = { ...l, reply: l.reply + textOf(ev.payload), last: "agent_message" };
+    lives.value = { ...lives.value, [ev.taskId]: { ...l, reply: l.reply + textOf(ev.payload), last: "agent_message" } };
     return;
   }
   if (ev.kind === "agent_thought") {
-    live.value = { ...l, thought: l.thought + textOf(ev.payload), last: "agent_thought" };
+    lives.value = { ...lives.value, [ev.taskId]: { ...l, thought: l.thought + textOf(ev.payload), last: "agent_thought" } };
     return;
   }
   const item = {
@@ -78,14 +141,15 @@ function pushLive(ev) {
         : -1;
   if (merge >= 0) list[merge] = { ...list[merge], ...item };
   else list.push(item);
-  live.value = { ...l, events: list.slice(-40), last: ev.kind };
+  lives.value = { ...lives.value, [ev.taskId]: { ...l, events: list.slice(-40), last: ev.kind } };
 }
 
-const liveStatus = computed(() => {
-  if (perm?.value && live.value.taskId && perm.value.taskId === live.value.taskId) {
+function liveStatusText(taskId, l) {
+  if (!l) return "执行中";
+  if (perm?.value && perm.value.taskId && perm.value.taskId === taskId) {
     return "等待权限确认";
   }
-  switch (live.value.last) {
+  switch (l.last) {
     case "tool_call":
     case "tool_call_update":
       return "执行中 · 正在调用工具";
@@ -100,13 +164,18 @@ const liveStatus = computed(() => {
     default:
       return "执行中 · 等待 Agent 响应";
   }
-});
+}
 
-const liveElapsed = computed(() => {
-  if (!live.value.startedAt) return "00:00";
-  const s = Math.max(0, Math.floor((now.value - live.value.startedAt) / 1000));
+function liveElapsedOf(l) {
+  if (!l?.startedAt) return "00:00";
+  const s = Math.max(0, Math.floor((now.value - l.startedAt) / 1000));
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-});
+}
+
+const selLive = computed(() => (sel.value ? lives.value[sel.value.id] || null : null));
+const selLiveStatus = computed(() => (sel.value && selLive.value ? liveStatusText(sel.value.id, selLive.value) : ""));
+const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
+const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral" },
@@ -317,10 +386,10 @@ function setTaskModel(t, value) {
 }
 
 function startNew() {
-  flash.value = "";
-  dresult.value = null;
+  clearFlash("__new__");
   autosaveNote.value = "";
   editing.value = {
+    _mode: "new",
     id: "",
     title: "",
     customCategory: false,
@@ -331,10 +400,59 @@ function startNew() {
     thoughtLevel: "",
     sectorMode: "fixed",
     sectors: [],
+    refs: [],
   };
   ensureModels(editing.value.agent);
   loadPaths();
 }
+
+/* ---- 编辑已有任务（可修改说明/验收/引用任务等） ---- */
+function startEdit(t) {
+  if (!t || !canEditTask(t)) return;
+  clearFlash(t.id);
+  setResult(t.id, null);
+  autosaveNote.value = "";
+  editing.value = {
+    _mode: "edit",
+    _base: { ...t },
+    id: t.id,
+    title: t.title || "",
+    customCategory: !CATEGORIES.includes(t.title || ""),
+    goal: t.goal || "",
+    acceptanceText: (t.acceptance || []).map((a) => a.text).join("\n"),
+    agent: t.agent || "",
+    model: t.model || "",
+    thoughtLevel: t.thought_level || "",
+    thoughtConfigId: t.thought_config_id || null,
+    sectorMode: t.sector_mode || "fixed",
+    sectors: taskSectors(t),
+    refs: [...(t.refs || [])],
+  };
+  ensureModels(t.agent);
+  loadPaths();
+}
+
+/* ---- 任务引用 ---- */
+const refCandidates = computed(() =>
+  tasks.value.filter((t) => t.id !== editing.value?.id)
+);
+function toggleRef(id) {
+  if (!editing.value) return;
+  const cur = editing.value.refs || [];
+  editing.value.refs = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+}
+function quickPatchTask(id, patch) {
+  tasks.value = tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t));
+}
+function taskById(id) {
+  return tasks.value.find((t) => t.id === id) || null;
+}
+const selRefs = computed(() =>
+  (sel.value?.refs || []).map((id) => taskById(id) || { id, title: "已删除任务", status: "" })
+);
+const selReferencedBy = computed(() =>
+  sel.value ? tasks.value.filter((t) => (t.refs || []).includes(sel.value.id)) : []
+);
 
 function pickCategory(c) {
   if (!editing.value) return;
@@ -372,25 +490,36 @@ function hasDraftContent(e) {
   return !!(e && (e.title.trim() || e.goal.trim() || e.acceptanceText.trim()));
 }
 
+function parseAcceptance(text, prev = []) {
+  const prevMap = new Map((prev || []).map((a) => [a.text, !!a.done]));
+  return text
+    .split("\n")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((t) => ({ text: t, done: prevMap.get(t) ?? false }));
+}
+
 function draftTask(e) {
   const title = e.title.trim();
+  const isEdit = e._mode === "edit" && e._base;
+  const base = isEdit ? { ...e._base } : {};
   return {
+    ...base,
     id: e.id || "",
     title: title || "未命名任务",
     goal: e.goal.trim(),
-    acceptance: e.acceptanceText
-      .split("\n")
-      .map((x) => x.trim())
-      .filter(Boolean)
-      .map((text) => ({ text, done: false })),
+    acceptance: parseAcceptance(e.acceptanceText, base.acceptance || []),
     agent: e.agent || "",
     model: e.model || null,
-    thought_config_id: e.thoughtLevel ? thoughtInfo(e.agent)?.id || null : null,
+    thought_config_id: e.thoughtLevel
+      ? thoughtInfo(e.agent)?.id || e.thoughtConfigId || null
+      : null,
     thought_level: e.thoughtLevel || null,
     sector_mode: e.sectorMode || "fixed",
     sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
     sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
-    status: "draft",
+    refs: [...(e.refs || [])],
+    status: base.status || "draft",
   };
 }
 
@@ -417,7 +546,7 @@ function requestDraftSave() {
         while (autosaveQueued) {
           autosaveQueued = false;
           const e = editing.value;
-          if (!e || !hasDraftContent(e) || !proj.root) break;
+          if (!e || e._mode === "edit" || !hasDraftContent(e) || !proj.root) break;
           autosaveNote.value = "自动暂存中…";
           await saveDraftNow(e, proj.root);
           autosaveNote.value = "已自动暂存";
@@ -438,18 +567,20 @@ function requestDraftSave() {
 function scheduleAutosave() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  if (!editing.value) return;
+  if (!editing.value || editing.value._mode === "edit") return;
   autosaveNote.value = "";
   autosaveTimer = setTimeout(() => {
     autosaveTimer = null;
-    if (editing.value && hasDraftContent(editing.value)) requestDraftSave();
+    if (editing.value && editing.value._mode !== "edit" && hasDraftContent(editing.value)) {
+      requestDraftSave();
+    }
   }, 600);
 }
 
 async function cancelEdit() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  if (editing.value && hasDraftContent(editing.value)) {
+  if (editing.value && editing.value._mode !== "edit" && hasDraftContent(editing.value)) {
     await requestDraftSave();
   }
   editing.value = null;
@@ -461,6 +592,20 @@ async function saveNew() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
   const e = editing.value;
+  if (e._mode === "edit") {
+    try {
+      const task = draftTask(e);
+      const list = await invoke("task_upsert", { root: proj.root, task });
+      if (proj.root) tasks.value = list;
+      editing.value = null;
+      autosaveNote.value = "";
+      selectedId.value = task.id;
+      setFlash(task.id, "已保存修改");
+    } catch (err) {
+      showError(err);
+    }
+    return;
+  }
   const ok = await requestDraftSave();
   if (!ok || editing.value !== e) return;
   editing.value = null;
@@ -485,52 +630,54 @@ function toggleAcceptance(t, idx) {
 }
 
 async function removeTask(t) {
+  if (!t || taskBusy(t.id)) return;
   if (!confirm(`删除任务「${t.title}」？`)) return;
   try {
     tasks.value = await invoke("task_delete", { root: proj.root, id: t.id });
     if (selectedId.value === t.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
-    dresult.value = null;
+    setResult(t.id, null);
+    clearFlash(t.id);
   } catch (e) {
     showError(e);
   }
 }
 
 async function propose(t) {
-  if (dispatching.value) return;
-  flash.value = "";
-  dresult.value = null;
-  dispatching.value = t.id;
+  if (isDispatching(t.id)) return;
+  clearFlash(t.id);
+  setResult(t.id, null);
+  setFlag(dispatching, t.id, true);
   selectedId.value = t.id;
   try {
     await invoke("task_propose", { root: proj.root, id: t.id });
     tasks.value = await invoke("tasks_list", { root: proj.root });
-    flash.value = "已生成板块建议，请在右侧确认";
+    setFlash(t.id, "已生成板块建议，请在右侧确认");
   } catch (e) {
     showError(e);
     try {
       tasks.value = await invoke("tasks_list", { root: proj.root });
     } catch (_) {}
   } finally {
-    dispatching.value = null;
+    setFlag(dispatching, t.id, false);
   }
 }
 
 async function approveAndStart(t) {
-  if (dispatching.value) return;
-  flash.value = "";
-  dresult.value = null;
+  if (isDispatching(t.id)) return;
+  clearFlash(t.id);
+  setResult(t.id, null);
   selectedId.value = t.id;
   resetLive(t.id);
-  dispatching.value = t.id;
+  setFlag(dispatching, t.id, true);
   try {
     const updated = await invoke("task_approve", { root: proj.root, id: t.id, sectors: null });
     tasks.value = await invoke("tasks_list", { root: proj.root });
     selectedId.value = t.id;
     await dispatch(updated, true);
   } catch (e) {
-    dispatching.value = null;
+    setFlag(dispatching, t.id, false);
     showError(e);
   }
 }
@@ -549,7 +696,7 @@ function onPrimary(t) {
 }
 
 function primaryLabel(t) {
-  if (dispatching.value === t.id) {
+  if (isDispatching(t.id)) {
     if (((t.sector_mode || "fixed") === "agent" && !t.sector_approved) || t.status === "awaiting_approval") {
       return t.proposal ? "启动中" : "评估中";
     }
@@ -573,14 +720,15 @@ function primaryIcon(t) {
 }
 
 async function dispatch(t, approved = false) {
-  if (dispatching.value && !approved) return;
+  if (!approved && isDispatching(t.id)) return;
   if (!approved && (t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
     await propose(t);
     return;
   }
-  flash.value = "";
-  dresult.value = null;
-  dispatching.value = t.id;
+  clearFlash(t.id);
+  setResult(t.id, null);
+  setFlag(dispatching, t.id, true);
+  quickPatchTask(t.id, { status: "running" });
   selectedId.value = t.id;
   resetLive(t.id);
   let askTimeout = 60;
@@ -589,7 +737,7 @@ async function dispatch(t, approved = false) {
   } catch (_) {}
   try {
     const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout });
-    dresult.value = res;
+    setResult(t.id, res);
     tasks.value = await invoke("tasks_list", { root: proj.root });
     try {
       info.value = await invoke("project_open", { root: proj.root });
@@ -597,7 +745,7 @@ async function dispatch(t, approved = false) {
   } catch (e) {
     showError(e);
   } finally {
-    dispatching.value = null;
+    setFlag(dispatching, t.id, false);
     try {
       tasks.value = await invoke("tasks_list", { root: proj.root });
     } catch (_) {}
@@ -605,45 +753,46 @@ async function dispatch(t, approved = false) {
 }
 
 async function mergeTask(t) {
-  if (merging.value) return;
-  flash.value = "";
-  merging.value = t.id;
+  if (!t || isMerging(t.id) || taskBusy(t.id)) return;
+  clearFlash(t.id);
+  setFlag(merging, t.id, true);
   try {
     const res = await invoke("task_merge", { root: proj.root, id: t.id });
-    flash.value = res.merge.message;
+    setFlash(t.id, res.merge.message);
     tasks.value = await invoke("tasks_list", { root: proj.root });
     info.value = await invoke("project_open", { root: proj.root });
   } catch (e) {
     showError(e);
   } finally {
-    merging.value = null;
+    setFlag(merging, t.id, false);
   }
 }
 
 /* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
 async function commitTask(t) {
-  if (committing.value) return;
-  flash.value = "";
-  committing.value = t.id;
+  if (!t || isCommitting(t.id) || taskBusy(t.id)) return;
+  clearFlash(t.id);
+  setFlag(committing, t.id, true);
   try {
     const res = await invoke("task_commit", { root: proj.root, id: t.id });
-    flash.value = res.note || "已提交";
+    setFlash(t.id, res.note || "已提交");
     tasks.value = await invoke("tasks_list", { root: proj.root });
   } catch (e) {
     showError(e);
   } finally {
-    committing.value = null;
+    setFlag(committing, t.id, false);
   }
 }
 
-/* ---- 标记完成：系统未识别到完成时的手动兜底 ---- */
+/* ---- 标记完成：系统未识别到完成时的手动兜底（引用的旧任务由后端一并完成） ---- */
 async function markCompleteTask(t) {
-  if (!t || completing.value) return;
-  flash.value = "";
-  completing.value = t.id;
+  if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
+  if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return;
+  clearFlash(t.id);
+  setFlag(completing, t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
-    flash.value = `「${res.title || t.title}」已标记完成`;
+    setFlash(t.id, `「${res.title || t.title}」已标记完成`);
     tasks.value = await invoke("tasks_list", { root: proj.root });
     try {
       info.value = await invoke("project_open", { root: proj.root });
@@ -651,14 +800,16 @@ async function markCompleteTask(t) {
   } catch (e) {
     showError(e);
   } finally {
-    completing.value = null;
+    setFlag(completing, t.id, false);
   }
 }
 
 function openTask(t) {
-  selectedId.value = t.id;
-  dresult.value = null;
-  flash.value = "";
+  const real = taskById(t?.id);
+  if (!real) return;
+  selectedId.value = real.id;
+  setResult(real.id, null);
+  clearFlash(real.id);
 }
 
 function baseName(p) {
@@ -677,8 +828,13 @@ function copyReply(t) {
 watch(
   () => proj.root,
   (r) => {
-    dresult.value = null;
-    flash.value = "";
+    dresults.value = {};
+    flashes.value = {};
+    lives.value = {};
+    dispatching.value = {};
+    merging.value = {};
+    committing.value = {};
+    completing.value = {};
     loadProject(r);
   },
   { immediate: true }
@@ -701,10 +857,11 @@ watch(
           editing.value.thoughtLevel,
           editing.value.sectorMode,
           editing.value.sectors || [],
+          editing.value.refs || [],
         ])
       : "",
   () => {
-    if (editing.value) scheduleAutosave();
+    if (editing.value && editing.value._mode !== "edit") scheduleAutosave();
   }
 );
 onMounted(async () => {
@@ -716,7 +873,9 @@ onMounted(async () => {
 onUnmounted(() => {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  if (editing.value && hasDraftContent(editing.value)) void requestDraftSave();
+  if (editing.value && editing.value._mode !== "edit" && hasDraftContent(editing.value)) {
+    void requestDraftSave();
+  }
   if (unlisten) unlisten();
   if (timer) clearInterval(timer);
 });
@@ -724,6 +883,7 @@ onUnmounted(() => {
 
 <template>
   <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'tasks' && !!proj.root }">
+    <M3LoadingOverlay v-if="mode === 'tasks'" :show="busy" label="正在加载任务…" />
     <M3PageHeader title="任务">
       <template #actions>
         <template v-if="mode === 'tasks'">
@@ -763,9 +923,9 @@ onUnmounted(() => {
         <Teleport to="body">
           <ModalDialog
             v-if="editing"
-            title="新建任务"
+            :title="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
             :width="660"
-            aria-label="新建任务"
+            :aria-label="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
             @close="cancelEdit"
           >
             <M3Field label="分类">
@@ -877,6 +1037,21 @@ onUnmounted(() => {
                 </div>
               </div>
             </M3Field>
+            <M3Field label="引用之前的任务（本任务完成后一并完成）">
+              <div v-if="refCandidates.length" class="chips ref-chips">
+                <M3Chip
+                  v-for="r in refCandidates"
+                  :key="r.id"
+                  :selected="(editing.refs || []).includes(r.id)"
+                  :title="`${r.id} · ${statusOf(r.status).label}`"
+                  @click="toggleRef(r.id)"
+                >
+                  {{ r.title }}
+                  <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
+                </M3Chip>
+              </div>
+              <p v-else class="quiet">暂无可引用的任务</p>
+            </M3Field>
             <div class="two">
               <M3Field label="模型" for-id="t-model">
                 <SelectBox
@@ -912,9 +1087,10 @@ onUnmounted(() => {
 
             <template #foot>
               <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
+              <span v-else-if="editing._mode === 'edit'" class="tiny grow"></span>
               <M3Button variant="text" icon="close" @click="cancelEdit">取消</M3Button>
               <M3Button variant="filled" icon="save" :disabled="!editingCanSave" @click="saveNew">
-                暂存
+                {{ editing._mode === "edit" ? "保存" : "暂存" }}
               </M3Button>
             </template>
           </ModalDialog>
@@ -950,7 +1126,17 @@ onUnmounted(() => {
                 <span class="ttl">{{ t.title }}</span>
               </template>
               <template #trailing>
-                <M3Pill :tone="statusOf(t.status).cls">{{ statusOf(t.status).label }}</M3Pill>
+                <span class="trail">
+                  <M3Pill :tone="statusOf(t.status).cls">{{ statusOf(t.status).label }}</M3Pill>
+                  <M3IconButton
+                    v-if="canMarkComplete(t.status) && !isDispatching(t.id)"
+                    icon="task_alt"
+                    label="标记完成"
+                    size="xs"
+                    :loading="isCompleting(t.id)"
+                    @click.stop="markCompleteTask(t)"
+                  />
+                </span>
               </template>
               <template #meta>
                 <span class="tmeta">
@@ -958,6 +1144,7 @@ onUnmounted(() => {
                   <span v-if="taskSectors(t).length" class="mono">· {{ taskSectors(t).map(sectorName).join("、") }}</span>
                   <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
                   <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
+                  <span v-if="t.refs?.length">· 引用 {{ t.refs.length }}</span>
                   <span class="grow"></span>
                   <span>{{ ago(t.updated_at) }}</span>
                 </span>
@@ -982,45 +1169,54 @@ onUnmounted(() => {
                     v-if="sel.status === 'review' && sel.branch"
                     variant="tonal"
                     icon="upload"
-                    :loading="committing === sel.id"
-                    :disabled="!!committing || !!merging || !!dispatching"
+                    :loading="isCommitting(sel.id)"
+                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
                     @click="commitTask(sel)"
                   >
-                    {{ committing === sel.id ? "提交中" : "提交" }}
+                    {{ isCommitting(sel.id) ? "提交中" : "提交" }}
                   </M3Button>
                   <M3Button
                     v-if="sel.status === 'review' && sel.branch"
                     variant="filled"
                     icon="merge"
-                    :loading="merging === sel.id"
-                    :disabled="!!merging || !!committing || !!dispatching"
+                    :loading="isMerging(sel.id)"
+                    :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
                     @click="mergeTask(sel)"
                   >
-                    {{ merging === sel.id ? "合并中" : "合并到主分支" }}
+                    {{ isMerging(sel.id) ? "合并中" : "合并到主分支" }}
                   </M3Button>
                   <M3Button
-                    v-if="!DONE_STATUSES.includes(sel.status)"
-                    variant="tonal"
+                    v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
+                    variant="text"
                     icon="task_alt"
-                    :loading="completing === sel.id"
-                    :disabled="completing === sel.id || !!dispatching"
+                    :loading="isCompleting(sel.id)"
+                    :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
                     title="系统未识别完成时，手动把任务标记为已完成"
                     @click="markCompleteTask(sel)"
                   >
-                    {{ completing === sel.id ? "标记中" : "标记完成" }}
+                    {{ isCompleting(sel.id) ? "标记中" : "标记完成" }}
                   </M3Button>
                   <M3Button
                     variant="filled"
                     :icon="primaryIcon(sel)"
-                    :loading="dispatching === sel.id"
-                    :disabled="!!dispatching || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
+                    :loading="isDispatching(sel.id)"
+                    :disabled="isDispatching(sel.id) || sel.status === 'running' || !(agents.find((a) => a.id === sel.agent)?.ok === true)"
                     :title="agents.find((a) => a.id === sel.agent)?.ok === true ? '' : '先让该 Agent 通过自检'"
                     @click="onPrimary(sel)"
                   >
                     {{ primaryLabel(sel) }}
                   </M3Button>
                   <span class="grow"></span>
-                  <M3Button variant="text" size="sm" icon="delete" :disabled="!!dispatching" @click="removeTask(sel)">
+                  <M3Button
+                    variant="text"
+                    size="sm"
+                    icon="edit"
+                    :disabled="!canEditTask(sel)"
+                    @click="startEdit(sel)"
+                  >
+                    编辑
+                  </M3Button>
+                  <M3Button variant="text" size="sm" icon="delete" :disabled="taskBusy(sel.id)" @click="removeTask(sel)">
                     删除
                   </M3Button>
                 </div>
@@ -1029,6 +1225,42 @@ onUnmounted(() => {
               <div class="detail-scroll scroll-y">
                 <p class="goal">{{ sel.goal }}</p>
 
+                <div v-if="selRefs.length" class="refs">
+                  <div class="flabel">引用任务（本任务完成后一并完成）</div>
+                  <div class="ref-list">
+                    <button
+                      v-for="r in selRefs"
+                      :key="r.id"
+                      type="button"
+                      class="ref-item"
+                      @click="openTask(r)"
+                    >
+                      <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
+                      <span class="ref-title">{{ r.title }}</span>
+                      <span class="mono tiny">{{ r.id }}</span>
+                    </button>
+                  </div>
+                </div>
+                <div v-if="sel.resolved_by || selReferencedBy.length" class="refs">
+                  <div class="flabel">关联任务</div>
+                  <div class="ref-list">
+                    <span v-if="sel.resolved_by" class="rel-note">
+                      已由任务 <span class="mono">{{ sel.resolved_by }}</span> 一并完成
+                    </span>
+                    <button
+                      v-for="r in selReferencedBy"
+                      :key="r.id"
+                      type="button"
+                      class="ref-item"
+                      @click="openTask(r)"
+                    >
+                      <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
+                      <span class="ref-title">{{ r.title }}</span>
+                      <span class="mono tiny">{{ r.id }}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div v-if="sel.acceptance.length" class="acc">
                   <div class="flabel">验收标准</div>
                   <button
@@ -1036,7 +1268,7 @@ onUnmounted(() => {
                     :key="i"
                     class="acc-row"
                     :class="{ done: a.done }"
-                    :disabled="!!dispatching"
+                    :disabled="taskBusy(sel.id)"
                     @click="toggleAcceptance(sel, i)"
                   >
                     <span class="box" :class="{ on: a.done }" aria-hidden="true">
@@ -1068,8 +1300,8 @@ onUnmounted(() => {
                       variant="tonal"
                       size="sm"
                       icon="fact_check"
-                      :loading="dispatching === sel.id"
-                      :disabled="!!dispatching"
+                      :loading="isDispatching(sel.id)"
+                      :disabled="isDispatching(sel.id)"
                       @click="propose(sel)"
                     >
                       让 Agent 评估
@@ -1079,8 +1311,8 @@ onUnmounted(() => {
                         variant="filled"
                         size="sm"
                         icon="play_arrow"
-                        :loading="dispatching === sel.id"
-                        :disabled="!!dispatching"
+                        :loading="isDispatching(sel.id)"
+                        :disabled="isDispatching(sel.id)"
                         @click="approveAndStart(sel)"
                       >
                         批准并开工
@@ -1089,7 +1321,7 @@ onUnmounted(() => {
                         variant="text"
                         size="sm"
                         icon="undo"
-                        :disabled="!!dispatching"
+                        :disabled="isDispatching(sel.id)"
                         @click="propose(sel)"
                       >
                         重新评估
@@ -1104,7 +1336,7 @@ onUnmounted(() => {
                       id="d-model"
                       :model-value="sel.model || ''"
                       :options="modelSelectOptions(sel.agent)"
-                      :disabled="!!dispatching || sel.status === 'running' || sel.status === 'merged'"
+                      :disabled="taskBusy(sel.id) || sel.status === 'running' || sel.status === 'merged'"
                       aria-label="模型"
                       @update:model-value="setTaskModel(sel, $event)"
                     />
@@ -1119,7 +1351,7 @@ onUnmounted(() => {
                       :model-value="sel.thought_level || ''"
                       :options="thoughtSelectOptions(sel.agent)"
                       :disabled="
-                        !!dispatching ||
+                        taskBusy(sel.id) ||
                         sel.status === 'running' ||
                         sel.status === 'merged' ||
                         !thoughtOptions(sel.agent).length
@@ -1132,26 +1364,26 @@ onUnmounted(() => {
 
                 <M3MetaList :items="selMeta" label-width="72px" />
 
-                <div v-if="dispatching === sel.id" class="live">
+                <div v-if="isDispatching(sel.id) && selLive" class="live">
                   <div class="row live-head">
                     <span class="dot pulse" aria-hidden="true"></span>
-                    <span class="grow">{{ liveStatus }}</span>
+                    <span class="grow">{{ selLiveStatus }}</span>
                     <span class="tiny">{{ agentName(sel.agent) }}</span>
-                    <span class="mono tiny">{{ liveElapsed }}</span>
+                    <span class="mono tiny">{{ selLiveElapsed }}</span>
                   </div>
-                  <div v-if="live.thought" class="live-thought">{{ live.thought }}</div>
-                  <div v-if="live.reply" class="live-reply">{{ live.reply }}</div>
-                  <div v-if="live.events.length" class="live-list">
-                    <div v-for="(e, i) in live.events" :key="i" class="live-row">
+                  <div v-if="selLive.thought" class="live-thought">{{ selLive.thought }}</div>
+                  <div v-if="selLive.reply" class="live-reply">{{ selLive.reply }}</div>
+                  <div v-if="selLive.events.length" class="live-list">
+                    <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
                       <M3Pill :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</M3Pill>
                       <span class="live-text">{{ e.text }}</span>
                       <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                     </div>
                   </div>
-                  <p v-else-if="!live.reply && !live.thought" class="quiet">暂无事件</p>
+                  <p v-else-if="!selLive.reply && !selLive.thought" class="quiet">暂无事件</p>
                 </div>
 
-                <p v-if="flash" class="flash" style="margin: 0">{{ flash }}</p>
+                <p v-if="flashOf(sel.id)" class="flash" style="margin: 0">{{ flashOf(sel.id) }}</p>
 
                 <!-- 任务结果：最终回复 + 改动文件 -->
                 <M3Card variant="outlined" class="result-card">
@@ -1192,20 +1424,20 @@ onUnmounted(() => {
                 </M3Card>
 
                 <!-- 最近一次派发结果 -->
-                <M3Card v-if="dresult" variant="outlined" class="result">
+                <M3Card v-if="selResult" variant="outlined" class="result">
                   <div class="row">
-                    <M3Pill :tone="dresult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : dresult.outcome.error ? 'bad' : 'warn'">
-                      {{ stopLabel(dresult.outcome.stop_reason) }}
+                    <M3Pill :tone="selResult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : selResult.outcome.error ? 'bad' : 'warn'">
+                      {{ stopLabel(selResult.outcome.stop_reason) }}
                     </M3Pill>
-                    <span class="mono tiny sid">{{ dresult.outcome.session_id }}</span>
+                    <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
                     <span class="grow"></span>
-                    <span class="tiny">{{ dresult.outcome.perms?.length || 0 }} 次权限请求</span>
+                    <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
                   </div>
-                  <p v-if="dresult.outcome.error" class="err" style="margin: 0">{{ dresult.outcome.error }}</p>
-                  <pre v-if="dresult.outcome.assistant_text" class="answer">{{ dresult.outcome.assistant_text }}</pre>
-                  <p v-else-if="!dresult.outcome.error" class="quiet">无文字回复</p>
-                  <div v-if="dresult.outcome.perms?.length" class="verdicts">
-                    <div v-for="(p, i) in dresult.outcome.perms" :key="i" class="verdict">
+                  <p v-if="selResult.outcome.error" class="err" style="margin: 0">{{ selResult.outcome.error }}</p>
+                  <pre v-if="selResult.outcome.assistant_text" class="answer">{{ selResult.outcome.assistant_text }}</pre>
+                  <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
+                  <div v-if="selResult.outcome.perms?.length" class="verdicts">
+                    <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
                       <M3Pill :tone="p.decision === 'allow' ? 'ok' : 'bad'">
                         {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
                       </M3Pill>
@@ -1742,5 +1974,74 @@ onUnmounted(() => {
 
 .model-field {
   margin: 12px 0;
+}
+
+/* 卡片尾部：状态标签 + 标记完成图标按钮 */
+.trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+/* 弹窗内引用任务选择 */
+.ref-chips {
+  max-height: 128px;
+  overflow-y: auto;
+  padding: 2px 0;
+}
+
+.ref-chip-st {
+  margin-left: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.62;
+}
+
+/* 详情里的引用 / 被引用任务 */
+.refs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ref-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ref-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  text-align: left;
+  font-size: 12.5px;
+  transition: background 140ms var(--ease-effects);
+}
+
+.ref-item:hover {
+  background: var(--surface-container-high);
+}
+
+.ref-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.rel-note {
+  font-size: 12px;
+  color: var(--on-surface-variant);
+  padding: 2px 2px 4px;
 }
 </style>

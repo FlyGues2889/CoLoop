@@ -36,6 +36,24 @@ struct AppState {
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
 }
 
+/// 主仓库 Git 写操作串行化：并行任务各自在自己的 worktree 里跑，
+/// 但合并 / 提交状态文件 / 删除分支会写主仓库或 .git，必须排队执行。
+static MAIN_GIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 被引用并随本任务一并完成的任务：发系统通知
+fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
+    for t in tasks {
+        let body = format!("「{}」已随关联任务一并完成", t.title);
+        let short: String = body.chars().take(180).collect();
+        let _ = app
+            .notification()
+            .builder()
+            .title("CoLoop · 一并完成")
+            .body(short)
+            .show();
+    }
+}
+
 /// 状态 → 系统通知文案（所有任务状态统一在此登记）
 fn status_notice(status: &str, t: &Task) -> Option<(String, String)> {
     let (label, body) = match status {
@@ -473,7 +491,7 @@ fn extract_json_array(text: &str) -> Option<Vec<String>> {
 #[tauri::command]
 async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, String> {
     let root_p = clean_dir(&root);
-    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
     ensure_agent_ready(agent)?;
     workbuddy_guard(agent, &root_p)?;
@@ -539,17 +557,18 @@ async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, 
             }
         }
     }
-    t.proposal = Some(SectorProposal {
-        sectors: proposed,
-        raw: raw.chars().take(1500).collect(),
-        at: chrono::Utc::now().timestamp(),
-    });
-    t.status = "awaiting_approval".to_string();
-    t.sector_approved = false;
-    t.updated_at = chrono::Utc::now().timestamp();
-    let _ = task::upsert_task(&root_p, &t)?;
-    notify_status(&app, &t);
-    Ok(t)
+    let saved = task::update_task(&root_p, &id, |cur| {
+        cur.proposal = Some(SectorProposal {
+            sectors: proposed,
+            raw: raw.chars().take(1500).collect(),
+            at: chrono::Utc::now().timestamp(),
+        });
+        cur.status = "awaiting_approval".to_string();
+        cur.sector_approved = false;
+    })?
+    .ok_or_else(|| format!("任务不存在：{id}"))?;
+    notify_status(&app, &saved);
+    Ok(saved)
 }
 
 /// 审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）
@@ -693,6 +712,56 @@ async fn task_dispatch(
             list.join("、")
         ));
     }
+    // 引用的旧任务：把标题/状态/目标/分支/备注/错误喂给 Agent，方便一并解决状态异常
+    if !t.refs.is_empty() {
+        let all = task::load_tasks(&root_p);
+        let mut ctx = String::new();
+        for rid in &t.refs {
+            if let Some(r) = all.iter().find(|x| x.id == *rid) {
+                ctx.push_str(&format!(
+                    "- [{}] 「{}」 状态：{}\n",
+                    r.id,
+                    r.title,
+                    task::status_label(&r.status)
+                ));
+                if !r.goal.trim().is_empty() {
+                    ctx.push_str(&format!(
+                        "  原任务说明：{}\n",
+                        r.goal.trim().replace('\n', " ")
+                    ));
+                }
+                if let Some(b) = &r.branch {
+                    if !b.trim().is_empty() {
+                        ctx.push_str(&format!("  分支：{}\n", b));
+                    }
+                }
+                if let Some(n) = &r.note {
+                    if !n.trim().is_empty() {
+                        ctx.push_str(&format!("  备注：{}\n", n.replace('\n', " ")));
+                    }
+                }
+                if let Some(e) = &r.last_error {
+                    if !e.trim().is_empty() {
+                        ctx.push_str(&format!("  上次错误：{}\n", e.replace('\n', " ")));
+                    }
+                }
+                if !r.acceptance.is_empty() {
+                    let acc: Vec<String> = r
+                        .acceptance
+                        .iter()
+                        .map(|a| format!("[{}] {}", if a.done { "x" } else { " " }, a.text))
+                        .collect();
+                    ctx.push_str(&format!("  验收标准：{}\n", acc.join("；")));
+                }
+            }
+        }
+        if !ctx.is_empty() {
+            prompt.push_str(&format!(
+                "\n关联任务背景（这些旧任务由本任务一并处理，本任务完成后它们会被一并标记为已完成；若存在分支冲突或状态异常请一并修复）：\n{}",
+                ctx
+            ));
+        }
+    }
 
     let pending = state.pending.clone();
     let thought = match (
@@ -755,31 +824,56 @@ async fn task_dispatch(
         );
     }
 
-    t.session_id = Some(outcome.session_id.clone());
-    // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
-    let manual_done = task::get_task(&root_p, &id)
-        .map(|cur| cur.status == "completed")
-        .unwrap_or(false);
-    t.status = if manual_done {
-        "completed".to_string()
-    } else {
-        next_status.to_string()
-    };
-    t.updated_at = chrono::Utc::now().timestamp();
-    t.note = if note_parts.is_empty() {
-        None
-    } else {
-        Some(note_parts.join("；"))
-    };
-    // 最终回复与改动文件：卡片弹窗直接读这两项
+    // 收尾按 id 回读最新任务再写入结果：执行期间用户可能编辑了任务或并行完成了其他任务
     let reply = outcome.assistant_text.trim().to_string();
-    t.last_reply = if reply.is_empty() { None } else { Some(reply) };
-    t.last_error = outcome.error.clone();
-    if !changed_files.is_empty() {
-        t.changed_files = changed_files;
+    let outcome_error = outcome.error.clone();
+    let outcome_session = outcome.session_id.clone();
+    let saved = task::update_task(&root_p, &id, |cur| {
+        cur.session_id = Some(outcome_session);
+        // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
+        if cur.status != "completed" {
+            cur.status = next_status.to_string();
+        }
+        let manual_note = if cur.status == "completed"
+            && cur
+                .note
+                .as_deref()
+                .map(|n| n.contains("手动"))
+                .unwrap_or(false)
+        {
+            cur.note.clone()
+        } else {
+            None
+        };
+        let mut parts = note_parts.clone();
+        if let Some(n) = manual_note {
+            if !parts.iter().any(|p| p == &n) {
+                parts.push(n);
+            }
+        }
+        cur.note = if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("；"))
+        };
+        // 最终回复与改动文件：卡片弹窗直接读这两项
+        cur.last_reply = if reply.is_empty() {
+            None
+        } else {
+            Some(reply.clone())
+        };
+        cur.last_error = outcome_error;
+        if !changed_files.is_empty() {
+            cur.changed_files = changed_files.clone();
+        }
+    })?
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    // 如果任务在执行期间被手动标记完成，结束后补做引用级联
+    if task::is_done_status(&saved.status) {
+        if let Ok(cascaded) = task::cascade_referenced(&root_p, &id) {
+            notify_cascaded(&app, &cascaded);
+        }
     }
-    let tasks = task::upsert_task(&root_p, &t)?;
-    let saved = tasks.into_iter().find(|x| x.id == t.id).unwrap_or(t);
     notify_status(&app, &saved);
 
     Ok(DispatchResult {
@@ -788,27 +882,13 @@ async fn task_dispatch(
     })
 }
 
-/// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾
+/// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
 #[tauri::command]
 fn task_mark_complete(app: AppHandle, root: String, id: String) -> Result<Task, String> {
     let root_p = clean_dir(&root);
-    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
-    if t.status == "merged" || t.status == "completed" {
-        return Ok(t);
-    }
-    t.status = "completed".to_string();
-    for a in &mut t.acceptance {
-        a.done = true;
-    }
-    let note = "已手动标记完成".to_string();
-    t.note = Some(match t.note.clone() {
-        Some(n) if !n.trim().is_empty() => format!("{n}；{note}"),
-        _ => note,
-    });
-    t.updated_at = chrono::Utc::now().timestamp();
-    let list = task::upsert_task(&root_p, &t)?;
-    let saved = list.into_iter().find(|x| x.id == t.id).unwrap_or(t);
+    let (saved, cascaded) = task::complete_task(&root_p, &id, Some("已手动标记完成"))?;
     notify_status(&app, &saved);
+    notify_cascaded(&app, &cascaded);
     Ok(saved)
 }
 
@@ -822,9 +902,10 @@ struct TaskCommitResult {
 /// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
 #[tauri::command]
 async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
-        let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
         if t.status == "running" {
             return Err("任务执行中，等执行结束再提交".to_string());
         }
@@ -880,16 +961,19 @@ async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, Strin
 
         if files.is_empty() {
             files = t.changed_files.clone();
-        } else {
-            t.changed_files = files.clone();
         }
-        t.note = Some(parts.join("；"));
-        t.updated_at = chrono::Utc::now().timestamp();
-        let _ = task::upsert_task(&root_p, &t);
+        let note = parts.join("；");
+        let saved = task::update_task(&root_p, &id, |cur| {
+            if !files.is_empty() {
+                cur.changed_files = files.clone();
+            }
+            cur.note = Some(note.clone());
+        })?
+        .unwrap_or(t);
         Ok(TaskCommitResult {
-            task: t,
+            task: saved,
             files,
-            note: parts.join("；"),
+            note,
         })
     })
     .await
@@ -900,11 +984,14 @@ async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, Strin
 struct TaskMergeResult {
     task: Task,
     merge: MergeResult,
+    #[serde(default)]
+    cascaded: Vec<Task>,
 }
 
 /// 合并任务分支到主分支（要求主分支工作区干净、预检无冲突）；成功后清理 worktree 与分支
 #[tauri::command]
 async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMergeResult, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -930,14 +1017,17 @@ async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMerg
         t.note = Some(m.message.clone());
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
+        let cascaded = task::cascade_referenced(&root_p, &t.id).unwrap_or_default();
         Ok(TaskMergeResult {
             task: t,
             merge: m,
+            cascaded,
         })
     })
     .await
     .map_err(|e| format!("合并任务失败：{e}"))??;
     notify_status(&app, &res.task);
+    notify_cascaded(&app, &res.cascaded);
     Ok(res)
 }
 
@@ -946,6 +1036,8 @@ struct BranchOpResult {
     message: String,
     branch: String,
     task: Option<Task>,
+    #[serde(default)]
+    cascaded: Vec<Task>,
 }
 
 /// 合并/删除前把 CoLoop 自己的状态文件提交掉，返回仍然脏着的文件
@@ -987,6 +1079,7 @@ async fn branch_merge_run(
     root: String,
     branch: String,
 ) -> Result<BranchOpResult, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         if !is_git_repo(&root_p) {
@@ -1000,6 +1093,7 @@ async fn branch_merge_run(
         let m = branch_merge(&root_p, &branch, &format!("merge {branch}"))?;
 
         let mut t = task_of_branch(&root_p, &branch);
+        let mut cascaded = Vec::new();
         if let Some(task) = t.as_mut() {
             let wt = task
                 .worktree
@@ -1014,11 +1108,13 @@ async fn branch_merge_run(
             task.note = Some(m.message.clone());
             task.updated_at = chrono::Utc::now().timestamp();
             let _ = task::upsert_task(&root_p, task);
+            cascaded = task::cascade_referenced(&root_p, &task.id).unwrap_or_default();
         }
         Ok(BranchOpResult {
             message: m.message,
             branch,
             task: t,
+            cascaded,
         })
     })
     .await
@@ -1026,6 +1122,7 @@ async fn branch_merge_run(
     if let Some(t) = &res.task {
         notify_status(&app, t);
     }
+    notify_cascaded(&app, &res.cascaded);
     Ok(res)
 }
 
@@ -1037,6 +1134,7 @@ async fn branch_delete_run(
     branch: String,
     force: Option<bool>,
 ) -> Result<BranchOpResult, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         if !is_git_repo(&root_p) {
@@ -1056,6 +1154,7 @@ async fn branch_delete_run(
             message: msg,
             branch,
             task: t,
+            cascaded: Vec::new(),
         })
     })
     .await
@@ -1066,30 +1165,20 @@ async fn branch_delete_run(
     Ok(res)
 }
 
-/// 手动标记分支完成：把分支关联的任务置为已完成，作为系统未识别完成时的兜底
+/// 手动标记分支完成：把分支关联的任务置为已完成，并级联完成它引用的旧任务
 #[tauri::command]
 fn branch_mark_complete(app: AppHandle, root: String, branch: String) -> Result<BranchOpResult, String> {
     let root_p = clean_dir(&root);
-    let mut t = task_of_branch(&root_p, &branch)
+    let t = task_of_branch(&root_p, &branch)
         .ok_or_else(|| format!("该分支未关联任务，无法标记完成：{branch}"))?;
-    if t.status != "merged" && t.status != "completed" {
-        t.status = "completed".to_string();
-        for a in &mut t.acceptance {
-            a.done = true;
-        }
-        let note = "分支已手动标记完成".to_string();
-        t.note = Some(match t.note.clone() {
-            Some(n) if !n.trim().is_empty() => format!("{n}；{note}"),
-            _ => note,
-        });
-        t.updated_at = chrono::Utc::now().timestamp();
-        let _ = task::upsert_task(&root_p, &t);
-    }
-    notify_status(&app, &t);
+    let (saved, cascaded) = task::complete_task(&root_p, &t.id, Some("分支已手动标记完成"))?;
+    notify_status(&app, &saved);
+    notify_cascaded(&app, &cascaded);
     Ok(BranchOpResult {
         message: format!("已标记完成：{branch}"),
         branch,
-        task: Some(t),
+        task: Some(saved),
+        cascaded,
     })
 }
 

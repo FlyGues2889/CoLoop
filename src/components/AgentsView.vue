@@ -8,6 +8,7 @@ import M3Button from "./m3/M3Button.vue";
 import M3Card from "./m3/M3Card.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3IconButton from "./m3/M3IconButton.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project", null);
@@ -16,6 +17,7 @@ const checks = ref({});
 const models = ref({});
 const running = ref({});
 const openId = ref(null);
+const loading = ref(false);
 
 function fmt(ts) {
   if (!ts) return "";
@@ -59,15 +61,18 @@ async function loadModels() {
 }
 
 async function refresh() {
+  loading.value = true;
   try {
     agents.value = await invoke("list_agents");
     for (const a of agents.value) {
       const rec = await invoke("last_check", { agent: a.id });
       if (rec) checks.value = { ...checks.value, [a.id]: rec };
     }
-    loadModels();
+    await loadModels();
   } catch (e) {
     showError(e);
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -107,6 +112,7 @@ onMounted(refresh);
 
 <template>
   <div class="page agents-page">
+    <M3LoadingOverlay :show="loading" label="正在加载 Agent…" />
     <M3PageHeader title="Agent">
       <template #actions>
         <M3Button variant="tonal" icon="fact_check" :loading="anyRunning" :disabled="anyRunning" @click="runAll">

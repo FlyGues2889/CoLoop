@@ -7,6 +7,7 @@ import M3Card from "./m3/M3Card.vue";
 import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
+import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -15,6 +16,7 @@ const go = inject("go", () => {});
 const items = ref([]);
 const text = ref("");
 const busy = ref(false);
+const loading = ref(false);
 
 const candidates = computed(() => items.value.filter((x) => x.status !== "confirmed"));
 const confirmed = computed(() => items.value.filter((x) => x.status === "confirmed"));
@@ -38,10 +40,13 @@ async function load(r) {
     items.value = [];
     return;
   }
+  loading.value = true;
   try {
     items.value = await invoke("knowledge_list", { root: r });
   } catch (e) {
     showError(e);
+  } finally {
+    loading.value = false;
   }
 }
 
@@ -82,6 +87,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 <template>
   <div class="page kb-page">
+    <M3LoadingOverlay :show="loading" label="正在加载知识库…" />
     <M3PageHeader title="知识" />
 
     <M3EmptyState v-if="!proj.root" title="还没有项目">

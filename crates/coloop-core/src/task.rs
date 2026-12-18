@@ -3,6 +3,32 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// 任务状态文件读写锁：并行任务结束时各自回写状态，避免互相覆盖
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock_store() -> std::sync::MutexGuard<'static, ()> {
+    STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+pub fn status_label(s: &str) -> &'static str {
+    match s {
+        "draft" => "草稿",
+        "awaiting_approval" => "待审批",
+        "running" => "执行中",
+        "review" => "待审查",
+        "merged" => "已合并",
+        "completed" => "已完成",
+        "terminated" => "已终止",
+        "failed" => "失败",
+        _ => "未知",
+    }
+}
+
+pub fn is_done_status(s: &str) -> bool {
+    s == "merged" || s == "completed"
+}
 
 pub const STATUSES: &[&str] = &[
     "draft",
@@ -91,6 +117,12 @@ pub struct Task {
     /// 最近一次执行修改的文件（相对项目根目录）
     #[serde(default)]
     pub changed_files: Vec<String>,
+    /// 引用的旧任务 id：本任务完成/合并时，这些任务一并标记为已完成
+    #[serde(default)]
+    pub refs: Vec<String>,
+    /// 被后续任务引用并一并完成时，记录来源任务 id
+    #[serde(default)]
+    pub resolved_by: Option<String>,
 }
 
 pub fn tasks_path(root: &Path) -> PathBuf {
@@ -122,11 +154,21 @@ pub fn save_tasks(root: &Path, tasks: &[Task]) -> Result<(), String> {
 
 /// 新建或更新任务；`task.id` 为空时新建。返回最新任务列表（新任务排最前）
 pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
+    let _guard = lock_store();
     let mut tasks = load_tasks(root);
     let now = chrono::Utc::now().timestamp();
     let mut t = task.clone();
     if t.id.trim().is_empty() {
-        t.id = new_task_id();
+        // 并行新建可能落在同一毫秒：顺延毫秒位直到 id 唯一
+        let mut millis = chrono::Utc::now().timestamp_millis() as u64;
+        loop {
+            let candidate = format!("t-{:08x}", millis & 0xffff_ffff);
+            if !tasks.iter().any(|x| x.id == candidate) {
+                t.id = candidate;
+                break;
+            }
+            millis += 1;
+        }
         t.created_at = now;
         if t.status.trim().is_empty() {
             t.status = "draft".to_string();
@@ -149,6 +191,7 @@ pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
 }
 
 pub fn delete_task(root: &Path, id: &str) -> Result<Vec<Task>, String> {
+    let _guard = lock_store();
     let mut tasks = load_tasks(root);
     tasks.retain(|t| t.id != id);
     save_tasks(root, &tasks)?;
@@ -160,6 +203,7 @@ pub fn get_task(root: &Path, id: &str) -> Option<Task> {
 }
 
 pub fn set_status(root: &Path, id: &str, status: &str, patch: impl FnOnce(&mut Task)) -> Option<Task> {
+    let _guard = lock_store();
     let mut tasks = load_tasks(root);
     let slot = tasks.iter_mut().find(|t| t.id == id)?;
     slot.status = status.to_string();
@@ -168,6 +212,134 @@ pub fn set_status(root: &Path, id: &str, status: &str, patch: impl FnOnce(&mut T
     let out = slot.clone();
     let _ = save_tasks(root, &tasks);
     Some(out)
+}
+
+/// 原子更新单个任务（按 id 回读最新状态后只改该任务，避免覆盖并行任务写入的其他字段）
+pub fn update_task(
+    root: &Path,
+    id: &str,
+    patch: impl FnOnce(&mut Task),
+) -> Result<Option<Task>, String> {
+    let _guard = lock_store();
+    let mut tasks = load_tasks(root);
+    let Some(slot) = tasks.iter_mut().find(|t| t.id == id) else {
+        return Ok(None);
+    };
+    patch(slot);
+    slot.updated_at = chrono::Utc::now().timestamp();
+    let out = slot.clone();
+    save_tasks(root, &tasks)?;
+    Ok(Some(out))
+}
+
+fn append_note(t: &mut Task, note: &str) {
+    let note = note.trim();
+    if note.is_empty() {
+        return;
+    }
+    t.note = Some(match t.note.take() {
+        Some(n) if !n.trim().is_empty() => {
+            if n.contains(note) {
+                n
+            } else {
+                format!("{n}；{note}")
+            }
+        }
+        _ => note.to_string(),
+    });
+}
+
+/// 从 `source_id` 起按引用关系级联完成：被引用的任务一并标记为已完成（含传递引用与循环保护）
+fn cascade_refs(tasks: &mut Vec<Task>, source_id: &str, now: i64) -> Vec<Task> {
+    let mut changed: Vec<Task> = Vec::new();
+    let mut queue: Vec<(String, String)> = vec![(source_id.to_string(), String::new())];
+    let mut visited: Vec<String> = vec![source_id.to_string()];
+    let mut head = 0;
+    while head < queue.len() {
+        let (sid, origin_title) = queue[head].clone();
+        head += 1;
+        let Some(src) = tasks.iter().find(|t| t.id == sid) else {
+            continue;
+        };
+        if !is_done_status(&src.status) {
+            continue;
+        }
+        let refs = src.refs.clone();
+        let src_title = if origin_title.is_empty() {
+            src.title.clone()
+        } else {
+            origin_title
+        };
+        for rid in refs {
+            if visited.contains(&rid) {
+                continue;
+            }
+            visited.push(rid.clone());
+            let Some(idx) = tasks.iter().position(|t| t.id == rid) else {
+                continue;
+            };
+            if is_done_status(&tasks[idx].status) {
+                queue.push((rid, src_title.clone()));
+                continue;
+            }
+            let prev_status = tasks[idx].status.clone();
+            tasks[idx].status = "completed".to_string();
+            for a in &mut tasks[idx].acceptance {
+                a.done = true;
+            }
+            tasks[idx].resolved_by = Some(sid.clone());
+            tasks[idx].updated_at = now;
+            let note = format!(
+                "已随任务「{}」完成（原状态：{}）一并完成",
+                src_title,
+                status_label(if prev_status.trim().is_empty() {
+                    "未知"
+                } else {
+                    prev_status.as_str()
+                })
+            );
+            append_note(&mut tasks[idx], &note);
+            changed.push(tasks[idx].clone());
+            queue.push((rid, src_title.clone()));
+        }
+    }
+    changed
+}
+
+/// 标记任务完成（可附带备注），并级联完成它引用的旧任务
+pub fn complete_task(root: &Path, id: &str, note: Option<&str>) -> Result<(Task, Vec<Task>), String> {
+    let _guard = lock_store();
+    let mut tasks = load_tasks(root);
+    let idx = tasks
+        .iter()
+        .position(|t| t.id == id)
+        .ok_or_else(|| format!("任务不存在：{id}"))?;
+    let now = chrono::Utc::now().timestamp();
+    if !is_done_status(&tasks[idx].status) {
+        tasks[idx].status = "completed".to_string();
+        for a in &mut tasks[idx].acceptance {
+            a.done = true;
+        }
+        tasks[idx].updated_at = now;
+    }
+    if let Some(n) = note {
+        append_note(&mut tasks[idx], n);
+    }
+    let cascaded = cascade_refs(&mut tasks, id, now);
+    save_tasks(root, &tasks)?;
+    Ok((tasks[idx].clone(), cascaded))
+}
+
+/// 任务已处于已合并/已完成状态后，级联完成它引用的旧任务
+pub fn cascade_referenced(root: &Path, source_id: &str) -> Result<Vec<Task>, String> {
+    let _guard = lock_store();
+    let mut tasks = load_tasks(root);
+    let now = chrono::Utc::now().timestamp();
+    let changed = cascade_refs(&mut tasks, source_id, now);
+    if !changed.is_empty() {
+        save_tasks(root, &tasks)?;
+    }
+    Ok(changed)
 }
 
 #[cfg(test)]
@@ -206,6 +378,55 @@ mod tests {
 
         let list = delete_task(&root, &id).unwrap();
         assert!(list.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refs_complete_cascade_and_transitive() {
+        let root = std::env::temp_dir().join(format!("coloop-task-refs-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mk = |title: &str, status: &str, refs: Vec<String>| Task {
+            title: title.into(),
+            goal: "g".into(),
+            agent: "opencode".into(),
+            status: status.into(),
+            acceptance: vec![AcceptanceItem {
+                text: "a".into(),
+                done: false,
+            }],
+            refs,
+            ..Default::default()
+        };
+        let old2 = upsert_task(&root, &mk("旧任务2", "failed", vec![])).unwrap()[0].clone();
+        let mut old1_src = mk("旧任务1", "review", vec![old2.id.clone()]);
+        old1_src.id = String::new();
+        let old1 = upsert_task(&root, &old1_src).unwrap()[0].clone();
+        let mut fix_src = mk("解决冲突", "draft", vec![old1.id.clone()]);
+        fix_src.id = String::new();
+        let fix = upsert_task(&root, &fix_src).unwrap()[0].clone();
+        assert_ne!(fix.id, old1.id);
+
+        // 新任务还没完成时不级联
+        assert!(cascade_referenced(&root, &fix.id).unwrap().is_empty());
+
+        let (saved, cascaded) = complete_task(&root, &fix.id, Some("已手动标记完成")).unwrap();
+        assert_eq!(saved.status, "completed");
+        assert_eq!(cascaded.len(), 2);
+        let o1 = get_task(&root, &old1.id).unwrap();
+        assert_eq!(o1.status, "completed");
+        assert_eq!(o1.resolved_by.as_deref(), Some(fix.id.as_str()));
+        assert!(o1.acceptance.iter().all(|a| a.done));
+        assert!(o1.note.as_deref().unwrap_or("").contains("一并完成"));
+        let o2 = get_task(&root, &old2.id).unwrap();
+        assert_eq!(o2.status, "completed");
+        assert!(o2.note.as_deref().unwrap_or("").contains("一并完成"));
+
+        // 循环引用不会死循环
+        let mut cyc = get_task(&root, &old2.id).unwrap();
+        cyc.refs = vec![fix.id.clone()];
+        upsert_task(&root, &cyc).unwrap();
+        assert!(cascade_referenced(&root, &fix.id).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

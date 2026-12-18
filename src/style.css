@@ -300,6 +300,7 @@ textarea {
 /* ---------- 页面排版 ---------- */
 
 .page {
+  position: relative;
   max-width: 940px;
   margin: 0 auto;
   padding: 30px 32px 64px;
