@@ -31,6 +31,9 @@ pub struct Task {
     /// Agent id：opencode / workbuddy / dsh
     #[serde(default)]
     pub agent: String,
+    /// 最近一次派发时该 Agent 生效的模型
+    #[serde(default)]
+    pub model: Option<String>,
     /// 板块 id（来自项目地图）；None = 不限板块（仅工作区根沙箱）
     #[serde(default)]
     pub sector: Option<String>,

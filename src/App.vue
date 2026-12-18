@@ -522,7 +522,7 @@ onUnmounted(() => {
   color: var(--on-error-container);
 }
 
-/* 导航项：选中项用活跃指示药丸包住图标+文字 */
+/* 导航项：未选中悬停与选中同为整行等宽药丸，不再按文字宽度伸缩 */
 .rail-nav {
   display: flex;
   flex-direction: column;
@@ -532,8 +532,9 @@ onUnmounted(() => {
 .rail-item {
   display: flex;
   align-items: center;
+  width: 100%;
   height: 48px;
-  padding: 0;
+  padding: 0 16px;
   border: none;
   border-radius: var(--r-full);
   background: transparent;
@@ -543,7 +544,8 @@ onUnmounted(() => {
     color var(--dur-effects) var(--ease-effects);
 }
 
-.rail-item:hover:not(.active) {
+.rail-item:hover:not(.active),
+.rail-item:focus-visible:not(.active) {
   background: var(--surface-container-high);
   color: var(--on-surface);
 }
@@ -552,19 +554,12 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 12px;
-  height: 48px;
-  padding: 0 18px;
-  border-radius: var(--r-full);
-  transition: background var(--dur-spatial-fast) var(--ease-spatial-fast),
-    padding var(--dur-spatial-fast) var(--ease-spatial-fast);
+  min-width: 0;
 }
 
 .rail-item.active {
-  color: var(--on-secondary-container);
-}
-
-.rail-item.active .ind {
   background: var(--secondary-container);
+  color: var(--on-secondary-container);
 }
 
 .rail-item .rl {

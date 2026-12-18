@@ -10,6 +10,7 @@ use coloop_core::gitops::{
     ensure_task_worktree, is_git_repo, MergeResult, PrecheckResult,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
+use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
 use coloop_core::project::{
     self, forget_project, load_projects, remember_project, scan_project, ProjectEntry, ProjectInfo,
@@ -184,13 +185,19 @@ fn list_agents() -> Vec<AgentInfo> {
                 display: a.display().to_string(),
                 bin: a.bin(),
                 args: a.args(),
-                model: a.default_model(),
+                model: models::effective_model(*a).or_else(|| a.default_model()),
                 exists: a.exists(),
                 ok: rec.as_ref().map(|r| r.check.ok),
                 checked_at: rec.map(|r| r.ts),
             }
         })
         .collect()
+}
+
+#[tauri::command]
+async fn agent_models(agent: String, refresh: Option<bool>) -> Result<AgentModelInfo, String> {
+    let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
+    Ok(models::probe_agent_model(id, refresh.unwrap_or(false)).await)
 }
 
 #[tauri::command]
@@ -380,6 +387,7 @@ async fn task_dispatch(
     t.status = "running".to_string();
     t.session_id = None;
     t.branch = branch.clone();
+    t.model = models::effective_model(agent).or_else(|| agent.default_model());
     t.worktree = worktree.as_ref().map(|p| p.to_string_lossy().to_string());
     t.note = if git {
         None
@@ -578,6 +586,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_agents,
+            agent_models,
             last_check,
             run_check,
             run_task,

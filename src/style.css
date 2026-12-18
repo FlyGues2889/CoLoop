@@ -5,43 +5,48 @@
 :root {
   color-scheme: light dark;
 
-  /* 主色 / 次色 / 第三色 */
-  --primary: #4154c7;
+  /* ---- 莫奈色系（固定）：睡莲蓝为主色，鼠尾草绿、紫藤紫为辅，罂粟玫瑰仅作错误 ---- */
+  --primary: #3f6e91; /* 睡莲蓝 */
   --on-primary: #ffffff;
-  --primary-container: #dfe1ff;
-  --on-primary-container: #0b1670;
-  --secondary: #5a5d72;
+  --primary-container: #d3e4f0;
+  --on-primary-container: #0e2c40;
+  --secondary: #5e7f70; /* 鼠尾草绿 */
   --on-secondary: #ffffff;
-  --secondary-container: #dfe1f9;
-  --on-secondary-container: #171a2c;
-  --tertiary: #00696e;
+  --secondary-container: #d9e7dd;
+  --on-secondary-container: #17281f;
+  --tertiary: #77689b; /* 紫藤紫 */
   --on-tertiary: #ffffff;
-  --tertiary-container: #9cf1f5;
-  --on-tertiary-container: #002021;
+  --tertiary-container: #e6dff5;
+  --on-tertiary-container: #241a3d;
 
-  /* 语义状态色（M3 只有 error，这里补齐成功 / 提醒） */
-  --error: #ba1a1a;
+  /* 语义状态：柔和化的成功 / 提醒 / 错误 */
+  --error: #a8564e;
   --on-error: #ffffff;
-  --error-container: #ffdad6;
-  --on-error-container: #410002;
-  --ok-container: #d3f2dc;
-  --on-ok-container: #0b3a1a;
-  --warn-container: #ffe8c2;
-  --on-warn-container: #3f2c00;
+  --error-container: #f5ddd8;
+  --on-error-container: #3e120e;
+  --ok-container: #d5e7d8;
+  --on-ok-container: #18351f;
+  --warn-container: #f2e4c4;
+  --on-warn-container: #4a3712;
 
-  /* 表面（M3 surface container 角色，按 tone 分层，不靠海拔推导） */
-  --surface: #faf8ff;
-  --on-surface: #191a21;
-  --surface-variant: #e2e1ec;
-  --on-surface-variant: #45464f;
-  --surface-container-lowest: #ffffff;
-  --surface-container-low: #f4f3fb;
-  --surface-container: #eeedf5;
-  --surface-container-high: #e8e7ef;
-  --surface-container-highest: #e2e1e9;
-  --outline: #767680;
-  --outline-variant: #c6c5d0;
-  --scrim: rgba(0, 0, 0, 0.32);
+  /* Agent 固定标识色（莫奈三色） */
+  --agent-opencode: #5b8cad;
+  --agent-workbuddy: #6fa08e;
+  --agent-dsh: #9384bc;
+
+  /* 表面：暖象牙底色，五级 tone 分层 */
+  --surface: #f7f6f2;
+  --on-surface: #23262b;
+  --surface-variant: #e3e2da;
+  --on-surface-variant: #5c6168;
+  --surface-container-lowest: #fcfbf8;
+  --surface-container-low: #f1efe9;
+  --surface-container: #eae8e1;
+  --surface-container-high: #e2e0d8;
+  --surface-container-highest: #d9d7ce;
+  --outline: #8a8f95;
+  --outline-variant: #c9c7bf;
+  --scrim: rgba(35, 38, 43, 0.3);
 
   /* 形状比例：M3 十级圆角 */
   --r-xs: 4px;
@@ -65,40 +70,45 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --primary: #b5c3ff;
-    --on-primary: #0c1c76;
-    --primary-container: #2b3fa8;
-    --on-primary-container: #dfe1ff;
-    --secondary: #c3c5dd;
-    --on-secondary: #2c2f42;
-    --secondary-container: #434659;
-    --on-secondary-container: #dfe1f9;
-    --tertiary: #80d4d9;
-    --on-tertiary: #003739;
-    --tertiary-container: #004f53;
-    --on-tertiary-container: #9cf1f5;
+    /* 暮色庭园：同一组莫奈色在深色下的低饱和版本 */
+    --primary: #9dc3de;
+    --on-primary: #0f2f44;
+    --primary-container: #2c4e66;
+    --on-primary-container: #d3e4f0;
+    --secondary: #a9c7b7;
+    --on-secondary: #143124;
+    --secondary-container: #33493f;
+    --on-secondary-container: #d9e7dd;
+    --tertiary: #c3b4e3;
+    --on-tertiary: #2d2148;
+    --tertiary-container: #463a63;
+    --on-tertiary-container: #e6dff5;
 
-    --error: #ffb4ab;
-    --on-error: #690005;
-    --error-container: #93000a;
-    --on-error-container: #ffdad6;
-    --ok-container: #1f4d2b;
-    --on-ok-container: #c6f0d0;
-    --warn-container: #59410b;
-    --on-warn-container: #ffe7c0;
+    --error: #e9a9a1;
+    --on-error: #4f1310;
+    --error-container: #6b2c26;
+    --on-error-container: #f5ddd8;
+    --ok-container: #2c4a35;
+    --on-ok-container: #d5e7d8;
+    --warn-container: #4e3e1b;
+    --on-warn-container: #f2e4c4;
 
-    --surface: #111319;
-    --on-surface: #e4e1e9;
-    --surface-variant: #45464f;
-    --on-surface-variant: #c6c5d0;
-    --surface-container-lowest: #0c0e14;
-    --surface-container-low: #191b22;
-    --surface-container: #1d1f26;
-    --surface-container-high: #282a31;
-    --surface-container-highest: #32343b;
-    --outline: #90909a;
-    --outline-variant: #45464f;
-    --scrim: rgba(0, 0, 0, 0.55);
+    --agent-opencode: #7aa3c2;
+    --agent-workbuddy: #86b3a3;
+    --agent-dsh: #a99bcb;
+
+    --surface: #14181d;
+    --on-surface: #e7e9e6;
+    --surface-variant: #3a434b;
+    --on-surface-variant: #b4bcc0;
+    --surface-container-lowest: #101318;
+    --surface-container-low: #1c2228;
+    --surface-container: #222930;
+    --surface-container-high: #2b333b;
+    --surface-container-highest: #343d46;
+    --outline: #88929a;
+    --outline-variant: #454e56;
+    --scrim: rgba(8, 10, 13, 0.55);
   }
 }
 

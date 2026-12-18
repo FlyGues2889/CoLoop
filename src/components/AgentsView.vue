@@ -5,6 +5,7 @@ import SecurityView from "./SecurityView.vue";
 
 const agents = ref([]);
 const checks = ref({});
+const models = ref({});
 const running = ref({});
 const openId = ref(null);
 const error = ref("");
@@ -29,6 +30,23 @@ function status(a) {
   return { cls: "neutral", text: "未自检" };
 }
 
+async function loadModels() {
+  await Promise.all(
+    agents.value.map(async (a) => {
+      if (!a.exists) return;
+      try {
+        const m = await invoke("agent_models", { agent: a.id, refresh: false });
+        models.value = { ...models.value, [a.id]: m };
+      } catch (e) {
+        models.value = {
+          ...models.value,
+          [a.id]: { ok: false, note: String(e), effective: null },
+        };
+      }
+    })
+  );
+}
+
 async function refresh() {
   try {
     agents.value = await invoke("list_agents");
@@ -36,6 +54,7 @@ async function refresh() {
       const rec = await invoke("last_check", { agent: a.id });
       if (rec) checks.value = { ...checks.value, [a.id]: rec };
     }
+    loadModels();
   } catch (e) {
     error.value = String(e);
   }
@@ -105,7 +124,23 @@ onMounted(refresh);
           >
             <span class="glyph" aria-hidden="true">{{ a.display.slice(0, 1) }}</span>
             <span class="meta grow">
-              <span class="name">{{ a.display }}</span>
+              <span class="name-row">
+                <span class="name">{{ a.display }}</span>
+                <span
+                  v-if="models[a.id]?.effective || a.model"
+                  class="pill neutral mono model-pill"
+                  :title="[models[a.id]?.label, models[a.id]?.note].filter(Boolean).join(' · ') || models[a.id]?.model || ''"
+                >
+                  {{ models[a.id]?.effective || a.model }}
+                </span>
+                <span
+                  v-else-if="models[a.id] && !models[a.id].ok"
+                  class="pill neutral"
+                  :title="models[a.id].note || ''"
+                >
+                  模型未知
+                </span>
+              </span>
               <span class="tiny mono path">{{ a.bin }}</span>
             </span>
           </button>
@@ -196,6 +231,20 @@ onMounted(refresh);
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.model-pill {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .name {

@@ -388,6 +388,7 @@ onMounted(loadAgents);
 
               <div class="meta-grid">
                 <div><span class="mk">Agent</span><span class="mv">{{ agentName(sel.agent) }}</span></div>
+                <div v-if="sel.model"><span class="mk">模型</span><span class="mv mono">{{ sel.model }}</span></div>
                 <div><span class="mk">板块</span><span class="mv mono">{{ sel.sector || "不限" }}</span></div>
                 <div v-if="sel.branch"><span class="mk">分支</span><span class="mv mono">{{ sel.branch }}</span></div>
                 <div v-if="sel.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.worktree }}</span></div>
