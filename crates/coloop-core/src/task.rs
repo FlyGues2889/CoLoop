@@ -45,6 +45,12 @@ pub struct Task {
     /// 最近一次派发时该 Agent 生效的模型
     #[serde(default)]
     pub model: Option<String>,
+    /// 思考强度配置项 id（来自 Agent 的 ACP configOptions，例如 thought_level）
+    #[serde(default)]
+    pub thought_config_id: Option<String>,
+    /// 思考强度配置值（例如 low / medium / high），None = 平台默认
+    #[serde(default)]
+    pub thought_level: Option<String>,
     /// 主板块 id（来自项目地图；兼容旧任务，取多选列表第一个）
     #[serde(default)]
     pub sector: Option<String>,
@@ -75,6 +81,15 @@ pub struct Task {
     pub worktree: Option<String>,
     #[serde(default)]
     pub note: Option<String>,
+    /// 最近一次执行结束时 AI 的最终回复
+    #[serde(default)]
+    pub last_reply: Option<String>,
+    /// 最近一次执行错误（如果有）
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// 最近一次执行修改的文件（相对项目根目录）
+    #[serde(default)]
+    pub changed_files: Vec<String>,
 }
 
 pub fn tasks_path(root: &Path) -> PathBuf {
