@@ -17,7 +17,6 @@ const go = inject("go", () => {});
 
 const info = ref(null);
 const tasks = ref([]);
-const input = ref("");
 const busy = ref(false);
 const adding = ref(false);
 const detail = ref(null); // 弹窗中展示的板块
@@ -296,11 +295,12 @@ async function scan() {
 }
 
 async function addFirst() {
-  if (!input.value.trim() || adding.value) return;
+  if (adding.value) return;
   adding.value = true;
   try {
-    await proj.add(input.value);
-    input.value = "";
+    const path = await invoke("pick_project_folder");
+    if (!path) return;
+    await proj.add(path);
   } catch (e) {
     showError(e);
   } finally {
@@ -371,25 +371,16 @@ onUnmounted(() => {
     </M3PageHeader>
 
     <!-- 无项目 -->
-    <M3EmptyState v-if="!proj.root" title="添加项目">
-      <form class="add-row" @submit.prevent="addFirst">
-        <input
-          v-model="input"
-          class="input mono"
-          placeholder="本地 Git 仓库路径"
-          spellcheck="false"
-          autocomplete="off"
-        />
-        <M3Button
-          variant="filled"
-          icon="add"
-          type="submit"
-          :loading="adding"
-          :disabled="!input.trim() || adding"
-        >
-          {{ adding ? "打开中" : "添加" }}
-        </M3Button>
-      </form>
+    <M3EmptyState
+      v-if="!proj.root"
+      icon="folder_open"
+      title="添加项目"
+      sub="从本机选择一个文件夹作为项目，CoLoop 会扫描其中的代码结构"
+      fill
+    >
+      <M3Button variant="filled" icon="folder_open" :loading="adding" @click="addFirst">
+        {{ adding ? "正在打开…" : "选择本机文件夹" }}
+      </M3Button>
     </M3EmptyState>
 
     <template v-else-if="info">
@@ -596,7 +587,7 @@ onUnmounted(() => {
       </template>
     </template>
 
-    <M3EmptyState v-else title="正在扫描…" />
+    <M3EmptyState v-else title="正在扫描…" icon="manage_search" fill />
 
     <!-- 板块详情弹窗 -->
     <Teleport to="body">
@@ -694,22 +685,6 @@ onUnmounted(() => {
 <style scoped>
 .map-page {
   max-width: 960px;
-}
-
-.add-row {
-  display: flex;
-  gap: 8px;
-  max-width: 520px;
-  margin: 18px auto 0;
-}
-
-.add-row .input {
-  flex: 1;
-  min-width: 0;
-}
-
-.add-row :deep(.m3-btn) {
-  flex: none;
 }
 
 .repo {

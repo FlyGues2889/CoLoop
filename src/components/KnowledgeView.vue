@@ -110,7 +110,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     <M3LoadingOverlay :show="loading" label="正在加载知识库…" />
     <M3PageHeader title="知识库" />
 
-    <M3EmptyState v-if="!proj.root" title="还没有项目">
+    <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
       <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
     </M3EmptyState>
 
