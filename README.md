@@ -7,7 +7,7 @@
 ## 功能
 
 - **地图**：把仓库扫描为「板块」，展示经手 AI、语言构成与板块状态。
-- **任务**：填写任务书与验收标准，选择 Agent、模型和板块（可多选，不选 = 不限；也可由 Agent 提议板块，经人工审批后开工）。派发后自动建任务分支与 worktree，状态流转为 `draft → awaiting_approval → running → review → merged / terminated / failed`，并在「活动」中记录事件流。
+- **任务**：填写任务书与验收标准，选择 Agent、模型和板块（可多选，不选 = 不限；也可由 Agent 提议板块，经人工审批后开工）。派发后自动建任务分支与 worktree，状态流转为 `draft → awaiting_approval → running → review → merged / completed / terminated / failed`（系统未识别完成时可在任务或分支详情手动「标记完成」），并在「活动」中记录事件流。
 - **Agent**：查看各 Agent 的可执行文件、参数、生效模型与安全自检结果。
 - **分支**：按任务分支、其他分支、历史记录分类查看，冲突预检后合并。
 - **知识**：沉淀项目约定，分「待确认」与「已确认」。

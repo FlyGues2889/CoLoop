@@ -33,6 +33,7 @@ const editing = ref(null);
 const dispatching = ref(null);
 const merging = ref(null);
 const committing = ref(null);
+const completing = ref(null);
 const dresult = ref(null);
 const flash = ref("");
 const busy = ref(false);
@@ -113,10 +114,12 @@ const STATUS = {
   running: { label: "执行中", cls: "accent" },
   review: { label: "待审查", cls: "warn" },
   merged: { label: "已合并", cls: "ok" },
+  completed: { label: "已完成", cls: "ok" },
   terminated: { label: "已终止", cls: "neutral" },
   failed: { label: "失败", cls: "bad" },
 };
-const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "terminated", "failed"];
+const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed"];
+const DONE_STATUSES = ["merged", "completed"];
 const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
@@ -633,6 +636,25 @@ async function commitTask(t) {
   }
 }
 
+/* ---- 标记完成：系统未识别到完成时的手动兜底 ---- */
+async function markCompleteTask(t) {
+  if (!t || completing.value) return;
+  flash.value = "";
+  completing.value = t.id;
+  try {
+    const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
+    flash.value = `「${res.title || t.title}」已标记完成`;
+    tasks.value = await invoke("tasks_list", { root: proj.root });
+    try {
+      info.value = await invoke("project_open", { root: proj.root });
+    } catch (_) {}
+  } catch (e) {
+    showError(e);
+  } finally {
+    completing.value = null;
+  }
+}
+
 function openTask(t) {
   selectedId.value = t.id;
   dresult.value = null;
@@ -975,6 +997,17 @@ onUnmounted(() => {
                     @click="mergeTask(sel)"
                   >
                     {{ merging === sel.id ? "合并中" : "合并到主分支" }}
+                  </M3Button>
+                  <M3Button
+                    v-if="!DONE_STATUSES.includes(sel.status)"
+                    variant="tonal"
+                    icon="task_alt"
+                    :loading="completing === sel.id"
+                    :disabled="completing === sel.id || !!dispatching"
+                    title="系统未识别完成时，手动把任务标记为已完成"
+                    @click="markCompleteTask(sel)"
+                  >
+                    {{ completing === sel.id ? "标记中" : "标记完成" }}
                   </M3Button>
                   <M3Button
                     variant="filled"
