@@ -88,6 +88,9 @@ pub type AskHandler = Arc<
     dyn Fn(AskPrompt) -> Pin<Box<dyn Future<Output = AskAnswer> + Send>> + Send + Sync,
 >;
 
+/// 会话事件回调：`(session_id, kind, payload_json)`，用于把执行过程实时推给外部（前端）
+pub type EventHandler = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct RunRequest {
     pub agent: AgentId,
@@ -103,6 +106,8 @@ pub struct RunRequest {
     pub audit: Option<Arc<AuditStore>>,
     pub quiet: bool,
     pub ask_handler: Option<AskHandler>,
+    /// 实时事件回调：每条会话通知 / 权限裁决都会回调一次
+    pub on_event: Option<EventHandler>,
     /// 板块沙箱：非空时，工具请求的相对路径必须落在这些板块目录之一内（"." = 根目录直属文件）
     pub sector_scopes: Vec<String>,
 }
@@ -129,6 +134,7 @@ struct State {
     updates: usize,
     stop_reason: String,
     audit: Option<Arc<AuditStore>>,
+    on_event: Option<EventHandler>,
     sector_scopes: Vec<String>,
     /// 已批量放行的键（工具名，退化时用类别）
     auto_allow: Vec<String>,
@@ -346,6 +352,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         updates: 0,
         stop_reason: String::new(),
         audit: req.audit.clone(),
+        on_event: req.on_event.clone(),
         sector_scopes: req.sector_scopes.clone(),
         auto_allow: vec![],
     }));
@@ -381,31 +388,28 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         .v1()
         .on_receive_notification(
             async move |n: SessionNotification, _cx| {
-                let mut s = st_notif.lock().unwrap();
-                s.updates += 1;
-                let upd = &n.update;
-                if s.session_id.is_empty() {
-                    s.session_id = n.session_id.0.to_string();
-                }
-                match upd {
-                    SessionUpdate::AgentMessageChunk(chunk) => {
-                        if let ContentBlock::Text(t) = &chunk.content {
-                            s.assistant_text.push_str(&t.text);
-                        }
+                let (sid, ag, kind, payload, audit, handler) = {
+                    let mut s = st_notif.lock().unwrap();
+                    s.updates += 1;
+                    let upd = &n.update;
+                    if s.session_id.is_empty() {
+                        s.session_id = n.session_id.0.to_string();
                     }
-                    SessionUpdate::ToolCall(tc) => {
-                        if !quiet {
-                            let title = tc.title.replace('\n', " ");
-                            let title: String = title.chars().take(80).collect();
-                            eprintln!("[tool] {} {:?}", title, tc.kind);
+                    match upd {
+                        SessionUpdate::AgentMessageChunk(chunk) => {
+                            if let ContentBlock::Text(t) = &chunk.content {
+                                s.assistant_text.push_str(&t.text);
+                            }
                         }
+                        SessionUpdate::ToolCall(tc) => {
+                            if !quiet {
+                                let title = tc.title.replace('\n', " ");
+                                let title: String = title.chars().take(80).collect();
+                                eprintln!("[tool] {} {:?}", title, tc.kind);
+                            }
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                }
-                if let Some(a) = &s.audit {
-                    let sid = s.session_id.clone();
-                    let ag = s.agent_id.clone();
-                    let payload = serde_json::to_string(upd).unwrap_or_else(|_| format!("{upd:?}"));
                     let kind = match upd {
                         SessionUpdate::ToolCall(_) => "tool_call",
                         SessionUpdate::ToolCallUpdate(_) => "tool_call_update",
@@ -414,7 +418,22 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         SessionUpdate::UsageUpdate(_) => "usage",
                         _ => "update",
                     };
+                    let payload =
+                        serde_json::to_string(upd).unwrap_or_else(|_| format!("{upd:?}"));
+                    (
+                        s.session_id.clone(),
+                        s.agent_id.clone(),
+                        kind,
+                        payload,
+                        s.audit.clone(),
+                        s.on_event.clone(),
+                    )
+                };
+                if let Some(a) = &audit {
                     a.record_event(&sid, &ag, kind, &payload);
+                }
+                if let Some(h) = &handler {
+                    h(&sid, kind, &payload);
                 }
                 Ok(())
             },
@@ -522,7 +541,8 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 rec.reason = reason.clone();
 
                 // 3) 落审计（锁内）
-                {
+                let perm_payload = serde_json::to_string(&rec).unwrap_or_default();
+                let handler = {
                     let mut s = st_perm.lock().unwrap();
                     s.perms.push(rec.clone());
                     if let Some(a) = &audit {
@@ -547,13 +567,12 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                             decision: decision.clone(),
                             reason: reason.clone(),
                         });
-                        a.record_event(
-                            &sid,
-                            &ag,
-                            "permission_request",
-                            &serde_json::to_string(&rec).unwrap_or_default(),
-                        );
+                        a.record_event(&sid, &ag, "permission_request", &perm_payload);
                     }
+                    s.on_event.clone()
+                };
+                if let Some(h) = handler {
+                    h(&sid, "permission_request", &perm_payload);
                 }
 
                 // 4) 按形状应答：只用 allow_once / reject_once

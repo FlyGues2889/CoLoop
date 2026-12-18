@@ -18,7 +18,8 @@ use coloop_core::project::{
     ProjectInfo,
 };
 use coloop_core::runner::{
-    run_session, AskAnswer, AskHandler, AskPrompt, PermissionMode, RunOutcome, RunRequest,
+    run_session, AskAnswer, AskHandler, AskPrompt, EventHandler, PermissionMode, RunOutcome,
+    RunRequest,
 };
 use coloop_core::task::{self, SectorProposal, Task};
 use serde::Serialize;
@@ -142,10 +143,15 @@ fn workbuddy_guard(id: AgentId, ws: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>) -> AskHandler {
+fn make_ask_handler(
+    app: AppHandle,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
+    task_id: Option<String>,
+) -> AskHandler {
     Arc::new(move |p: AskPrompt| {
         let app = app.clone();
         let pending = pending.clone();
+        let task_id = task_id.clone();
         Box::pin(async move {
             let req_id = format!(
                 "perm-{}",
@@ -157,6 +163,7 @@ fn make_ask_handler(app: AppHandle, pending: Arc<Mutex<HashMap<String, oneshot::
             pending.lock().unwrap().insert(req_id.clone(), tx);
             let payload = serde_json::json!({
                 "id": req_id,
+                "taskId": task_id,
                 "tool": p.tool,
                 "kind": p.kind,
                 "title": p.title,
@@ -190,6 +197,7 @@ async fn dispatch_to_agent(
     thought: Option<(String, String)>,
     sector_scopes: Vec<String>,
     ask_timeout: u64,
+    task_id: Option<String>,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
     let policy = Policy::load_for_workspace(policy_root);
@@ -198,7 +206,24 @@ async fn dispatch_to_agent(
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
 
-    let ask_handler = make_ask_handler(app, pending);
+    let ask_handler = make_ask_handler(app.clone(), pending, task_id.clone());
+
+    // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
+    let on_event: Option<EventHandler> = task_id.map(|tid| {
+        let app_ev = app.clone();
+        Arc::new(move |sid: &str, kind: &str, payload: &str| {
+            let _ = app_ev.emit(
+                "task-event",
+                serde_json::json!({
+                    "taskId": tid,
+                    "sessionId": sid,
+                    "kind": kind,
+                    "payload": payload,
+                    "ts": chrono::Utc::now().to_rfc3339(),
+                }),
+            );
+        }) as EventHandler
+    });
 
     run_session(RunRequest {
         agent,
@@ -215,6 +240,7 @@ async fn dispatch_to_agent(
         audit,
         quiet: true,
         ask_handler: Some(ask_handler),
+        on_event,
         sector_scopes,
     })
     .await
@@ -301,6 +327,7 @@ async fn run_task(
         None,
         vec![],
         ask_timeout.unwrap_or(60),
+        None,
     )
     .await;
     Ok(outcome)
@@ -465,6 +492,7 @@ async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, 
         audit: None,
         quiet: true,
         ask_handler: None,
+        on_event: None,
         sector_scopes: vec![],
     })
     .await;
@@ -666,6 +694,7 @@ async fn task_dispatch(
         thought,
         scope_dirs,
         ask_timeout.unwrap_or(60),
+        Some(id.clone()),
     )
     .await;
 

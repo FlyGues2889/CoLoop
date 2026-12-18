@@ -1,6 +1,8 @@
 <script setup>
-import { ref, computed, onMounted, inject } from "vue";
+import { ref, computed, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const go = inject("go", () => {});
@@ -12,6 +14,8 @@ const loading = ref(false);
 const eventsLoading = ref(false);
 const error = ref("");
 const kindFilter = ref("all");
+const autoFollow = ref(true);
+let unlisten = null;
 
 const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", doubao: "豆包" };
 
@@ -27,79 +31,8 @@ const kindCounts = computed(() => {
   return m;
 });
 
-const KINDS = [
-  ["all", "全部"],
-  ["tool_call", "工具"],
-  ["tool_call_update", "更新"],
-  ["agent_message", "回复"],
-  ["agent_thought", "思考"],
-  ["permission_request", "权限"],
-  ["usage", "用量"],
-  ["update", "其它"],
-];
-
-function kindLabel(k) {
-  const f = KINDS.find((x) => x[0] === k);
-  return f ? f[1] : k;
-}
-
-function kindCls(k) {
-  if (k === "permission_request") return "warn";
-  if (k === "tool_call") return "accent";
-  if (k === "agent_message") return "ok";
-  return "neutral";
-}
-
-function fmt(ts) {
-  if (!ts) return "";
-  const d = new Date(ts);
-  if (isNaN(d)) return String(ts).slice(11, 19);
-  return d.toLocaleTimeString("zh-CN", { hour12: false });
-}
-
-function fmtDay(ts) {
-  if (!ts) return "";
-  const d = new Date(ts);
-  if (isNaN(d)) return String(ts);
-  return d.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function summarize(kind, raw) {
-  let d = null;
-  try {
-    d = JSON.parse(raw);
-  } catch (_) {
-    return String(raw || "").slice(0, 160);
-  }
-  if (!d || typeof d !== "object") return String(d);
-  if (kind === "permission_request") {
-    const dec = d.decision === "allow" ? "放行" : "拒绝";
-    const target = d.command || (d.paths && d.paths.length ? d.paths.join(", ") : d.title || "");
-    return `${d.tool || d.kind || "工具"} · ${dec} · ${target}${d.reason ? `（${d.reason}）` : ""}`;
-  }
-  if (kind === "agent_message" || kind === "agent_thought") {
-    const t = d.content?.text ?? d.text ?? "";
-    return t.replace(/\s+/g, " ").slice(0, 200) || "（空）";
-  }
-  if (d.sessionUpdate === "available_commands_update") {
-    return `可用命令 ${d.availableCommands?.length ?? 0} 个`;
-  }
-  if (d.sessionUpdate === "current_mode_update") return `模式 → ${d.currentModeId ?? ""}`;
-  if (d.sessionUpdate === "config_option_update") return `配置项 ${d.configOptions?.length ?? 0} 项`;
-  if (d.sessionUpdate === "usage_update" || kind === "usage") {
-    const used = d.used ?? d.tokensUsed ?? "";
-    const size = d.size ?? d.contextSize ?? "";
-    if (used !== "" || size !== "") return `上下文 ${used}/${size}${d.cost ? ` · $${d.cost}` : ""}`;
-  }
-  if (kind === "tool_call" || kind === "tool_call_update") {
-    const parts = [d.title, d.kind, d.status && d.status !== "pending" ? d.status : ""].filter(Boolean);
-    if (parts.length) return parts.join(" · ");
-  }
-  if (d.title) return String(d.title);
-  return JSON.stringify(d).slice(0, 160);
-}
-
-async function pick(id) {
+async function pick(id, manual = true) {
+  if (manual) autoFollow.value = false;
   selectedId.value = id;
   kindFilter.value = "all";
   events.value = [];
@@ -120,10 +53,9 @@ async function load() {
   try {
     sessions.value = await invoke("audit_sessions", { limit: 40 });
     if (sessions.value.length) {
-      const keep = sessions.value.some((s) => s.session_id === selectedId.value)
-        ? selectedId.value
-        : sessions.value[0].session_id;
-      await pick(keep);
+      const has = sessions.value.some((s) => s.session_id === selectedId.value);
+      const keep = autoFollow.value || !has ? sessions.value[0].session_id : selectedId.value;
+      await pick(keep, false);
     } else {
       selectedId.value = null;
       events.value = [];
@@ -135,7 +67,33 @@ async function load() {
   }
 }
 
-onMounted(load);
+/* 派发过程中事件实时到达：自动跟随新会话并增量追加 */
+function onLive(ev) {
+  if (!ev || !ev.sessionId) return;
+  if (!sessions.value.some((s) => s.session_id === ev.sessionId)) {
+    load();
+    return;
+  }
+  if (ev.sessionId !== selectedId.value) {
+    if (!autoFollow.value) return;
+    pick(ev.sessionId, false);
+  }
+  events.value = [...events.value, { ts: ev.ts, kind: ev.kind, payload: ev.payload }];
+  sessions.value = sessions.value.map((s) =>
+    s.session_id === ev.sessionId
+      ? { ...s, event_count: (s.event_count || 0) + 1, last_at: ev.ts }
+      : s
+  );
+}
+
+onMounted(async () => {
+  await load();
+  unlisten = await listen("task-event", (e) => onLive(e.payload));
+});
+
+onUnmounted(() => {
+  if (unlisten) unlisten();
+});
 </script>
 
 <template>
@@ -196,7 +154,7 @@ onMounted(load);
             {{ sel.session_id }}
           </div>
           <div class="tiny" style="margin-top: 2px">
-            {{ fmt(sel.started_at) }} → {{ fmt(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
+            {{ fmtTime(sel.started_at) }} → {{ fmtTime(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
           </div>
 
           <div v-if="sel.verdicts.length" class="verdicts">
@@ -232,7 +190,7 @@ onMounted(load);
           <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
           <div v-else class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="i" class="ev">
-              <span class="etime mono">{{ fmt(e.ts) }}</span>
+              <span class="etime mono">{{ fmtTime(e.ts) }}</span>
               <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
               <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
             </div>

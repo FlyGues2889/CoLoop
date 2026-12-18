@@ -1,11 +1,14 @@
 <script setup>
-import { ref, computed, watch, onMounted, inject } from "vue";
+import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import ModalDialog from "./ModalDialog.vue";
+import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+const perm = inject("perm", null);
 
 const mode = ref("tasks");
 const agents = ref([]);
@@ -26,6 +29,72 @@ const busy = ref(false);
 const agentModels = ref({});
 const modelLoading = ref({});
 const paths = ref(null);
+
+/* ---- 派发过程中的实时状态（后端每条事件都会推 task-event） ---- */
+const live = ref({ taskId: null, startedAt: 0, events: [], reply: "", thought: "", last: "" });
+const now = ref(Date.now());
+let unlisten = null;
+let timer = null;
+
+function resetLive(taskId) {
+  live.value = { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", last: "" };
+}
+
+function pushLive(ev) {
+  if (!ev || !ev.taskId || ev.taskId !== live.value.taskId) return;
+  const l = live.value;
+  if (ev.kind === "agent_message") {
+    live.value = { ...l, reply: l.reply + textOf(ev.payload), last: "agent_message" };
+    return;
+  }
+  if (ev.kind === "agent_thought") {
+    live.value = { ...l, thought: l.thought + textOf(ev.payload), last: "agent_thought" };
+    return;
+  }
+  const item = {
+    kind: ev.kind,
+    text: summarize(ev.kind, ev.payload),
+    ts: ev.ts,
+    id: toolCallId(ev.payload),
+  };
+  const list = [...l.events];
+  const merge =
+    (ev.kind === "tool_call" || ev.kind === "tool_call_update") && item.id
+      ? list.findIndex((x) => x.id === item.id)
+      : ev.kind === "usage"
+        ? list.findIndex((x) => x.kind === "usage")
+        : -1;
+  if (merge >= 0) list[merge] = { ...list[merge], ...item };
+  else list.push(item);
+  live.value = { ...l, events: list.slice(-40), last: ev.kind };
+}
+
+const liveStatus = computed(() => {
+  if (perm?.value && live.value.taskId && perm.value.taskId === live.value.taskId) {
+    return "等待权限确认";
+  }
+  switch (live.value.last) {
+    case "tool_call":
+    case "tool_call_update":
+      return "执行中 · 正在调用工具";
+    case "agent_message":
+      return "执行中 · 正在回复";
+    case "agent_thought":
+      return "执行中 · 思考中";
+    case "permission_request":
+      return "执行中 · 权限已裁决";
+    case "usage":
+      return "执行中";
+    default:
+      return "执行中 · 等待 Agent 响应";
+  }
+});
+
+const liveElapsed = computed(() => {
+  if (!live.value.startedAt) return "00:00";
+  const s = Math.max(0, Math.floor((now.value - live.value.startedAt) / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+});
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral" },
@@ -361,6 +430,7 @@ async function dispatch(t) {
   dresult.value = null;
   dispatching.value = t.id;
   selectedId.value = t.id;
+  resetLive(t.id);
   let askTimeout = 60;
   try {
     askTimeout = Number(localStorage.getItem("coloop.askTimeout") || 60) || 60;
@@ -462,7 +532,16 @@ watch(
     if (id) ensureModels(id);
   }
 );
-onMounted(loadAgents);
+onMounted(async () => {
+  loadAgents();
+  timer = setInterval(() => (now.value = Date.now()), 1000);
+  unlisten = await listen("task-event", (e) => pushLive(e.payload));
+});
+
+onUnmounted(() => {
+  if (unlisten) unlisten();
+  if (timer) clearInterval(timer);
+});
 </script>
 
 <template>
@@ -815,10 +894,26 @@ onMounted(loadAgents);
                 </button>
               </div>
 
-              <p v-if="dispatching === sel.id" class="hint">
-                <span class="dot pulse" aria-hidden="true"></span>
-                等待权限确认 · {{ agentName(sel.agent) }}
-              </p>
+              <div v-if="dispatching === sel.id" class="live">
+                <div class="row live-head">
+                  <span class="dot pulse" aria-hidden="true"></span>
+                  <span class="grow">{{ liveStatus }}</span>
+                  <span class="tiny">{{ agentName(sel.agent) }}</span>
+                  <span class="mono tiny">{{ liveElapsed }}</span>
+                </div>
+                <div v-if="live.thought" class="live-thought">{{ live.thought }}</div>
+                <div v-if="live.reply" class="live-reply">{{ live.reply }}</div>
+                <div v-if="live.events.length" class="live-list">
+                  <div v-for="(e, i) in live.events" :key="i" class="live-row">
+                    <span class="pill" :class="kindCls(e.kind)">{{ kindLabel(e.kind) }}</span>
+                    <span class="live-text">{{ e.text }}</span>
+                    <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
+                  </div>
+                </div>
+                <p v-else-if="!live.reply && !live.thought" class="quiet">
+                  还没有事件，Agent 响应后会实时出现在这里
+                </p>
+              </div>
             </section>
 
             <div v-else class="empty-card">
@@ -1017,9 +1112,66 @@ onMounted(loadAgents);
   }
 }
 
+/* 派发中的实时面板 */
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+}
+
+.live-head {
+  gap: 8px;
+  font-size: 13px;
+}
+
+.live-thought {
+  max-height: 120px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.live-reply {
+  max-height: 220px;
+  overflow-y: auto;
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.live-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.live-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+}
+
+.live-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 只读路径预览 */
-.path-preview {
-  padding: 10px 12px;
+.path-preview {  padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
   color: var(--on-surface-variant);

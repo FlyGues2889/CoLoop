@@ -184,6 +184,8 @@ async function removeCurrent() {
 }
 
 /* ---- 权限弹窗 ---- */
+provide("perm", perm);
+
 async function answer(allow, remember = false) {
   const req = perm.value;
   perm.value = null;
