@@ -81,9 +81,25 @@ function summarize(kind, raw) {
     const target = d.command || (d.paths && d.paths.length ? d.paths.join(", ") : d.title || "");
     return `${d.tool || d.kind || "工具"} · ${dec} · ${target}${d.reason ? `（${d.reason}）` : ""}`;
   }
-  if (kind === "agent_message") {
+  if (kind === "agent_message" || kind === "agent_thought") {
     const t = d.content?.text ?? d.text ?? "";
-    return t.replace(/\s+/g, " ").slice(0, 200);
+    return t.replace(/\s+/g, " ").slice(0, 200) || "（空）";
+  }
+  if (d.sessionUpdate === "available_commands_update") {
+    const n = d.availableCommands?.length ?? 0;
+    return `可用命令更新（${n} 个）`;
+  }
+  if (d.sessionUpdate === "current_mode_update") {
+    return `模式切换 → ${d.currentModeId ?? ""}`;
+  }
+  if (d.sessionUpdate === "config_option_update") {
+    const n = d.configOptions?.length ?? 0;
+    return `配置项更新（${n} 项）`;
+  }
+  if (d.sessionUpdate === "usage_update" || kind === "usage") {
+    const used = d.used ?? d.tokensUsed ?? "";
+    const size = d.size ?? d.contextSize ?? "";
+    if (used !== "" || size !== "") return `上下文 ${used}/${size}${d.cost ? ` · $${d.cost}` : ""}`;
   }
   if (kind === "tool_call" || kind === "tool_call_update") {
     const parts = [d.title, d.kind, d.status && d.status !== "pending" ? d.status : ""].filter(Boolean);
