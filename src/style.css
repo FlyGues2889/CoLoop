@@ -723,6 +723,33 @@ select.input::-ms-expand {
   font-weight: 600;
 }
 
+/* 所有选中的 chip 左侧统一显示 done 图标 */
+.chip-btn.on::before {
+  content: "done";
+  font-family: "Material Symbols Rounded";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 16px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  direction: ltr;
+  flex: none;
+  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 20;
+  font-feature-settings: "liga";
+  -webkit-font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+.chip-btn.sm.on::before {
+  font-size: 14px;
+}
+
 .chip-btn.on:hover:not(:disabled) {
   background: color-mix(in srgb, var(--secondary-container) 90%, var(--on-secondary-container));
   color: var(--on-secondary-container);

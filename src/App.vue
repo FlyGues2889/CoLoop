@@ -301,7 +301,7 @@ onUnmounted(() => {
               <input
                 v-model="newPath"
                 class="input mono pick-input"
-                placeholder="本地仓库路径"
+                placeholder="仓库路径"
                 spellcheck="false"
                 autocomplete="off"
               />

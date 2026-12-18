@@ -37,9 +37,7 @@ const kindLabels = {
         <span class="k">命令</span>
         <span class="v mono">{{ req.command }}</span>
       </div>
-      <p class="hint">
-        选择「批量允许」后，本任务内同一类请求（同工具或同操作类型）不再逐一询问。
-      </p>
+      <p class="hint">批量允许：本任务内同类请求不再询问。</p>
     </div>
 
     <template #foot>

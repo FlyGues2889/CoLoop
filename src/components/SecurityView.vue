@@ -63,7 +63,7 @@ const layers = computed(() => {
     {
       lv: "L5",
       title: "进程隔离",
-      text: "未启用，已降级并在界面声明",
+      text: "未启用",
       cls: "warn",
       tag: "未启用",
       extra: "",
@@ -175,7 +175,7 @@ onMounted(load);
         </button>
       </div>
       <p v-if="inited" class="flash" style="margin: 0">{{ inited }}</p>
-      <p class="tiny" style="margin: 0">默认 {{ actionLabel(pinfo.policy.default) }}，自上而下先命中先生效</p>
+      <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }} · 先命中先生效</p>
       <div class="rules">
         <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">
           <span class="pill" :class="actionCls(r.action)">{{ actionLabel(r.action) }}</span>

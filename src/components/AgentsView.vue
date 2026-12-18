@@ -179,7 +179,7 @@ onMounted(refresh);
         <div v-if="openId === a.id || running[a.id]" class="probes">
           <p v-if="running[a.id]" class="probing">
             <span class="dot accent pulse" aria-hidden="true"></span>
-            正在自检三项探测
+            正在自检…
           </p>
 
           <template v-else-if="checks[a.id]">
