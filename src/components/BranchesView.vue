@@ -61,9 +61,9 @@ function statusOf(s) {
 
 const FILTERS = [
   { id: "all", label: "全部", icon: "apps" },
-  { id: "task", label: "任务分支", icon: "call_split" },
-  { id: "other", label: "其他分支", icon: "alt_route" },
-  { id: "history", label: "历史记录", icon: "history" },
+  { id: "task", label: "任务", icon: "call_split" },
+  { id: "other", label: "其他", icon: "alt_route" },
+  { id: "history", label: "历史", icon: "history" },
 ];
 
 const taskBranches = computed(() => (info.value?.branches || []).filter((b) => b.name.startsWith("task/")));
@@ -506,28 +506,24 @@ watch(
                     :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
                     @click="mergeBranch(sel.branch.name)"
                   >
-                    {{ merging === sel.branch.name ? "预检并合并中" : "合并到主分支" }}
+                    {{ merging === sel.branch.name ? "合并中" : "合并" }}
                   </M3Button>
-                  <M3Button
+                  <M3IconButton
                     v-if="sel.task && canMarkComplete(sel.task.status)"
-                    variant="text"
                     icon="task_alt"
+                    label="标记完成"
                     :loading="isCompleting(sel.branch.name)"
                     :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
-                    title="系统未识别完成时，手动把分支关联的任务标记为已完成"
                     @click="markCompleteBranch(sel.branch.name)"
-                  >
-                    {{ isCompleting(sel.branch.name) ? "标记中" : "标记完成" }}
-                  </M3Button>
-                  <M3Button
-                    variant="tonal"
+                  />
+                  <M3IconButton
                     icon="delete"
+                    label="删除分支"
+                    variant="tonal"
                     :loading="deleting === sel.branch.name"
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
-                  >
-                    {{ deleting === sel.branch.name ? "删除中" : "删除分支" }}
-                  </M3Button>
+                  />
                   <span class="grow"></span>
                   <M3Button v-if="sel.task" variant="text" size="sm" icon="checklist" @click="go('tasks')">
                     去任务
@@ -582,16 +578,13 @@ watch(
                   <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
                 </div>
                 <div v-if="canMarkComplete(sel.task.status)" class="row ops">
-                  <M3Button
-                    variant="text"
+                  <M3IconButton
                     icon="task_alt"
+                    label="标记完成"
                     :loading="isCompleting(sel.task.id)"
                     :disabled="isCompleting(sel.task.id)"
-                    title="系统未识别完成时，手动把任务标记为已完成"
                     @click="markCompleteTask(sel.task)"
-                  >
-                    {{ isCompleting(sel.task.id) ? "标记中" : "标记完成" }}
-                  </M3Button>
+                  />
                 </div>
               </div>
               <div class="detail-scroll scroll-y">

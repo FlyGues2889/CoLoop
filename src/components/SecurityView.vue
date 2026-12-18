@@ -178,7 +178,7 @@ onMounted(load);
       <div class="row" style="flex-wrap: wrap">
         <span class="mono ppath grow">{{ pinfo.path }}</span>
         <M3Button v-if="!pinfo.exists" variant="tonal" size="sm" icon="description" @click="initPolicy">
-          生成策略模板
+          生成模板
         </M3Button>
       </div>
       <p v-if="inited" class="flash" style="margin: 0">{{ inited }}</p>

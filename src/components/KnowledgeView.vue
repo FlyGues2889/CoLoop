@@ -7,6 +7,7 @@ import M3Card from "./m3/M3Card.vue";
 import M3Chip from "./m3/M3Chip.vue";
 import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3Pill from "./m3/M3Pill.vue";
+import M3IconButton from "./m3/M3IconButton.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
@@ -143,7 +144,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             :disabled="!text.trim() || busy"
             :loading="busy"
             @click="add"
-          >加入知识库</M3Button>
+          >添加</M3Button>
         </div>
       </M3Card>
 
@@ -182,7 +183,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
                 {{ KINDS[normKind(it.kind)].label }} · {{ sourceLabel(it) }} · {{ when(it.created_at) }}
               </span>
             </div>
-            <M3Button variant="text" size="sm" icon="delete" @click="remove(it)">删除</M3Button>
+            <M3IconButton icon="delete" size="xs" label="删除" @click="remove(it)" />
           </div>
         </TransitionGroup>
       </M3Card>

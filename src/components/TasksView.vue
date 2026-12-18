@@ -748,9 +748,9 @@ function primaryLabel(t) {
     return "执行中";
   }
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    return t.proposal ? "批准并开工" : "让 Agent 评估";
+    return t.proposal ? "批准开工" : "Agent 评估";
   }
-  if (t.status === "awaiting_approval" && !t.sector_approved) return "批准并开工";
+  if (t.status === "awaiting_approval" && !t.sector_approved) return "批准开工";
   return t.status === "draft" ? "派发" : "重新派发";
 }
 
@@ -939,7 +939,7 @@ onUnmounted(() => {
             {{ busy ? "刷新中" : "刷新" }}
           </M3Button>
           <M3Button variant="filled" icon="add" :disabled="!proj.root || !!editing" @click="startNew">
-            新建任务
+            新建
           </M3Button>
         </template>
         <M3Segmented
@@ -1027,7 +1027,7 @@ onUnmounted(() => {
                     icon="smart_toy"
                     @click="editing.sectorMode = 'agent'"
                   >
-                    让 Agent 决定
+                    Agent 决定
                   </M3Chip>
                 </div>
               </M3Field>
@@ -1136,8 +1136,13 @@ onUnmounted(() => {
               <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
               <span v-else-if="editing._mode === 'edit'" class="tiny grow"></span>
               <M3Button variant="text" icon="close" @click="cancelEdit">取消</M3Button>
-              <M3Button variant="filled" icon="save" :disabled="!editingCanSave" @click="saveNew">
-                {{ editing._mode === "edit" ? "保存" : "暂存" }}
+              <M3Button
+                variant="filled"
+                :icon="editing._mode === 'edit' ? 'send' : 'save'"
+                :disabled="!editingCanSave"
+                @click="saveNew"
+              >
+                {{ editing._mode === "edit" ? "派发" : "暂存" }}
               </M3Button>
             </template>
           </ModalDialog>
@@ -1217,37 +1222,6 @@ onUnmounted(() => {
 
                 <div class="row action-row">
                   <M3Button
-                    v-if="sel.status === 'review' && sel.branch"
-                    variant="tonal"
-                    icon="commit"
-                    :loading="isCommitting(sel.id)"
-                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
-                    @click="commitTask(sel)"
-                  >
-                    {{ isCommitting(sel.id) ? "提交中" : "提交" }}
-                  </M3Button>
-                  <M3Button
-                    v-if="sel.status === 'review' && sel.branch"
-                    variant="filled"
-                    icon="merge"
-                    :loading="isMerging(sel.id)"
-                    :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
-                    @click="mergeTask(sel)"
-                  >
-                    {{ isMerging(sel.id) ? "合并中" : "合并到主分支" }}
-                  </M3Button>
-                  <M3Button
-                    v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
-                    variant="text"
-                    icon="task_alt"
-                    :loading="isCompleting(sel.id)"
-                    :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
-                    title="系统未识别完成时，手动把任务标记为已完成"
-                    @click="markCompleteTask(sel)"
-                  >
-                    {{ isCompleting(sel.id) ? "标记中" : "标记完成" }}
-                  </M3Button>
-                  <M3Button
                     variant="filled"
                     :icon="primaryIcon(sel)"
                     :loading="isDispatching(sel.id)"
@@ -1257,19 +1231,45 @@ onUnmounted(() => {
                   >
                     {{ primaryLabel(sel) }}
                   </M3Button>
+                  <M3IconButton
+                    v-if="sel.status === 'review' && sel.branch"
+                    icon="commit"
+                    variant="tonal"
+                    :label="isCommitting(sel.id) ? '提交中' : '提交'"
+                    :loading="isCommitting(sel.id)"
+                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
+                    @click="commitTask(sel)"
+                  />
+                  <M3IconButton
+                    v-if="sel.status === 'review' && sel.branch"
+                    icon="merge"
+                    variant="tonal"
+                    :label="isMerging(sel.id) ? '合并中' : '合并到主分支'"
+                    :loading="isMerging(sel.id)"
+                    :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
+                    @click="mergeTask(sel)"
+                  />
+                  <M3IconButton
+                    v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
+                    icon="task_alt"
+                    label="标记完成"
+                    :loading="isCompleting(sel.id)"
+                    :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
+                    @click="markCompleteTask(sel)"
+                  />
                   <span class="grow"></span>
-                  <M3Button
-                    variant="text"
-                    size="sm"
+                  <M3IconButton
                     icon="edit"
+                    label="编辑"
                     :disabled="!canEditTask(sel)"
                     @click="startEdit(sel)"
-                  >
-                    编辑
-                  </M3Button>
-                  <M3Button variant="text" size="sm" icon="delete" :disabled="taskBusy(sel.id)" @click="removeTask(sel)">
-                    删除
-                  </M3Button>
+                  />
+                  <M3IconButton
+                    icon="delete"
+                    label="删除"
+                    :disabled="taskBusy(sel.id)"
+                    @click="removeTask(sel)"
+                  />
                 </div>
               </div>
 
@@ -1344,14 +1344,14 @@ onUnmounted(() => {
                       icon="rule"
                       :loading="!!confirmingKb[sel.id]"
                       @click="confirmCandidate(sel, 'norm')"
-                    >存为规范</M3Button>
+                    >存规范</M3Button>
                     <M3Button
                       variant="tonal"
                       size="sm"
                       icon="handshake"
                       :loading="!!confirmingKb[sel.id]"
                       @click="confirmCandidate(sel, 'consensus')"
-                    >存为共识</M3Button>
+                    >存共识</M3Button>
                     <M3Button variant="text" size="sm" icon="close" @click="dismissCandidate(sel)">忽略</M3Button>
                   </div>
                 </M3Card>
@@ -1382,7 +1382,7 @@ onUnmounted(() => {
                       :disabled="isDispatching(sel.id)"
                       @click="propose(sel)"
                     >
-                      让 Agent 评估
+                      Agent 评估
                     </M3Button>
                     <template v-else>
                       <M3Button
@@ -1393,7 +1393,7 @@ onUnmounted(() => {
                         :disabled="isDispatching(sel.id)"
                         @click="approveAndStart(sel)"
                       >
-                        批准并开工
+                        批准开工
                       </M3Button>
                       <M3Button
                         variant="text"
@@ -1471,15 +1471,13 @@ onUnmounted(() => {
                 <M3Card variant="outlined" class="result-card">
                   <div class="row">
                     <span class="flabel grow">最终回复</span>
-                    <M3Button
+                    <M3IconButton
                       v-if="sel.last_reply"
-                      variant="text"
-                      size="sm"
                       icon="content_copy"
+                      size="xs"
+                      label="复制"
                       @click="copyReply(sel)"
-                    >
-                      复制
-                    </M3Button>
+                    />
                   </div>
                   <pre v-if="sel.last_reply" class="answer big">{{ sel.last_reply }}</pre>
                   <p v-else class="quiet">
@@ -1500,9 +1498,7 @@ onUnmounted(() => {
                   </div>
                   <p v-else class="quiet">无改动</p>
 
-                  <M3Button variant="text" size="sm" icon="timeline" class="result-link" @click="mode = 'activity'">
-                    事件流
-                  </M3Button>
+                  <M3IconButton icon="timeline" size="xs" label="事件流" class="result-link" @click="mode = 'activity'" />
                 </M3Card>
 
                 <!-- 最近一次派发结果 -->
@@ -1530,9 +1526,7 @@ onUnmounted(() => {
                       <span class="tiny vreason">{{ p.reason }}</span>
                     </div>
                   </div>
-                  <M3Button variant="text" size="sm" icon="timeline" class="result-link" @click="mode = 'activity'">
-                    事件流
-                  </M3Button>
+                  <M3IconButton icon="timeline" size="xs" label="事件流" class="result-link" @click="mode = 'activity'" />
                 </M3Card>
               </div>
             </M3Card>

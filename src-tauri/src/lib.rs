@@ -505,7 +505,7 @@ async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, 
             "- id: {} | 名称: {} | 路径: {} | 文件数: {}\n",
             s.id,
             s.name,
-            if s.dir == "." { "./（根目录直属文件）" } else { s.dir.as_str() },
+            if s.dir == "." { ".\\（根目录直属文件）" } else { s.dir.as_str() },
             s.files
         ));
     }
@@ -707,7 +707,7 @@ async fn task_dispatch(
             .iter()
             .map(|d| {
                 if d == "." {
-                    "./（根目录直属文件）".to_string()
+                    ".\\（根目录直属文件）".to_string()
                 } else {
                     format!("`{d}`")
                 }
