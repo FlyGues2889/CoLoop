@@ -1,5 +1,14 @@
 <script setup>
-import { ref, reactive, provide, computed, onMounted, onUnmounted } from "vue";
+import {
+  ref,
+  reactive,
+  provide,
+  computed,
+  onMounted,
+  onUnmounted,
+  watch,
+  nextTick,
+} from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -10,8 +19,7 @@ import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
-import M3Snackbar from "./components/m3/M3Snackbar.vue";
-import { showError } from "./composables/useSnackbar.js";
+import { showError, snackState } from "./composables/useSnackbar.js";
 import {
   entryOf,
   scanProject,
@@ -164,7 +172,9 @@ const VIEWS = {
   settings: SettingsView,
 };
 
-/* ---- 项目选择器 ---- */
+/* ---- 项目选择器：m3e-menu 锚在触发按钮上 ---- */
+const projBtn = ref(null);
+const projMenu = ref(null);
 const pickerOpen = ref(false);
 const adding = ref(false);
 
@@ -179,12 +189,16 @@ const curSub = computed(() => {
 const initial = computed(() => (curName.value || "C").slice(0, 1).toUpperCase());
 
 function togglePicker() {
-  pickerOpen.value = !pickerOpen.value;
+  projMenu.value?.toggle(projBtn.value);
+}
+
+function onMenuToggle(e) {
+  pickerOpen.value = e.newState === "open";
   if (pickerOpen.value) proj.refresh().catch(() => {});
 }
 
 async function pick(root) {
-  pickerOpen.value = false;
+  projMenu.value?.hide();
   await proj.switchTo(root);
 }
 
@@ -195,7 +209,7 @@ async function addFromFolder() {
     const path = await invoke("pick_project_folder");
     if (!path) return;
     await proj.add(path);
-    pickerOpen.value = false;
+    projMenu.value?.hide();
   } catch (e) {
     showError(e);
   } finally {
@@ -206,10 +220,27 @@ async function addFromFolder() {
 async function removeCurrent() {
   try {
     await proj.removeCurrent();
-    pickerOpen.value = false;
+    projMenu.value?.hide();
   } catch (e) {
     showError(e);
   }
+}
+
+/* ---- Snackbar：状态驱动，留在主题树内 ---- */
+const snackEl = ref(null);
+
+/* open 必须等元素连进文档再设：popover 在未连接的节点上 showPopover 会抛 InvalidStateError */
+watch(
+  () => snackState.current?.id,
+  async (id) => {
+    if (!id) return;
+    await nextTick();
+    if (snackEl.value) snackEl.value.open = true;
+  }
+);
+
+function onSnackToggle(e) {
+  if (e.newState === "closed") snackState.current = null;
 }
 
 /* ---- 权限弹窗 ---- */
@@ -275,7 +306,7 @@ onUnmounted(() => {
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
-          <span class="msr" aria-hidden="true">remove</span>
+          <m3e-icon name="remove" aria-hidden="true"></m3e-icon>
         </button>
         <button
           class="win-btn"
@@ -283,104 +314,109 @@ onUnmounted(() => {
           :title="maximized ? '还原' : '最大化'"
           @click="toggleMaxWin"
         >
-          <span class="msr" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square" }}</span>
+          <m3e-icon :name="maximized ? 'filter_none' : 'crop_square'" aria-hidden="true"></m3e-icon>
         </button>
         <button class="win-btn close" aria-label="关闭" title="关闭" @click="closeWin">
-          <span class="msr" aria-hidden="true">close</span>
+          <m3e-icon name="close" aria-hidden="true"></m3e-icon>
         </button>
       </div>
     </header>
 
     <div class="app">
-    <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：标题栏即项目选择器 -->
-    <aside class="rail">
-      <div class="rail-top">
-        <button
-          class="proj-btn"
-          :class="{ open: pickerOpen }"
-          :aria-expanded="pickerOpen"
-          aria-haspopup="listbox"
-          @click="togglePicker"
-        >
-          <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
-          <span class="proj-text">
-            <span class="proj-name">{{ curName }}</span>
-            <span class="proj-sub">{{ curSub }}</span>
-          </span>
-          <span class="msr caret" aria-hidden="true">{{ pickerOpen ? "close" : "expand_more" }}</span>
-        </button>
+      <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器 -->
+      <aside class="rail">
+        <div class="rail-top">
+          <button
+            ref="projBtn"
+            class="proj-btn"
+            :class="{ open: pickerOpen }"
+            :aria-expanded="pickerOpen"
+            aria-haspopup="menu"
+            @click="togglePicker"
+          >
+            <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
+            <span class="proj-text">
+              <span class="proj-name">{{ curName }}</span>
+              <span class="proj-sub">{{ curSub }}</span>
+            </span>
+            <m3e-icon class="caret" :name="pickerOpen ? 'expand_less' : 'expand_more'"></m3e-icon>
+          </button>
 
-        <template v-if="pickerOpen">
-          <div class="pick-backdrop" @click="pickerOpen = false"></div>
-          <div class="picker" role="listbox" aria-label="切换项目">
-            <button
+          <m3e-menu id="proj-menu" ref="projMenu" class="proj-menu" @toggle="onMenuToggle">
+            <m3e-menu-item
               v-for="p in proj.projects"
               :key="p.root"
-              class="pick-item"
-              :class="{ on: p.root === proj.root }"
-              role="option"
-              :aria-selected="p.root === proj.root"
               :title="p.root"
               @click="pick(p.root)"
             >
-              <span class="pick-avatar" aria-hidden="true">{{ p.name.slice(0, 1).toUpperCase() }}</span>
-              <span class="grow pick-name">{{ p.name }}</span>
-              <span v-if="p.root === proj.root" class="msr-fill pick-check" aria-hidden="true">check</span>
-            </button>
+              <span slot="icon" class="pick-avatar" aria-hidden="true">{{
+                p.name.slice(0, 1).toUpperCase()
+              }}</span>
+              {{ p.name }}
+              <m3e-icon
+                v-if="p.root === proj.root"
+                slot="trailing-icon"
+                name="check"
+                filled
+              ></m3e-icon>
+            </m3e-menu-item>
 
-            <div class="pick-sep" aria-hidden="true"></div>
-            <button
-              class="pick-item pick-add-item"
-              :disabled="adding"
-              @click="addFromFolder"
-            >
-              <span class="pick-avatar pick-add-ico" aria-hidden="true">
-                <span :class="adding ? 'msr is-spinning' : 'msr'">{{ adding ? "progress_activity" : "add" }}</span>
-              </span>
-              <span class="grow pick-name">{{ adding ? "正在打开…" : "添加项目" }}</span>
-              <span class="msr pick-add-hint" aria-hidden="true">folder_open</span>
-            </button>
-            <button v-if="proj.root" class="pick-remove" @click="removeCurrent">
-              <span class="msr" aria-hidden="true">delete</span>移除项目
-            </button>
-          </div>
-        </template>
-      </div>
+            <m3e-divider></m3e-divider>
 
-      <nav class="rail-nav" aria-label="主导航">
-        <button
-          v-for="t in tabs"
-          :key="t.id"
-          class="rail-item"
-          :class="{ active: tab === t.id }"
-          :aria-current="tab === t.id ? 'page' : undefined"
-          @click="tab = t.id"
-        >
-          <span class="ind">
-            <span class="rail-ico" :class="tab === t.id ? 'msr-fill' : 'msr'" aria-hidden="true">{{ t.icon }}</span>
-            <span class="rl">{{ t.label }}</span>
-          </span>
-          <span
-            v-if="badgeOf(t.id)"
-            class="rail-badge"
-            :title="`${badgeOf(t.id)} 个未完成的活跃会话`"
-            :aria-label="`${badgeOf(t.id)} 个未完成的活跃会话`"
+            <m3e-menu-item :disabled="adding" @click="addFromFolder">
+              <m3e-icon slot="icon" :name="adding ? 'progress_activity' : 'add'"></m3e-icon>
+              {{ adding ? "正在打开…" : "添加项目" }}
+            </m3e-menu-item>
+            <m3e-menu-item v-if="proj.root" @click="removeCurrent">
+              <m3e-icon slot="icon" name="delete"></m3e-icon>
+              移除项目
+            </m3e-menu-item>
+          </m3e-menu>
+        </div>
+
+        <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="主导航">
+          <m3e-nav-item
+            v-for="t in tabs"
+            :id="`nav-${t.id}`"
+            :key="t.id"
+            :selected="tab === t.id"
+            @click="tab = t.id"
           >
-            {{ badgeOf(t.id) }}
-          </span>
-        </button>
-      </nav>
-    </aside>
+            <m3e-icon slot="icon" :name="t.icon"></m3e-icon>
+            <m3e-icon slot="selected-icon" :name="t.icon" filled></m3e-icon>
+            {{ t.label }}
+          </m3e-nav-item>
+        </m3e-nav-rail>
 
-    <main class="main">
-      <Transition name="view" mode="out-in">
-        <component :is="VIEWS[tab]" :key="tab" />
-      </Transition>
-    </main>
+        <m3e-badge
+          v-for="t in tabs.filter((x) => badgeOf(x.id))"
+          :key="`badge-${t.id}`"
+          :for="`nav-${t.id}`"
+          :title="`${badgeOf(t.id)} 个未完成的活跃会话`"
+        >
+          {{ badgeOf(t.id) }}
+        </m3e-badge>
+      </aside>
+
+      <main class="main">
+        <Transition name="view" mode="out-in">
+          <component :is="VIEWS[tab]" :key="tab" />
+        </Transition>
+      </main>
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
-    <M3Snackbar />
+
+    <m3e-snackbar
+      v-if="snackState.current"
+      :key="snackState.current.id"
+      ref="snackEl"
+      dismissible
+      :duration="snackState.current.duration"
+      @toggle="onSnackToggle"
+    >
+      {{ snackState.current.message }}
+    </m3e-snackbar>
   </div>
 </template>
 
@@ -439,32 +475,6 @@ onUnmounted(() => {
   flex: none;
 }
 
-.tb-div {
-  width: 1px;
-  height: 12px;
-  flex: none;
-  background: var(--outline-variant);
-}
-
-.tb-proj {
-  font-size: 12.5px;
-  color: var(--on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 320px;
-}
-
-.tb-branch {
-  font-size: 11.5px;
-  color: var(--on-surface-variant);
-  opacity: 0.7;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 220px;
-}
-
 .tb-actions {
   display: flex;
   align-items: stretch;
@@ -481,12 +491,13 @@ onUnmounted(() => {
   border: none;
   background: transparent;
   color: var(--on-surface-variant);
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
+  transition:
+    background var(--spring-effects),
+    color var(--spring-effects);
 }
 
-.win-btn .msr {
-  font-size: 16px;
+.win-btn m3e-icon {
+  --m3e-icon-size: 16px;
 }
 
 .win-btn:hover {
@@ -495,8 +506,8 @@ onUnmounted(() => {
 }
 
 .win-btn.close:hover {
-  background: #c42b1c;
-  color: #ffffff;
+  background: var(--error);
+  color: var(--on-error);
 }
 
 .app {
@@ -517,7 +528,6 @@ onUnmounted(() => {
 }
 
 .rail-top {
-  position: relative;
   margin-bottom: 14px;
 }
 
@@ -527,14 +537,13 @@ onUnmounted(() => {
   align-items: center;
   gap: 10px;
   width: 100%;
-  padding: 10px 10px 10px 10px;
+  padding: 10px;
   border: none;
   border-radius: var(--r-xl);
   background: transparent;
   color: var(--on-surface);
   text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
+  transition: background var(--spring-effects);
 }
 
 .proj-btn:hover {
@@ -598,8 +607,8 @@ onUnmounted(() => {
 }
 
 .caret {
+  --m3e-icon-size: 20px;
   flex: none;
-  font-size: 20px;
   color: var(--on-surface-variant);
 }
 
@@ -607,69 +616,13 @@ onUnmounted(() => {
   color: var(--on-primary-container);
 }
 
-.pick-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-}
-
-.picker {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  width: 324px;
-  z-index: 41;
-  padding: 8px;
-  border-radius: var(--r-xl);
-  background: var(--surface-container-high);
-  box-shadow: var(--elevation-3);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  animation: pick-in var(--dur-spatial-fast) var(--ease-spatial-fast) both;
-  transform-origin: top left;
-}
-
-@keyframes pick-in {
-  from {
-    opacity: 0;
-    transform: scale(0.94) translateY(-4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.pick-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
-  color: var(--on-surface);
-  font-size: 14px;
-  text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.pick-item:hover {
-  background: var(--surface-container-highest);
-}
-
-.pick-item.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
+.proj-menu {
+  --m3e-menu-container-min-width: 324px;
 }
 
 .pick-avatar {
-  width: 26px;
-  height: 26px;
-  flex: none;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -680,166 +633,15 @@ onUnmounted(() => {
   font-weight: 600;
 }
 
-.pick-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pick-sep {
-  height: 1px;
-  margin: 6px 4px;
-  background: var(--outline-variant);
-}
-
-.pick-add-item {
-  width: 100%;
-}
-
-.pick-add-item:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.pick-add-ico {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-}
-
-.pick-add-ico .msr {
-  font-size: 16px;
-}
-
-.pick-add-ico .is-spinning {
-  animation: pick-spin 0.9s linear infinite;
-}
-
-@keyframes pick-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.pick-add-hint {
-  flex: none;
-  font-size: 18px;
-  color: var(--on-surface-variant);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .pick-add-ico .is-spinning {
-    animation: none;
-  }
-}
-
-.pick-remove {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
-  height: 32px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 12.5px;
-  text-align: left;
-  padding: 0 10px;
-  transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
-}
-
-.pick-remove .msr {
-  font-size: 16px;
-}
-
-.pick-remove:hover {
-  background: var(--error-container);
-  color: var(--on-error-container);
-}
-
-/* 导航项：未选中悬停与选中同为整行等宽药丸，不再按文字宽度伸缩 */
 .rail-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.rail-item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  height: 48px;
-  padding: 0 16px;
-  border: none;
-  border-radius: var(--r-full);
-  background: transparent;
-  color: var(--on-surface-variant);
-  text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.rail-item:hover:not(.active),
-.rail-item:focus-visible:not(.active) {
-  background: var(--surface-container-high);
-  color: var(--on-surface);
-}
-
-.rail-item .ind {
-  display: inline-flex;
-  align-items: center;
-  gap: 14px;
-  min-width: 0;
-}
-
-.rail-ico {
-  font-size: 22px;
-  transition: transform var(--dur-spatial-fast) var(--ease-spatial-fast);
-}
-
-.rail-item.active .rail-ico {
-  transform: scale(1.06);
-}
-
-.rail-item:active .rail-ico {
-  transform: scale(0.88);
-}
-
-.pick-check {
-  font-size: 16px;
-  color: var(--primary);
-  flex: none;
-}
-
-.rail-item.active {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.rail-item .rl {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-  letter-spacing: 0.01em;
-}
-
-.rail-item.active .rl {
-  font-weight: 700;
-}
-
-.rail-badge {
-  margin-left: auto;
-  flex: none;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: var(--r-full);
-  background: var(--primary);
-  color: var(--on-primary);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 20px;
-  text-align: center;
+  --m3e-nav-rail-expanded-width: 100%;
+  --m3e-nav-rail-top-space: 0;
+  --m3e-nav-rail-bottom-space: 0;
+  --m3e-nav-rail-inline-padding: 0;
+  --m3e-nav-bar-container-color: transparent;
+  --m3e-nav-rail-expanded-item-height: 48px;
+  flex: 1;
+  min-height: 0;
 }
 
 .main {

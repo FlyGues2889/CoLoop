@@ -3,14 +3,10 @@ import { ref, computed, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3EmptyState from "./m3/M3EmptyState.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3Chip from "./m3/M3Chip.vue";
-import M3ListItem from "./m3/M3ListItem.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import PageHeader from "./PageHeader.vue";
+import EmptyState from "./EmptyState.vue";
+import StatusChip from "./StatusChip.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -105,63 +101,80 @@ onUnmounted(() => {
 
 <template>
   <div :class="embedded ? 'act-embed' : 'page act-page'">
-    <M3LoadingOverlay :show="loading || eventsLoading" :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'" />
-    <M3PageHeader v-if="!embedded" title="活动">
+    <LoadingOverlay
+      :show="loading || eventsLoading"
+      :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'"
+    />
+    <PageHeader v-if="!embedded" title="活动">
       <template #actions>
-        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
+        <m3e-button variant="tonal" :disabled="loading" @click="load">
+          <m3e-icon
+            slot="icon"
+            :class="{ spin: loading }"
+            :name="loading ? 'progress_activity' : 'refresh'"
+          ></m3e-icon>
           {{ loading ? "加载中" : "刷新" }}
-        </M3Button>
+        </m3e-button>
       </template>
-    </M3PageHeader>
+    </PageHeader>
 
-    <M3EmptyState v-if="!sessions.length && !loading" icon="history" title="还没有执行记录" sub="任务派发并开始执行后，这里会出现会话与事件记录" fill>
-      <M3Button variant="filled" icon="checklist" @click="go('tasks')">去任务</M3Button>
-    </M3EmptyState>
+    <EmptyState
+      v-if="!sessions.length && !loading"
+      icon="history"
+      title="还没有执行记录"
+      sub="任务派发并开始执行后，这里会出现会话与事件记录"
+      fill
+    >
+      <m3e-button variant="filled" @click="go('tasks')">
+        <m3e-icon slot="icon" name="checklist"></m3e-icon>
+        去任务
+      </m3e-button>
+    </EmptyState>
 
     <div v-else class="split act-split">
       <!-- 会话 -->
-      <TransitionGroup name="list" tag="div" class="list act-list">
-        <M3ListItem
+      <m3e-selection-list
+        class="act-list"
+        hide-selection-indicator
+        aria-label="执行会话"
+        @change="pick($event.target.value)"
+      >
+        <m3e-list-option
           v-for="s in sessions"
           :key="s.session_id"
+          :value="s.session_id"
           :selected="selectedId === s.session_id"
-          @click="pick(s.session_id)"
         >
-          <template #title>
-            <span class="aname">{{ NAMES[s.agent] || s.agent }}</span>
-          </template>
-          <template #trailing>
-            <M3Pill :tone="s.verdict_count ? 'accent' : 'neutral'">{{ s.verdict_count }} 裁决</M3Pill>
-          </template>
-          <template #meta>
-            <span class="mono">{{ s.session_id.slice(0, 8) }}…</span>
-            <span class="grow"></span>
-            <span>{{ fmtDay(s.last_at) }}</span>
-          </template>
-        </M3ListItem>
-      </TransitionGroup>
+          <span class="aname">{{ NAMES[s.agent] || s.agent }}</span>
+          <span slot="supporting-text" class="mono">{{ s.session_id.slice(0, 8) }}…</span>
+          <StatusChip slot="trailing" :tone="s.verdict_count ? 'accent' : 'neutral'">
+            {{ s.verdict_count }} 裁决
+          </StatusChip>
+        </m3e-list-option>
+      </m3e-selection-list>
 
       <!-- 详情 -->
       <div v-if="sel" :key="sel.session_id" class="act-detail">
-        <M3Card as="section" pad="18px 20px">
+        <m3e-card>
+<div class="panel">
           <div class="row">
             <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
             <span class="grow"></span>
-            <M3Pill tone="neutral">{{ sel.event_count }} 事件</M3Pill>
-            <M3Pill :tone="sel.verdict_count ? 'accent' : 'neutral'">{{ sel.verdict_count }} 裁决</M3Pill>
+            <StatusChip tone="neutral">{{ sel.event_count }} 事件</StatusChip>
+            <StatusChip :tone="sel.verdict_count ? 'accent' : 'neutral'">
+              {{ sel.verdict_count }} 裁决
+            </StatusChip>
           </div>
-          <div class="tiny" style="margin-top: 6px; user-select: text">
-            {{ sel.session_id }}
-          </div>
-          <div class="tiny" style="margin-top: 2px">
+          <div class="tiny sid">{{ sel.session_id }}</div>
+          <div class="tiny">
             {{ fmtTime(sel.started_at) }} → {{ fmtTime(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
           </div>
 
           <div v-if="sel.verdicts.length" class="verdicts">
             <div v-for="(v, i) in sel.verdicts" :key="i" class="verdict">
-              <M3Pill :tone="v.decision === 'allow' ? 'ok' : 'bad'">
+              <StatusChip :tone="v.decision === 'allow' ? 'ok' : 'bad'">
                 {{ v.decision === "allow" ? "允许" : "拒绝" }}
-              </M3Pill>
+              </StatusChip>
               <span class="vmain">
                 <span class="vtool">{{ v.tool || v.kind }}</span>
                 <span class="mono vtarget">{{ v.target }}</span>
@@ -170,33 +183,37 @@ onUnmounted(() => {
             </div>
           </div>
           <p v-else class="quiet" style="margin-top: 10px">无权限裁决</p>
-        </M3Card>
+        </div></m3e-card>
 
-        <M3Card as="section" class="events" pad="18px 20px">
-          <div class="chips" style="margin-bottom: 10px">
-            <M3Chip
+        <m3e-card class="events">
+<div class="panel">
+          <m3e-filter-chip-set
+            class="kind-filter"
+            aria-label="按事件类型筛选"
+            @change="kindFilter = $event.target.value"
+          >
+            <m3e-filter-chip
               v-for="k in KINDS"
               :key="k[0]"
+              :value="k[0]"
               :selected="kindFilter === k[0]"
-              :icon="k[2]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
-              :count="k[0] !== 'all' ? kindCounts[k[0]] || 0 : null"
-              @click="kindFilter = k[0]"
             >
-              {{ k[1] }}
-            </M3Chip>
-          </div>
+              <m3e-icon slot="icon" :name="k[2]"></m3e-icon>
+              {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
+            </m3e-filter-chip>
+          </m3e-filter-chip-set>
 
           <p v-if="eventsLoading" class="quiet">读取事件…</p>
           <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
           <TransitionGroup v-else name="list" tag="div" class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
               <span class="etime mono">{{ fmtTime(e.ts) }}</span>
-              <M3Pill :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</M3Pill>
+              <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
               <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
             </div>
           </TransitionGroup>
-        </M3Card>
+        </div></m3e-card>
       </div>
     </div>
   </div>
@@ -213,7 +230,7 @@ onUnmounted(() => {
 
 .act-detail {
   min-width: 0;
-  animation: act-detail-in 260ms var(--ease-spatial) both;
+  animation: act-detail-in var(--spring-spatial) both;
 }
 
 @keyframes act-detail-in {
@@ -228,13 +245,24 @@ onUnmounted(() => {
 }
 
 .act-split {
-  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-columns: 260px minmax(0, 1fr);
 }
 
 .act-list {
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-container-shape: var(--r-md);
+  --m3e-list-item-selected-container-shape: var(--r-lg);
   max-height: 620px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.panel {
+  display: block;
+  padding: 18px 20px;
 }
 
 .aname {
@@ -245,6 +273,11 @@ onUnmounted(() => {
 .aname.big {
   font-size: 16px;
   line-height: 24px;
+}
+
+.sid {
+  margin-top: 6px;
+  user-select: text;
 }
 
 .verdicts {
@@ -295,6 +328,10 @@ onUnmounted(() => {
   margin-top: 12px;
 }
 
+.kind-filter {
+  margin-bottom: 10px;
+}
+
 .timeline {
   display: flex;
   flex-direction: column;
@@ -312,7 +349,7 @@ onUnmounted(() => {
   border-radius: var(--r-sm);
   font-size: 12.5px;
   min-width: 0;
-  transition: background var(--dur-effects) var(--ease-effects);
+  transition: background var(--spring-effects);
 }
 
 .ev:hover {
@@ -332,5 +369,21 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+}
+
+.spin {
+  animation: act-spin 0.9s linear infinite;
+}
+
+@keyframes act-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>

@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - '@m3e/web@2.15.1'
