@@ -11,6 +11,7 @@ use coloop_core::gitops::{
     worktree_of, CommitOutcome, MergeResult, PrecheckResult,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
+use coloop_core::memory::{self, MemoryPatch, ProjectMemory};
 use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
 use coloop_core::project::{
@@ -207,6 +208,8 @@ fn make_ask_handler(
                 "paths": p.paths,
                 "command": p.command,
                 "timeoutSecs": p.timeout_secs,
+                "dangerous": p.dangerous,
+                "dangerReason": p.danger_reason,
             });
             let _ = app.emit("permission-request", payload);
 
@@ -353,6 +356,7 @@ async fn run_task(
     workbuddy_guard(id, &ws)?;
 
     let pending = state.pending.clone();
+    let timeout = memory::resolve_ask_timeout(&ws, ask_timeout);
     let outcome = dispatch_to_agent(
         app,
         pending,
@@ -363,7 +367,7 @@ async fn run_task(
         id.default_model(),
         None,
         vec![],
-        ask_timeout.unwrap_or(60),
+        timeout,
         None,
     )
     .await;
@@ -682,6 +686,10 @@ async fn task_dispatch(
         (None, None, root_p.clone())
     };
 
+    // 项目知识库：正文写进 Agent 工作区的 `.project-os/knowledge.md`，任务书只让 Agent 去读它
+    let kb_file = knowledge::write_prompt_file(&root_p, &run_ws)
+        .map_err(|e| format!("准备项目知识库失败：{e}"))?;
+
     t.status = "running".to_string();
     t.session_id = None;
     t.branch = branch.clone();
@@ -706,10 +714,9 @@ async fn task_dispatch(
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
-    // 项目知识库：把共同规范与共识随任务书交给 Agent 遵守
-    if let Some(kb) = knowledge::prompt_section(&root_p) {
+    if kb_file.is_some() {
         prompt.push_str("\n\n");
-        prompt.push_str(&kb);
+        prompt.push_str(&knowledge::prompt_instruction());
     }
     if !t.acceptance.is_empty() {
         prompt.push_str("\n\n验收标准：\n");
@@ -792,6 +799,7 @@ async fn task_dispatch(
         (Some(id), Some(v)) if !id.trim().is_empty() && !v.trim().is_empty() => Some((id, v)),
         _ => None,
     };
+    let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
     let outcome = dispatch_to_agent(
         app.clone(),
         pending,
@@ -802,7 +810,7 @@ async fn task_dispatch(
         run_model,
         thought,
         scope_dirs,
-        ask_timeout.unwrap_or(60),
+        ask_secs,
         Some(id.clone()),
     )
     .await;
@@ -1225,7 +1233,6 @@ async fn branch_check(root: String, branch: String) -> Result<PrecheckResult, St
 fn knowledge_list(root: String) -> Vec<KnowledgeItem> {
     knowledge::load_knowledge(&clean_dir(&root))
 }
-
 #[tauri::command]
 fn knowledge_upsert(root: String, item: KnowledgeItem) -> Result<Vec<KnowledgeItem>, String> {
     knowledge::upsert_item(&clean_dir(&root), &item)
@@ -1234,6 +1241,20 @@ fn knowledge_upsert(root: String, item: KnowledgeItem) -> Result<Vec<KnowledgeIt
 #[tauri::command]
 fn knowledge_delete(root: String, id: String) -> Result<Vec<KnowledgeItem>, String> {
     knowledge::delete_item(&clean_dir(&root), &id)
+}
+
+// ---------------- 项目记忆 ----------------
+
+/// 读取项目记忆：新建任务时回填 Agent / 模型 / 思考强度 / 板块 / 权限超时等上次的选择
+#[tauri::command]
+fn memory_get(root: String) -> ProjectMemory {
+    memory::load_memory(&clean_dir(&root))
+}
+
+/// 局部更新项目记忆（缺省字段不改，空串表示清空），返回最新记忆
+#[tauri::command]
+fn memory_save(root: String, patch: MemoryPatch) -> Result<ProjectMemory, String> {
+    memory::apply_patch(&clean_dir(&root), &patch)
 }
 
 /// 在任务内确认知识候选：以规范（norm）或共识（consensus）写入知识库，并清空候选
@@ -1361,6 +1382,8 @@ pub fn run() {
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,
+            memory_get,
+            memory_save,
             task_knowledge_confirm,
             task_knowledge_dismiss,
             policy_info,

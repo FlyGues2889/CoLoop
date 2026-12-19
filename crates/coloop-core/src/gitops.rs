@@ -139,18 +139,42 @@ pub struct CommitOutcome {
 }
 
 /// 解析 `git status --porcelain` 的行，得到相对路径
+fn status_line_path(line: &str) -> Option<String> {
+    if line.len() < 4 {
+        return None;
+    }
+    let raw = &line[3..];
+    let raw = raw.rsplit(" -> ").next().unwrap_or(raw);
+    let p = raw.trim().trim_matches('"').replace('\\', "/");
+    if p.is_empty() {
+        None
+    } else {
+        Some(p)
+    }
+}
+
+/// CoLoop 自己生成的临时文件：只给 Agent 阅读，不进版本库，也不算改动
+pub const EPHEMERAL_PATHS: &[&str] = &[".project-os/knowledge.md"];
+
+pub fn is_ephemeral(path: &str) -> bool {
+    let n = path
+        .trim()
+        .trim_start_matches("./")
+        .replace('\\', "/")
+        .to_lowercase();
+    EPHEMERAL_PATHS.iter().any(|e| n == *e)
+}
+
 fn status_paths(status: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for line in status.lines() {
-        if line.len() < 4 {
+        let Some(p) = status_line_path(line) else {
+            continue;
+        };
+        if is_ephemeral(&p) || out.contains(&p) {
             continue;
         }
-        let raw = &line[3..];
-        let raw = raw.rsplit(" -> ").next().unwrap_or(raw);
-        let p = raw.trim().trim_matches('"').replace('\\', "/");
-        if !p.is_empty() && !out.contains(&p) {
-            out.push(p);
-        }
+        out.push(p);
     }
     out
 }
@@ -196,11 +220,20 @@ pub fn commit_task_worktree(
 ) -> Result<CommitOutcome, String> {
     let wt = clean_root(wt);
     let root = clean_root(root);
-    let status = git_run(&wt, &["status", "--porcelain"]).unwrap_or_default();
+    let status = git_run(&wt, &["status", "--porcelain", "-uall"]).unwrap_or_default();
     let mut files = status_paths(&status);
-    let changed = status.lines().filter(|l| !l.trim().is_empty()).count() as u32;
+    let changed = status
+        .lines()
+        .filter(|l| status_line_path(l).is_some_and(|p| !is_ephemeral(&p)))
+        .count() as u32;
     if changed > 0 {
-        git_run(&wt, &["add", "-A"])?;
+        // 临时文件留在工作区给 Agent 读，不提交进任务分支
+        let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
+        for e in EPHEMERAL_PATHS {
+            add.push(format!(":(exclude){e}"));
+        }
+        let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
+        git_run(&wt, &add_refs)?;
         git_run(
             &wt,
             &[
@@ -494,10 +527,15 @@ mod tests {
         assert_eq!(branch_a, "task/src-web/t-aaaa");
         assert!(wt_a.exists());
         std::fs::write(wt_a.join("src/web/app.js"), "v2 by task a").unwrap();
+        // 派发时写给 Agent 的知识库文件：留在工作区，不进版本库
+        std::fs::create_dir_all(wt_a.join(".project-os")).unwrap();
+        std::fs::write(wt_a.join(".project-os/knowledge.md"), "# 项目知识库").unwrap();
         let c = commit_task_worktree(&repo, &wt_a, &branch_a, "task a").unwrap();
         assert!(c.committed);
         assert_eq!(c.changed_files, 1);
         assert_eq!(c.ahead, 1);
+        assert!(!c.files.iter().any(|f| f.contains("knowledge.md")));
+        assert!(wt_a.join(".project-os/knowledge.md").exists());
 
         // 任务 B：改 docs（与 A 不冲突）
         let (branch_b, wt_b) =
@@ -513,6 +551,10 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(repo.join("src/web/app.js")).unwrap(),
             "v2 by task a"
+        );
+        assert!(
+            !repo.join(".project-os/knowledge.md").exists(),
+            "知识库临时文件不应合进主分支"
         );
         cleanup_task_worktree(&repo, &branch_a, &wt_a);
         assert!(!branch_exists(&repo, &branch_a));

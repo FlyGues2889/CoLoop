@@ -6,7 +6,10 @@
 
 use crate::agent::AgentId;
 use crate::audit::{AuditStore, VerdictRow};
-use crate::policy::{evaluate, path_in_scope, rel_to_workspace, PermissionInfo, Policy};
+use crate::knowledge::is_prompt_file;
+use crate::policy::{
+    dangerous_reason, evaluate, path_in_scope, rel_to_workspace, PermissionInfo, Policy,
+};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
@@ -31,6 +34,9 @@ pub enum PermissionMode {
     Interactive { timeout_secs: u64 },
 }
 
+/// 权限确认的默认超时（秒）
+pub use crate::memory::DEFAULT_ASK_TIMEOUT_SECS;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermRecord {
     pub tool: Option<String>,
@@ -51,12 +57,15 @@ pub struct AskPrompt {
     pub paths: Vec<String>,
     pub command: Option<String>,
     pub timeout_secs: u64,
+    /// 高危操作：批量放行不覆盖，必须逐次确认
+    pub dangerous: bool,
+    pub danger_reason: Option<String>,
 }
 /// 人工对权限请求的回答
 #[derive(Debug, Clone, Default)]
 pub struct AskAnswer {
     pub allow: bool,
-    /// 批量放行：本任务内同类工具/手段后续请求不再询问
+    /// 批量放行：本会话内后续请求全部放行（高危操作仍会询问）
     pub remember: bool,
     pub reason: String,
 }
@@ -72,7 +81,7 @@ impl AskAnswer {
         Self {
             allow: true,
             remember: true,
-            reason: "人工批量放行（本任务内同类请求）".to_string(),
+            reason: "人工批量放行（本会话内全部允许，高危操作仍需审批）".to_string(),
         }
     }
     pub fn deny(reason: impl Into<String>) -> Self {
@@ -137,20 +146,12 @@ struct State {
     audit: Option<Arc<AuditStore>>,
     on_event: Option<EventHandler>,
     sector_scopes: Vec<String>,
-    /// 已批量放行的键（工具名，退化时用类别）
-    auto_allow: Vec<String>,
+    /// 会话内已批量放行：后续请求全部放行，高危操作除外
+    allow_all: bool,
     /// 最近一次会话活动（通知 / 权限请求 / 权限应答）
     last_activity: std::time::Instant,
     /// 正在等待人工确认的权限请求数
     pending_asks: usize,
-}
-
-/// 批量放行的判定键：优先工具名，退化到工具类别
-fn allow_key(tool: &Option<String>, kind: &str) -> String {
-    match tool {
-        Some(t) if !t.trim().is_empty() => format!("tool:{}", t.trim().to_lowercase()),
-        _ => format!("kind:{kind}"),
-    }
 }
 
 fn kind_from_str(k: &str) -> Option<&'static str> {
@@ -359,7 +360,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         audit: req.audit.clone(),
         on_event: req.on_event.clone(),
         sector_scopes: req.sector_scopes.clone(),
-        auto_allow: vec![],
+        allow_all: false,
         last_activity: std::time::Instant::now(),
         pending_asks: 0,
     }));
@@ -450,6 +451,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         .on_receive_request(
             async move |rq: UntypedMessage, responder, _cx| {
                 let info = parse_perm(&rq.params, &ws_perm);
+                let danger = dangerous_reason(&info);
 
                 // 1) 取裁决（锁内）
                 let (mut decision, mut reason, mode, audit, sid, ag) = {
@@ -462,20 +464,18 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         decision = "deny".to_string();
                         reason = "自检模式：一律拒绝".to_string();
                     }
-                    // 批量放行：同一工具（退化到类别）在本任务内已被允许
-                    if decision == "ask" && !s.auto_allow.is_empty() {
-                        let key = allow_key(&info.tool, &info.kind);
-                        if s.auto_allow.contains(&key) {
-                            decision = "allow".to_string();
-                            reason = "批量放行（本任务内同类请求）".to_string();
-                        }
+                    // 会话内批量放行：全部放行，高危操作仍要人工确认
+                    if decision == "ask" && s.allow_all && danger.is_none() {
+                        decision = "allow".to_string();
+                        reason = "批量放行（本会话内全部允许）".to_string();
                     }
-                    // 板块沙箱：路径超出所选板块范围 → 直接拒绝（策略不能放开板块外）
+                    // 板块沙箱：路径超出所选板块范围 → 直接拒绝（策略不能放开板块外）；
+                    // 任务书引用的知识库文件例外，否则 Agent 读不到规范
                     if !s.sector_scopes.is_empty() && !info.rel_paths.is_empty() {
-                        let outside = info
-                            .rel_paths
-                            .iter()
-                            .any(|rp| !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp)));
+                        let outside = info.rel_paths.iter().any(|rp| {
+                            !is_prompt_file(rp)
+                                && !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp))
+                        });
                         if outside {
                             decision = "deny".to_string();
                             reason = format!("超出板块范围（沙箱收窄到 {}）", s.sector_scopes.join("、"));
@@ -521,6 +521,8 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                                 paths: rec.paths.clone(),
                                 command: rec.command.clone(),
                                 timeout_secs,
+                                dangerous: danger.is_some(),
+                                danger_reason: danger.clone(),
                             };
                             handler(p).await
                         } else {
@@ -543,11 +545,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                         decision = if ans.allow { "allow".to_string() } else { "deny".to_string() };
                         reason = ans.reason;
                         if ans.allow && ans.remember {
-                            let key = allow_key(&info.tool, &info.kind);
-                            let mut s = st_perm.lock().unwrap();
-                            if !s.auto_allow.contains(&key) {
-                                s.auto_allow.push(key);
-                            }
+                            st_perm.lock().unwrap().allow_all = true;
                         }
                     } else {
                         decision = "deny".to_string();

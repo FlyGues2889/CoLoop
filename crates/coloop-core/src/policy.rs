@@ -1,5 +1,6 @@
 //! 策略模型与裁决：派发前预授权的规则集 + 路径/命令匹配。
 
+use crate::knowledge::is_prompt_file;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
@@ -127,6 +128,94 @@ impl Policy {
     }
 }
 
+/// 任务书引用的知识库文件：整条请求只读这一个文件时放行。
+/// 只认「全部路径都是它」的读取，其余 `.project-os` 读写仍按策略裁决。
+fn is_knowledge_read(info: &PermissionInfo) -> bool {
+    if info.outside || info.command.is_some() || info.rel_paths.is_empty() {
+        return false;
+    }
+    let read_like = info.kind.eq_ignore_ascii_case("read")
+        || info
+            .tool
+            .as_deref()
+            .is_some_and(|t| t.to_lowercase().contains("read"));
+    read_like && info.rel_paths.iter().all(|p| is_prompt_file(p))
+}
+
+/// 高危命令片段（小写匹配）：命中即视为危险操作
+const DANGEROUS_COMMANDS: &[(&str, &str)] = &[
+    ("rm -rf", "递归强制删除"),
+    ("rm -fr", "递归强制删除"),
+    ("rm -r ", "递归删除"),
+    ("del /f", "强制删除"),
+    ("del /s", "递归删除"),
+    ("rd /s", "递归删除目录"),
+    ("rmdir /s", "递归删除目录"),
+    ("remove-item -recurse", "递归删除"),
+    ("remove-item -force", "强制删除"),
+    ("format ", "格式化磁盘"),
+    ("diskpart", "磁盘分区操作"),
+    ("mkfs", "格式化文件系统"),
+    ("dd if=", "裸磁盘写入"),
+    ("git push", "推送到远端"),
+    ("git reset --hard", "丢弃本地改动"),
+    ("git clean -f", "清理未跟踪文件"),
+    ("git checkout -- .", "丢弃工作区改动"),
+    ("reg delete", "修改注册表"),
+    ("reg add", "修改注册表"),
+    ("shutdown", "关机 / 重启"),
+    ("restart-computer", "重启系统"),
+    ("stop-computer", "关机"),
+    ("taskkill /f", "强制结束进程"),
+    ("sc delete", "删除系统服务"),
+    ("net user", "修改系统账户"),
+    ("invoke-expression", "执行任意代码"),
+    ("iex ", "执行任意代码"),
+    ("-encodedcommand", "执行编码后的命令"),
+    ("| sh", "管道执行脚本"),
+    ("| bash", "管道执行脚本"),
+    ("| powershell", "管道执行脚本"),
+    ("sudo ", "提权执行"),
+    ("chmod -r 777", "放宽文件权限"),
+    ("npm publish", "对外发布"),
+    ("cargo publish", "对外发布"),
+    ("docker push", "对外发布"),
+    ("gh release", "对外发布"),
+];
+
+/// 删除 / 销毁类工具或标题（小写匹配）
+const DANGEROUS_TOOLS: &[&str] = &[
+    "delete", "remove", "rmdir", "unlink", "destroy", "trash", "purge", "删除", "移除", "清空",
+];
+
+/// 高危判定：即使会话内已经批量放行，这类请求仍然必须人工确认。
+/// 返回命中的原因；None 表示可以随批量放行。
+pub fn dangerous_reason(info: &PermissionInfo) -> Option<String> {
+    if let Some(cmd) = &info.command {
+        let c = cmd.to_lowercase();
+        if let Some((_, why)) = DANGEROUS_COMMANDS.iter().find(|(needle, _)| c.contains(needle)) {
+            return Some(format!("高危命令（{why}）"));
+        }
+    }
+    let text = format!(
+        "{} {}",
+        info.tool.clone().unwrap_or_default(),
+        info.title
+    )
+    .to_lowercase();
+    if DANGEROUS_TOOLS.iter().any(|n| text.contains(n)) {
+        return Some("高危操作（删除 / 移除类）".to_string());
+    }
+    if info
+        .rel_paths
+        .iter()
+        .any(|p| p == ".git" || p.starts_with(".git/"))
+    {
+        return Some("高危操作（写入 Git 内部目录）".to_string());
+    }
+    None
+}
+
 /// 从权限请求中抽取的裁决所需信息
 #[derive(Debug, Clone, Default)]
 pub struct PermissionInfo {
@@ -252,6 +341,14 @@ pub fn evaluate(policy: &Policy, info: &PermissionInfo) -> Verdict {
             reason: "路径在工作区之外（硬拒绝）".to_string(),
         };
     }
+    // 任务书引用的知识库文件：只读这一个文件时放行，策略里的 `.project-os` 拒绝规则不拦它
+    if is_knowledge_read(info) {
+        return Verdict {
+            decision: Action::Allow.as_str().to_string(),
+            matched_rule: None,
+            reason: "任务书知识库文件（只读）".to_string(),
+        };
+    }
     for (i, rule) in policy.rules.iter().enumerate() {
         if rule_matches(rule, info) {
             return Verdict {
@@ -363,5 +460,40 @@ mod tests {
         let mut i = info("execute", "");
         i.command = Some("rm -rf /".to_string());
         assert_eq!(evaluate(&p, &i).decision, "deny");
+    }
+
+    #[test]
+    fn knowledge_file_readable_but_project_os_still_denied() {
+        let p = Policy::builtin();
+        assert_eq!(
+            evaluate(&p, &info("read", ".project-os/knowledge.md")).decision,
+            "allow"
+        );
+        // 顺带读别的 .project-os 文件不算知识库读取
+        let mut mixed = info("read", ".project-os/knowledge.md");
+        mixed.rel_paths.push(".project-os/policy.json".to_string());
+        assert_eq!(evaluate(&p, &mixed).decision, "deny");
+        assert_eq!(
+            evaluate(&p, &info("edit", ".project-os/knowledge.md")).decision,
+            "deny"
+        );
+    }
+
+    #[test]
+    fn dangerous_reason_flags_high_risk_only() {
+        let mut rm = info("execute", "");
+        rm.command = Some("Remove-Item -Recurse build".to_string());
+        assert!(dangerous_reason(&rm).is_some());
+
+        let mut del = info("edit", "src/a.rs");
+        del.title = "Delete src/a.rs".to_string();
+        assert!(dangerous_reason(&del).is_some());
+
+        let git = info("edit", ".git/config");
+        assert!(dangerous_reason(&git).is_some());
+
+        let mut ok = info("edit", "src/a.rs");
+        ok.title = "Write src/a.rs".to_string();
+        assert!(dangerous_reason(&ok).is_none());
     }
 }

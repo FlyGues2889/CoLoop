@@ -9,16 +9,20 @@ import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3MetaList from "./m3/M3MetaList.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+
+/* 权限确认超时跟着项目记忆走；没选项目时退回本机默认值 */
+const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
 
 const agents = ref([]);
 const paths = ref(null);
 const pinfo = ref(null);
 const tasks = ref([]);
 const sessionCount = ref(0);
-const askTimeout = ref(60);
+const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
 const loading = ref(false);
 
 const installed = computed(() => agents.value.filter((a) => a.exists));
@@ -94,8 +98,10 @@ async function load() {
   try {
     agents.value = await invoke("list_agents");
     paths.value = await invoke("app_paths", { root: proj.root || null });
-    const v = Number(localStorage.getItem("coloop.askTimeout") || 60);
-    if (v >= 10 && v <= 600) askTimeout.value = v;
+    if (!proj.root) {
+      const v = Number(localStorage.getItem("coloop.askTimeout") || DEFAULT_ASK_TIMEOUT_SECS);
+      if (v >= 10 && v <= 600) askTimeout.value = v;
+    }
     await loadProject(proj.root);
   } catch (e) {
     showError(e);
@@ -104,13 +110,18 @@ async function load() {
   }
 }
 
-function saveTimeout() {
-  const v = Math.min(600, Math.max(10, Number(askTimeout.value) || 60));
+async function saveTimeout() {
+  const v = Math.min(600, Math.max(10, Number(askTimeout.value) || DEFAULT_ASK_TIMEOUT_SECS));
   askTimeout.value = v;
+  if (proj.root) {
+    await saveMemory({ ask_timeout_secs: v });
+    showSnackbar(`已保存到项目记忆 · ${v} 秒`);
+    return;
+  }
   try {
     localStorage.setItem("coloop.askTimeout", String(v));
   } catch (_) {}
-  showSnackbar(`已保存 · ${v} 秒`);
+  showSnackbar(`已保存 · ${v} 秒（未选项目，仅本机默认）`);
 }
 
 async function initPolicy() {
@@ -125,6 +136,14 @@ async function initPolicy() {
 }
 
 watch(() => proj.root, (r) => loadProject(r));
+/* 项目记忆里的超时回来后填进输入框 */
+watch(
+  memory,
+  (m) => {
+    if (m?.ask_timeout_secs) askTimeout.value = m.ask_timeout_secs;
+  },
+  { immediate: true }
+);
 onMounted(load);
 </script>
 
@@ -178,7 +197,7 @@ onMounted(load);
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">权限确认超时</b>
-          <p class="desc">10–600 秒，超时拒绝</p>
+          <p class="desc">10–600 秒，超时拒绝；随项目记忆保存</p>
         </div>
         <input v-model.number="askTimeout" class="input num" type="number" min="10" max="600" aria-label="权限确认超时秒数" />
         <span class="tiny">秒</span>

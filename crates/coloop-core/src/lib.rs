@@ -5,6 +5,7 @@ pub mod audit;
 pub mod check;
 pub mod gitops;
 pub mod knowledge;
+pub mod memory;
 pub mod models;
 pub mod policy;
 pub mod project;
