@@ -776,10 +776,12 @@ onUnmounted(() => {
   border-radius: var(--r-xl);
 }
 
+/* 图例不在文件夹分组内，左边距与文件夹内卡片一致 */
 .legend-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
+  padding-left: 12px;
 }
 
 .legend-items {
@@ -867,12 +869,13 @@ onUnmounted(() => {
   }
 }
 
-/* 未被包裹的独立板块：同一行内顶部对齐 */
+/* 未被包裹的独立板块：同一行内顶部对齐；左边距补齐到与文件夹内卡片一致 */
 .solo-row {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 12px;
+  padding-left: 12px;
 }
 
 .grp {

@@ -2,6 +2,7 @@
 import "@m3e/web/theme";
 import "@m3e/web/icon";
 import "@m3e/web/button";
+import "@m3e/web/button-group";
 import "@m3e/web/icon-button";
 import "@m3e/web/card";
 import "@m3e/web/chips";
@@ -21,7 +22,6 @@ import "@m3e/web/badge";
 import "@m3e/web/divider";
 import "@m3e/web/progress-indicator";
 import "@m3e/web/loading-indicator";
-import "@m3e/web/segmented-button";
 import "@m3e/web/list";
 import "@m3e/web/heading";
 import "@m3e/web/form-field";
@@ -38,7 +38,7 @@ import "@m3e/web/app-bar";
 
 /* 单选控件必须始终有选中项。
    m3e 的 filter-chip / list-option 重复点击已选项会直接取消选中（set.value 变 null），
-   与这里所有单选用法（状态筛选、分类、Agent、板块方式、会话列表）冲突，
+   与这里所有单选用法（状态筛选、分类、Agent、板块方式、会话列表、任务/活动切换）冲突，
    所以在 beforeinput 阶段拦掉「取消选中」这一步，保持 radio 语义。 */
 document.addEventListener(
   "beforeinput",
@@ -51,6 +51,9 @@ document.addEventListener(
     } else if (t.tagName === "M3E-LIST-OPTION") {
       const list = t.closest("m3e-selection-list");
       if (list && !list.multi && t.selected) e.preventDefault();
+    } else if (t.tagName === "M3E-BUTTON" && t.toggle) {
+      const group = t.closest("m3e-button-group");
+      if (group && !group.multi && t.selected) e.preventDefault();
     }
   },
   true

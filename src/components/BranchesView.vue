@@ -522,8 +522,8 @@ function pathSegs(p) {
                     <StatusChip tone="neutral">{{ sec.items.length }}</StatusChip>
                   </template>
                 </SectionLabel>
-                <TransitionGroup name="list" tag="div" class="list">
-                  <button
+                <m3e-action-list variant="segmented" class="branch-list">
+                  <m3e-list-action
                     v-for="it in sec.items"
                     :key="it.key"
                     class="br-item"
@@ -567,8 +567,8 @@ function pathSegs(p) {
                       <span class="grow"></span>
                       <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
                     </span>
-                  </button>
-                </TransitionGroup>
+                  </m3e-list-action>
+                </m3e-action-list>
               </div>
             </template>
             <EmptyState
@@ -1121,30 +1121,34 @@ function pathSegs(p) {
 </style>
 
 <style scoped>
-/* m3e 元素接入后的补充样式 */
-.br-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  padding: 10px 12px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--spring-effects), border-radius var(--spring-spatial);
-}
-
-.br-item:hover {
-  background: var(--surface-container-high);
+/* m3e 元素接入后的补充样式：分段列表，容器色 / 形状 / 文本色走 m3e 的 list 令牌 */
+.branch-list {
+  --m3e-segmented-list-segment-gap: 6px;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+  --m3e-list-item-one-line-top-space: 10px;
+  --m3e-list-item-one-line-bottom-space: 10px;
+  --m3e-list-item-two-line-top-space: 10px;
+  --m3e-list-item-two-line-bottom-space: 10px;
+  --m3e-list-item-three-line-top-space: 10px;
+  --m3e-list-item-three-line-bottom-space: 10px;
+  --m3e-list-item-one-line-height: 0px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-three-line-height: 0px;
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
 }
 
 .br-item.selected {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
+  --m3e-list-item-container-color: var(--secondary-container);
+  --_list-item-container-color: var(--secondary-container);
+  --m3e-list-item-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-hover-state-layer-color: var(--on-secondary-container);
+  --m3e-list-item-focus-state-layer-color: var(--on-secondary-container);
+  --m3e-list-item-pressed-state-layer-color: var(--on-secondary-container);
 }
 
 .br-item-top {
@@ -1152,6 +1156,10 @@ function pathSegs(p) {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.br-item .tmeta {
+  margin-top: 4px;
 }
 
 .br-split .ttl.mono {
