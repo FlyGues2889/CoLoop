@@ -15,9 +15,13 @@ import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import { useProjectMemory } from "../composables/useProjectMemory.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+
+/* 项目记忆：分支页停留在哪个筛选 */
+const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
 
 useNow();
 
@@ -70,6 +74,11 @@ const FILTERS = [
   { id: "other", label: "其他", icon: "alt_route" },
   { id: "history", label: "历史", icon: "history" },
 ];
+
+function pickFilter(id) {
+  filter.value = id;
+  saveMemory({ branch_filter: id });
+}
 
 const taskBranches = computed(() => (info.value?.branches || []).filter((b) => b.name.startsWith("task/")));
 const otherBranches = computed(() => (info.value?.branches || []).filter((b) => !b.name.startsWith("task/")));
@@ -393,6 +402,16 @@ watch(filter, () => {
   }
 });
 
+/* 项目记忆里的筛选回来后恢复（只认还存在的筛选项） */
+watch(
+  memory,
+  (m) => {
+    const f = m?.branch_filter;
+    if (f && f !== filter.value && FILTERS.some((x) => x.id === f)) filter.value = f;
+  },
+  { immediate: true }
+);
+
 watch(
   () => proj.root,
   (r) => {
@@ -467,7 +486,7 @@ watch(
             :selected="filter === f.id"
             :icon="f.icon"
             :count="filterCount(f.id)"
-            @click="filter = f.id"
+            @click="pickFilter(f.id)"
           >
             {{ f.label }}
           </M3Chip>

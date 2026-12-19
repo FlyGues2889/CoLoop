@@ -22,10 +22,15 @@ import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
+import { useProjectMemory } from "../composables/useProjectMemory.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
 const perm = inject("perm", null);
+
+/* 项目记忆：上次的 Agent / 模型 / 思考强度 / 板块 / 权限超时，新建任务时直接回填 */
+const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentPref } =
+  useProjectMemory(() => proj.root);
 
 useNow();
 
@@ -227,6 +232,7 @@ function toggleSector(id) {
   if (!editing.value) return;
   const cur = editing.value.sectors || [];
   editing.value.sectors = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  rememberChoices();
 }
 
 function countOf(f) {
@@ -384,6 +390,7 @@ function setTaskThought(t, value) {
     thought_level: value || null,
     thought_config_id: value ? cfg : null,
   });
+  rememberAgentPref(t.agent, { thought_level: value || null, thought_config_id: value ? cfg : null });
 }
 
 function defaultHint(id) {
@@ -391,20 +398,87 @@ function defaultHint(id) {
   return a?.model ? `（${a.model}）` : "";
 }
 
+/* ---- 项目记忆：把选择记下来，下次新建任务直接回填 ---- */
+function rememberAgentPref(agentId, patch) {
+  if (!agentId) return;
+  const agents = { ...(memory.value.agents || {}) };
+  agents[agentId] = { ...(agents[agentId] || {}), ...patch };
+  saveMemory({ agents, default_agent: agentId });
+}
+
+/* 新建 / 编辑弹窗里的选择：Agent、模型、思考强度、板块决定方式与板块 */
+function rememberChoices() {
+  const e = editing.value;
+  if (!e || !e.agent) return;
+  const agents = { ...(memory.value.agents || {}) };
+  agents[e.agent] = {
+    model: e.model || null,
+    thought_config_id: e.thoughtLevel ? thoughtInfo(e.agent)?.id || e.thoughtConfigId || null : null,
+    thought_level: e.thoughtLevel || null,
+  };
+  saveMemory({
+    default_agent: e.agent,
+    agents,
+    sector_mode: e.sectorMode || "fixed",
+    sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
+  });
+}
+
+/* 实际派发时用的选择也记下来 */
+function rememberTask(t) {
+  if (!t) return;
+  saveMemory({
+    default_agent: t.agent || "",
+    sector_mode: t.sector_mode || "fixed",
+    sectors: taskSectors(t),
+  });
+}
+
 function pickAgent(a) {
   if (!(a.exists && a.ok === true)) return;
   editing.value.agent = a.id;
-  editing.value.model = "";
-  editing.value.thoughtLevel = "";
+  const pref = agentPref(a.id);
+  editing.value.model = pref.model || "";
+  editing.value.thoughtLevel = pref.thought_level || "";
   ensureModels(a.id);
+  rememberChoices();
 }
 
 function setTaskModel(t, value) {
   saveTask({ ...t, model: value || null });
+  rememberAgentPref(t.agent, { model: value || null });
 }
 
-function startNew() {
+function setSectorMode(mode) {
+  if (!editing.value) return;
+  editing.value.sectorMode = mode;
+  rememberChoices();
+}
+
+function setEditModel(value) {
+  if (!editing.value) return;
+  editing.value.model = value;
+  rememberChoices();
+}
+
+function setEditThought(value) {
+  if (!editing.value) return;
+  editing.value.thoughtLevel = value;
+  rememberChoices();
+}
+
+async function startNew() {
+  if (editing.value) return;
+  /* 记忆还没读回来（刚切项目 / 刚启动）就等一下，保证回填的是这个项目的选择 */
+  if (proj.root && !memoryLoaded.value) await loadMemory(proj.root);
   autosaveNote.value = "";
+  const usable = agents.value.filter((a) => a.exists && a.ok === true);
+  const remembered = usable.find((a) => a.id === memory.value.default_agent);
+  const agent = (remembered || usable[0])?.id || "";
+  const pref = agentPref(agent);
+  /* 记住的板块可能已经不在项目里，只回填还存在的 */
+  const known = new Set((info.value?.sectors || []).map((s) => s.id));
+  const sectors = (memory.value.sectors || []).filter((id) => known.has(id));
   editing.value = {
     _mode: "new",
     id: "",
@@ -412,11 +486,11 @@ function startNew() {
     customCategory: false,
     goal: "",
     acceptanceText: "",
-    agent: agents.value.find((a) => a.exists && a.ok === true)?.id || "",
-    model: "",
-    thoughtLevel: "",
-    sectorMode: "fixed",
-    sectors: [],
+    agent,
+    model: pref.model || "",
+    thoughtLevel: pref.thought_level || "",
+    sectorMode: memory.value.sector_mode === "agent" ? "agent" : "fixed",
+    sectors,
     refs: [],
   };
   ensureModels(editing.value.agent);
@@ -642,6 +716,7 @@ async function saveNew() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
   const e = editing.value;
+  rememberChoices();
   if (e._mode === "edit") {
     try {
       const task = draftTask(e);
@@ -774,10 +849,9 @@ async function dispatch(t, approved = false) {
   quickPatchTask(t.id, { status: "running" });
   selectedId.value = t.id;
   resetLive(t.id);
-  let askTimeout = 60;
-  try {
-    askTimeout = Number(localStorage.getItem("coloop.askTimeout") || 60) || 60;
-  } catch (_) {}
+  rememberTask(t);
+  /* 权限确认超时跟着项目记忆走；没记住就交给后端用默认值 */
+  const askTimeout = memory.value.ask_timeout_secs || null;
   try {
     const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout });
     setResult(t.id, res);
@@ -1023,14 +1097,14 @@ onUnmounted(() => {
                   <M3Chip
                     :selected="editing.sectorMode === 'fixed'"
                     icon="view_module"
-                    @click="editing.sectorMode = 'fixed'"
+                    @click="setSectorMode('fixed')"
                   >
                     指定板块
                   </M3Chip>
                   <M3Chip
                     :selected="editing.sectorMode === 'agent'"
                     icon="smart_toy"
-                    @click="editing.sectorMode = 'agent'"
+                    @click="setSectorMode('agent')"
                   >
                     Agent 决定
                   </M3Chip>
@@ -1108,9 +1182,10 @@ onUnmounted(() => {
               <M3Field label="模型" for-id="t-model">
                 <SelectBox
                   id="t-model"
-                  v-model="editing.model"
+                  :model-value="editing.model"
                   :options="modelSelectOptions(editing.agent)"
                   aria-label="模型"
+                  @update:model-value="setEditModel($event)"
                 />
               </M3Field>
               <M3Field
@@ -1119,10 +1194,11 @@ onUnmounted(() => {
               >
                 <SelectBox
                   id="t-thought"
-                  v-model="editing.thoughtLevel"
+                  :model-value="editing.thoughtLevel"
                   :options="thoughtSelectOptions(editing.agent)"
                   :disabled="!thoughtOptions(editing.agent).length"
                   aria-label="思考强度"
+                  @update:model-value="setEditThought($event)"
                 />
               </M3Field>
             </div>

@@ -45,7 +45,6 @@ defineProps({
     background-color 140ms var(--ease-effects),
     color 140ms var(--ease-effects),
     border-color 140ms var(--ease-effects),
-    border-radius var(--dur-spatial-fast) var(--ease-spatial-fast),
     opacity 140ms var(--ease-effects);
 }
 
@@ -76,36 +75,12 @@ defineProps({
   flex: none;
   font-size: 18px;
   line-height: 1;
-  animation: chip-check-in 220ms var(--ease-expressive-fast-spatial) both;
 }
 
 .m3-chip__icon {
   flex: none;
   font-size: 18px;
   line-height: 1;
-  animation: chip-icon-in 180ms var(--ease-effects) both;
-}
-
-@keyframes chip-check-in {
-  from {
-    opacity: 0;
-    transform: scale(0.4) rotate(-40deg);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes chip-icon-in {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .m3-chip__count {

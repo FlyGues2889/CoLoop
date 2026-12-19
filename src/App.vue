@@ -144,6 +144,17 @@ const tabs = [
   { id: "settings", label: "设置", icon: "settings" },
 ];
 
+/* 活跃会话：已派发、还没跑完的任务会话（执行中）。任务 / 分支标签各显示一个角标 */
+const activeSessions = computed(() =>
+  (entryOf(proj.root)?.tasks || []).filter((t) => t.status === "running")
+);
+
+function badgeOf(id) {
+  if (id === "tasks") return activeSessions.value.length;
+  if (id === "branches") return activeSessions.value.filter((t) => !!t.branch).length;
+  return 0;
+}
+
 const VIEWS = {
   map: ProjectsView,
   tasks: TasksView,
@@ -348,6 +359,14 @@ onUnmounted(() => {
           <span class="ind">
             <span class="rail-ico" :class="tab === t.id ? 'msr-fill' : 'msr'" aria-hidden="true">{{ t.icon }}</span>
             <span class="rl">{{ t.label }}</span>
+          </span>
+          <span
+            v-if="badgeOf(t.id)"
+            class="rail-badge"
+            :title="`${badgeOf(t.id)} 个未完成的活跃会话`"
+            :aria-label="`${badgeOf(t.id)} 个未完成的活跃会话`"
+          >
+            {{ badgeOf(t.id) }}
           </span>
         </button>
       </nav>
@@ -806,6 +825,21 @@ onUnmounted(() => {
 
 .rail-item.active .rl {
   font-weight: 700;
+}
+
+.rail-badge {
+  margin-left: auto;
+  flex: none;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
 }
 
 .main {

@@ -1,5 +1,5 @@
 <script setup>
-/* 权限请求：单次允许 / 本任务内批量放行 / 拒绝 */
+/* 权限请求：单次允许 / 本会话全部允许 / 拒绝；高危操作只能逐次确认 */
 import ModalDialog from "./ModalDialog.vue";
 import M3Button from "./m3/M3Button.vue";
 
@@ -26,6 +26,10 @@ const kindLabels = {
     @close="emit('answer', false, false)"
   >
     <div class="detail">
+      <div v-if="req.dangerous" class="warn">
+        <span class="msr-fill" aria-hidden="true">warning</span>
+        <span>{{ req.dangerReason || "高危操作" }}：批量放行不覆盖，必须逐次确认。</span>
+      </div>
       <div v-if="req.title" class="line">
         <span class="k">操作</span>
         <span class="v">{{ req.title }}</span>
@@ -38,12 +42,14 @@ const kindLabels = {
         <span class="k">命令</span>
         <span class="v mono">{{ req.command }}</span>
       </div>
-      <p class="hint">批量允许：本任务内同类请求不再询问。</p>
+      <p v-if="!req.dangerous" class="hint">全部允许：本会话内后续请求不再询问，高危操作仍会逐次确认。</p>
     </div>
 
     <template #foot>
       <M3Button variant="text" icon="close" @click="emit('answer', false, false)">拒绝</M3Button>
-      <M3Button variant="tonal" icon="done_all" @click="emit('answer', true, true)">批量允许</M3Button>
+      <M3Button v-if="!req.dangerous" variant="tonal" icon="done_all" @click="emit('answer', true, true)">
+        全部允许
+      </M3Button>
       <M3Button variant="filled" icon="check" @click="emit('answer', true, false)">允许一次</M3Button>
     </template>
   </ModalDialog>
@@ -57,6 +63,24 @@ const kindLabels = {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.warn .msr-fill {
+  flex: none;
+  font-size: 16px;
+  line-height: 19px;
 }
 
 .line {
