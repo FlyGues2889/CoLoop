@@ -1,5 +1,55 @@
 [
   {
+    "id": "t-8f4af967",
+    "title": "修复",
+    "goal": "1.引用内容在详细页面的显示会被错误地按照字符拆分为多个菜单栏\n2.新建任务弹窗有两个父容器同时可滚动，这是不对的\n3.新建任务弹窗中的引用之前认为从chip改为多选框；删除工作区卡片；两个文本框改为原生文本框修改m3e圆角样式；将板块决定方式和指定板块合并到一个list内，而非分割\n4.任务和分支界面的所有表示状态的badge不要添加背景色，只留不同颜色的图标，注意可读性\n5.涉及板块和工作状态的pill胶囊内边距不够，过于挤压内容了\n6.重新检查项目的所有文字大小是否符合m3e规范",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "max",
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "review",
+    "created_at": 1797700553,
+    "updated_at": 1797702183,
+    "session_id": "9d462530-c170-40e3-97f2-8627b3a0b388",
+    "branch": "task/src-components/t-8f4af967",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8f4af967",
+    "note": "已提交 15 个改动文件到 task/src-components/t-8f4af967；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8f4af967",
+    "last_reply": "六项修改都已完成，改动集中在 `TasksView.vue`、`StatusChip.vue`、`AppDialog.vue`、`BranchesView.vue`；其余视图只调整了字号。\n\n- **引用被拆成多条**：根因是单选引用返回的是字符串，`[...refs]` 把 `t-8ef170f0` 展开成了 10 个字符；现在 `normRefs` 会把字符串和字符数组还原成任务 id 数组，并对旧任务数据生效。\n- **双重滚动**：去掉了 `AppDialog` 内层的 `max-height / overflow-y` 和 `scroll-y`，只保留 `m3e-dialog` 自带滚动容器。\n- **新建任务弹窗**：引用改为带 `m3e-checkbox` 的多选列表；删掉工作区卡片；任务说明和验收标准换成原生 `<textarea>` 并套用 M3E filled 圆角、底部指示线样式；“板块决定方式 + 指定板块”合并进同一条列表项。\n- **状态 badge**：任务、分支界面的状态全部改用无底色图标（`StatusChip` 新增 `plain` 模式），保留 `title / aria-label` 提示和状态文字说明。\n- **胶囊内边距**：chip 高度 26px、无图标左右内边距 14px；另外发现 `.detail-tabs` 的 `--md-sys-density-scale: -3` 会把面板里的 chip 和按钮一起压扁，现已限定只作用于 Tab 栏。\n- **字号**：所有文本字号统一到 M3E 字阶（57–11px），仅图标字形保留 18/20px。\n\n验证：用 `@vue/compiler-sfc` 对 `src/components` 全部 19 个 `.vue` 编译校验 0 问题；`normRefs` 对 `.project-os/tasks.json` 里的真实坏数据 `t-8f43df4c` 输出 `[\"t-8ef170f0\"]`；全组件字号扫描无表外文本字号。工作树没有 `node_modules`，未跑 `vite build`。`src/App.vue` 和 `src/style.css` 里的 12.5px / 13px / 20px 字号在允许范围外，未改动。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/ActivityView.vue",
+      "src/components/AgentsView.vue",
+      "src/components/AppDialog.vue",
+      "src/components/BranchesView.vue",
+      "src/components/EmptyState.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/LoadingOverlay.vue",
+      "src/components/MetaList.vue",
+      "src/components/PermissionDialog.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/SecurityView.vue",
+      "src/components/SettingsView.vue",
+      "src/components/StatusChip.vue",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「修复」完成：1.引用内容在详细页面的显示会被错误地按照字符拆分为多个菜单栏 2.新建任务弹窗有两个父容器同时可滚动，这是不对的 3.新建任务弹窗中的引用之前认为从chip改为多选框；删除工作区卡片；两个文本框改为原生文本框修改m3e圆角样式；将板块决定",
+      "kind": "norm",
+      "at": 1797702183
+    }
+  },
+  {
     "id": "t-8f43df4c",
     "title": "重构",
     "goal": "引用的第二条进一步修改：图标不要加背景遮罩，右侧的list-item不要添加trailing",
@@ -21,13 +71,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797699963
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797699955,
-    "updated_at": 1797700331,
+    "updated_at": 1797700338,
     "session_id": "166d22cc-a47e-4b1d-a36f-744f51b63410",
     "branch": "task/src-components/t-8f43df4c",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8f43df4c",
-    "note": "已提交 2 个改动文件到 task/src-components/t-8f43df4c；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8f43df4c",
+    "note": "已合并 task/src-components/t-8f43df4c 到 main（0c4e575）",
     "last_reply": "已经改好，只改动了 `src/components/TasksView.vue`。\n\n- 移除任务弹窗里所有列表项前图标（leading）的背景遮罩和圆角底色，把图标改为直接显示、大小为 20px。\n- 去掉右侧一列三个 list-item 的 `trailing` 槽位，也就是「任务说明」的“必填”、“验收标准”的“每行一条”和「引用之前的任务」的“完成后一并完成”。\n- 左列「指定板块」的“不选 = 整个项目”提示没有改动。\n\n验证：用 `@vue/compiler-sfc` 解析并编译该文件，模板错误数为 0，脚本编译通过。",
     "last_error": null,
     "changed_files": [
