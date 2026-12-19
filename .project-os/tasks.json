@@ -15,19 +15,25 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "draft",
+    "status": "completed",
     "created_at": 1797659796,
-    "updated_at": 1797659796,
-    "session_id": null,
-    "branch": null,
-    "worktree": null,
-    "note": null,
+    "updated_at": 1797660034,
+    "session_id": "b57f619d-2d65-4499-a0a9-f9d2d362bfca",
+    "branch": "task/src-components/t-8cdeb641",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8cdeb641",
+    "note": "Agent 已在 task/src-components/t-8cdeb641 上自行提交（领先 1 个提交）；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8cdeb641；已手动标记完成",
     "last_reply": null,
     "last_error": null,
-    "changed_files": [],
+    "changed_files": [
+      "src/components/TasksView.vue"
+    ],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「优化」完成：将任务页面内所有表示状态的badge（不是chip）内的文字改为仅图标",
+      "kind": "norm",
+      "at": 1797660034
+    }
   },
   {
     "id": "t-8cd612e0",
@@ -51,13 +57,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797659492
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797659251,
-    "updated_at": 1797659750,
+    "updated_at": 1797659801,
     "session_id": "e672557a-f7a4-475c-9925-17de8ffc699f",
     "branch": "task/src-components/t-8cd612e0",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8cd612e0",
-    "note": "已提交 2 个改动文件到 task/src-components/t-8cd612e0；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8cd612e0",
+    "note": "已合并 task/src-components/t-8cd612e0 到 main（39bf3ab）",
     "last_reply": "任务详情区已改成三个标签页切换：概览、工作、回复。改动只涉及 `src/components/TasksView.vue`。\n\n- **概览**：提示词、验收标准、引用/关联任务，以及 Agent 信息（模型、思考强度下拉，Agent、Session、备注、更新时间）。\n- **工作**：涉及板块（含 Agent 板块建议与审批操作）、工作状态（状态标签、分支/Worktree/创建更新时间、执行中的实时进度）。\n- **回复**：最终回复与复制、改动文件、最近一次派发结果、知识候选，以及相关操作（提交、合并到主分支、标记完成、查看事件流）。\n\n顶部固定区只保留主操作（派发/重新派发/批准开工）和编辑、删除，切换任务时自动回到概览页。\n\n验证：模板标签配对和 `<script setup>` 语法检查均通过；项目未安装 `node_modules`，没有跑 `vite build`。",
     "last_error": null,
     "changed_files": [
