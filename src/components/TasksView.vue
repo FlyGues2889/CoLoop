@@ -2378,6 +2378,7 @@ onUnmounted(() => {
   min-height: 0;
   height: auto;
   max-height: 100%;
+  margin-bottom:1rem;
 }
 
 .tasks-page.fixed-layout .detail-tabs {
