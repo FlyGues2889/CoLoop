@@ -4,8 +4,8 @@
   "agents": {
     "doubao": {
       "model": null,
-      "thought_config_id": null,
-      "thought_level": null
+      "thought_config_id": "effort",
+      "thought_level": "max"
     },
     "opencode": {
       "model": null,
@@ -15,9 +15,7 @@
   },
   "ask_timeout_secs": null,
   "sector_mode": "fixed",
-  "sectors": [
-    "docs"
-  ],
+  "sectors": [],
   "branch_filter": null,
-  "updated_at": 1797661285
+  "updated_at": 1797670375
 }
