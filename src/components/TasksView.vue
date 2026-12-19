@@ -1508,7 +1508,6 @@ onUnmounted(() => {
                       <span class="material-symbols-rounded">edit_note</span>
                     </span>
                     <span class="fl-title">任务说明</span>
-                    <span slot="trailing" class="fl-hint">必填</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-textarea
                         label="任务说明"
@@ -1529,7 +1528,6 @@ onUnmounted(() => {
                       <span class="material-symbols-rounded">fact_check</span>
                     </span>
                     <span class="fl-title">验收标准</span>
-                    <span slot="trailing" class="fl-hint">每行一条</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-textarea
                         label="验收标准"
@@ -1550,7 +1548,6 @@ onUnmounted(() => {
                       <span class="material-symbols-rounded">link</span>
                     </span>
                     <span class="fl-title">引用之前的任务</span>
-                    <span slot="trailing" class="fl-hint">完成后一并完成</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-filter-chip-set
                         v-if="refCandidates.length"
@@ -3187,18 +3184,16 @@ onUnmounted(() => {
 
 .fl-ic {
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 20px;
+  height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--r-sm);
-  background: var(--surface-container-highest);
   color: var(--on-surface-variant);
 }
 
 .fl-ic .material-symbols-rounded {
-  font-size: 17px;
+  font-size: 20px;
 }
 
 .fl-title {
