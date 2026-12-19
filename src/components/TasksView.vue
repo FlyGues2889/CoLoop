@@ -1972,7 +1972,7 @@ onUnmounted(() => {
 /* 状态徽标只显示图标，宽高一致保持视觉对齐 */
 .status-pill {
   justify-content: center;
-  width: 24px;
+  width: 2rem;
   padding: 0;
 }
 
