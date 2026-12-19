@@ -8,6 +8,7 @@ import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
@@ -16,6 +17,7 @@ import { entryOf, scanProject } from "../composables/useProjectScan.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+const openTask = inject("openTask", () => go("tasks"));
 
 useNow();
 
@@ -362,23 +364,24 @@ onUnmounted(() => {
 <template>
   <div class="page map-page">
     <LoadingOverlay :show="busy" label="正在扫描项目…" />
-    <PageHeader title="地图">
-      <template #actions>
-        <m3e-button
-          v-if="proj.root"
-          variant="tonal"
-          :disabled="refreshing"
-          @click="scan({ manual: true })"
-        >
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: refreshing }"
-            :name="refreshing ? 'progress_activity' : 'refresh'"
-          ></m3e-icon>
-          {{ refreshing ? "扫描中" : "扫描" }}
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="地图" />
+
+    <!-- 右下角 FAB：扫描项目 -->
+    <PageFab v-if="proj.root">
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="refreshing"
+        :aria-label="refreshing ? '正在扫描' : '扫描项目'"
+        :title="refreshing ? '正在扫描' : '扫描项目'"
+        @click="scan({ manual: true })"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: refreshing }"
+          :name="refreshing ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <!-- 无项目 -->
     <EmptyState
@@ -637,11 +640,18 @@ onUnmounted(() => {
         <div v-if="detailTasks.length" class="kv">
           <span class="k">任务</span>
           <span class="v agents-row">
-            <span v-for="t in detailTasks" :key="t.id" class="ag-chip">
+            <button
+              v-for="t in detailTasks"
+              :key="t.id"
+              type="button"
+              class="ag-chip task-chip"
+              :title="`在任务页打开：${t.title}`"
+              @click="detail = null; openTask(t.id)"
+            >
               <m3e-icon variant="rounded" name="checklist" aria-hidden="true"></m3e-icon>
               {{ t.title }}
               <span class="muted">{{ statusLabel(t.status) }}</span>
-            </span>
+            </button>
           </span>
         </div>
 
@@ -1298,8 +1308,29 @@ onUnmounted(() => {
 .dlg-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
+  padding: 2px 2px 4px;
+}
+
+.task-chip {
+  padding: 4px 10px;
+  margin: -4px 0;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  text-align: left;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.task-chip:hover {
+  background: var(--surface-container-highest);
+}
+
+.task-chip m3e-icon {
+  --m3e-icon-size: 15px;
+  color: var(--on-surface-variant);
 }
 
 .spin {

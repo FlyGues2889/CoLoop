@@ -9,16 +9,22 @@ const props = defineProps({
   alert: { type: Boolean, default: false },
   disableClose: { type: Boolean, default: false },
   minWidth: { type: String, default: "" },
-  maxWidth: { type: String, default: "" },
+  maxWidth: { type: String, default: "560px" },
+  /* 弹窗内容区的最大高度上限；实际高度还会受窗口高度约束，内容超出时在正文区滚动 */
+  maxHeight: { type: String, default: "640px" },
 });
 
 const emit = defineEmits(["update:open", "close"]);
 const dlg = ref(null);
 
+/* 宽度和高度都不允许超过窗口：任何窗口尺寸下弹窗四周都留出至少 24px 边距 */
 const style = computed(() => {
-  const s = {};
-  if (props.minWidth) s["--m3e-dialog-min-width"] = props.minWidth;
-  if (props.maxWidth) s["--m3e-dialog-max-width"] = props.maxWidth;
+  const s = {
+    "--m3e-dialog-max-width": `min(${props.maxWidth}, calc(100vw - 48px))`,
+    "--m3e-dialog-max-height": `min(${props.maxHeight}, calc(100vh - 48px))`,
+    "--dlg-body-max": `calc(min(${props.maxHeight}, calc(100vh - 48px)) - 164px)`,
+  };
+  if (props.minWidth) s["--m3e-dialog-min-width"] = `min(${props.minWidth}, calc(100vw - 48px))`;
   return s;
 });
 
@@ -52,7 +58,9 @@ function onClosed() {
     @closed="onClosed"
   >
     <div v-if="$slots.header" slot="header" class="dlg-header"><slot name="header" /></div>
-    <slot />
+    <div class="dlg-scroll scroll-y">
+      <slot />
+    </div>
     <div v-if="$slots.actions" slot="actions" class="dlg-actions"><slot name="actions" /></div>
   </m3e-dialog>
 </template>
@@ -84,5 +92,17 @@ function onClosed() {
   justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* 正文滚动区：弹窗固定头尾，只滚动中间内容 */
+.dlg-scroll {
+  max-height: max(180px, var(--dlg-body-max, calc(100vh - 220px)));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  padding: 2px 4px 4px 2px;
+  margin-right: -4px;
+  min-width: 0;
+  flex: 1 1 auto;
 }
 </style>

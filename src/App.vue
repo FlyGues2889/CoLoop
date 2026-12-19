@@ -19,6 +19,7 @@ import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
+import AppDialog from "./components/AppDialog.vue";
 import LoadingOverlay from "./components/LoadingOverlay.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
 import {
@@ -82,6 +83,28 @@ function go(id) {
   if (id) tab.value = id;
 }
 provide("go", go);
+
+/* 跨页打开指定任务：其他页面点「去任务」时直接选中对应任务 */
+const taskFocus = ref({ id: "", ts: 0 });
+function openTask(id) {
+  if (!id) return;
+  taskFocus.value = { id, ts: Date.now() };
+  tab.value = "tasks";
+}
+provide("openTask", openTask);
+provide("taskFocus", taskFocus);
+
+/* ---- 侧边栏展开 / 收起（持久化在本机） ---- */
+const railCollapsed = ref(false);
+try {
+  railCollapsed.value = localStorage.getItem("coloop.railCollapsed") === "1";
+} catch (_) {}
+function toggleRail() {
+  railCollapsed.value = !railCollapsed.value;
+  try {
+    localStorage.setItem("coloop.railCollapsed", railCollapsed.value ? "1" : "0");
+  } catch (_) {}
+}
 
 /* ---- 项目状态：应用以项目为主导，标题栏即项目选择器 ---- */
 function metaOf(info) {
@@ -218,10 +241,17 @@ async function addFromFolder() {
   }
 }
 
+/* 移除项目前先确认（只移出列表，不删除本机文件） */
+const confirmRemove = ref(false);
+function askRemoveCurrent() {
+  if (!proj.root) return;
+  projMenu.value?.hide();
+  confirmRemove.value = true;
+}
 async function removeCurrent() {
+  confirmRemove.value = false;
   try {
     await proj.removeCurrent();
-    projMenu.value?.hide();
   } catch (e) {
     showError(e);
   }
@@ -324,15 +354,17 @@ onUnmounted(() => {
     </header>
 
     <div class="app">
-      <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器 -->
-      <aside class="rail">
+      <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器，可收起为紧凑轨道 -->
+      <aside class="rail" :class="{ collapsed: railCollapsed }">
         <div class="rail-top">
           <button
             ref="projBtn"
             class="proj-btn"
             :class="{ open: pickerOpen }"
+            :aria-label="`选择项目：${curName}`"
             :aria-expanded="pickerOpen"
             aria-haspopup="menu"
+            :title="railCollapsed ? curName : undefined"
             @click="togglePicker"
           >
             <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
@@ -353,7 +385,7 @@ onUnmounted(() => {
               <span slot="icon" class="pick-avatar" aria-hidden="true">{{
                 p.name.slice(0, 1).toUpperCase()
               }}</span>
-              {{ p.name }}
+              <span class="pick-name">{{ p.name }}</span>
               <m3e-icon variant="rounded-fill"
                 v-if="p.root === proj.root"
                 slot="trailing-icon"
@@ -367,19 +399,24 @@ onUnmounted(() => {
               <m3e-icon variant="rounded" slot="icon" :name="adding ? 'progress_activity' : 'add'"></m3e-icon>
               {{ adding ? "正在打开…" : "添加项目" }}
             </m3e-menu-item>
-            <m3e-menu-item v-if="proj.root" @click="removeCurrent">
+            <m3e-menu-item v-if="proj.root" @click="askRemoveCurrent">
               <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
               移除项目
             </m3e-menu-item>
           </m3e-menu>
         </div>
 
-        <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="主导航">
+        <m3e-nav-rail
+          class="rail-nav"
+          :mode="railCollapsed ? 'compact' : 'expanded'"
+          aria-label="主导航"
+        >
           <m3e-nav-item
             v-for="t in tabs"
             :id="`nav-${t.id}`"
             :key="t.id"
             :selected="tab === t.id"
+            :title="railCollapsed ? t.label : undefined"
             @click="tab = t.id"
           >
             <m3e-icon variant="rounded" slot="icon" :name="t.icon"></m3e-icon>
@@ -396,6 +433,19 @@ onUnmounted(() => {
         >
           {{ badgeOf(t.id) }}
         </m3e-badge>
+
+        <div class="rail-foot">
+          <button
+            class="rail-toggle"
+            :aria-label="railCollapsed ? '展开侧边栏' : '收起侧边栏'"
+            :title="railCollapsed ? '展开侧边栏' : '收起侧边栏'"
+            :aria-expanded="!railCollapsed"
+            @click="toggleRail"
+          >
+            <m3e-icon variant="rounded" :name="railCollapsed ? 'menu' : 'menu_open'" aria-hidden="true"></m3e-icon>
+            <span v-if="!railCollapsed" class="rail-toggle-label">收起侧边栏</span>
+          </button>
+        </div>
       </aside>
 
       <main class="stage">
@@ -410,6 +460,26 @@ onUnmounted(() => {
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
+
+    <!-- 移除项目确认：只移出列表，不动本机文件 -->
+    <AppDialog
+      :open="confirmRemove"
+      dismissible
+      max-width="460px"
+      @close="confirmRemove = false"
+    >
+      <template #header>
+        <div class="dlg-title">移除项目</div>
+        <div class="dlg-sub">{{ curName }}</div>
+      </template>
+      <p class="dlg-text">
+        只把它从项目列表里移除；本机文件、任务记录和知识库都不会被删除，之后可以重新添加。
+      </p>
+      <template #actions>
+        <m3e-button variant="text" @click="confirmRemove = false">取消</m3e-button>
+        <m3e-button variant="filled" @click="removeCurrent">移除</m3e-button>
+      </template>
+    </AppDialog>
 
     <m3e-snackbar
       v-if="snackState.current"
@@ -521,7 +591,7 @@ onUnmounted(() => {
   background: var(--surface);
 }
 
-/* 展开式导航轨道：surface container 色，无分隔线 */
+/* 展开式导航轨道：surface container 色，无分隔线；可收起为紧凑轨道 */
 .rail {
   width: var(--rail-w, 236px);
   flex: none;
@@ -529,10 +599,81 @@ onUnmounted(() => {
   flex-direction: column;
   padding: 16px 12px 18px;
   background: var(--surface-container);
+  transition: width var(--dur-effects) var(--ease-effects), padding var(--dur-effects) var(--ease-effects);
+  overflow: hidden;
+}
+
+.rail.collapsed {
+  width: 84px;
+  padding: 16px 10px 18px;
+  align-items: stretch;
 }
 
 .rail-top {
   margin-bottom: 14px;
+}
+
+.rail.collapsed .proj-btn {
+  justify-content: center;
+  padding: 10px 0;
+  gap: 0;
+}
+
+.rail.collapsed .proj-text,
+.rail.collapsed .caret {
+  display: none;
+}
+
+/* 底部收起 / 展开按钮 */
+.rail-foot {
+  flex: none;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.rail-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition:
+    background var(--spring-effects),
+    color var(--spring-effects);
+}
+
+.rail-toggle:hover {
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+}
+
+.rail-toggle:active {
+  background: var(--surface-container-highest);
+}
+
+.rail-toggle m3e-icon {
+  --m3e-icon-size: 20px;
+  flex: none;
+}
+
+.rail.collapsed .rail-toggle {
+  justify-content: center;
+  padding: 0;
+}
+
+.rail-toggle-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 项目选择器：标题栏 + 项目切换 */
@@ -620,8 +761,19 @@ onUnmounted(() => {
   color: var(--on-primary-container);
 }
 
+/* 项目菜单：最小宽度对齐触发按钮，最大宽度由菜单项文本截断自然撑开，不再溢出菜单表面 */
 .proj-menu {
-  --m3e-menu-container-min-width: 324px;
+  --m3e-menu-container-min-width: 212px;
+  --m3e-menu-container-max-width: none;
+}
+
+.pick-name {
+  display: inline-block;
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
 }
 
 .pick-avatar {
@@ -639,6 +791,7 @@ onUnmounted(() => {
 
 .rail-nav {
   --m3e-nav-rail-expanded-width: 100%;
+  --m3e-nav-rail-compact-width: 100%;
   --m3e-nav-rail-top-space: 0;
   --m3e-nav-rail-bottom-space: 0;
   --m3e-nav-rail-inline-padding: 0;
@@ -646,6 +799,24 @@ onUnmounted(() => {
   --m3e-nav-rail-expanded-item-height: 48px;
   flex: 1;
   min-height: 0;
+}
+
+.rail.collapsed .rail-nav {
+  --m3e-nav-rail-compact-min-height: 0;
+}
+
+/* 移除项目确认弹窗正文 */
+.dlg-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail {
+    transition: none;
+  }
 }
 
 /* 内容区舞台：不滚动，承载滚动区 .main 与加载遮罩（遮罩绝对定位铺满舞台） */

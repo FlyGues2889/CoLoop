@@ -5,6 +5,7 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -133,18 +134,23 @@ onMounted(load);
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
     <LoadingOverlay :show="loading" label="正在加载安全信息…" :local="embedded" />
-    <PageHeader v-if="!embedded" title="安全">
-      <template #actions>
-        <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: loading }"
-            :name="loading ? 'progress_activity' : 'refresh'"
-          ></m3e-icon>
-          {{ loading ? "刷新中" : "刷新" }}
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader v-if="!embedded" title="安全" />
+
+    <PageFab v-if="!embedded">
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="loading"
+        :aria-label="loading ? '刷新中' : '刷新安全信息'"
+        :title="loading ? '刷新中' : '刷新安全信息'"
+        @click="load"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: loading }"
+          :name="loading ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <!-- 防线 -->
     <SectionLabel title="防线">
@@ -205,6 +211,7 @@ onMounted(load);
 <style scoped>
 .sec-page {
   max-width: 920px;
+  padding-bottom: 96px;
 }
 
 .sec-embed {
