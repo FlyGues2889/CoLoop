@@ -126,10 +126,11 @@ onUnmounted(() => {
         :title="loading ? '加载中' : '刷新活动'"
         @click="load"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: loading }"
-          :name="loading ? 'progress_activity' : 'refresh'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ loading ? "progress_activity" : "refresh" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -141,7 +142,7 @@ onUnmounted(() => {
       fill
     >
       <m3e-button variant="filled" @click="go('tasks')">
-        <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
         去任务
       </m3e-button>
     </EmptyState>
@@ -214,7 +215,7 @@ onUnmounted(() => {
               :selected="kindFilter === k[0]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
             >
-              <m3e-icon variant="rounded" slot="icon" :name="k[2]"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ k[2] }}</span>
               {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
             </m3e-filter-chip>
           </m3e-filter-chip-set>

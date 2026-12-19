@@ -1,5 +1,5 @@
 import { createApp } from "vue";
-// 全项目图标统一使用 Material Symbols Rounded 系列；m3e-icon 通过 variant="rounded"（或 rounded-fill）匹配该字体族
+// 全项目图标统一使用 Material Symbols Rounded：.material-symbols-rounded / .material-symbols-rounded-fill
 import "material-symbols/rounded.css";
 import "./m3e.js";
 import "./style.css";

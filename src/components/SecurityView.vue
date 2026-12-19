@@ -145,10 +145,11 @@ onMounted(load);
         :title="loading ? '刷新中' : '刷新安全信息'"
         @click="load"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: loading }"
-          :name="loading ? 'progress_activity' : 'refresh'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ loading ? "progress_activity" : "refresh" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -191,7 +192,7 @@ onMounted(load);
           size="extra-small"
           @click="initPolicy"
         >
-          <m3e-icon variant="rounded" slot="icon" name="description"></m3e-icon>
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
           生成模板
         </m3e-button>
       </div>

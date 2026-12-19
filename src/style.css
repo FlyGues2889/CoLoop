@@ -6,16 +6,26 @@
 
 /* ---- 图标字体（Material Symbols Rounded）----
    基础 @font-face 与 .material-symbols-rounded 由 material-symbols/rounded.css 提供；
-   这里补 rounded-fill 变体：与 rounded 相同，只是把 FILL 轴设为 1。 */
+   这里补 rounded-fill 变体（与 rounded 相同，仅把 FILL 轴设为 1），并统一两类图标的盒模型。 */
+.material-symbols-rounded,
+.material-symbols-rounded-fill {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  line-height: 1;
+  vertical-align: middle;
+  overflow: hidden;
+  user-select: none;
+}
+
 .material-symbols-rounded-fill {
   font-family: "Material Symbols Rounded";
   font-weight: normal;
   font-style: normal;
   font-size: 24px;
-  line-height: 1;
   letter-spacing: normal;
   text-transform: none;
-  display: inline-block;
   white-space: nowrap;
   word-wrap: normal;
   direction: ltr;

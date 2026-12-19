@@ -462,10 +462,11 @@ function pathSegs(p) {
         :title="refreshing ? '刷新中' : '刷新分支'"
         @click="refresh({ manual: true })"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: refreshing }"
-          :name="refreshing ? 'progress_activity' : 'refresh'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ refreshing ? "progress_activity" : "refresh" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -477,7 +478,7 @@ function pathSegs(p) {
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
-        <m3e-icon variant="rounded" slot="icon" name="map"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
         去地图
       </m3e-button>
     </EmptyState>
@@ -510,7 +511,7 @@ function pathSegs(p) {
             :value="f.id"
             :selected="filter === f.id"
           >
-            <m3e-icon variant="rounded" slot="icon" :name="f.icon"></m3e-icon>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
             {{ f.label }} · {{ filterCount(f.id) }}
           </m3e-filter-chip>
         </m3e-filter-chip-set>
@@ -525,13 +526,19 @@ function pathSegs(p) {
                     <StatusChip tone="neutral">{{ sec.items.length }}</StatusChip>
                   </template>
                 </SectionLabel>
-                <m3e-action-list variant="segmented" class="branch-list">
-                  <m3e-list-action
+                <m3e-selection-list
+                  variant="segmented"
+                  hide-selection-indicator
+                  class="branch-list"
+                  aria-label="分支列表"
+                  @change="selectItem($event.target.value)"
+                >
+                  <m3e-list-option
                     v-for="it in sec.items"
                     :key="it.key"
+                    :value="it.key"
+                    :selected="selectedKey === it.key"
                     class="br-item"
-                    :class="{ selected: selectedKey === it.key }"
-                    @click="selectItem(it.key)"
                   >
                     <span class="br-item-top">
                       <span class="ttl mono">{{
@@ -548,8 +555,8 @@ function pathSegs(p) {
                       <span class="grow"></span>
                       <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
                     </span>
-                  </m3e-list-action>
-                </m3e-action-list>
+                  </m3e-list-option>
+                </m3e-selection-list>
               </div>
             </template>
             <EmptyState
@@ -578,11 +585,12 @@ function pathSegs(p) {
                     :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
                     @click="mergeBranch(sel.branch.name)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       slot="icon"
                       :class="{ spin: merging === sel.branch.name }"
-                      :name="merging === sel.branch.name ? 'progress_activity' : 'merge'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ merging === sel.branch.name ? "progress_activity" : "merge" }}</span>
                     {{ merging === sel.branch.name ? "合并中" : "合并" }}
                   </m3e-button>
                   <m3e-icon-button
@@ -593,10 +601,11 @@ function pathSegs(p) {
                     :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
                     @click="markCompleteBranch(sel.branch.name)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: isCompleting(sel.branch.name) }"
-                      :name="isCompleting(sel.branch.name) ? 'progress_activity' : 'task_alt'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isCompleting(sel.branch.name) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button
                     variant="tonal"
@@ -604,10 +613,11 @@ function pathSegs(p) {
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: deleting === sel.branch.name }"
-                      :name="deleting === sel.branch.name ? 'progress_activity' : 'delete'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ deleting === sel.branch.name ? "progress_activity" : "delete" }}</span>
                   </m3e-icon-button>
                   <span class="grow"></span>
                   <m3e-button
@@ -616,7 +626,7 @@ function pathSegs(p) {
                     size="extra-small"
                     @click="openTask(sel.task.id)"
                   >
-                    <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
                     去任务
                   </m3e-button>
                 </div>
@@ -690,7 +700,7 @@ function pathSegs(p) {
                 </div>
                 <div class="row ops">
                   <m3e-button variant="tonal" @click="openTask(sel.task.id)">
-                    <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
                     去任务
                   </m3e-button>
                   <m3e-icon-button
@@ -701,10 +711,11 @@ function pathSegs(p) {
                     :disabled="isCompleting(sel.task.id)"
                     @click="markCompleteTask(sel.task)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: isCompleting(sel.task.id) }"
-                      :name="isCompleting(sel.task.id) ? 'progress_activity' : 'task_alt'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isCompleting(sel.task.id) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
                 </div>
               </div>
@@ -1123,6 +1134,10 @@ function pathSegs(p) {
 .branch-list {
   --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
   --m3e-list-item-leading-space: 12px;
   --m3e-list-item-trailing-space: 12px;
   --m3e-list-item-one-line-top-space: 10px;
@@ -1138,15 +1153,6 @@ function pathSegs(p) {
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
   --m3e-list-item-tracking: normal;
-}
-
-.br-item.selected {
-  --m3e-list-item-container-color: var(--secondary-container);
-  --_list-item-container-color: var(--secondary-container);
-  --m3e-list-item-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-hover-state-layer-color: var(--on-secondary-container);
-  --m3e-list-item-focus-state-layer-color: var(--on-secondary-container);
-  --m3e-list-item-pressed-state-layer-color: var(--on-secondary-container);
 }
 
 .br-item-top {

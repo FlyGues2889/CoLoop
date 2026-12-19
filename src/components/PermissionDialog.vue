@@ -27,7 +27,7 @@ const kindLabels = {
 
     <div class="detail">
       <div v-if="req.dangerous" class="warn">
-        <m3e-icon variant="rounded-fill" name="warning" aria-hidden="true"></m3e-icon>
+        <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
         <span>{{ req.dangerReason || "高危操作" }}：批量放行不覆盖，必须逐次确认。</span>
       </div>
       <div v-if="req.title" class="line">
@@ -49,15 +49,15 @@ const kindLabels = {
 
     <template #actions>
       <m3e-button variant="text" @click="emit('answer', false, false)">
-        <m3e-icon variant="rounded" slot="icon" name="close"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
         拒绝
       </m3e-button>
       <m3e-button v-if="!req.dangerous" variant="tonal" @click="emit('answer', true, true)">
-        <m3e-icon variant="rounded" slot="icon" name="done_all"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">done_all</span>
         全部允许
       </m3e-button>
       <m3e-button variant="filled" @click="emit('answer', true, false)">
-        <m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>
         允许一次
       </m3e-button>
     </template>
@@ -86,9 +86,8 @@ const kindLabels = {
   line-height: 1.5;
 }
 
-.warn m3e-icon {
-  --m3e-icon-size: 16px;
-  flex: none;
+.warn .material-symbols-rounded-fill {
+  font-size: 16px;
   margin-top: 2px;
 }
 
