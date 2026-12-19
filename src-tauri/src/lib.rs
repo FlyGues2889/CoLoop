@@ -32,9 +32,54 @@ use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 
+struct PendingPerm {
+    tx: oneshot::Sender<AskAnswer>,
+    /// 会话标识：任务 id 或工作区路径
+    key: String,
+}
+
+#[derive(Default)]
+struct PermGate {
+    pending: HashMap<String, PendingPerm>,
+    /// 会话级自动放行：key → 审计理由（本会话无限制 / 无人值守模式）
+    unlimited: HashMap<String, String>,
+}
+
 #[derive(Default)]
 struct AppState {
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
+    gate: Arc<Mutex<PermGate>>,
+}
+
+/// 无人值守状态文件（.project-os/unattended.json）读写锁
+static UNATTENDED_LOCK: Mutex<()> = Mutex::new(());
+
+fn unattended_path(root: &Path) -> PathBuf {
+    root.join(".project-os").join("unattended.json")
+}
+
+fn load_unattended(root: &Path) -> Vec<String> {
+    std::fs::read_to_string(unattended_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        .unwrap_or_default()
+}
+
+fn save_unattended(root: &Path, ids: &[String]) -> Result<(), String> {
+    let p = unattended_path(root);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
+    }
+    let text = serde_json::to_string_pretty(ids).map_err(|e| format!("序列化无人值守状态失败：{e}"))?;
+    std::fs::write(&p, text).map_err(|e| format!("写入无人值守状态失败：{e}"))
+}
+
+fn clear_unattended(root: &Path, id: &str) {
+    let _guard = UNATTENDED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = load_unattended(root);
+    if ids.iter().any(|x| x == id) {
+        ids.retain(|x| x != id);
+        let _ = save_unattended(root, &ids);
+    }
 }
 
 /// 主仓库 Git 写操作串行化：并行任务各自在自己的 worktree 里跑，
@@ -165,14 +210,24 @@ fn workbuddy_guard(id: AgentId, ws: &Path) -> Result<(), String> {
 
 fn make_ask_handler(
     app: AppHandle,
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
+    gate: Arc<Mutex<PermGate>>,
     task_id: Option<String>,
+    key: String,
 ) -> AskHandler {
     Arc::new(move |p: AskPrompt| {
         let app = app.clone();
-        let pending = pending.clone();
+        let gate = gate.clone();
         let task_id = task_id.clone();
+        let key = key.clone();
         Box::pin(async move {
+            // 本会话无限制 / 无人值守：直接放行（含高危操作），不弹窗也不发通知
+            if let Some(reason) = gate.lock().unwrap().unlimited.get(&key).cloned() {
+                return AskAnswer {
+                    allow: true,
+                    remember: true,
+                    reason,
+                };
+            }
             let req_id = format!(
                 "perm-{}",
                 chrono::Utc::now()
@@ -180,7 +235,10 @@ fn make_ask_handler(
                     .unwrap_or_default()
             );
             let (tx, rx) = oneshot::channel::<AskAnswer>();
-            pending.lock().unwrap().insert(req_id.clone(), tx);
+            gate.lock()
+                .unwrap()
+                .pending
+                .insert(req_id.clone(), PendingPerm { tx, key: key.clone() });
             let tool_label = p.tool.clone().unwrap_or_else(|| p.kind.clone());
             let detail = if !p.title.trim().is_empty() {
                 p.title.clone()
@@ -217,7 +275,7 @@ fn make_ask_handler(
                 Ok(Ok(ans)) => ans,
                 Ok(Err(_)) => AskAnswer::deny("请求已取消"),
                 Err(_) => {
-                    pending.lock().unwrap().remove(&req_id);
+                    gate.lock().unwrap().pending.remove(&req_id);
                     AskAnswer::deny(format!("{} 秒无响应，自动拒绝", p.timeout_secs))
                 }
             }
@@ -228,7 +286,9 @@ fn make_ask_handler(
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_to_agent(
     app: AppHandle,
-    pending: Arc<Mutex<HashMap<String, oneshot::Sender<AskAnswer>>>>,
+    gate: Arc<Mutex<PermGate>>,
+    key: String,
+    unattended: bool,
     agent: AgentId,
     workspace: PathBuf,
     policy_root: &Path,
@@ -246,7 +306,13 @@ async fn dispatch_to_agent(
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
 
-    let ask_handler = make_ask_handler(app.clone(), pending, task_id.clone());
+    if unattended {
+        gate.lock().unwrap().unlimited.insert(
+            key.clone(),
+            "无人值守模式：自动放行所有操作，不再询问".to_string(),
+        );
+    }
+    let ask_handler = make_ask_handler(app.clone(), gate.clone(), task_id.clone(), key.clone());
 
     // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
     let on_event: Option<EventHandler> = task_id.map(|tid| {
@@ -265,7 +331,7 @@ async fn dispatch_to_agent(
         }) as EventHandler
     });
 
-    run_session(RunRequest {
+    let outcome = run_session(RunRequest {
         agent,
         workspace,
         prompt,
@@ -283,7 +349,10 @@ async fn dispatch_to_agent(
         on_event,
         sector_scopes,
     })
-    .await
+    .await;
+    // 会话结束：清掉本会话的无限制标记，下次派发重新按正常流程确认
+    gate.lock().unwrap().unlimited.remove(&key);
+    outcome
 }
 
 #[tauri::command]
@@ -355,11 +424,14 @@ async fn run_task(
     let ws = clean_dir(&workspace);
     workbuddy_guard(id, &ws)?;
 
-    let pending = state.pending.clone();
+    let gate = state.gate.clone();
     let timeout = memory::resolve_ask_timeout(&ws, ask_timeout);
+    let key = format!("ws:{}", ws.display());
     let outcome = dispatch_to_agent(
         app,
-        pending,
+        gate,
+        key,
+        false,
         id,
         ws.clone(),
         &ws,
@@ -381,21 +453,33 @@ fn answer_permission(
     allow: bool,
     remember: Option<bool>,
 ) -> bool {
-    if let Some(tx) = state.pending.lock().unwrap().remove(&id) {
-        let ans = if allow {
-            if remember.unwrap_or(false) {
-                AskAnswer::allow_always()
-            } else {
-                AskAnswer::allow_once()
+    let mut gate = state.gate.lock().unwrap();
+    let Some(entry) = gate.pending.remove(&id) else {
+        return false;
+    };
+    let remember = remember.unwrap_or(false);
+    if allow && remember {
+        gate.unlimited.insert(
+            entry.key.clone(),
+            "本会话无限制：自动放行所有操作，不再询问".to_string(),
+        );
+    }
+    drop(gate);
+    let ans = if allow {
+        if remember {
+            AskAnswer {
+                allow: true,
+                remember: true,
+                reason: "本会话无限制：自动放行所有操作，不再询问".to_string(),
             }
         } else {
-            AskAnswer::deny("人工拒绝")
-        };
-        let _ = tx.send(ans);
-        true
+            AskAnswer::allow_once()
+        }
     } else {
-        false
-    }
+        AskAnswer::deny("人工拒绝")
+    };
+    let _ = entry.tx.send(ans);
+    true
 }
 
 #[tauri::command]
@@ -490,7 +574,37 @@ fn task_upsert(app: AppHandle, root: String, task: Task) -> Result<Vec<Task>, St
 
 #[tauri::command]
 fn task_delete(root: String, id: String) -> Result<Vec<Task>, String> {
-    task::delete_task(&clean_dir(&root), &id)
+    let root_p = clean_dir(&root);
+    let list = task::delete_task(&root_p, &id)?;
+    clear_unattended(&root_p, &id);
+    Ok(list)
+}
+
+/// 读取项目中启用无人值守模式的任务 id 列表
+#[tauri::command]
+fn task_unattended_list(root: String) -> Vec<String> {
+    load_unattended(&clean_dir(&root))
+}
+
+/// 设置任务是否启用无人值守模式（默认允许所有操作、不询问，直到任务完成）
+#[tauri::command]
+fn task_unattended_set(root: String, id: String, on: bool) -> Result<Vec<String>, String> {
+    let root_p = clean_dir(&root);
+    let id = id.trim().to_string();
+    if id.is_empty() {
+        return Err("任务 id 不能为空".to_string());
+    }
+    let _guard = UNATTENDED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut ids = load_unattended(&root_p);
+    if on {
+        if !ids.iter().any(|x| x == &id) {
+            ids.push(id);
+        }
+    } else {
+        ids.retain(|x| x != &id);
+    }
+    save_unattended(&root_p, &ids)?;
+    Ok(ids)
 }
 
 #[derive(Serialize)]
@@ -791,7 +905,9 @@ async fn task_dispatch(
         }
     }
 
-    let pending = state.pending.clone();
+    let gate = state.gate.clone();
+    let key = format!("task:{}", id);
+    let unattended = load_unattended(&root_p).iter().any(|x| x == &id);
     let thought = match (
         t.thought_config_id.clone(),
         t.thought_level.clone(),
@@ -802,7 +918,9 @@ async fn task_dispatch(
     let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
     let outcome = dispatch_to_agent(
         app.clone(),
-        pending,
+        gate,
+        key,
+        unattended,
         agent,
         run_ws,
         &root_p,
@@ -903,6 +1021,9 @@ async fn task_dispatch(
     // 如果任务在执行期间被手动标记完成，结束后补做引用级联
     if task::is_done_status(&saved.status) {
         if let Ok(cascaded) = task::cascade_referenced(&root_p, &id) {
+            for c in &cascaded {
+                clear_unattended(&root_p, &c.id);
+            }
             notify_cascaded(&app, &cascaded);
         }
     }
@@ -919,6 +1040,10 @@ async fn task_dispatch(
 fn task_mark_complete(app: AppHandle, root: String, id: String) -> Result<Task, String> {
     let root_p = clean_dir(&root);
     let (saved, cascaded) = task::complete_task(&root_p, &id, Some("已手动标记完成"))?;
+    clear_unattended(&root_p, &saved.id);
+    for c in &cascaded {
+        clear_unattended(&root_p, &c.id);
+    }
     notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
     Ok(saved)
@@ -1049,7 +1174,11 @@ async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMerg
         t.note = Some(m.message.clone());
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
+        clear_unattended(&root_p, &t.id);
         let cascaded = task::cascade_referenced(&root_p, &t.id).unwrap_or_default();
+        for c in &cascaded {
+            clear_unattended(&root_p, &c.id);
+        }
         Ok(TaskMergeResult {
             task: t,
             merge: m,
@@ -1140,7 +1269,11 @@ async fn branch_merge_run(
             task.note = Some(m.message.clone());
             task.updated_at = chrono::Utc::now().timestamp();
             let _ = task::upsert_task(&root_p, task);
+            clear_unattended(&root_p, &task.id);
             cascaded = task::cascade_referenced(&root_p, &task.id).unwrap_or_default();
+            for c in &cascaded {
+                clear_unattended(&root_p, &c.id);
+            }
         }
         Ok(BranchOpResult {
             message: m.message,
@@ -1181,6 +1314,7 @@ async fn branch_delete_run(
             task.note = Some(msg.clone());
             task.updated_at = chrono::Utc::now().timestamp();
             let _ = task::upsert_task(&root_p, task);
+            clear_unattended(&root_p, &task.id);
         }
         Ok(BranchOpResult {
             message: msg,
@@ -1204,6 +1338,10 @@ fn branch_mark_complete(app: AppHandle, root: String, branch: String) -> Result<
     let t = task_of_branch(&root_p, &branch)
         .ok_or_else(|| format!("该分支未关联任务，无法标记完成：{branch}"))?;
     let (saved, cascaded) = task::complete_task(&root_p, &t.id, Some("分支已手动标记完成"))?;
+    clear_unattended(&root_p, &t.id);
+    for c in &cascaded {
+        clear_unattended(&root_p, &c.id);
+    }
     notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
     Ok(BranchOpResult {
@@ -1368,6 +1506,8 @@ pub fn run() {
             tasks_list,
             task_upsert,
             task_delete,
+            task_unattended_list,
+            task_unattended_set,
             task_dispatch,
             task_commit,
             task_propose,
