@@ -1069,179 +1069,193 @@ onUnmounted(() => {
       </M3EmptyState>
 
       <template v-else>
-        <!-- 新建任务弹窗 -->
+        <!-- 新建 / 编辑任务弹窗：左列配置，右列说明 -->
         <Teleport to="body">
           <Transition name="modal">
           <ModalDialog
             v-if="editing"
             :title="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
-            :width="660"
+            :width="980"
             :aria-label="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
             @close="cancelEdit"
           >
-            <M3Field label="分类">
-              <div class="chips">
-                <M3Chip
-                  v-for="c in CATEGORIES"
-                  :key="c"
-                  :selected="!editing.customCategory && editing.title === c"
-                  :icon="CATEGORY_ICONS[c]"
-                  @click="pickCategory(c)"
-                >
-                  {{ c }}
-                </M3Chip>
-                <M3Chip :selected="editing.customCategory" icon="edit_note" @click="pickCustomCategory">自定义</M3Chip>
-              </div>
-              <input
-                v-if="editing.customCategory"
-                v-model="editing.title"
-                class="input"
-                placeholder="例如：性能优化"
-                aria-label="自定义分类"
-              />
-            </M3Field>
-            <M3Field label="任务说明" for-id="t-goal">
-              <textarea id="t-goal" v-model="editing.goal" class="input" rows="4" placeholder="目标与约束"></textarea>
-            </M3Field>
-            <M3Field label="验收标准" for-id="t-acc">
-              <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="3" placeholder="每行一条"></textarea>
-            </M3Field>
-            <div class="two">
-              <M3Field label="Agent">
-                <div class="chips">
-                  <M3Chip
-                    v-for="a in agents"
-                    :key="a.id"
-                    :selected="editing.agent === a.id"
-                    :disabled="!(a.exists && a.ok === true)"
-                    :title="a.ok === true ? '' : '未通过自检'"
-                    @click="pickAgent(a)"
-                  >
-                    {{ a.display }}
-                  </M3Chip>
-                </div>
-              </M3Field>
-              <M3Field label="板块决定方式">
-                <div class="chips">
-                  <M3Chip
-                    :selected="editing.sectorMode === 'fixed'"
-                    icon="view_module"
-                    @click="setSectorMode('fixed')"
-                  >
-                    指定板块
-                  </M3Chip>
-                  <M3Chip
-                    :selected="editing.sectorMode === 'agent'"
-                    icon="smart_toy"
-                    @click="setSectorMode('agent')"
-                  >
-                    Agent 决定
-                  </M3Chip>
-                </div>
-              </M3Field>
-            </div>
-            <M3Field v-if="editing.sectorMode === 'fixed'" label="板块（不选 = 整个项目）">
-              <div class="sector-atlas">
-                <div class="sector-blocks">
-                  <template v-for="(blk, bi) in sectorBlocks" :key="bi">
-                    <div
-                      v-if="blk.type === 'group'"
-                      class="sector-grp"
-                      :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+            <div class="edit-cols">
+              <div class="edit-col">
+                <div class="edit-sec">
+                  <div class="flabel">分类</div>
+                  <div class="chips">
+                    <M3Chip
+                      v-for="c in CATEGORIES"
+                      :key="c"
+                      :selected="!editing.customCategory && editing.title === c"
+                      :icon="CATEGORY_ICONS[c]"
+                      @click="pickCategory(c)"
                     >
-                      <span class="sector-grp-name">{{ blk.name }}</span>
-                      <div class="sector-grp-kids">
-                        <button
-                          v-for="k in blk.kids"
-                          :key="k.s.id"
-                          type="button"
-                          class="sector-sec"
-                          :class="{ on: isSectorOn(k.s.id) }"
-                          :style="{ width: sectorWidth(k.s) }"
-                          :aria-pressed="isSectorOn(k.s.id)"
-                          @click="toggleSector(k.s.id)"
-                        >
-                          <span class="sector-sec-top">
-                            <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
-                            <span class="sector-sec-name">{{ k.label }}</span>
-                          </span>
-                          <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
-                        </button>
+                      {{ c }}
+                    </M3Chip>
+                    <M3Chip :selected="editing.customCategory" icon="edit_note" @click="pickCustomCategory">自定义</M3Chip>
+                  </div>
+                  <input
+                    v-if="editing.customCategory"
+                    v-model="editing.title"
+                    class="input"
+                    placeholder="例如：性能优化"
+                    aria-label="自定义分类"
+                  />
+                </div>
+
+                <div class="edit-sec">
+                  <div class="flabel">Agent 配置</div>
+                  <M3Field label="Agent">
+                    <div class="chips">
+                      <M3Chip
+                        v-for="a in agents"
+                        :key="a.id"
+                        :selected="editing.agent === a.id"
+                        :disabled="!(a.exists && a.ok === true)"
+                        :title="a.ok === true ? '' : '未通过自检'"
+                        @click="pickAgent(a)"
+                      >
+                        {{ a.display }}
+                      </M3Chip>
+                    </div>
+                  </M3Field>
+                  <div class="two">
+                    <M3Field label="模型" for-id="t-model">
+                      <SelectBox
+                        id="t-model"
+                        :model-value="editing.model"
+                        :options="modelSelectOptions(editing.agent)"
+                        aria-label="模型"
+                        @update:model-value="setEditModel($event)"
+                      />
+                    </M3Field>
+                    <M3Field
+                      :label="`思考强度${thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : ''}`"
+                      for-id="t-thought"
+                    >
+                      <SelectBox
+                        id="t-thought"
+                        :model-value="editing.thoughtLevel"
+                        :options="thoughtSelectOptions(editing.agent)"
+                        :disabled="!thoughtOptions(editing.agent).length"
+                        aria-label="思考强度"
+                        @update:model-value="setEditThought($event)"
+                      />
+                    </M3Field>
+                  </div>
+                </div>
+
+                <div class="edit-sec">
+                  <div class="flabel">板块</div>
+                  <M3Field label="板块决定方式">
+                    <div class="chips">
+                      <M3Chip
+                        :selected="editing.sectorMode === 'fixed'"
+                        icon="view_module"
+                        @click="setSectorMode('fixed')"
+                      >
+                        指定板块
+                      </M3Chip>
+                      <M3Chip
+                        :selected="editing.sectorMode === 'agent'"
+                        icon="smart_toy"
+                        @click="setSectorMode('agent')"
+                      >
+                        Agent 决定
+                      </M3Chip>
+                    </div>
+                  </M3Field>
+                  <M3Field v-if="editing.sectorMode === 'fixed'" label="板块（不选 = 整个项目）">
+                    <div class="sector-atlas">
+                      <div class="sector-blocks">
+                        <template v-for="(blk, bi) in sectorBlocks" :key="bi">
+                          <div
+                            v-if="blk.type === 'group'"
+                            class="sector-grp"
+                            :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+                          >
+                            <span class="sector-grp-name">{{ blk.name }}</span>
+                            <div class="sector-grp-kids">
+                              <button
+                                v-for="k in blk.kids"
+                                :key="k.s.id"
+                                type="button"
+                                class="sector-sec"
+                                :class="{ on: isSectorOn(k.s.id) }"
+                                :style="{ width: sectorWidth(k.s) }"
+                                :aria-pressed="isSectorOn(k.s.id)"
+                                @click="toggleSector(k.s.id)"
+                              >
+                                <span class="sector-sec-top">
+                                  <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
+                                  <span class="sector-sec-name">{{ k.label }}</span>
+                                </span>
+                                <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
+                              </button>
+                            </div>
+                          </div>
+                          <div v-else class="sector-solo-row">
+                            <button
+                              v-for="k in blk.kids"
+                              :key="k.s.id"
+                              type="button"
+                              class="sector-sec"
+                              :class="{ on: isSectorOn(k.s.id) }"
+                              :style="{ width: sectorWidth(k.s) }"
+                              :aria-pressed="isSectorOn(k.s.id)"
+                              @click="toggleSector(k.s.id)"
+                            >
+                              <span class="sector-sec-top">
+                                <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
+                                <span class="sector-sec-name">{{ k.label }}</span>
+                              </span>
+                              <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
+                            </button>
+                          </div>
+                        </template>
                       </div>
                     </div>
-                    <div v-else class="sector-solo-row">
-                      <button
-                        v-for="k in blk.kids"
-                        :key="k.s.id"
-                        type="button"
-                        class="sector-sec"
-                        :class="{ on: isSectorOn(k.s.id) }"
-                        :style="{ width: sectorWidth(k.s) }"
-                        :aria-pressed="isSectorOn(k.s.id)"
-                        @click="toggleSector(k.s.id)"
-                      >
-                        <span class="sector-sec-top">
-                          <span v-if="isSectorOn(k.s.id)" class="msr-fill sector-sec-check" aria-hidden="true">check</span>
-                          <span class="sector-sec-name">{{ k.label }}</span>
-                        </span>
-                        <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
-                      </button>
-                    </div>
-                  </template>
+                  </M3Field>
+                </div>
+
+                <div class="edit-sec">
+                  <div class="flabel">工作区</div>
+                  <div class="path-preview mono">
+                    <template v-if="info && !info.is_git">
+                      非 Git 仓库：直接在项目目录执行
+                    </template>
+                    <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
+                    <template v-else>读取中…</template>
+                  </div>
                 </div>
               </div>
-            </M3Field>
-            <M3Field label="引用之前的任务（本任务完成后一并完成）">
-              <div v-if="refCandidates.length" class="chips ref-chips">
-                <M3Chip
-                  v-for="r in refCandidates"
-                  :key="r.id"
-                  :selected="(editing.refs || []).includes(r.id)"
-                  icon="link"
-                  :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
-                  @click="toggleRef(r.id)"
-                >
-                  <span class="ref-chip-text">{{ refLabel(r) }}</span>
-                  <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
-                </M3Chip>
+
+              <div class="edit-col">
+                <M3Field label="任务说明" for-id="t-goal">
+                  <textarea id="t-goal" v-model="editing.goal" class="input" rows="8" placeholder="目标与约束"></textarea>
+                </M3Field>
+                <M3Field label="验收标准" for-id="t-acc">
+                  <textarea id="t-acc" v-model="editing.acceptanceText" class="input" rows="5" placeholder="每行一条"></textarea>
+                </M3Field>
+                <M3Field label="引用之前的任务（本任务完成后一并完成）">
+                  <div v-if="refCandidates.length" class="chips ref-chips">
+                    <M3Chip
+                      v-for="r in refCandidates"
+                      :key="r.id"
+                      :selected="(editing.refs || []).includes(r.id)"
+                      icon="link"
+                      :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
+                      @click="toggleRef(r.id)"
+                    >
+                      <span class="ref-chip-text">{{ refLabel(r) }}</span>
+                      <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
+                    </M3Chip>
+                  </div>
+                  <p v-else class="quiet">暂无可引用的任务</p>
+                </M3Field>
               </div>
-              <p v-else class="quiet">暂无可引用的任务</p>
-            </M3Field>
-            <div class="two">
-              <M3Field label="模型" for-id="t-model">
-                <SelectBox
-                  id="t-model"
-                  :model-value="editing.model"
-                  :options="modelSelectOptions(editing.agent)"
-                  aria-label="模型"
-                  @update:model-value="setEditModel($event)"
-                />
-              </M3Field>
-              <M3Field
-                :label="`思考强度${thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : ''}`"
-                for-id="t-thought"
-              >
-                <SelectBox
-                  id="t-thought"
-                  :model-value="editing.thoughtLevel"
-                  :options="thoughtSelectOptions(editing.agent)"
-                  :disabled="!thoughtOptions(editing.agent).length"
-                  aria-label="思考强度"
-                  @update:model-value="setEditThought($event)"
-                />
-              </M3Field>
             </div>
-
-            <M3Field label="工作区">
-              <div class="path-preview mono">
-                <template v-if="info && !info.is_git">
-                  非 Git 仓库：直接在项目目录执行
-                </template>
-                <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
-                <template v-else>读取中…</template>
-              </div>
-            </M3Field>
-
             <template #foot>
               <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
               <span v-else-if="editing._mode === 'edit'" class="tiny grow"></span>
@@ -1356,6 +1370,34 @@ onUnmounted(() => {
                   >
                     {{ primaryLabel(sel) }}
                   </M3Button>
+                  <M3IconButton
+                    v-if="sel.status === 'review' && sel.branch"
+                    icon="commit"
+                    variant="tonal"
+                    :label="isCommitting(sel.id) ? '提交中' : '提交'"
+                    :loading="isCommitting(sel.id)"
+                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
+                    @click="commitTask(sel)"
+                  />
+                  <M3IconButton
+                    v-if="sel.status === 'review' && sel.branch"
+                    icon="merge"
+                    variant="tonal"
+                    :label="isMerging(sel.id) ? '合并中' : '合并到主分支'"
+                    :loading="isMerging(sel.id)"
+                    :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
+                    @click="mergeTask(sel)"
+                  />
+                  <M3IconButton
+                    v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
+                    icon="task_alt"
+                    variant="tonal"
+                    label="标记完成"
+                    :loading="isCompleting(sel.id)"
+                    :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
+                    @click="markCompleteTask(sel)"
+                  />
+                  <M3IconButton icon="timeline" variant="tonal" label="查看事件流" @click="mode = 'activity'" />
                   <span class="grow"></span>
                   <M3IconButton
                     icon="edit"
@@ -1602,7 +1644,7 @@ onUnmounted(() => {
                   </div>
                 </template>
 
-                <!-- 回复：最终回复 + 相关操作 -->
+                <!-- 回复：最终回复 -->
                 <template v-else>
                   <M3Card variant="outlined" class="result-card">
                     <div class="row">
@@ -1700,48 +1742,6 @@ onUnmounted(() => {
                       <M3Button variant="text" size="sm" icon="close" @click="dismissCandidate(sel)">忽略</M3Button>
                     </div>
                   </M3Card>
-
-                  <div class="sec">
-                    <div class="flabel">相关操作</div>
-                    <div class="ops">
-                      <M3Button
-                        v-if="sel.status === 'review' && sel.branch"
-                        variant="tonal"
-                        size="sm"
-                        icon="commit"
-                        :loading="isCommitting(sel.id)"
-                        :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
-                        @click="commitTask(sel)"
-                      >
-                        {{ isCommitting(sel.id) ? "提交中" : "提交" }}
-                      </M3Button>
-                      <M3Button
-                        v-if="sel.status === 'review' && sel.branch"
-                        variant="tonal"
-                        size="sm"
-                        icon="merge"
-                        :loading="isMerging(sel.id)"
-                        :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
-                        @click="mergeTask(sel)"
-                      >
-                        {{ isMerging(sel.id) ? "合并中" : "合并到主分支" }}
-                      </M3Button>
-                      <M3Button
-                        v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
-                        variant="tonal"
-                        size="sm"
-                        icon="task_alt"
-                        :loading="isCompleting(sel.id)"
-                        :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
-                        @click="markCompleteTask(sel)"
-                      >
-                        标记完成
-                      </M3Button>
-                      <M3Button variant="tonal" size="sm" icon="timeline" @click="mode = 'activity'">
-                        查看事件流
-                      </M3Button>
-                    </div>
-                  </div>
                 </template>
               </div>
             </M3Card>
@@ -1914,10 +1914,9 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* 只读路径预览 */
-.path-preview {  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+/* 工作区路径预览：只读文本，不加底色 */
+.path-preview {
+  padding: 0 2px;
   color: var(--on-surface-variant);
   font-size: 12px;
   line-height: 18px;
@@ -1980,12 +1979,6 @@ onUnmounted(() => {
   font-size: 16px;
 }
 
-.ops {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .proposal-actions {
   flex-wrap: wrap;
   gap: 8px;
@@ -2004,6 +1997,28 @@ onUnmounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+}
+
+/* 任务弹窗：左列配置，右列说明 */
+.edit-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.edit-col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.edit-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 /* 新建任务弹窗：与地图页一致的板块包裹与并行布局 */
@@ -2144,6 +2159,12 @@ onUnmounted(() => {
 
 @media (max-width: 780px) {
   .two {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .edit-cols {
     grid-template-columns: 1fr;
   }
 }
