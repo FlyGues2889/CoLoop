@@ -6,6 +6,7 @@ import SectionLabel from "./SectionLabel.vue";
 import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 
@@ -148,18 +149,24 @@ onMounted(load);
 <template>
   <div class="page set-page">
     <LoadingOverlay :show="loading" label="正在加载设置…" />
-    <PageHeader title="设置">
-      <template #actions>
-        <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: loading }"
-            :name="loading ? 'progress_activity' : 'refresh'"
-          ></m3e-icon>
-          刷新
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="设置" />
+
+    <!-- 右下角 FAB：刷新设置 -->
+    <PageFab>
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="loading"
+        :aria-label="loading ? '加载中' : '刷新设置'"
+        :title="loading ? '加载中' : '刷新设置'"
+        @click="load"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: loading }"
+          :name="loading ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <!-- 接入 -->
     <SectionLabel title="接入">
@@ -269,6 +276,9 @@ onMounted(load);
 </template>
 
 <style scoped>
+.set-page {
+  padding-bottom: 96px;
+}
 .set-page {
   max-width: 860px;
 }

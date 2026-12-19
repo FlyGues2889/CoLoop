@@ -6,6 +6,7 @@ import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import AppDialog from "./AppDialog.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -28,6 +29,7 @@ const kind = ref("norm");
 const filter = ref("all");
 const busy = ref(false);
 const loading = ref(false);
+const confirmDel = ref(null);
 
 function normKind(k) {
   return k === "consensus" ? "consensus" : "norm";
@@ -77,12 +79,15 @@ async function load(r) {
 async function add() {
   if (!text.value.trim() || busy.value) return;
   busy.value = true;
+  const addedKind = kind.value;
   try {
     items.value = await invoke("knowledge_upsert", {
       root: proj.root,
-      item: { id: "", text: text.value.trim(), kind: kind.value, source: "manual" },
+      item: { id: "", text: text.value.trim(), kind: addedKind, source: "manual" },
     });
     text.value = "";
+    /* 当前筛选看不到刚添加的条目时，自动切到对应分类，避免以为没加上 */
+    if (filter.value !== "all" && filter.value !== addedKind) filter.value = addedKind;
   } catch (e) {
     showError(e);
   } finally {
@@ -90,9 +95,17 @@ async function add() {
   }
 }
 
-async function remove(it) {
+function remove(it) {
+  if (!it) return;
+  confirmDel.value = { id: it.id, text: it.text };
+}
+
+async function doRemove() {
+  const target = confirmDel.value;
+  confirmDel.value = null;
+  if (!target) return;
   try {
-    items.value = await invoke("knowledge_delete", { root: proj.root, id: it.id });
+    items.value = await invoke("knowledge_delete", { root: proj.root, id: target.id });
   } catch (e) {
     showError(e);
   }
@@ -204,7 +217,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
                 {{ KINDS[normKind(it.kind)].label }} · {{ sourceLabel(it) }} · {{ when(it.created_at) }}
               </span>
             </div>
-            <m3e-icon-button aria-label="删除" size="extra-small" @click="remove(it)">
+            <m3e-icon-button aria-label="删除" title="删除" size="extra-small" @click="remove(it)">
               <m3e-icon variant="rounded" name="delete"></m3e-icon>
             </m3e-icon-button>
           </div>
@@ -215,6 +228,25 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         任务完成时生成的知识候选会显示在对应任务的详情里，确认后才写入知识库。
       </p>
     </template>
+
+    <AppDialog
+      :open="!!confirmDel"
+      dismissible
+      max-width="460px"
+      @close="confirmDel = null"
+    >
+      <template #header>
+        <div class="dlg-title">删除知识条目</div>
+      </template>
+      <p class="del-text">{{ confirmDel ? confirmDel.text : "" }}</p>
+      <template #actions>
+        <m3e-button variant="text" @click="confirmDel = null">取消</m3e-button>
+        <m3e-button variant="filled" @click="doRemove">
+          <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
+          删除
+        </m3e-button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
@@ -328,5 +360,18 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   .spin {
     animation: none;
   }
+}
+.del-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
+}
+.dlg-title {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
 }
 </style>

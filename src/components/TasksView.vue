@@ -10,6 +10,7 @@ import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -22,6 +23,7 @@ import { useProjectMemory } from "../composables/useProjectMemory.js";
 const proj = inject("project");
 const go = inject("go", () => {});
 const perm = inject("perm", null);
+const taskFocus = inject("taskFocus", null);
 
 /* 项目记忆：上次的 Agent / 模型 / 思考强度 / 板块 / 权限超时，新建任务时直接回填 */
 const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentPref } =
@@ -37,11 +39,16 @@ const filter = ref("all");
 const selectedId = ref(null);
 const detailTab = ref("overview");
 const DETAIL_TABS = [
-  { value: "overview", label: "概览", icon: "info" },
-  { value: "work", label: "工作", icon: "account_tree" },
-  { value: "reply", label: "回复", icon: "chat_bubble" },
+  { value: "overview", label: "概览" },
+  { value: "work", label: "工作" },
+  { value: "reply", label: "回复" },
 ];
 const editing = ref(null);
+const savingNew = ref(false);
+const activitySession = ref("");
+/* 派发确认弹窗：记录目标任务 id，随任务列表更新保持同步 */
+const dispatchFor = ref("");
+const confirmDelete = ref(null);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
@@ -99,6 +106,20 @@ function canMarkComplete(status) {
 }
 function canEditTask(t) {
   return !!t && t.status !== "running" && !taskBusy(t.id);
+}
+function agentReady(id) {
+  const a = agents.value.find((x) => x.id === id);
+  return !!(a && a.exists && a.ok === true);
+}
+function canDispatchTask(t) {
+  return !!t && t.status !== "running" && !taskBusy(t.id) && agentReady(t.agent);
+}
+function dispatchBlockReason(t) {
+  if (!t) return "";
+  if (t.status === "running") return "任务正在执行中，结束后可重新派发";
+  if (!agentReady(t.agent)) return "先让该 Agent 在 Agent 页通过自检";
+  if (taskBusy(t.id)) return "任务正在处理中，请稍候";
+  return "";
 }
 
 /* ---- 派发过程中的实时状态（后端每条事件都会推 task-event；按任务 id 并存） ---- */
@@ -742,12 +763,14 @@ async function cancelEdit() {
 }
 
 async function saveNew() {
-  if (!editingCanSave.value) return;
+  if (!editingCanSave.value || savingNew.value) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
   const e = editing.value;
+  if (!e) return;
   rememberChoices();
   if (e._mode === "edit") {
+    savingNew.value = true;
     try {
       const task = draftTask(e);
       const list = await invoke("task_upsert", { root: proj.root, task });
@@ -758,15 +781,30 @@ async function saveNew() {
       showSnackbar("已保存修改");
     } catch (err) {
       showError(err);
+    } finally {
+      savingNew.value = false;
     }
     return;
   }
-  const ok = await requestDraftSave();
-  if (!ok || editing.value !== e) return;
-  editing.value = null;
-  autosaveNote.value = "";
-  if (e.id) selectedId.value = e.id;
-  else if (tasks.value.length) selectedId.value = tasks.value[0].id;
+  /* 新建：指定板块 → 暂存；Agent 决定板块 → 暂存后立即让 Agent 评估 */
+  const evaluate = (e.sectorMode || "fixed") === "agent";
+  savingNew.value = true;
+  try {
+    const ok = await requestDraftSave();
+    if (!ok || editing.value !== e) return;
+    editing.value = null;
+    autosaveNote.value = "";
+    const id = e.id || tasks.value[0]?.id || "";
+    if (id) selectedId.value = id;
+    if (evaluate && id) {
+      const t = taskById(id);
+      if (t) await propose(t);
+    } else if (id) {
+      showSnackbar("已暂存为草稿");
+    }
+  } finally {
+    savingNew.value = false;
+  }
 }
 
 async function saveTask(t) {
@@ -784,15 +822,21 @@ function toggleAcceptance(t, idx) {
   saveTask({ ...t, acceptance });
 }
 
-async function removeTask(t) {
+function removeTask(t) {
   if (!t || taskBusy(t.id)) return;
-  if (!confirm(`删除任务「${t.title}」？`)) return;
+  confirmDelete.value = { id: t.id, title: t.title };
+}
+async function confirmRemoveTask() {
+  const target = confirmDelete.value;
+  confirmDelete.value = null;
+  if (!target) return;
   try {
-    setTasks(await invoke("task_delete", { root: proj.root, id: t.id }));
-    if (selectedId.value === t.id) {
+    setTasks(await invoke("task_delete", { root: proj.root, id: target.id }));
+    if (selectedId.value === target.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
-    setResult(t.id, null);
+    setResult(target.id, null);
+    showSnackbar(`已删除任务「${target.title}」`);
   } catch (e) {
     showError(e);
   }
@@ -834,38 +878,75 @@ async function approveAndStart(t) {
   }
 }
 
-function onPrimary(t) {
+/* 任务当前应执行的派发动作：评估 / 批准 / 派发。所有入口（详情按钮、提案卡片）都经过派发弹窗确认 */
+function dispatchActionOf(t) {
+  if (!t) return { kind: "dispatch", label: "派发", confirmLabel: "派发", icon: "play_arrow" };
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    if (t.proposal) approveAndStart(t);
-    else propose(t);
-    return;
+    if (t.proposal) {
+      return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_arrow" };
+    }
+    return { kind: "propose", label: "Agent 评估", confirmLabel: "让 Agent 评估", icon: "psychology" };
   }
   if (t.status === "awaiting_approval" && !t.sector_approved) {
-    approveAndStart(t);
-    return;
+    return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_arrow" };
   }
-  dispatch(t);
+  return {
+    kind: "dispatch",
+    label: t.status === "draft" ? "派发" : "重新派发",
+    confirmLabel: t.status === "draft" ? "派发" : "重新派发",
+    icon: "play_arrow",
+  };
 }
 
-function primaryLabel(t) {
-  if (isDispatching(t.id)) {
-    if (((t.sector_mode || "fixed") === "agent" && !t.sector_approved) || t.status === "awaiting_approval") {
-      return t.proposal ? "启动中" : "评估中";
+function dispatchBusyLabel(t) {
+  const kind = dispatchActionOf(t).kind;
+  if (kind === "propose") return "评估中";
+  if (kind === "approve") return "启动中";
+  return "执行中";
+}
+
+function dispatchSectorsText(t) {
+  if (!t) return "";
+  if ((t.sector_mode || "fixed") === "agent") {
+    if (t.sector_approved) return taskSectors(t).map(sectorName).join("、") || "整个项目";
+    if (t.proposal) {
+      const names = (t.proposal.sectors || []).map(sectorName).join("、") || "整个项目";
+      return `建议：${names}（待确认）`;
     }
-    return "执行中";
+    return "由 Agent 评估决定";
   }
-  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    return t.proposal ? "批准开工" : "Agent 评估";
-  }
-  if (t.status === "awaiting_approval" && !t.sector_approved) return "批准开工";
-  return t.status === "draft" ? "派发" : "重新派发";
+  return taskSectors(t).map(sectorName).join("、") || "整个项目";
 }
 
-function primaryIcon(t) {
-  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved && !t.proposal) {
-    return "psychology";
-  }
-  return "play_arrow";
+const dispatchTask = computed(
+  () => tasks.value.find((t) => t.id === dispatchFor.value) || null
+);
+
+function askDispatch(t) {
+  if (!t || !canDispatchTask(t)) return;
+  dispatchFor.value = t.id;
+}
+
+async function confirmDispatch() {
+  const t = dispatchTask.value;
+  if (!t || !canDispatchTask(t)) return;
+  const kind = dispatchActionOf(t).kind;
+  dispatchFor.value = "";
+  if (kind === "propose") await propose(t);
+  else if (kind === "approve") await approveAndStart(t);
+  else await dispatch(t);
+}
+
+async function reproposeFromDialog() {
+  const t = dispatchTask.value;
+  if (!t || !canDispatchTask(t)) return;
+  dispatchFor.value = "";
+  await propose(t);
+}
+
+function openActivity(t) {
+  activitySession.value = (t && t.session_id) || "";
+  mode.value = "activity";
 }
 
 async function dispatch(t, approved = false) {
@@ -968,6 +1049,22 @@ watch(selectedId, () => {
   detailTab.value = "overview";
 });
 
+/* 从其他页面「去任务」跳过来：等任务列表可用后选中目标任务，并清掉挡住它的筛选 */
+let lastFocusTs = 0;
+function applyTaskFocus() {
+  const f = taskFocus?.value;
+  if (!f?.id || !f.ts || f.ts === lastFocusTs) return;
+  const t = taskById(f.id);
+  if (!t) return;
+  lastFocusTs = f.ts;
+  if (filter.value !== "all" && t.status !== filter.value) filter.value = "all";
+  selectedId.value = t.id;
+  setResult(t.id, null);
+  /* 消费掉这次跳转请求，避免之后重新进入任务页时又跳回旧任务 */
+  taskFocus.value = { id: "", ts: 0 };
+}
+watch([() => taskFocus?.value?.ts, tasks], applyTaskFocus, { immediate: true });
+
 watch(
   () => proj.root,
   (r) => {
@@ -1042,24 +1139,6 @@ onUnmounted(() => {
     <LoadingOverlay v-if="mode === 'tasks'" :show="busy" label="正在加载任务…" />
     <PageHeader title="任务">
       <template #actions>
-        <template v-if="mode === 'tasks'">
-          <m3e-button
-            variant="tonal"
-            :disabled="refreshing || !proj.root"
-            @click="loadProject(proj.root, { manual: true })"
-          >
-            <m3e-icon variant="rounded"
-              slot="icon"
-              :class="{ spin: refreshing }"
-              :name="refreshing ? 'progress_activity' : 'refresh'"
-            ></m3e-icon>
-            {{ refreshing ? "刷新中" : "刷新" }}
-          </m3e-button>
-          <m3e-button variant="filled" :disabled="!proj.root || !!editing" @click="startNew">
-            <m3e-icon variant="rounded" slot="icon" name="add"></m3e-icon>
-            新建
-          </m3e-button>
-        </template>
         <m3e-button-group
           class="mode-bar"
           variant="connected"
@@ -1088,7 +1167,33 @@ onUnmounted(() => {
       </template>
     </PageHeader>
 
-    <ActivityView v-if="mode === 'activity'" embedded />
+    <!-- 右下角 FAB：主动作（新建任务，medium）在上，辅助动作（刷新，small）其次 -->
+    <PageFab v-if="mode === 'tasks' && proj.root">
+      <m3e-fab
+        variant="primary"
+        :disabled="!proj.root || !!editing"
+        aria-label="新建任务"
+        title="新建任务"
+        @click="startNew"
+      >
+        <m3e-icon variant="rounded" name="add"></m3e-icon>
+      </m3e-fab>
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="refreshing || !proj.root"
+        :aria-label="refreshing ? '刷新中' : '刷新任务'"
+        :title="refreshing ? '刷新中' : '刷新任务'"
+        @click="loadProject(proj.root, { manual: true })"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: refreshing }"
+          :name="refreshing ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
+
+    <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" />
 
     <template v-else>
       <EmptyState
@@ -1109,7 +1214,8 @@ onUnmounted(() => {
         <AppDialog
           :open="!!editing"
           dismissible
-          max-width="980px"
+          max-width="940px"
+          max-height="860px"
           :aria-label="editing && editing._mode === 'edit' ? '编辑任务' : '新建任务'"
           @close="cancelEdit"
         >
@@ -1117,13 +1223,25 @@ onUnmounted(() => {
             <div class="dlg-title">
               {{ editing && editing._mode === "edit" ? "编辑任务" : "新建任务" }}
             </div>
+            <div class="dlg-sub">
+              {{
+                editing && editing._mode === "edit"
+                  ? "修改任务信息，保存后回到任务详情"
+                  : editing && editing.sectorMode === "agent"
+                  ? "先让 Agent 评估涉及板块，确认建议后再派发"
+                  : "填写后可暂存为草稿，派发在任务详情里进行"
+              }}
+            </div>
           </template>
 
-          <div v-if="editing" class="dlg-body form">
-            <div class="edit-cols">
-              <div class="edit-col">
-                <div class="edit-sec">
-                  <div class="flabel">分类</div>
+          <div v-if="editing" class="task-form">
+            <div class="form-cols">
+              <div class="form-col">
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="category"></m3e-icon></span>
+                    <span class="fcard-title">分类</span>
+                  </div>
                   <m3e-filter-chip-set
                     class="chips"
                     aria-label="任务分类"
@@ -1156,11 +1274,14 @@ onUnmounted(() => {
                     placeholder="例如：性能优化"
                     @input="editing.title = $event.target.value"
                   ></m3e-text-field>
-                </div>
+                </section>
 
-                <div class="edit-sec">
-                  <div class="flabel">Agent 配置</div>
-                  <FieldRow label="Agent">
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="smart_toy"></m3e-icon></span>
+                    <span class="fcard-title">Agent 配置</span>
+                  </div>
+                  <FieldRow label="执行 Agent">
                     <m3e-filter-chip-set
                       class="chips"
                       aria-label="执行 Agent"
@@ -1220,10 +1341,16 @@ onUnmounted(() => {
                       </m3e-dropdown>
                     </FieldRow>
                   </div>
-                </div>
+                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
+                    还没有通过自检的 Agent，先到 Agent 页完成自检才能保存任务。
+                  </p>
+                </section>
 
-                <div class="edit-sec">
-                  <div class="flabel">板块</div>
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="view_module"></m3e-icon></span>
+                    <span class="fcard-title">板块</span>
+                  </div>
                   <FieldRow label="板块决定方式">
                     <m3e-filter-chip-set
                       class="chips"
@@ -1240,7 +1367,8 @@ onUnmounted(() => {
                       </m3e-filter-chip>
                     </m3e-filter-chip-set>
                   </FieldRow>
-                  <FieldRow v-if="editing.sectorMode === 'fixed'" label="板块（不选 = 整个项目）">
+                  <template v-if="editing.sectorMode === 'fixed'">
+                    <span class="flabel">板块（不选 = 整个项目）</span>
                     <div class="sector-atlas">
                       <div class="sector-blocks">
                         <template v-for="(blk, bi) in sectorBlocks" :key="bi">
@@ -1300,45 +1428,54 @@ onUnmounted(() => {
                         </template>
                       </div>
                     </div>
-                  </FieldRow>
-                </div>
-
-                <div class="edit-sec">
-                  <div class="flabel">工作区</div>
-                  <div class="path-preview mono">
-                    <template v-if="info && !info.is_git">
-                      非 Git 仓库：直接在项目目录执行
-                    </template>
-                    <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
-                    <template v-else>读取中…</template>
-                  </div>
-                </div>
+                  </template>
+                  <p v-else class="agent-hint">
+                    派发前会先让 Agent 评估涉及板块，生成建议后由你确认再开工。
+                  </p>
+                </section>
               </div>
 
-              <div class="edit-col">
-                <FieldRow label="任务说明">
+              <div class="form-col">
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="edit_note"></m3e-icon></span>
+                    <span class="fcard-title">任务说明</span>
+                    <span class="fcard-hint">必填</span>
+                  </div>
                   <m3e-textarea
                     label="任务说明"
                     hide-label
                     variant="filled"
-                    :rows="8"
+                    :rows="7"
                     :value="editing.goal"
-                    placeholder="目标与约束"
+                    placeholder="目标、范围与约束"
                     @input="editing.goal = $event.target.value"
                   ></m3e-textarea>
-                </FieldRow>
-                <FieldRow label="验收标准">
+                </section>
+
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="fact_check"></m3e-icon></span>
+                    <span class="fcard-title">验收标准</span>
+                    <span class="fcard-hint">每行一条</span>
+                  </div>
                   <m3e-textarea
                     label="验收标准"
                     hide-label
                     variant="filled"
-                    :rows="5"
+                    :rows="4"
                     :value="editing.acceptanceText"
                     placeholder="每行一条"
                     @input="editing.acceptanceText = $event.target.value"
                   ></m3e-textarea>
-                </FieldRow>
-                <FieldRow label="引用之前的任务（本任务完成后一并完成）">
+                </section>
+
+                <section class="fcard">
+                  <div class="fcard-head">
+                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="link"></m3e-icon></span>
+                    <span class="fcard-title">引用之前的任务</span>
+                    <span class="fcard-hint">完成后一并完成</span>
+                  </div>
                   <m3e-filter-chip-set
                     v-if="refCandidates.length"
                     class="chips ref-chips"
@@ -1359,24 +1496,153 @@ onUnmounted(() => {
                     </m3e-filter-chip>
                   </m3e-filter-chip-set>
                   <p v-else class="quiet">暂无可引用的任务</p>
-                </FieldRow>
+                </section>
+
+                <div class="workspace-row">
+                  <m3e-icon variant="rounded" name="folder" aria-hidden="true"></m3e-icon>
+                  <span class="flabel">工作区</span>
+                  <span class="path-preview mono">
+                    <template v-if="info && !info.is_git">
+                      非 Git 仓库：直接在项目目录执行
+                    </template>
+                    <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
+                    <template v-else>读取中…</template>
+                  </span>
+                </div>
               </div>
             </div>
           </div>
 
           <template #actions>
             <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
-            <span v-else-if="editing && editing._mode === 'edit'" class="tiny grow"></span>
+            <span v-else-if="editing && editing._mode !== 'edit'" class="tiny grow">内容会自动暂存为草稿</span>
+            <span v-else class="tiny grow"></span>
             <m3e-button variant="text" @click="cancelEdit">
               <m3e-icon variant="rounded" slot="icon" name="close"></m3e-icon>
-              取消
+              {{ editing && editing._mode === "edit" ? "取消" : "关闭" }}
             </m3e-button>
-            <m3e-button variant="filled" :disabled="!editingCanSave" @click="saveNew">
+            <m3e-button
+              variant="filled"
+              :disabled="!editingCanSave || savingNew"
+              :title="editingCanSave ? '' : '填写分类、任务说明并选择可用 Agent 后继续'"
+              @click="saveNew"
+            >
               <m3e-icon variant="rounded"
                 slot="icon"
-                :name="editing && editing._mode === 'edit' ? 'send' : 'save'"
+                :class="{ spin: savingNew }"
+                :name="
+                  savingNew
+                    ? 'progress_activity'
+                    : editing && editing._mode === 'edit'
+                    ? 'save'
+                    : editing && editing.sectorMode === 'agent'
+                    ? 'psychology'
+                    : 'save'
+                "
               ></m3e-icon>
-              {{ editing && editing._mode === "edit" ? "派发" : "暂存" }}
+              {{
+                editing && editing._mode === "edit"
+                  ? "保存修改"
+                  : editing && editing.sectorMode === "agent"
+                  ? "让 Agent 评估"
+                  : "暂存"
+              }}
+            </m3e-button>
+          </template>
+        </AppDialog>
+        <!-- 派发确认弹窗：详情里的派发 / 批准 / 评估入口都先经过这里 -->
+        <AppDialog
+          :open="!!dispatchTask"
+          dismissible
+          max-width="560px"
+          max-height="680px"
+          @close="dispatchFor = ''"
+        >
+          <template #header>
+            <div class="dlg-title">派发任务</div>
+            <div class="dlg-sub">{{ dispatchTask ? dispatchTask.title : "" }}</div>
+          </template>
+          <div v-if="dispatchTask" class="disp-body">
+            <div class="disp-summary">
+              <div class="disp-row">
+                <span class="dk">Agent</span>
+                <span class="dv">
+                  {{ agentName(dispatchTask.agent) }}
+                  <span v-if="dispatchTask.model" class="mono muted"> · {{ dispatchTask.model }}</span>
+                </span>
+              </div>
+              <div class="disp-row">
+                <span class="dk">板块</span>
+                <span class="dv">{{ dispatchSectorsText(dispatchTask) }}</span>
+              </div>
+              <div class="disp-row">
+                <span class="dk">说明</span>
+                <span class="dv goal-prev">{{ dispatchTask.goal }}</span>
+              </div>
+              <div v-if="dispatchTask.acceptance && dispatchTask.acceptance.length" class="disp-row">
+                <span class="dk">验收</span>
+                <span class="dv">{{ dispatchTask.acceptance.length }} 条</span>
+              </div>
+              <div v-if="dispatchTask.refs && dispatchTask.refs.length" class="disp-row">
+                <span class="dk">引用</span>
+                <span class="dv">{{ dispatchTask.refs.length }} 个前置任务</span>
+              </div>
+            </div>
+            <p class="disp-note">
+              <template v-if="dispatchActionOf(dispatchTask).kind === 'propose'">
+                将先由 Agent 评估涉及板块，生成建议后在任务详情里确认，再批准开工。
+              </template>
+              <template v-else-if="dispatchActionOf(dispatchTask).kind === 'approve'">
+                确认板块建议后批准开工，任务会立即开始执行。
+              </template>
+              <template v-else>
+                派发后 Agent 会在独立工作区执行，执行中可能弹出权限确认。
+              </template>
+            </p>
+            <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block">
+              <m3e-icon variant="rounded" name="info" aria-hidden="true"></m3e-icon>
+              {{ dispatchBlockReason(dispatchTask) }}
+            </p>
+          </div>
+          <template #actions>
+            <m3e-button variant="text" @click="dispatchFor = ''">取消</m3e-button>
+            <m3e-button
+              v-if="dispatchTask && dispatchActionOf(dispatchTask).kind === 'approve' && dispatchTask.proposal"
+              variant="text"
+              :disabled="!canDispatchTask(dispatchTask)"
+              @click="reproposeFromDialog"
+            >
+              <m3e-icon variant="rounded" slot="icon" name="autorenew"></m3e-icon>
+              重新评估
+            </m3e-button>
+            <m3e-button
+              variant="filled"
+              :disabled="!canDispatchTask(dispatchTask)"
+              @click="confirmDispatch"
+            >
+              <m3e-icon variant="rounded" slot="icon" :name="dispatchActionOf(dispatchTask).icon"></m3e-icon>
+              {{ dispatchActionOf(dispatchTask).confirmLabel }}
+            </m3e-button>
+          </template>
+        </AppDialog>
+
+        <!-- 删除任务确认 -->
+        <AppDialog
+          :open="!!confirmDelete"
+          dismissible
+          max-width="440px"
+          @close="confirmDelete = null"
+        >
+          <template #header>
+            <div class="dlg-title">删除任务</div>
+            <div class="dlg-sub">{{ confirmDelete ? confirmDelete.title : "" }}</div>
+          </template>
+          <p class="dlg-text">删除后任务记录会从列表移除，无法恢复。</p>
+          <template #actions>
+            <m3e-button variant="text" @click="confirmDelete = null">取消</m3e-button>
+            <m3e-button variant="filled" @click="confirmRemoveTask">
+              <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
+              删除
             </m3e-button>
           </template>
         </AppDialog>
@@ -1424,18 +1690,6 @@ onUnmounted(() => {
                       :title="statusOf(t.status).label"
                       :aria-label="statusOf(t.status).label"
                     />
-                    <m3e-icon-button
-                      v-if="canMarkComplete(t.status) && !isDispatching(t.id)"
-                      size="extra-small"
-                      aria-label="标记完成"
-                      :disabled="isCompleting(t.id)"
-                      @click.stop="markCompleteTask(t)"
-                    >
-                      <m3e-icon variant="rounded"
-                        :class="{ spin: isCompleting(t.id) }"
-                        :name="isCompleting(t.id) ? 'progress_activity' : 'task_alt'"
-                      ></m3e-icon>
-                    </m3e-icon-button>
                   </span>
                 </span>
                 <span class="tmeta">
@@ -1474,26 +1728,44 @@ onUnmounted(() => {
                 </div>
 
                 <div class="row action-row">
+                  <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
+                  <template v-if="sel.status === 'draft'">
+                    <m3e-button
+                      variant="filled"
+                      :disabled="!canEditTask(sel)"
+                      title="继续编辑草稿"
+                      @click="startEdit(sel)"
+                    >
+                      <m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>
+                      继续编辑
+                    </m3e-button>
+                    <m3e-button
+                      variant="tonal"
+                      :disabled="!canDispatchTask(sel)"
+                      :title="dispatchBlockReason(sel)"
+                      @click="askDispatch(sel)"
+                    >
+                      <m3e-icon variant="rounded"
+                        slot="icon"
+                        :class="{ spin: isDispatching(sel.id) }"
+                        :name="isDispatching(sel.id) ? 'progress_activity' : dispatchActionOf(sel).icon"
+                      ></m3e-icon>
+                      {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
+                    </m3e-button>
+                  </template>
                   <m3e-button
+                    v-else
                     variant="filled"
-                    :disabled="
-                      isDispatching(sel.id) ||
-                      sel.status === 'running' ||
-                      !(agents.find((a) => a.id === sel.agent)?.ok === true)
-                    "
-                    :title="
-                      agents.find((a) => a.id === sel.agent)?.ok === true
-                        ? ''
-                        : '先让该 Agent 通过自检'
-                    "
-                    @click="onPrimary(sel)"
+                    :disabled="!canDispatchTask(sel)"
+                    :title="dispatchBlockReason(sel)"
+                    @click="askDispatch(sel)"
                   >
                     <m3e-icon variant="rounded"
                       slot="icon"
                       :class="{ spin: isDispatching(sel.id) }"
-                      :name="isDispatching(sel.id) ? 'progress_activity' : primaryIcon(sel)"
+                      :name="isDispatching(sel.id) ? 'progress_activity' : dispatchActionOf(sel).icon"
                     ></m3e-icon>
-                    {{ primaryLabel(sel) }}
+                    {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                   </m3e-button>
                   <m3e-icon-button
                     v-if="sel.status === 'review' && sel.branch"
@@ -1538,13 +1810,15 @@ onUnmounted(() => {
                     variant="tonal"
                     aria-label="查看事件流"
                     title="查看事件流"
-                    @click="mode = 'activity'"
+                    @click="openActivity(sel)"
                   >
                     <m3e-icon variant="rounded" name="timeline"></m3e-icon>
                   </m3e-icon-button>
                   <span class="grow"></span>
                   <m3e-icon-button
+                    v-if="sel.status !== 'draft'"
                     aria-label="编辑"
+                    title="编辑"
                     :disabled="!canEditTask(sel)"
                     @click="startEdit(sel)"
                   >
@@ -1552,6 +1826,7 @@ onUnmounted(() => {
                   </m3e-icon-button>
                   <m3e-icon-button
                     aria-label="删除"
+                    title="删除"
                     :disabled="taskBusy(sel.id)"
                     @click="removeTask(sel)"
                   >
@@ -1569,7 +1844,6 @@ onUnmounted(() => {
                   :selected="detailTab === t.value"
                   @click="detailTab = t.value"
                 >
-                  <m3e-icon variant="rounded" slot="icon" :name="t.icon"></m3e-icon>
                   {{ t.label }}
                 </m3e-tab>
 
@@ -1764,20 +2038,21 @@ onUnmounted(() => {
                             <m3e-button
                               variant="filled"
                               size="extra-small"
-                              :disabled="isDispatching(sel.id)"
-                              @click="approveAndStart(sel)"
+                              :disabled="!canDispatchTask(sel)"
+                              :title="dispatchBlockReason(sel)"
+                              @click="askDispatch(sel)"
                             >
                               <m3e-icon variant="rounded"
                                 slot="icon"
                                 :class="{ spin: isDispatching(sel.id) }"
                                 :name="isDispatching(sel.id) ? 'progress_activity' : 'play_arrow'"
                               ></m3e-icon>
-                              批准开工
+                              {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
                             </m3e-button>
                             <m3e-button
                               variant="text"
                               size="extra-small"
-                              :disabled="isDispatching(sel.id)"
+                              :disabled="!canDispatchTask(sel)"
                               @click="propose(sel)"
                             >
                               <m3e-icon variant="rounded" slot="icon" name="autorenew"></m3e-icon>
@@ -2011,6 +2286,7 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
+  padding-bottom: 96px;
 }
 
 .tasks-page.fixed-layout .detail-col {
@@ -2229,9 +2505,9 @@ onUnmounted(() => {
 
 /* 新建任务弹窗：与地图页一致的板块包裹与并行布局 */
 .sector-atlas {
-  padding: 12px;
-  border-radius: var(--r-xl);
-  background: var(--surface-container);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
 }
 
 .sector-blocks {
@@ -2429,7 +2705,7 @@ onUnmounted(() => {
   flex-direction: column;
   align-self: stretch;
   gap: 14px;
-  padding: 16px 20px 20px;
+  padding: 16px 20px 96px;
 }
 
 .detail-head {
@@ -2789,39 +3065,216 @@ onUnmounted(() => {
   flex: none;
 }
 
-.dlg-body.form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+/* 任务弹窗：分组卡片布局，左列配置、右列内容 */
+.task-form {
   min-width: 0;
+  padding: 2px 2px 4px;
 }
 
-/* 任务弹窗：左列配置，右列说明 */
-.edit-cols {
+.form-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
+  gap: 18px;
   align-items: start;
 }
 
-.edit-col {
+.form-col {
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
 }
 
-.edit-sec {
+.fcard {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container);
+}
+
+.fcard-head {
+  display: flex;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-@media (max-width: 820px) {
-  .edit-cols {
+.fcard-ic {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+}
+
+.fcard-ic m3e-icon {
+  --m3e-icon-size: 16px;
+}
+
+.fcard-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.fcard-hint {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+.fcard .two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.fcard .chips {
+  gap: 6px;
+}
+
+.agent-hint {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.fcard .sector-atlas {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fcard .sector-blocks {
+  gap: 8px;
+}
+
+.fcard .ref-chips {
+  max-height: 104px;
+  overflow-y: auto;
+}
+
+.workspace-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 4px;
+}
+
+.workspace-row m3e-icon {
+  --m3e-icon-size: 16px;
+  flex: none;
+  color: var(--on-surface-variant);
+  margin-top: 1px;
+}
+
+.workspace-row .flabel {
+  flex: none;
+}
+
+.workspace-row .path-preview {
+  color: var(--on-surface-variant);
+  line-height: 18px;
+}
+
+@media (max-width: 760px) {
+  .form-cols {
     grid-template-columns: 1fr;
   }
+}
+
+/* 派发确认弹窗 */
+.disp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 2px 2px 4px;
+}
+
+.disp-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+}
+
+.disp-row {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.disp-row .dk {
+  flex: none;
+  width: 38px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.disp-row .dv {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+  user-select: text;
+}
+
+.goal-prev {
+  max-height: 132px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.disp-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 19px;
+  color: var(--on-surface-variant);
+}
+
+.disp-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.disp-block m3e-icon {
+  --m3e-icon-size: 16px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.dlg-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
 }
 
 .spin {

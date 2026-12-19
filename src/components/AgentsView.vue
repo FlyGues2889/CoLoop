@@ -6,6 +6,7 @@ import AgentLogo from "./AgentLogo.vue";
 import PageHeader from "./PageHeader.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project", null);
@@ -110,18 +111,23 @@ onMounted(refresh);
 <template>
   <div class="page agents-page">
     <LoadingOverlay :show="loading" label="正在加载 Agent…" />
-    <PageHeader title="Agent">
-      <template #actions>
-        <m3e-button variant="tonal" :disabled="anyRunning" @click="runAll">
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: anyRunning }"
-            :name="anyRunning ? 'progress_activity' : 'health_and_safety'"
-          ></m3e-icon>
-          {{ anyRunning ? "自检中" : "全部自检" }}
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="Agent" />
+
+    <!-- 右下角 FAB：主动作（全部自检，medium） -->
+    <PageFab v-if="agents.length">
+      <m3e-fab
+        variant="primary"
+        :disabled="anyRunning"
+        :aria-label="anyRunning ? '自检中' : '全部自检'"
+        :title="anyRunning ? '自检中' : '全部自检'"
+        @click="runAll"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: anyRunning }"
+          :name="anyRunning ? 'progress_activity' : 'health_and_safety'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <div class="stack">
       <m3e-card
@@ -218,6 +224,9 @@ onMounted(refresh);
 </template>
 
 <style scoped>
+.agents-page {
+  padding-bottom: 96px;
+}
 .agents-page {
   max-width: 940px;
 }

@@ -7,6 +7,7 @@ import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
@@ -16,6 +17,7 @@ import { useProjectMemory } from "../composables/useProjectMemory.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+const openTask = inject("openTask", (id) => go("tasks"));
 
 /* 项目记忆：分支页停留在哪个筛选 */
 const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
@@ -448,23 +450,24 @@ function pathSegs(p) {
 <template>
   <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
     <LoadingOverlay :show="loading" label="正在加载分支…" />
-    <PageHeader title="分支">
-      <template #actions>
-        <m3e-button
-          v-if="proj.root"
-          variant="tonal"
-          :disabled="refreshing"
-          @click="refresh({ manual: true })"
-        >
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: refreshing }"
-            :name="refreshing ? 'progress_activity' : 'refresh'"
-          ></m3e-icon>
-          {{ refreshing ? "刷新中" : "刷新" }}
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader title="分支" />
+
+    <!-- 右下角 FAB：刷新分支 -->
+    <PageFab v-if="proj.root">
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="refreshing"
+        :aria-label="refreshing ? '刷新中' : '刷新分支'"
+        :title="refreshing ? '刷新中' : '刷新分支'"
+        @click="refresh({ manual: true })"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: refreshing }"
+          :name="refreshing ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <EmptyState
       v-if="!proj.root"
@@ -536,28 +539,6 @@ function pathSegs(p) {
                       }}</span>
                       <span class="trail">
                         <StatusChip :tone="it.pill.cls">{{ it.pill.text }}</StatusChip>
-                        <m3e-icon-button
-                          v-if="it.task && canMarkComplete(it.task.status)"
-                          size="extra-small"
-                          aria-label="标记完成"
-                          :disabled="isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)"
-                          @click.stop="
-                            it.kind === 'branch'
-                              ? markCompleteBranch(it.branch.name)
-                              : markCompleteTask(it.task)
-                          "
-                        >
-                          <m3e-icon variant="rounded"
-                            :class="{
-                              spin: isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id),
-                            }"
-                            :name="
-                              isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)
-                                ? 'progress_activity'
-                                : 'task_alt'
-                            "
-                          ></m3e-icon>
-                        </m3e-icon-button>
                       </span>
                     </span>
                     <span class="tmeta">
@@ -606,7 +587,9 @@ function pathSegs(p) {
                   </m3e-button>
                   <m3e-icon-button
                     v-if="sel.task && canMarkComplete(sel.task.status)"
+                    variant="tonal"
                     aria-label="标记完成"
+                    title="标记完成"
                     :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
                     @click="markCompleteBranch(sel.branch.name)"
                   >
@@ -631,7 +614,7 @@ function pathSegs(p) {
                     v-if="sel.task"
                     variant="text"
                     size="extra-small"
-                    @click="go('tasks')"
+                    @click="openTask(sel.task.id)"
                   >
                     <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
                     去任务
@@ -705,9 +688,16 @@ function pathSegs(p) {
                   </div>
                   <StatusChip :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</StatusChip>
                 </div>
-                <div v-if="canMarkComplete(sel.task.status)" class="row ops">
+                <div class="row ops">
+                  <m3e-button variant="tonal" @click="openTask(sel.task.id)">
+                    <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+                    去任务
+                  </m3e-button>
                   <m3e-icon-button
+                    v-if="canMarkComplete(sel.task.status)"
+                    variant="tonal"
                     aria-label="标记完成"
+                    title="标记完成"
                     :disabled="isCompleting(sel.task.id)"
                     @click="markCompleteTask(sel.task)"
                   >
@@ -762,7 +752,7 @@ function pathSegs(p) {
         <div class="dlg-sub">{{ confirmDel ? confirmDel.branch : "" }}</div>
       </template>
 
-      <p v-if="confirmDel" class="tiny">
+      <p v-if="confirmDel" class="del-text">
         <template v-if="taskFor(confirmDel.branch)">
           关联任务「{{ taskFor(confirmDel.branch).title }}」会标记为已终止。
         </template>
@@ -811,6 +801,7 @@ function pathSegs(p) {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
+  padding-bottom: 96px;
 }
 
 .br-page.fixed-layout .detail-col {
@@ -969,7 +960,7 @@ function pathSegs(p) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px 20px 20px;
+  padding: 16px 20px 96px;
 }
 
 .detail-head {
@@ -1118,6 +1109,13 @@ function pathSegs(p) {
   flex: none;
 }
 
+.del-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+}
 </style>
 
 <style scoped>
@@ -1190,5 +1188,12 @@ function pathSegs(p) {
   .spin {
     animation: none;
   }
+}
+.del-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
 }
 </style>

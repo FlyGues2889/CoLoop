@@ -7,9 +7,13 @@ import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
 
-defineProps({ embedded: { type: Boolean, default: false } });
+const props = defineProps({
+  embedded: { type: Boolean, default: false },
+  focusSession: { type: String, default: "" },
+});
 const go = inject("go", () => {});
 
 const sessions = ref([]);
@@ -56,9 +60,14 @@ async function load() {
   try {
     sessions.value = await invoke("audit_sessions", { limit: 40 });
     if (sessions.value.length) {
-      const has = sessions.value.some((s) => s.session_id === selectedId.value);
-      const keep = autoFollow.value || !has ? sessions.value[0].session_id : selectedId.value;
-      await pick(keep, false);
+      const focus = props.focusSession;
+      if (focus && sessions.value.some((s) => s.session_id === focus)) {
+        await pick(focus, true);
+      } else {
+        const has = sessions.value.some((s) => s.session_id === selectedId.value);
+        const keep = autoFollow.value || !has ? sessions.value[0].session_id : selectedId.value;
+        await pick(keep, false);
+      }
     } else {
       selectedId.value = null;
       events.value = [];
@@ -106,18 +115,23 @@ onUnmounted(() => {
       :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'"
       :local="embedded"
     />
-    <PageHeader v-if="!embedded" title="活动">
-      <template #actions>
-        <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon variant="rounded"
-            slot="icon"
-            :class="{ spin: loading }"
-            :name="loading ? 'progress_activity' : 'refresh'"
-          ></m3e-icon>
-          {{ loading ? "加载中" : "刷新" }}
-        </m3e-button>
-      </template>
-    </PageHeader>
+    <PageHeader v-if="!embedded" title="活动" />
+
+    <PageFab v-if="!embedded">
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="loading"
+        :aria-label="loading ? '加载中' : '刷新活动'"
+        :title="loading ? '加载中' : '刷新活动'"
+        @click="load"
+      >
+        <m3e-icon variant="rounded"
+          :class="{ spin: loading }"
+          :name="loading ? 'progress_activity' : 'refresh'"
+        ></m3e-icon>
+      </m3e-fab>
+    </PageFab>
 
     <EmptyState
       v-if="!sessions.length && !loading"
@@ -223,6 +237,7 @@ onUnmounted(() => {
 <style scoped>
 .act-page {
   max-width: 1020px;
+  padding-bottom: 96px;
 }
 
 .act-embed {
