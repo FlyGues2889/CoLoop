@@ -38,14 +38,14 @@ const selectedKey = ref("");
 const filter = ref("all");
 
 const STATUS = {
-  draft: { label: "草稿", cls: "neutral" },
-  awaiting_approval: { label: "待审批", cls: "warn" },
-  running: { label: "执行中", cls: "accent" },
-  review: { label: "待审查", cls: "warn" },
-  merged: { label: "已合并", cls: "ok" },
-  completed: { label: "已完成", cls: "ok" },
-  terminated: { label: "已终止", cls: "neutral" },
-  failed: { label: "失败", cls: "bad" },
+  draft: { label: "草稿", cls: "neutral", icon: "draft" },
+  awaiting_approval: { label: "待审批", cls: "warn", icon: "pending_actions" },
+  running: { label: "执行中", cls: "accent", icon: "progress_activity" },
+  review: { label: "待审查", cls: "warn", icon: "rate_review" },
+  merged: { label: "已合并", cls: "ok", icon: "merge" },
+  completed: { label: "已完成", cls: "ok", icon: "task_alt" },
+  terminated: { label: "已终止", cls: "neutral", icon: "block" },
+  failed: { label: "失败", cls: "bad", icon: "error" },
 };
 const DONE_STATUSES = ["merged", "completed"];
 
@@ -64,7 +64,7 @@ function setCompleting(key, on) {
 }
 
 function statusOf(s) {
-  return STATUS[s] || { label: s || "未知", cls: "neutral" };
+  return STATUS[s] || { label: s || "未知", cls: "neutral", icon: "help" };
 }
 
 const FILTERS = [
@@ -106,7 +106,7 @@ const sections = computed(() => {
           kind: "branch",
           branch: b,
           task: t,
-          pill: { cls: "accent", text: "任务分支" },
+          pill: { cls: "accent", text: "任务分支", icon: "call_split" },
           sub: t ? t.title : "未关联任务",
           time: b.time,
         };
@@ -122,8 +122,8 @@ const sections = computed(() => {
         task: taskFor(b.name),
         pill:
           b.name === info.value.branch
-            ? { cls: "ok", text: "当前" }
-            : { cls: "neutral", text: "分支" },
+            ? { cls: "ok", text: "当前", icon: "check_circle" }
+            : { cls: "neutral", text: "分支", icon: "alt_route" },
         sub: b.subject || "无提交",
         time: b.time,
       })),
@@ -136,7 +136,11 @@ const sections = computed(() => {
         kind: "history",
         task: t,
         branchName: t.branch,
-        pill: { cls: statusOf(t.status).cls, text: statusOf(t.status).label },
+        pill: {
+          cls: statusOf(t.status).cls,
+          text: statusOf(t.status).label,
+          icon: statusOf(t.status).icon,
+        },
         sub: t.title,
         time: t.updated_at,
       })),
@@ -187,24 +191,47 @@ function ensureSelection() {
 
 function gatePre(branch) {
   const p = pre.value[branch];
-  if (!p || p.loading) return { cls: "wait", text: "预检中" };
-  if (p.error) return { cls: "bad", text: p.error };
-  if (p.clean) return { cls: "ok", text: "无冲突" };
-  return { cls: "bad", text: `冲突：${(p.conflicts || []).join("、") || p.message}` };
+  if (!p || p.loading) return { cls: "wait", text: "预检中", icon: "hourglass_top" };
+  if (p.error) return { cls: "bad", text: p.error, icon: "error" };
+  if (p.clean) return { cls: "ok", text: "无冲突", icon: "check_circle" };
+  return { cls: "bad", text: `冲突：${(p.conflicts || []).join("、") || p.message}`, icon: "error" };
 }
 
 function gateAcceptance(branch) {
   const t = taskFor(branch);
-  if (!t) return { cls: "neutral", text: "未关联任务" };
-  if (!t.acceptance.length) return { cls: "ok", text: "无验收标准" };
+  if (!t) return { cls: "neutral", text: "未关联任务", icon: "link_off" };
+  if (!t.acceptance.length) return { cls: "ok", text: "无验收标准", icon: "check_circle" };
   const done = t.acceptance.filter((a) => a.done).length;
-  if (done === t.acceptance.length) return { cls: "ok", text: `${done}/${t.acceptance.length} 全部勾选` };
-  return { cls: "wait", text: `${done}/${t.acceptance.length} 未完成` };
+  if (done === t.acceptance.length) {
+    return { cls: "ok", text: `${done}/${t.acceptance.length} 全部勾选`, icon: "check_circle" };
+  }
+  return { cls: "wait", text: `${done}/${t.acceptance.length} 未完成`, icon: "pending_actions" };
 }
 
 function gateTest() {
-  return { cls: "neutral", text: "未配置" };
+  return { cls: "neutral", text: "未配置", icon: "radio_button_unchecked" };
 }
+
+/* 分支详情里的三项门禁：冲突预检 / 验收标准 / 测试通过 */
+const selGates = computed(() => {
+  const s = sel.value;
+  if (!s || s.kind !== "branch" || !s.task) return [];
+  const b = s.branch.name;
+  return [
+    { key: "pre", label: "冲突预检", ...gatePre(b) },
+    { key: "accept", label: "验收标准", ...gateAcceptance(b) },
+    { key: "test", label: "测试通过", ...gateTest() },
+  ];
+});
+
+/* 分支详情头部的徽标：当前分支 / 任务分支 / 普通分支 */
+const selBranchBadge = computed(() => {
+  const s = sel.value;
+  if (!s || s.kind !== "branch") return { cls: "neutral", icon: "alt_route", label: "分支" };
+  if (s.branch.name === info.value?.branch) return { cls: "ok", icon: "check_circle", label: "当前分支" };
+  if (s.branch.name.startsWith("task/")) return { cls: "accent", icon: "call_split", label: "任务分支" };
+  return { cls: "neutral", icon: "alt_route", label: "分支" };
+});
 
 /* 合并/删除的前置条件；返回空串表示可执行 */
 function blockReason(branch) {
@@ -545,7 +572,13 @@ function pathSegs(p) {
                         it.kind === "branch" ? it.branch.name : it.branchName
                       }}</span>
                       <span class="trail">
-                        <StatusChip :tone="it.pill.cls">{{ it.pill.text }}</StatusChip>
+                        <StatusChip
+                          plain
+                          :tone="it.pill.cls"
+                          :icon="it.pill.icon"
+                          :title="it.pill.text"
+                          :aria-label="it.pill.text"
+                        />
                       </span>
                     </span>
                     <span slot="supporting-text" class="tmeta">
@@ -574,9 +607,13 @@ function pathSegs(p) {
                   <div class="grow">
                     <h3 class="mono">{{ sel.branch.name }}</h3>
                   </div>
-                  <StatusChip :tone="sel.branch.name === info.branch ? 'ok' : 'accent'">
-                    {{ sel.branch.name === info.branch ? "当前" : "分支" }}
-                  </StatusChip>
+                  <StatusChip
+                    plain
+                    :tone="selBranchBadge.cls"
+                    :icon="selBranchBadge.icon"
+                    :title="selBranchBadge.label"
+                    :aria-label="selBranchBadge.label"
+                  />
                 </div>
 
                 <div class="row ops">
@@ -657,21 +694,28 @@ function pathSegs(p) {
 
                 <template v-if="sel.task">
                   <div class="task-line">
-                    <StatusChip :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</StatusChip>
+                    <StatusChip
+                      plain
+                      :tone="statusOf(sel.task.status).cls"
+                      :icon="statusOf(sel.task.status).icon"
+                      :title="statusOf(sel.task.status).label"
+                      :aria-label="statusOf(sel.task.status).label"
+                    />
                     <b>{{ sel.task.title }}</b>
                   </div>
                   <div class="gates">
-                    <div class="gate">
-                      <span class="gk">冲突预检</span>
-                      <StatusChip :tone="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</StatusChip>
-                    </div>
-                    <div class="gate">
-                      <span class="gk">验收标准</span>
-                      <StatusChip :tone="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</StatusChip>
-                    </div>
-                    <div class="gate">
-                      <span class="gk">测试通过</span>
-                      <StatusChip :tone="gateTest().cls">{{ gateTest().text }}</StatusChip>
+                    <div v-for="g in selGates" :key="g.key" class="gate">
+                      <span class="gk">{{ g.label }}</span>
+                      <span class="gate-val">
+                        <StatusChip
+                          plain
+                          :tone="g.cls"
+                          :icon="g.icon"
+                          :title="g.text"
+                          :aria-label="g.text"
+                        />
+                        <span class="gtext">{{ g.text }}</span>
+                      </span>
                     </div>
                   </div>
                 </template>
@@ -696,7 +740,13 @@ function pathSegs(p) {
                     <h3>{{ sel.task.title }}</h3>
                     <span class="mono tiny">{{ sel.task.id }}</span>
                   </div>
-                  <StatusChip :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</StatusChip>
+                  <StatusChip
+                    plain
+                    :tone="statusOf(sel.task.status).cls"
+                    :icon="statusOf(sel.task.status).icon"
+                    :title="statusOf(sel.task.status).label"
+                    :aria-label="statusOf(sel.task.status).label"
+                  />
                 </div>
                 <div class="row ops">
                   <m3e-button variant="tonal" @click="openTask(sel.task.id)">
@@ -914,7 +964,8 @@ function pathSegs(p) {
 }
 
 .ttl {
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -985,15 +1036,15 @@ function pathSegs(p) {
 
 .detail-head h3 {
   margin: 0;
-  font-size: 18px;
-  line-height: 26px;
-  font-weight: 600;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
   word-break: break-all;
 }
 
 .goal {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
   white-space: pre-wrap;
@@ -1024,8 +1075,8 @@ function pathSegs(p) {
 }
 
 .mv {
-  font-size: 12.5px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
   overflow-wrap: break-word;
   min-width: 0;
 }
@@ -1049,7 +1100,8 @@ function pathSegs(p) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .task-line b {
@@ -1073,13 +1125,28 @@ function pathSegs(p) {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .gk {
   width: 72px;
   flex: none;
   color: var(--on-surface-variant);
+}
+
+.gate-val {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gtext {
+  min-width: 0;
+  color: var(--on-surface);
+  word-break: break-word;
 }
 
 .commits {
@@ -1094,7 +1161,8 @@ function pathSegs(p) {
   gap: 10px;
   padding: 7px 10px;
   border-radius: var(--r-md);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
   min-width: 0;
 }
 
@@ -1105,6 +1173,7 @@ function pathSegs(p) {
 .chash {
   flex: none;
   font-size: 12px;
+  line-height: 16px;
   color: var(--primary);
   user-select: text;
 }
@@ -1118,7 +1187,7 @@ function pathSegs(p) {
 
 .del-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
   white-space: pre-wrap;
@@ -1127,6 +1196,12 @@ function pathSegs(p) {
 
 <style scoped>
 /* m3e 元素接入后的补充样式：分段列表，容器色 / 形状 / 文本色走 m3e 的 list 令牌 */
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .branch-list {
   flex: none;
   overflow: visible;
@@ -1200,7 +1275,7 @@ function pathSegs(p) {
 }
 .del-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
   white-space: pre-wrap;

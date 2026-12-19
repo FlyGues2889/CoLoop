@@ -48,15 +48,16 @@ defineProps({
 
 .empty-title {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
 }
 
 .empty-sub {
   margin: 0;
   max-width: 420px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 16px;
   opacity: 0.8;
 }
 

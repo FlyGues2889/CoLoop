@@ -252,13 +252,19 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 </template>
 
 <style scoped>
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .kb-page {
   max-width: 880px;
 }
 
 .kb-intro {
   margin: -8px 0 14px;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
 }
@@ -327,7 +333,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 }
 
 .kicon .material-symbols-rounded {
-  font-size: 17px;
+  font-size: 18px;
 }
 
 .kicon.consensus {
@@ -337,8 +343,8 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 .ktext {
   margin: 0 0 3px;
-  font-size: 13.5px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 20px;
   word-break: break-word;
   user-select: text;
 }
@@ -364,15 +370,10 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 }
 .del-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
   word-break: break-word;
   user-select: text;
-}
-.dlg-title {
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
 }
 </style>

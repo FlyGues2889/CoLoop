@@ -20,8 +20,8 @@ defineProps({
   display: flex;
   flex-direction: column;
   gap: 5px;
-  font-size: 12.5px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .meta-row {

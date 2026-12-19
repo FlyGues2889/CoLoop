@@ -322,6 +322,7 @@ onMounted(load);
   background: var(--surface-container-highest);
   color: var(--on-surface-variant);
   font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
 }
 
@@ -331,7 +332,7 @@ onMounted(load);
 }
 
 .no .material-symbols-rounded-fill {
-  font-size: 15px;
+  font-size: 16px;
 }
 
 .srow {
@@ -343,6 +344,7 @@ onMounted(load);
 
 .stitle {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 
@@ -359,6 +361,7 @@ onMounted(load);
 
 .rowtitle {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 

@@ -48,8 +48,8 @@ defineProps({
 
 .loading-status {
   margin: 0;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   letter-spacing: 0.02em;
   color: var(--on-surface-variant);
   user-select: none;

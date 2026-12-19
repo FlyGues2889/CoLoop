@@ -22,7 +22,6 @@ const style = computed(() => {
   const s = {
     "--m3e-dialog-max-width": `min(${props.maxWidth}, calc(100vw - 48px))`,
     "--m3e-dialog-max-height": `min(${props.maxHeight}, calc(100vh - 48px))`,
-    "--dlg-body-max": `calc(min(${props.maxHeight}, calc(100vh - 48px)) - 164px)`,
   };
   if (props.minWidth) s["--m3e-dialog-min-width"] = `min(${props.minWidth}, calc(100vw - 48px))`;
   return s;
@@ -58,7 +57,7 @@ function onClosed() {
     @closed="onClosed"
   >
     <div v-if="$slots.header" slot="header" class="dlg-header"><slot name="header" /></div>
-    <div class="dlg-scroll scroll-y">
+    <div class="dlg-scroll">
       <slot />
     </div>
     <div v-if="$slots.actions" slot="actions" class="dlg-actions"><slot name="actions" /></div>
@@ -74,8 +73,8 @@ function onClosed() {
 }
 
 .dlg-header :deep(.dlg-title) {
-  font-size: 20px;
-  line-height: 28px;
+  font-size: 24px;
+  line-height: 32px;
   font-weight: 600;
 }
 
@@ -94,15 +93,10 @@ function onClosed() {
   flex-wrap: wrap;
 }
 
-/* 正文滚动区：弹窗固定头尾，只滚动中间内容 */
+/* 正文区：滚动由 m3e-dialog 自带的 scroll-container（.content）统一承担，
+   这里只做内容包裹，不再叠加第二层可滚动父容器 */
 .dlg-scroll {
-  max-height: max(180px, var(--dlg-body-max, calc(100vh - 220px)));
-  overflow-y: auto;
-  overflow-x: hidden;
-  overscroll-behavior: contain;
-  padding: 2px 4px 4px 2px;
-  margin-right: -4px;
   min-width: 0;
-  flex: 1 1 auto;
+  padding: 2px 0 4px;
 }
 </style>

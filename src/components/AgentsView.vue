@@ -225,6 +225,12 @@ onMounted(refresh);
 </template>
 
 <style scoped>
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .agents-page {
   padding-bottom: 96px;
 }
@@ -287,8 +293,8 @@ onMounted(refresh);
 }
 
 .name {
-  font-size: 15px;
-  line-height: 22px;
+  font-size: 16px;
+  line-height: 24px;
   font-weight: 600;
 }
 
@@ -328,14 +334,15 @@ onMounted(refresh);
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 
 .pdetail {
   margin-top: 3px;
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 16px;
   color: var(--on-surface-variant);
   word-break: break-word;
   user-select: text;
@@ -347,7 +354,8 @@ onMounted(refresh);
   gap: 8px;
   margin: 0;
   padding: 6px 4px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   color: var(--on-surface-variant);
 }
 
