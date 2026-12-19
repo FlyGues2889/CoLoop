@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, onUnmounted, inject } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
@@ -44,6 +44,14 @@ const DETAIL_TABS = [
   { value: "reply", label: "回复" },
 ];
 const editing = ref(null);
+/* 弹窗里的下拉：等宿主挂上再把选项塞进去，m3e-dropdown 才会回填选中项 */
+const editDdReady = ref(false);
+function armEditDd() {
+  editDdReady.value = false;
+  nextTick(() => {
+    editDdReady.value = true;
+  });
+}
 const savingNew = ref(false);
 const activitySession = ref("");
 /* 派发确认弹窗：记录目标任务 id，随任务列表更新保持同步 */
@@ -540,6 +548,7 @@ async function startNew() {
     sectors,
     refs: [],
   };
+  armEditDd();
   ensureModels(editing.value.agent);
   loadPaths();
 }
@@ -565,6 +574,7 @@ function startEdit(t) {
     sectors: taskSectors(t),
     refs: [...(t.refs || [])],
   };
+  armEditDd();
   ensureModels(t.agent);
   loadPaths();
 }
@@ -1239,148 +1249,200 @@ onUnmounted(() => {
           <div v-if="editing" class="task-form">
             <div class="form-cols">
               <div class="form-col">
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">category</span></span>
-                    <span class="fcard-title">分类</span>
-                  </div>
-                  <m3e-filter-chip-set
-                    class="chips"
-                    aria-label="任务分类"
-                    @change="
-                      $event.target.value === '__custom__'
-                        ? pickCustomCategory()
-                        : $event.target.value && pickCategory($event.target.value)
-                    "
-                  >
-                    <m3e-filter-chip
-                      v-for="c in CATEGORIES"
-                      :key="c"
-                      :value="c"
-                      :selected="!editing.customCategory && editing.title === c"
-                    >
-                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
-                      {{ c }}
-                    </m3e-filter-chip>
-                    <m3e-filter-chip value="__custom__" :selected="editing.customCategory">
-                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
-                      自定义
-                    </m3e-filter-chip>
-                  </m3e-filter-chip-set>
-                  <m3e-text-field
-                    v-if="editing.customCategory"
-                    label="自定义分类"
-                    hide-label
-                    variant="filled"
-                    :value="editing.title"
-                    placeholder="例如：性能优化"
-                    @input="editing.title = $event.target.value"
-                  ></m3e-text-field>
-                </section>
-
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">smart_toy</span></span>
-                    <span class="fcard-title">Agent 配置</span>
-                  </div>
-                  <FieldRow label="执行 Agent">
-                    <m3e-filter-chip-set
-                      class="chips"
-                      aria-label="执行 Agent"
-                      @change="
-                        $event.target.value &&
-                          pickAgent(agents.find((a) => a.id === $event.target.value))
-                      "
-                    >
-                      <m3e-filter-chip
-                        v-for="a in agents"
-                        :key="a.id"
-                        :value="a.id"
-                        :selected="editing.agent === a.id"
-                        :disabled="!(a.exists && a.ok === true)"
-                        :title="a.ok === true ? '' : '未通过自检'"
+                <m3e-list variant="segmented" class="form-list" aria-label="分类">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">category</span>
+                    </span>
+                    <span class="fl-title">分类</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-filter-chip-set
+                        class="chips"
+                        aria-label="任务分类"
+                        @change="
+                          $event.target.value === '__custom__'
+                            ? pickCustomCategory()
+                            : $event.target.value && pickCategory($event.target.value)
+                        "
                       >
-                        {{ a.display }}
-                      </m3e-filter-chip>
-                    </m3e-filter-chip-set>
-                  </FieldRow>
-                  <div class="two">
-                    <FieldRow label="模型">
+                        <m3e-filter-chip
+                          v-for="c in CATEGORIES"
+                          :key="c"
+                          :value="c"
+                          :selected="!editing.customCategory && editing.title === c"
+                        >
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
+                          {{ c }}
+                        </m3e-filter-chip>
+                        <m3e-filter-chip value="__custom__" :selected="editing.customCategory">
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
+                          自定义
+                        </m3e-filter-chip>
+                      </m3e-filter-chip-set>
+                      <m3e-text-field
+                        v-if="editing.customCategory"
+                        label="自定义分类"
+                        hide-label
+                        variant="filled"
+                        :value="editing.title"
+                        placeholder="例如：性能优化"
+                        @input="editing.title = $event.target.value"
+                      ></m3e-text-field>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
+
+                <m3e-list variant="segmented" class="form-list" aria-label="Agent 配置">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">smart_toy</span>
+                    </span>
+                    <span class="fl-title">执行 Agent</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-filter-chip-set
+                        class="chips"
+                        aria-label="执行 Agent"
+                        @change="
+                          $event.target.value &&
+                            pickAgent(agents.find((a) => a.id === $event.target.value))
+                        "
+                      >
+                        <m3e-filter-chip
+                          v-for="a in agents"
+                          :key="a.id"
+                          :value="a.id"
+                          :selected="editing.agent === a.id"
+                          :disabled="!(a.exists && a.ok === true)"
+                          :title="a.ok === true ? '' : '未通过自检'"
+                        >
+                          {{ a.display }}
+                        </m3e-filter-chip>
+                      </m3e-filter-chip-set>
+                      <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
+                        还没有通过自检的 Agent，先到 Agent 页完成自检才能保存任务。
+                      </p>
+                    </span>
+                  </m3e-list-item>
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">memory</span>
+                    </span>
+                    <span class="fl-title">模型</span>
+                    <span slot="supporting-text" class="fl-body">
                       <m3e-dropdown
                         label="模型"
                         hide-label
+                        hide-subscript="always"
                         :value="editing.model || DEFAULT_OPT"
                         @change="setEditModel($event.target.value)"
                       >
-                        <m3e-option
-                          v-for="o in modelSelectOptions(editing.agent)"
-                          :key="o.value"
-                          :value="o.value"
-                          :disabled="o.disabled"
-                        >
-                          {{ o.label }}
-                        </m3e-option>
+                        <template v-if="editDdReady">
+                          <m3e-option
+                            v-for="o in modelSelectOptions(editing.agent)"
+                            :key="o.value"
+                            :value="o.value"
+                            :disabled="o.disabled"
+                          >
+                            {{ o.label }}
+                          </m3e-option>
+                        </template>
                       </m3e-dropdown>
-                    </FieldRow>
-                    <FieldRow
-                      :label="`思考强度${thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : ''}`"
-                    >
+                    </span>
+                  </m3e-list-item>
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">psychology</span>
+                    </span>
+                    <span class="fl-title">
+                      思考强度{{ thoughtInfo(editing.agent)?.name ? ` · ${thoughtInfo(editing.agent).name}` : "" }}
+                    </span>
+                    <span slot="supporting-text" class="fl-body">
                       <m3e-dropdown
                         label="思考强度"
                         hide-label
+                        hide-subscript="always"
                         :value="editing.thoughtLevel || DEFAULT_OPT"
                         :disabled="!thoughtOptions(editing.agent).length"
                         @change="setEditThought($event.target.value)"
                       >
-                        <m3e-option
-                          v-for="o in thoughtSelectOptions(editing.agent)"
-                          :key="o.value"
-                          :value="o.value"
-                          :disabled="o.disabled"
-                        >
-                          {{ o.label }}
-                        </m3e-option>
-                      </m3e-dropdown>
-                    </FieldRow>
-                  </div>
-                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    还没有通过自检的 Agent，先到 Agent 页完成自检才能保存任务。
-                  </p>
-                </section>
-
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">view_module</span></span>
-                    <span class="fcard-title">板块</span>
-                  </div>
-                  <FieldRow label="板块决定方式">
-                    <m3e-filter-chip-set
-                      class="chips"
-                      aria-label="板块决定方式"
-                      @change="$event.target.value && setSectorMode($event.target.value)"
-                    >
-                      <m3e-filter-chip value="fixed" :selected="editing.sectorMode === 'fixed'">
-                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">view_module</span>
-                        指定板块
-                      </m3e-filter-chip>
-                      <m3e-filter-chip value="agent" :selected="editing.sectorMode === 'agent'">
-                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">smart_toy</span>
-                        Agent 决定
-                      </m3e-filter-chip>
-                    </m3e-filter-chip-set>
-                  </FieldRow>
-                  <template v-if="editing.sectorMode === 'fixed'">
-                    <span class="flabel">板块（不选 = 整个项目）</span>
-                    <div class="sector-atlas">
-                      <div class="sector-blocks">
-                        <template v-for="(blk, bi) in sectorBlocks" :key="bi">
-                          <div
-                            v-if="blk.type === 'group'"
-                            class="sector-grp"
-                            :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+                        <template v-if="editDdReady">
+                          <m3e-option
+                            v-for="o in thoughtSelectOptions(editing.agent)"
+                            :key="o.value"
+                            :value="o.value"
+                            :disabled="o.disabled"
                           >
-                            <span class="sector-grp-name">{{ blk.name }}</span>
-                            <div class="sector-grp-kids">
+                            {{ o.label }}
+                          </m3e-option>
+                        </template>
+                      </m3e-dropdown>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
+
+                <m3e-list variant="segmented" class="form-list" aria-label="板块">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">view_module</span>
+                    </span>
+                    <span class="fl-title">板块决定方式</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-filter-chip-set
+                        class="chips"
+                        aria-label="板块决定方式"
+                        @change="$event.target.value && setSectorMode($event.target.value)"
+                      >
+                        <m3e-filter-chip value="fixed" :selected="editing.sectorMode === 'fixed'">
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">view_module</span>
+                          指定板块
+                        </m3e-filter-chip>
+                        <m3e-filter-chip value="agent" :selected="editing.sectorMode === 'agent'">
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">smart_toy</span>
+                          Agent 决定
+                        </m3e-filter-chip>
+                      </m3e-filter-chip-set>
+                    </span>
+                  </m3e-list-item>
+                  <m3e-list-item v-if="editing.sectorMode === 'fixed'" class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">folder_open</span>
+                    </span>
+                    <span class="fl-title">指定板块</span>
+                    <span slot="trailing" class="fl-hint">不选 = 整个项目</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <div class="sector-atlas">
+                        <div class="sector-blocks">
+                          <template v-for="(blk, bi) in sectorBlocks" :key="bi">
+                            <div
+                              v-if="blk.type === 'group'"
+                              class="sector-grp"
+                              :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }"
+                            >
+                              <span class="sector-grp-name">{{ blk.name }}</span>
+                              <div class="sector-grp-kids">
+                                <button
+                                  v-for="k in blk.kids"
+                                  :key="k.s.id"
+                                  type="button"
+                                  class="sector-sec"
+                                  :class="{ on: isSectorOn(k.s.id) }"
+                                  :aria-pressed="isSectorOn(k.s.id)"
+                                  :title="k.label"
+                                  @click="toggleSector(k.s.id)"
+                                >
+                                  <span class="sector-sec-top">
+                                    <span
+                                      v-if="isSectorOn(k.s.id)"
+                                      class="material-symbols-rounded-fill sector-sec-check"
+                                      aria-hidden="true"
+                                    >check</span>
+                                    <span class="sector-sec-name">{{ k.label }}</span>
+                                  </span>
+                                  <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
+                                </button>
+                              </div>
+                            </div>
+                            <div v-else class="sector-solo-row">
                               <button
                                 v-for="k in blk.kids"
                                 :key="k.s.id"
@@ -1402,113 +1464,117 @@ onUnmounted(() => {
                                 <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
                               </button>
                             </div>
-                          </div>
-                          <div v-else class="sector-solo-row">
-                            <button
-                              v-for="k in blk.kids"
-                              :key="k.s.id"
-                              type="button"
-                              class="sector-sec"
-                              :class="{ on: isSectorOn(k.s.id) }"
-                              :aria-pressed="isSectorOn(k.s.id)"
-                              :title="k.label"
-                              @click="toggleSector(k.s.id)"
-                            >
-                              <span class="sector-sec-top">
-                                <span
-                                  v-if="isSectorOn(k.s.id)"
-                                  class="material-symbols-rounded-fill sector-sec-check"
-                                  aria-hidden="true"
-                                >check</span>
-                                <span class="sector-sec-name">{{ k.label }}</span>
-                              </span>
-                              <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
-                            </button>
-                          </div>
-                        </template>
+                          </template>
+                        </div>
                       </div>
-                    </div>
-                  </template>
-                  <p v-else class="agent-hint">
-                    派发前会先让 Agent 评估涉及板块，生成建议后由你确认再开工。
-                  </p>
-                </section>
+                    </span>
+                  </m3e-list-item>
+                  <m3e-list-item v-else class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">auto_awesome</span>
+                    </span>
+                    <span class="fl-title">板块建议</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <p class="agent-hint">
+                        派发前会先让 Agent 评估涉及板块，生成建议后由你确认再开工。
+                      </p>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
+
+                <m3e-list variant="segmented" class="form-list" aria-label="工作区">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">folder</span>
+                    </span>
+                    <span class="fl-title">工作区</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <span class="path-preview mono">
+                        <template v-if="info && !info.is_git">
+                          非 Git 仓库：直接在项目目录执行
+                        </template>
+                        <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
+                        <template v-else>读取中…</template>
+                      </span>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
               </div>
 
               <div class="form-col">
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">edit_note</span></span>
-                    <span class="fcard-title">任务说明</span>
-                    <span class="fcard-hint">必填</span>
-                  </div>
-                  <m3e-textarea
-                    label="任务说明"
-                    hide-label
-                    variant="filled"
-                    :rows="7"
-                    :value="editing.goal"
-                    placeholder="目标、范围与约束"
-                    @input="editing.goal = $event.target.value"
-                  ></m3e-textarea>
-                </section>
+                <m3e-list variant="segmented" class="form-list" aria-label="任务说明">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">edit_note</span>
+                    </span>
+                    <span class="fl-title">任务说明</span>
+                    <span slot="trailing" class="fl-hint">必填</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-textarea
+                        label="任务说明"
+                        hide-label
+                        variant="filled"
+                        :rows="7"
+                        :value="editing.goal"
+                        placeholder="目标、范围与约束"
+                        @input="editing.goal = $event.target.value"
+                      ></m3e-textarea>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
 
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">fact_check</span></span>
-                    <span class="fcard-title">验收标准</span>
-                    <span class="fcard-hint">每行一条</span>
-                  </div>
-                  <m3e-textarea
-                    label="验收标准"
-                    hide-label
-                    variant="filled"
-                    :rows="4"
-                    :value="editing.acceptanceText"
-                    placeholder="每行一条"
-                    @input="editing.acceptanceText = $event.target.value"
-                  ></m3e-textarea>
-                </section>
+                <m3e-list variant="segmented" class="form-list" aria-label="验收标准">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">fact_check</span>
+                    </span>
+                    <span class="fl-title">验收标准</span>
+                    <span slot="trailing" class="fl-hint">每行一条</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-textarea
+                        label="验收标准"
+                        hide-label
+                        variant="filled"
+                        :rows="4"
+                        :value="editing.acceptanceText"
+                        placeholder="每行一条"
+                        @input="editing.acceptanceText = $event.target.value"
+                      ></m3e-textarea>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
 
-                <section class="fcard">
-                  <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">link</span></span>
-                    <span class="fcard-title">引用之前的任务</span>
-                    <span class="fcard-hint">完成后一并完成</span>
-                  </div>
-                  <m3e-filter-chip-set
-                    v-if="refCandidates.length"
-                    class="chips ref-chips"
-                    multi
-                    aria-label="引用任务"
-                    @change="editing.refs = $event.target.value"
-                  >
-                    <m3e-filter-chip
-                      v-for="r in refCandidates"
-                      :key="r.id"
-                      :value="r.id"
-                      :selected="(editing.refs || []).includes(r.id)"
-                      :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
-                    >
-                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">link</span>
-                      <span class="ref-chip-text">{{ refLabel(r) }}</span>
-                      <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
-                    </m3e-filter-chip>
-                  </m3e-filter-chip-set>
-                  <p v-else class="quiet">暂无可引用的任务</p>
-                </section>
-
-                <div class="workspace-row">
-                  <span class="material-symbols-rounded" aria-hidden="true">folder</span>
-                  <span class="flabel">工作区</span>
-                  <span class="path-preview mono">
-                    <template v-if="info && !info.is_git">
-                      非 Git 仓库：直接在项目目录执行
-                    </template>
-                    <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
-                    <template v-else>读取中…</template>
-                  </span>
-                </div>
+                <m3e-list variant="segmented" class="form-list" aria-label="引用之前的任务">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">link</span>
+                    </span>
+                    <span class="fl-title">引用之前的任务</span>
+                    <span slot="trailing" class="fl-hint">完成后一并完成</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-filter-chip-set
+                        v-if="refCandidates.length"
+                        class="chips ref-chips"
+                        multi
+                        aria-label="引用任务"
+                        @change="editing.refs = $event.target.value"
+                      >
+                        <m3e-filter-chip
+                          v-for="r in refCandidates"
+                          :key="r.id"
+                          :value="r.id"
+                          :selected="(editing.refs || []).includes(r.id)"
+                          :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
+                        >
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">link</span>
+                          <span class="ref-chip-text">{{ refLabel(r) }}</span>
+                          <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
+                        </m3e-filter-chip>
+                      </m3e-filter-chip-set>
+                      <p v-else class="quiet">暂无可引用的任务</p>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
               </div>
             </div>
           </div>
@@ -1700,7 +1766,7 @@ onUnmounted(() => {
                     />
                   </span>
                 </span>
-                <span class="tmeta">
+                <span slot="supporting-text" class="tmeta">
                   <span>{{ agentName(t.agent) }}</span>
                   <span v-if="taskSectors(t).length" class="mono">
                     · {{ taskSectors(t).map(sectorName).join("、") }}
@@ -2278,7 +2344,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: 24px;
+  padding-bottom: 0;
 }
 
 .tasks-page.fixed-layout > * {
@@ -2298,7 +2364,7 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
-  padding-bottom: 96px;
+  padding-bottom: 14px;
 }
 
 .tasks-page.fixed-layout .detail-col {
@@ -2331,6 +2397,7 @@ onUnmounted(() => {
     height: auto;
     display: block;
     overflow: visible;
+    padding-bottom: 64px;
   }
 
   .tasks-page.fixed-layout > .split {
@@ -2343,6 +2410,7 @@ onUnmounted(() => {
     height: auto;
     max-height: none;
     overflow: visible;
+    padding-bottom: 0;
   }
 
   .tasks-page.fixed-layout .detail {
@@ -2909,14 +2977,6 @@ onUnmounted(() => {
   margin: 12px 0;
 }
 
-/* 卡片尾部：状态标签 + 标记完成图标按钮 */
-.trail {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
 /* 弹窗内引用任务选择 */
 .ref-chips {
   max-height: 128px;
@@ -3024,6 +3084,8 @@ onUnmounted(() => {
 
 /* 任务列表项：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
 .task-list {
+  flex: none;
+  overflow: visible;
   --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
   --m3e-list-item-selected-container-color: var(--secondary-container);
@@ -3045,6 +3107,11 @@ onUnmounted(() => {
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
   --m3e-list-item-tracking: normal;
+  --m3e-list-item-between-space: 10px;
+}
+
+.tk-item {
+  flex: none;
 }
 
 .tk-item-top {
@@ -3054,19 +3121,19 @@ onUnmounted(() => {
   min-width: 0;
 }
 
+.trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
 .tk-item .tmeta {
   margin-top: 4px;
 }
 
-.trail {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  flex: none;
-}
-
-/* 任务弹窗：分组卡片布局，左列配置、右列内容 */
+/* 任务弹窗：每块内容都是独立的 m3e-list（segmented）列表项，左列配置、右列内容 */
 .task-form {
   min-width: 0;
   padding: 2px 2px 4px;
@@ -3075,38 +3142,53 @@ onUnmounted(() => {
 .form-cols {
   display: grid;
   grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
-  gap: 18px;
+  gap: 16px;
   align-items: start;
 }
 
 .form-col {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
   min-width: 0;
 }
 
-.fcard {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: 16px;
-  border-radius: var(--r-xl);
-  background: var(--surface-container);
-}
-
-.fcard-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.fcard-ic {
+.form-list {
   flex: none;
-  width: 26px;
-  height: 26px;
+  overflow: visible;
+  --m3e-segmented-list-segment-gap: 6px;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-segmented-list-item-container-shape: var(--r-xl);
+  --m3e-list-item-leading-space: 14px;
+  --m3e-list-item-trailing-space: 14px;
+  --m3e-list-item-between-space: 10px;
+  --m3e-list-item-one-line-top-space: 12px;
+  --m3e-list-item-one-line-bottom-space: 12px;
+  --m3e-list-item-two-line-top-space: 12px;
+  --m3e-list-item-two-line-bottom-space: 12px;
+  --m3e-list-item-three-line-top-space: 12px;
+  --m3e-list-item-three-line-bottom-space: 12px;
+  --m3e-list-item-one-line-height: 0px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-three-line-height: 0px;
+  --m3e-list-item-font-size: 13.5px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 600;
+  --m3e-list-item-tracking: normal;
+  --m3e-list-item-supporting-text-font-size: 13px;
+  --m3e-list-item-supporting-text-line-height: 18px;
+  --m3e-list-item-trailing-text-font-size: 11.5px;
+  --m3e-list-item-trailing-text-line-height: 16px;
+}
+
+.form-item {
+  flex: none;
+}
+
+.fl-ic {
+  flex: none;
+  width: 28px;
+  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3115,30 +3197,34 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-.fcard-ic .material-symbols-rounded {
-  font-size: 16px;
+.fl-ic .material-symbols-rounded {
+  font-size: 17px;
 }
 
-.fcard-title {
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
+.fl-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.fcard-hint {
-  margin-left: auto;
-  font-size: 11.5px;
+.fl-hint {
+  margin-top: 2px;
   color: var(--on-surface-variant);
   white-space: nowrap;
 }
 
-.fcard .two {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 10px;
+.fl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin-top: 6px;
+  color: var(--on-surface);
+  --m3e-form-field-width: 100%;
 }
 
-.fcard .chips {
+.fl-body .chips {
   gap: 6px;
 }
 
@@ -3152,30 +3238,12 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-.fcard .ref-chips {
+.form-list .ref-chips {
   max-height: 104px;
   overflow-y: auto;
 }
 
-.workspace-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  padding: 0 4px;
-}
-
-.workspace-row .material-symbols-rounded {
-  font-size: 16px;
-  color: var(--on-surface-variant);
-  margin-top: 1px;
-}
-
-.workspace-row .flabel {
-  flex: none;
-}
-
-.workspace-row .path-preview {
+.fl-body .path-preview {
   color: var(--on-surface-variant);
   line-height: 18px;
 }

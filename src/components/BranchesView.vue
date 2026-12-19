@@ -548,7 +548,7 @@ function pathSegs(p) {
                         <StatusChip :tone="it.pill.cls">{{ it.pill.text }}</StatusChip>
                       </span>
                     </span>
-                    <span class="tmeta">
+                    <span slot="supporting-text" class="tmeta">
                       <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
                       <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
                       <span v-else>{{ it.task.title }}</span>
@@ -792,7 +792,7 @@ function pathSegs(p) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-bottom: 24px;
+  padding-bottom: 0;
 }
 
 .br-page.fixed-layout > * {
@@ -812,7 +812,7 @@ function pathSegs(p) {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
-  padding-bottom: 96px;
+  padding-bottom: 14px;
 }
 
 .br-page.fixed-layout .detail-col {
@@ -847,6 +847,7 @@ function pathSegs(p) {
     height: auto;
     display: block;
     overflow: visible;
+    padding-bottom: 64px;
   }
 
   .br-page.fixed-layout > .br-split {
@@ -859,6 +860,7 @@ function pathSegs(p) {
     height: auto;
     max-height: none;
     overflow: visible;
+    padding-bottom: 0;
   }
 
   .br-page.fixed-layout .detail {
@@ -905,6 +907,7 @@ function pathSegs(p) {
 }
 
 .br-section {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1113,13 +1116,6 @@ function pathSegs(p) {
   min-width: 0;
 }
 
-.trail {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
 .del-text {
   margin: 0;
   font-size: 13px;
@@ -1132,6 +1128,8 @@ function pathSegs(p) {
 <style scoped>
 /* m3e 元素接入后的补充样式：分段列表，容器色 / 形状 / 文本色走 m3e 的 list 令牌 */
 .branch-list {
+  flex: none;
+  overflow: visible;
   --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
   --m3e-list-item-selected-container-color: var(--secondary-container);
@@ -1153,6 +1151,11 @@ function pathSegs(p) {
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
   --m3e-list-item-tracking: normal;
+  --m3e-list-item-between-space: 10px;
+}
+
+.br-item {
+  flex: none;
 }
 
 .br-item-top {
@@ -1166,18 +1169,18 @@ function pathSegs(p) {
   margin-top: 4px;
 }
 
+.trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+}
+
 .br-split .ttl.mono {
   display: inline-block;
   vertical-align: bottom;
   max-width: 150px;
-}
-
-.trail {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  flex: none;
 }
 
 .spin {
