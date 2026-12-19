@@ -10,7 +10,7 @@ import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
-import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
 
 
@@ -208,8 +208,51 @@ function gateAcceptance(branch) {
   return { cls: "wait", text: `${done}/${t.acceptance.length} 未完成`, icon: "pending_actions" };
 }
 
-function gateTest() {
-  return { cls: "neutral", text: "未配置", icon: "radio_button_unchecked" };
+/* ---- 合并门禁：项目级 test_command / lint_command 配置 + 任务的最近一次运行结果 ---- */
+const gateCfg = ref({ test_command: "", lint_command: "" });
+const gateRunning = ref({});
+const gateDlg = ref(false);
+const gateForm = ref({ test_command: "", lint_command: "" });
+const gateSaving = ref(false);
+const gateRunAfter = ref("");
+
+async function loadGateCfg(root) {
+  if (!root) {
+    gateCfg.value = { test_command: "", lint_command: "" };
+    return;
+  }
+  try {
+    const c = await invoke("gate_config_get", { root });
+    gateCfg.value = {
+      test_command: c?.test_command || "",
+      lint_command: c?.lint_command || "",
+    };
+  } catch (_) {
+    gateCfg.value = { test_command: "", lint_command: "" };
+  }
+}
+
+const gateConfigured = computed(
+  () => !!(gateCfg.value.test_command.trim() || gateCfg.value.lint_command.trim())
+);
+
+function gateTest(t) {
+  if (!t) return { cls: "neutral", text: "未关联任务", icon: "link_off" };
+  if (!gateConfigured.value) {
+    return { cls: "neutral", text: "未配置", icon: "radio_button_unchecked" };
+  }
+  const r = t.gate_result;
+  if (!r) return { cls: "wait", text: "尚未运行", icon: "pending_actions" };
+  if (!r.passed) {
+    const failed = [r.lint, r.test].find((x) => x && !x.passed);
+    const why = failed?.timed_out
+      ? "超时"
+      : failed
+      ? `退出码 ${failed.exit_code ?? "?"}`
+      : "未通过";
+    return { cls: "bad", text: `${r.note || "未通过"}（${why}）`, icon: "error", title: r.note || "" };
+  }
+  return { cls: "ok", text: r.note || "已通过", icon: "check_circle", title: fullTime(r.ran_at) };
 }
 
 /* 分支详情里的三项门禁：冲突预检 / 验收标准 / 测试通过 */
@@ -220,9 +263,85 @@ const selGates = computed(() => {
   return [
     { key: "pre", label: "冲突预检", ...gatePre(b) },
     { key: "accept", label: "验收标准", ...gateAcceptance(b) },
-    { key: "test", label: "测试通过", ...gateTest() },
+    { key: "test", label: "测试通过", ...gateTest(s.task) },
   ];
 });
+
+/* 门禁命令输出：lint / test 各自一条 */
+const selGateRuns = computed(() => {
+  const r = sel.value?.task?.gate_result;
+  if (!r) return [];
+  const rows = [];
+  if (r.lint) rows.push({ key: "lint", label: "检查", ...r.lint });
+  if (r.test) rows.push({ key: "test", label: "测试", ...r.test });
+  return rows;
+});
+
+const selGateRunning = computed(() => {
+  const t = sel.value?.task;
+  return !!(t && gateRunning.value[t.id]);
+});
+
+function openGateDlg(runFor = "") {
+  gateRunAfter.value = runFor || "";
+  gateForm.value = { ...gateCfg.value };
+  gateDlg.value = true;
+}
+
+function setTaskLocal(updated) {
+  if (!updated?.id) return;
+  tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
+  if (proj.root) writeTasks(proj.root, tasks.value);
+}
+
+async function runGates(t) {
+  if (!t || gateRunning.value[t.id] || t.status === "running") return;
+  if (!gateConfigured.value) {
+    openGateDlg(t.id);
+    return;
+  }
+  gateRunning.value = { ...gateRunning.value, [t.id]: true };
+  try {
+    const updated = await invoke("task_run_gates", { root: proj.root, id: t.id });
+    setTaskLocal(updated);
+    const r = updated.gate_result;
+    if (r?.passed) showSnackbar(`测试门禁通过：${r.note || ""}`);
+    else showError(`测试门禁未通过：${r?.note || "请查看输出"}`);
+  } catch (e) {
+    showError(e);
+  } finally {
+    const next = { ...gateRunning.value };
+    delete next[t.id];
+    gateRunning.value = next;
+  }
+}
+
+async function saveGateCfg(runAfter = false) {
+  if (gateSaving.value) return;
+  gateSaving.value = true;
+  try {
+    const cfg = {
+      test_command: gateForm.value.test_command.trim(),
+      lint_command: gateForm.value.lint_command.trim(),
+    };
+    const saved = await invoke("gate_config_save", { root: proj.root, config: cfg });
+    gateCfg.value = {
+      test_command: saved?.test_command || "",
+      lint_command: saved?.lint_command || "",
+    };
+    const targetId = runAfter ? gateRunAfter.value : "";
+    gateDlg.value = false;
+    showSnackbar(gateConfigured.value ? "门禁命令已保存" : "已清空门禁命令");
+    if (targetId) {
+      const t = tasks.value.find((x) => x.id === targetId);
+      if (t) await runGates(t);
+    }
+  } catch (e) {
+    showError(e);
+  } finally {
+    gateSaving.value = false;
+  }
+}
 
 /* 分支详情头部的徽标：当前分支 / 任务分支 / 普通分支 */
 const selBranchBadge = computed(() => {
@@ -248,6 +367,11 @@ function mergeBlockReason(branch) {
   const base = blockReason(branch);
   if (base) return base;
   if (!b.ahead) return "没有领先主分支的提交，无需合并";
+  if (gateConfigured.value) {
+    const t = taskFor(branch);
+    if (t && !t.gate_result) return "测试门禁尚未运行：先在下方点「运行测试」";
+    if (t && !t.gate_result.passed) return "测试门禁未通过：修复后重新运行测试";
+  }
   return "";
 }
 
@@ -444,6 +568,9 @@ watch(
     selectedKey.value = "";
     pre.value = {};
     logs.value = {};
+    gateRunning.value = {};
+    gateDlg.value = false;
+    loadGateCfg(r);
     const cached = entryOf(r);
     if (cached) applySnap(cached);
     else {
@@ -718,6 +845,56 @@ function pathSegs(p) {
                       </span>
                     </div>
                   </div>
+                  <div class="gate-tools">
+                    <m3e-button
+                      variant="tonal"
+                      size="small"
+                      :disabled="selGateRunning || sel.task.status === 'running' || !!merging || !!deleting"
+                      :title="sel.task.status === 'running' ? '任务执行中，等它结束再运行测试' : '在任务工作区执行已配置的检查 / 测试命令'"
+                      @click="runGates(sel.task)"
+                    >
+                      <span
+                        class="material-symbols-rounded"
+                        slot="icon"
+                        :class="{ spin: selGateRunning }"
+                        aria-hidden="true"
+                      >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
+                      {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
+                    </m3e-button>
+                    <m3e-button variant="text" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
+                      配置命令
+                    </m3e-button>
+                    <span
+                      v-if="sel.task.gate_result"
+                      class="tiny gate-time"
+                      :title="fullTime(sel.task.gate_result.ran_at)"
+                    >
+                      {{ ago(sel.task.gate_result.ran_at) }}运行
+                      <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
+                    </span>
+                  </div>
+                  <p
+                    v-if="sel.task.gate_result && !sel.task.gate_result.passed"
+                    class="tiny op-hint"
+                  >
+                    {{ sel.task.gate_result.note }}
+                  </p>
+                  <div v-if="selGateRuns.length" class="gate-runs">
+                    <div v-for="run in selGateRuns" :key="run.key" class="gate-run">
+                      <div class="gate-run-head">
+                        <span class="gk">{{ run.label }}</span>
+                        <StatusChip
+                          plain
+                          :tone="run.passed ? 'ok' : 'bad'"
+                          :icon="run.passed ? 'check_circle' : 'error'"
+                        >{{ run.passed ? "通过" : run.timed_out ? "超时" : "失败" }}</StatusChip>
+                        <span class="mono gate-cmd grow" :title="run.command">{{ run.command }}</span>
+                        <span class="tiny">{{ run.exit_code ?? "—" }} · {{ run.duration_ms }}ms</span>
+                      </div>
+                      <pre v-if="run.output" class="gate-out scroll-y">{{ run.output }}</pre>
+                    </div>
+                  </div>
                 </template>
 
                 <SectionLabel title="提交历史" />
@@ -824,6 +1001,48 @@ function pathSegs(p) {
         <m3e-button variant="text" @click="confirmDel = null">取消</m3e-button>
         <m3e-button variant="tonal" @click="removeBranch(false)">安全删除</m3e-button>
         <m3e-button variant="filled" @click="removeBranch(true)">强制删除</m3e-button>
+      </template>
+    </AppDialog>
+
+    <!-- 测试门禁命令配置 -->
+    <AppDialog
+      :open="gateDlg"
+      dismissible
+      max-width="560px"
+      @close="gateDlg = false"
+    >
+      <template #header>
+        <div class="dlg-title">测试门禁命令</div>
+        <div class="dlg-sub">合并前必须通过：在任务工作区执行，单条命令超时 5 分钟</div>
+      </template>
+
+      <div class="gate-form">
+        <m3e-text-field
+          label="检查命令（lint，可选）"
+          variant="filled"
+          :value="gateForm.lint_command"
+          placeholder="例如：npm run lint"
+          @input="gateForm.lint_command = $event.target.value"
+        ></m3e-text-field>
+        <m3e-text-field
+          label="测试命令（test，可选）"
+          variant="filled"
+          :value="gateForm.test_command"
+          placeholder="例如：cargo test 或 npm test"
+          @input="gateForm.test_command = $event.target.value"
+        ></m3e-text-field>
+        <p class="tiny gate-form-hint">
+          两项都留空表示不启用测试门禁。执行顺序为先检查、后测试，全部通过才放行合并；测试之后任务分支有新提交时需要重新运行。
+        </p>
+      </div>
+
+      <template #actions>
+        <m3e-button variant="text" @click="gateDlg = false">取消</m3e-button>
+        <m3e-button variant="tonal" :disabled="gateSaving" @click="saveGateCfg(false)">保存</m3e-button>
+        <m3e-button v-if="gateRunAfter" variant="filled" :disabled="gateSaving" @click="saveGateCfg(true)">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">play_arrow</span>
+          保存并运行
+        </m3e-button>
       </template>
     </AppDialog>
   </div>
@@ -1191,6 +1410,84 @@ function pathSegs(p) {
   line-height: 20px;
   color: var(--on-surface-variant);
   white-space: pre-wrap;
+}
+
+/* 测试门禁：运行 / 配置按钮与输出 */
+.gate-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+
+.gate-time {
+  margin-left: 4px;
+  color: var(--on-surface-variant);
+}
+
+.gate-runs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.gate-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  min-width: 0;
+}
+
+.gate-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gate-run-head .gk {
+  width: auto;
+}
+
+.gate-cmd {
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gate-out {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: var(--r-sm, 8px);
+  background: var(--surface-container-high);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.gate-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.gate-form-hint {
+  margin: 0;
+  color: var(--on-surface-variant);
 }
 </style>
 

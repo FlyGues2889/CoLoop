@@ -1,6 +1,6 @@
 [package]
 name = "coloop"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2024"
@@ -24,6 +24,7 @@ tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 coloop-core = { path = "../crates/coloop-core" }
+agent-client-protocol = { version = "5.9", features = ["stdio", "process"] }
 tokio = { version = "1", features = ["full"] }
 chrono = "0.4"
 rfd = { version = "0.16", default-features = false }

@@ -1,0 +1,274 @@
+//! 任务扩展元数据：分类、归档、起止时间与测试门禁结果。
+//!
+//! 这些字段不进 coloop-core 的 `Task` 结构，而是按任务 id 存在
+//! `.project-os/task-meta.json`；返回给前端的任务 JSON 在边界处合并这些字段。
+//! 同时兼容旧数据：旧任务的 `title` 直接存的是预设分类（如「优化」「修复」），
+//! 读出时拆成 `category` + 由任务说明派生的标题。
+
+use crate::gate::{self, GateResult};
+use coloop_core::task::Task;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+#[allow(dead_code)]
+pub const CATEGORIES: &[&str] = &["修复", "新增", "删除", "优化", "重构", "文档"];
+const LEGACY_CATEGORIES: &[&str] = &["修复", "新增", "增加功能", "删除", "优化", "重构", "文档"];
+
+static META_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct TaskMeta {
+    #[serde(default)]
+    pub category: String,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub archived_at: i64,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub ended_at: i64,
+    #[serde(default)]
+    pub gate_result: Option<GateResult>,
+}
+
+pub fn meta_path(root: &Path) -> PathBuf {
+    root.join(".project-os").join("task-meta.json")
+}
+
+pub fn load_all(root: &Path) -> HashMap<String, TaskMeta> {
+    std::fs::read_to_string(meta_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<HashMap<String, TaskMeta>>(&t).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_all(root: &Path, map: &HashMap<String, TaskMeta>) -> Result<(), String> {
+    let p = meta_path(root);
+    if let Some(d) = p.parent() {
+        std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
+    }
+    let text =
+        serde_json::to_string_pretty(map).map_err(|e| format!("序列化任务元数据失败：{e}"))?;
+    std::fs::write(&p, text).map_err(|e| format!("写入任务元数据失败：{e}"))
+}
+
+pub fn get(root: &Path, id: &str) -> TaskMeta {
+    load_all(root).remove(id).unwrap_or_default()
+}
+
+pub fn update(
+    root: &Path,
+    id: &str,
+    patch: impl FnOnce(&mut TaskMeta),
+) -> Result<TaskMeta, String> {
+    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load_all(root);
+    let entry = all.entry(id.to_string()).or_default();
+    patch(entry);
+    let out = entry.clone();
+    save_all(root, &all)?;
+    Ok(out)
+}
+
+pub fn update_many(
+    root: &Path,
+    ids: &[String],
+    mut patch: impl FnMut(&mut TaskMeta),
+) -> Result<(), String> {
+    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load_all(root);
+    for id in ids {
+        let entry = all.entry(id.clone()).or_default();
+        patch(entry);
+    }
+    save_all(root, &all)
+}
+
+pub fn remove(root: &Path, id: &str) -> Result<(), String> {
+    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load_all(root);
+    if all.remove(id).is_some() {
+        save_all(root, &all)?;
+    }
+    Ok(())
+}
+
+/// 单行摘要：压缩空白后截取前 `max_chars` 个字符
+pub fn goal_summary(goal: &str, max_chars: usize) -> String {
+    let flat: String = goal.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = flat.chars().collect();
+    if chars.len() <= max_chars {
+        flat
+    } else {
+        format!("{}…", chars[..max_chars].iter().collect::<String>())
+    }
+}
+
+pub fn is_legacy_category_title(title: &str) -> bool {
+    LEGACY_CATEGORIES.contains(&title.trim())
+}
+
+/// 有效分类：优先取元数据里的 category；旧数据从 title 里识别预设分类
+pub fn effective_category(task_title: &str, meta_category: &str) -> Option<String> {
+    let c = meta_category.trim();
+    if !c.is_empty() {
+        return Some(c.to_string());
+    }
+    let t = task_title.trim();
+    if LEGACY_CATEGORIES.contains(&t) {
+        Some(if t == "增加功能" {
+            "新增".to_string()
+        } else {
+            t.to_string()
+        })
+    } else {
+        None
+    }
+}
+
+/// 标题整理：空标题 / 仍是预设分类 / 「未命名任务」时，用任务说明摘要作标题
+pub fn clean_title(title: &str, goal: &str, category: &str) -> String {
+    let t = title.trim();
+    if !t.is_empty() && t != "未命名任务" && !LEGACY_CATEGORIES.contains(&t) {
+        return t.to_string();
+    }
+    let s = goal_summary(goal, 30);
+    if !s.is_empty() {
+        return s;
+    }
+    if !t.is_empty() {
+        return t.to_string();
+    }
+    if !category.trim().is_empty() {
+        return category.trim().to_string();
+    }
+    "未命名任务".to_string()
+}
+
+/// 通知等场景用的展示标题
+pub fn display_title(task: &Task) -> String {
+    clean_title(&task.title, &task.goal, "")
+}
+
+/// 给前端的任务 JSON：合并扩展字段并统一展示标题
+pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
+    let category = effective_category(&task.title, &meta.category).unwrap_or_default();
+    let title = clean_title(&task.title, &task.goal, &category);
+    let mut v = serde_json::to_value(task).unwrap_or(Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        o.insert("title".into(), json!(title));
+        o.insert("category".into(), json!(category));
+        o.insert("archived".into(), json!(meta.archived));
+        o.insert("archived_at".into(), json!(meta.archived_at));
+        o.insert("started_at".into(), json!(meta.started_at));
+        o.insert("ended_at".into(), json!(meta.ended_at));
+        o.insert("gate_result".into(), json!(meta.gate_result));
+    }
+    v
+}
+
+pub fn enrich_task(root: &Path, task: &Task) -> Value {
+    enrich_task_with(task, &get(root, &task.id))
+}
+
+pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
+    let all = load_all(root);
+    tasks
+        .iter()
+        .map(|t| {
+            let meta = all.get(&t.id).cloned().unwrap_or_default();
+            enrich_task_with(t, &meta)
+        })
+        .collect()
+}
+
+/// 合并前的测试门禁检查：未配置返回 None；已配置但未运行 / 未通过 / 结果对应旧提交时返回原因
+pub fn gate_block_reason(root: &Path, task: &Task, branch: &str) -> Option<String> {
+    let cfg = gate::load_config(root);
+    if !cfg.is_configured() {
+        return None;
+    }
+    let meta = get(root, &task.id);
+    let Some(res) = meta.gate_result else {
+        return Some(
+            "测试门禁未通过：已配置测试命令但尚未运行，请先在分支详情里运行测试".to_string(),
+        );
+    };
+    if !res.passed {
+        return Some(format!(
+            "测试门禁未通过：{}。请在分支详情里查看输出并修复后重新运行",
+            res.note
+        ));
+    }
+    if let Some(head) = gate::rev_parse(root, branch) {
+        if !res.head.is_empty() && res.head != head {
+            return Some("测试门禁结果已过期：测试之后任务分支又有新提交，请重新运行测试".to_string());
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_category_title_is_split() {
+        let t = Task {
+            title: "优化".into(),
+            goal: "把列表按钮改短，并补充搜索与排序\n第二行".into(),
+            ..Default::default()
+        };
+        let meta = TaskMeta::default();
+        let v = enrich_task_with(&t, &meta);
+        assert_eq!(v["category"], "优化");
+        assert_eq!(v["title"], "把列表按钮改短，并补充搜索与排序 第二行");
+        assert_eq!(v["archived"], false);
+
+        let t2 = Task {
+            title: "增加功能".into(),
+            goal: "加一个导出按钮".into(),
+            ..Default::default()
+        };
+        let v2 = enrich_task_with(&t2, &meta);
+        assert_eq!(v2["category"], "新增");
+        assert_eq!(v2["title"], "加一个导出按钮");
+
+        let t3 = Task {
+            title: "检查文档".into(),
+            goal: "看一下 README".into(),
+            ..Default::default()
+        };
+        let v3 = enrich_task_with(&t3, &meta);
+        assert_eq!(v3["category"], "");
+        assert_eq!(v3["title"], "检查文档");
+    }
+
+    #[test]
+    fn meta_update_and_clean_title() {
+        let root = std::env::temp_dir().join(format!("coloop-meta-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        update(&root, "t-1", |m| {
+            m.category = "修复".into();
+            m.archived = true;
+        })
+        .unwrap();
+        let ids = vec!["t-1".to_string(), "t-2".to_string()];
+        update_many(&root, &ids, |m| m.archived = true).unwrap();
+        assert!(get(&root, "t-1").archived);
+        assert!(get(&root, "t-2").archived);
+        assert_eq!(get(&root, "t-1").category, "修复");
+        remove(&root, "t-1").unwrap();
+        assert_eq!(get(&root, "t-1"), TaskMeta::default());
+
+        assert_eq!(clean_title("", "做点什么", "优化"), "做点什么");
+        assert_eq!(clean_title("优化", "", "优化"), "优化");
+        assert_eq!(clean_title("  修好登录页 ", "goal", ""), "修好登录页");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -33,6 +33,7 @@ function status(a) {
   if (running.value[a.id]) return { cls: "accent", text: "自检中" };
   if (!a.exists) return { cls: "neutral", text: "未安装" };
   if (a.ok === true) return { cls: "ok", text: "可控" };
+  if (a.expired) return { cls: "warn", text: "已过期" };
   if (a.ok === false) return { cls: "bad", text: "未通过" };
   return { cls: "neutral", text: "未自检" };
 }
@@ -82,7 +83,7 @@ async function runOne(a, expand = true) {
     const ts = new Date().toISOString();
     checks.value = { ...checks.value, [a.id]: { ts, check: res } };
     agents.value = agents.value.map((x) =>
-      x.id === a.id ? { ...x, ok: res.ok, checked_at: ts } : x
+      x.id === a.id ? { ...x, ok: res.ok, expired: false, checked_at: ts } : x
     );
     if (expand) openId.value = a.id;
   } catch (e) {
@@ -168,7 +169,10 @@ onMounted(refresh);
             </span>
           </button>
 
-          <StatusChip :tone="status(a).cls">
+          <StatusChip
+            :tone="status(a).cls"
+            :title="a.expired ? '自检已超过 7 天，请重新自检' : ''"
+          >
             <span v-if="running[a.id]" class="dot accent pulse" aria-hidden="true"></span>
             {{ status(a).text }}
           </StatusChip>
@@ -212,7 +216,10 @@ onMounted(refresh);
                 <div class="pdetail">{{ p.detail }}</div>
               </div>
             </div>
-            <p class="tiny">最近自检 {{ fmt(checks[a.id].ts) }}</p>
+            <p class="tiny">
+              最近自检 {{ fmt(checks[a.id].ts) }}
+              <span v-if="a.expired" class="expired-note">· 已过期，请重新自检</span>
+            </p>
           </template>
 
           <p v-else class="quiet">还没有自检记录</p>
@@ -357,6 +364,11 @@ onMounted(refresh);
   font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
+}
+
+.expired-note {
+  color: var(--on-warn-container);
+  font-weight: 600;
 }
 
 .spin {
