@@ -1,6 +1,5 @@
 /* 集中引入用到的 @m3e/web 组件：每个模块自带自定义元素注册，只引入用得到的模块以控制体积 */
 import "@m3e/web/theme";
-import "@m3e/web/icon";
 import "@m3e/web/button";
 import "@m3e/web/button-group";
 import "@m3e/web/icon-button";
@@ -35,29 +34,6 @@ import "@m3e/web/fab";
 import "@m3e/web/split-button";
 import "@m3e/web/toolbar";
 import "@m3e/web/app-bar";
-
-/* m3e-icon 原生只认 outlined / rounded / sharp 三种 variant。
-   补一个 rounded-fill 变体：基于 rounded，只是把 FILL 轴设为 1（filled）。
-   <m3e-icon variant="rounded-fill"> 等价于 <m3e-icon variant="rounded" filled>。 */
-const iconProto = customElements.get("m3e-icon")?.prototype;
-const variantDesc = iconProto && Object.getOwnPropertyDescriptor(iconProto, "variant");
-if (variantDesc?.get && variantDesc?.set) {
-  Object.defineProperty(iconProto, "variant", {
-    configurable: true,
-    enumerable: variantDesc.enumerable,
-    get() {
-      return variantDesc.get.call(this);
-    },
-    set(value) {
-      if (value === "rounded-fill") {
-        variantDesc.set.call(this, "rounded");
-        this.filled = true;
-      } else {
-        variantDesc.set.call(this, value);
-      }
-    },
-  });
-}
 
 /* 单选控件必须始终有选中项。
    m3e 的 filter-chip / list-option 重复点击已选项会直接取消选中（set.value 变 null），

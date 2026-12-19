@@ -122,10 +122,11 @@ onMounted(refresh);
         :title="anyRunning ? '自检中' : '全部自检'"
         @click="runAll"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: anyRunning }"
-          :name="anyRunning ? 'progress_activity' : 'health_and_safety'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -133,7 +134,6 @@ onMounted(refresh);
       <m3e-card
         v-for="a in agents"
         :key="a.id"
-       
         :variant="openId === a.id ? 'elevated' : 'filled'"
       >
 <div class="agent-card">
@@ -179,18 +179,19 @@ onMounted(refresh);
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
           >
-            <m3e-icon variant="rounded"
+            <span
+              class="material-symbols-rounded"
               slot="icon"
               :class="{ spin: running[a.id] }"
-              :name="running[a.id] ? 'progress_activity' : 'fact_check'"
-            ></m3e-icon>
+              aria-hidden="true"
+            >{{ running[a.id] ? "progress_activity" : "fact_check" }}</span>
             {{ running[a.id] ? "自检中" : "自检" }}
           </m3e-button>
           <m3e-icon-button
             :aria-label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
             @click="toggle(a.id)"
           >
-            <m3e-icon variant="rounded" :name="openId === a.id ? 'close' : 'expand_more'"></m3e-icon>
+            <span class="material-symbols-rounded" aria-hidden="true">{{ openId === a.id ? "close" : "expand_more" }}</span>
           </m3e-icon-button>
         </div>
 

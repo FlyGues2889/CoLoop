@@ -225,10 +225,6 @@ function filterIcon(f) {
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
 
-function sectorWidth(s) {
-  return Math.round(128 + Math.min(56, Math.sqrt(s.files || 0) * 7)) + "px";
-}
-
 function isSectorOn(id) {
   return (editing.value?.sectors || []).includes(id);
 }
@@ -1032,6 +1028,11 @@ function openTask(t) {
   setResult(real.id, null);
 }
 
+/* 选择列表（m3e-selection-list）的 change 事件只给 value，按 id 找任务打开 */
+function pickTask(id) {
+  openTask({ id });
+}
+
 function baseName(p) {
   const s = String(p || "");
   const i = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
@@ -1151,7 +1152,7 @@ onUnmounted(() => {
             data-mode="tasks"
             :selected="mode === 'tasks'"
           >
-            <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
             任务
           </m3e-button>
           <m3e-button
@@ -1160,7 +1161,7 @@ onUnmounted(() => {
             data-mode="activity"
             :selected="mode === 'activity'"
           >
-            <m3e-icon variant="rounded" slot="icon" name="timeline"></m3e-icon>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
             活动
           </m3e-button>
         </m3e-button-group>
@@ -1176,7 +1177,7 @@ onUnmounted(() => {
         title="新建任务"
         @click="startNew"
       >
-        <m3e-icon variant="rounded" name="add"></m3e-icon>
+        <span class="material-symbols-rounded" aria-hidden="true">add</span>
       </m3e-fab>
       <m3e-fab
         variant="secondary-container"
@@ -1186,10 +1187,11 @@ onUnmounted(() => {
         :title="refreshing ? '刷新中' : '刷新任务'"
         @click="loadProject(proj.root, { manual: true })"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: refreshing }"
-          :name="refreshing ? 'progress_activity' : 'refresh'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ refreshing ? "progress_activity" : "refresh" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -1204,7 +1206,7 @@ onUnmounted(() => {
         fill
       >
         <m3e-button variant="filled" @click="go('map')">
-          <m3e-icon variant="rounded" slot="icon" name="map"></m3e-icon>
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
           去地图
         </m3e-button>
       </EmptyState>
@@ -1239,7 +1241,7 @@ onUnmounted(() => {
               <div class="form-col">
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="category"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">category</span></span>
                     <span class="fcard-title">分类</span>
                   </div>
                   <m3e-filter-chip-set
@@ -1257,11 +1259,11 @@ onUnmounted(() => {
                       :value="c"
                       :selected="!editing.customCategory && editing.title === c"
                     >
-                      <m3e-icon variant="rounded" slot="icon" :name="CATEGORY_ICONS[c]"></m3e-icon>
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
                       {{ c }}
                     </m3e-filter-chip>
                     <m3e-filter-chip value="__custom__" :selected="editing.customCategory">
-                      <m3e-icon variant="rounded" slot="icon" name="edit_note"></m3e-icon>
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
                       自定义
                     </m3e-filter-chip>
                   </m3e-filter-chip-set>
@@ -1278,7 +1280,7 @@ onUnmounted(() => {
 
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="smart_toy"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">smart_toy</span></span>
                     <span class="fcard-title">Agent 配置</span>
                   </div>
                   <FieldRow label="执行 Agent">
@@ -1348,7 +1350,7 @@ onUnmounted(() => {
 
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="view_module"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">view_module</span></span>
                     <span class="fcard-title">板块</span>
                   </div>
                   <FieldRow label="板块决定方式">
@@ -1358,11 +1360,11 @@ onUnmounted(() => {
                       @change="$event.target.value && setSectorMode($event.target.value)"
                     >
                       <m3e-filter-chip value="fixed" :selected="editing.sectorMode === 'fixed'">
-                        <m3e-icon variant="rounded" slot="icon" name="view_module"></m3e-icon>
+                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">view_module</span>
                         指定板块
                       </m3e-filter-chip>
                       <m3e-filter-chip value="agent" :selected="editing.sectorMode === 'agent'">
-                        <m3e-icon variant="rounded" slot="icon" name="smart_toy"></m3e-icon>
+                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">smart_toy</span>
                         Agent 决定
                       </m3e-filter-chip>
                     </m3e-filter-chip-set>
@@ -1385,17 +1387,16 @@ onUnmounted(() => {
                                 type="button"
                                 class="sector-sec"
                                 :class="{ on: isSectorOn(k.s.id) }"
-                                :style="{ width: sectorWidth(k.s) }"
                                 :aria-pressed="isSectorOn(k.s.id)"
+                                :title="k.label"
                                 @click="toggleSector(k.s.id)"
                               >
                                 <span class="sector-sec-top">
-                                  <m3e-icon variant="rounded-fill"
+                                  <span
                                     v-if="isSectorOn(k.s.id)"
-                                    class="sector-sec-check"
-                                    name="check"
+                                    class="material-symbols-rounded-fill sector-sec-check"
                                     aria-hidden="true"
-                                  ></m3e-icon>
+                                  >check</span>
                                   <span class="sector-sec-name">{{ k.label }}</span>
                                 </span>
                                 <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
@@ -1409,17 +1410,16 @@ onUnmounted(() => {
                               type="button"
                               class="sector-sec"
                               :class="{ on: isSectorOn(k.s.id) }"
-                              :style="{ width: sectorWidth(k.s) }"
                               :aria-pressed="isSectorOn(k.s.id)"
+                              :title="k.label"
                               @click="toggleSector(k.s.id)"
                             >
                               <span class="sector-sec-top">
-                                <m3e-icon variant="rounded-fill"
+                                <span
                                   v-if="isSectorOn(k.s.id)"
-                                  class="sector-sec-check"
-                                  name="check"
+                                  class="material-symbols-rounded-fill sector-sec-check"
                                   aria-hidden="true"
-                                ></m3e-icon>
+                                >check</span>
                                 <span class="sector-sec-name">{{ k.label }}</span>
                               </span>
                               <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
@@ -1438,7 +1438,7 @@ onUnmounted(() => {
               <div class="form-col">
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="edit_note"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">edit_note</span></span>
                     <span class="fcard-title">任务说明</span>
                     <span class="fcard-hint">必填</span>
                   </div>
@@ -1455,7 +1455,7 @@ onUnmounted(() => {
 
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="fact_check"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">fact_check</span></span>
                     <span class="fcard-title">验收标准</span>
                     <span class="fcard-hint">每行一条</span>
                   </div>
@@ -1472,7 +1472,7 @@ onUnmounted(() => {
 
                 <section class="fcard">
                   <div class="fcard-head">
-                    <span class="fcard-ic" aria-hidden="true"><m3e-icon variant="rounded" name="link"></m3e-icon></span>
+                    <span class="fcard-ic" aria-hidden="true"><span class="material-symbols-rounded">link</span></span>
                     <span class="fcard-title">引用之前的任务</span>
                     <span class="fcard-hint">完成后一并完成</span>
                   </div>
@@ -1490,7 +1490,7 @@ onUnmounted(() => {
                       :selected="(editing.refs || []).includes(r.id)"
                       :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
                     >
-                      <m3e-icon variant="rounded" slot="icon" name="link"></m3e-icon>
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">link</span>
                       <span class="ref-chip-text">{{ refLabel(r) }}</span>
                       <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
                     </m3e-filter-chip>
@@ -1499,7 +1499,7 @@ onUnmounted(() => {
                 </section>
 
                 <div class="workspace-row">
-                  <m3e-icon variant="rounded" name="folder" aria-hidden="true"></m3e-icon>
+                  <span class="material-symbols-rounded" aria-hidden="true">folder</span>
                   <span class="flabel">工作区</span>
                   <span class="path-preview mono">
                     <template v-if="info && !info.is_git">
@@ -1518,7 +1518,7 @@ onUnmounted(() => {
             <span v-else-if="editing && editing._mode !== 'edit'" class="tiny grow">内容会自动暂存为草稿</span>
             <span v-else class="tiny grow"></span>
             <m3e-button variant="text" @click="cancelEdit">
-              <m3e-icon variant="rounded" slot="icon" name="close"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
               {{ editing && editing._mode === "edit" ? "取消" : "关闭" }}
             </m3e-button>
             <m3e-button
@@ -1527,19 +1527,20 @@ onUnmounted(() => {
               :title="editingCanSave ? '' : '填写分类、任务说明并选择可用 Agent 后继续'"
               @click="saveNew"
             >
-              <m3e-icon variant="rounded"
+              <span
+                class="material-symbols-rounded"
                 slot="icon"
                 :class="{ spin: savingNew }"
-                :name="
-                  savingNew
-                    ? 'progress_activity'
-                    : editing && editing._mode === 'edit'
-                    ? 'save'
-                    : editing && editing.sectorMode === 'agent'
-                    ? 'psychology'
-                    : 'save'
-                "
-              ></m3e-icon>
+                aria-hidden="true"
+              >{{
+                savingNew
+                  ? "progress_activity"
+                  : editing && editing._mode === "edit"
+                  ? "save"
+                  : editing && editing.sectorMode === "agent"
+                  ? "psychology"
+                  : "save"
+              }}</span>
               {{
                 editing && editing._mode === "edit"
                   ? "保存修改"
@@ -1600,7 +1601,7 @@ onUnmounted(() => {
               </template>
             </p>
             <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block">
-              <m3e-icon variant="rounded" name="info" aria-hidden="true"></m3e-icon>
+              <span class="material-symbols-rounded" aria-hidden="true">info</span>
               {{ dispatchBlockReason(dispatchTask) }}
             </p>
           </div>
@@ -1612,7 +1613,7 @@ onUnmounted(() => {
               :disabled="!canDispatchTask(dispatchTask)"
               @click="reproposeFromDialog"
             >
-              <m3e-icon variant="rounded" slot="icon" name="autorenew"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
               重新评估
             </m3e-button>
             <m3e-button
@@ -1620,7 +1621,7 @@ onUnmounted(() => {
               :disabled="!canDispatchTask(dispatchTask)"
               @click="confirmDispatch"
             >
-              <m3e-icon variant="rounded" slot="icon" :name="dispatchActionOf(dispatchTask).icon"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ dispatchActionOf(dispatchTask).icon }}</span>
               {{ dispatchActionOf(dispatchTask).confirmLabel }}
             </m3e-button>
           </template>
@@ -1641,7 +1642,7 @@ onUnmounted(() => {
           <template #actions>
             <m3e-button variant="text" @click="confirmDelete = null">取消</m3e-button>
             <m3e-button variant="filled" @click="confirmRemoveTask">
-              <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete</span>
               删除
             </m3e-button>
           </template>
@@ -1659,7 +1660,7 @@ onUnmounted(() => {
             :value="f"
             :selected="filter === f"
           >
-            <m3e-icon variant="rounded" slot="icon" :name="filterIcon(f)"></m3e-icon>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
             {{ f === "all" ? "全部" : statusOf(f).label }} · {{ countOf(f) }}
           </m3e-filter-chip>
         </m3e-filter-chip-set>
@@ -1672,13 +1673,20 @@ onUnmounted(() => {
               :icon="tasks.length ? 'filter_alt_off' : 'checklist'"
               :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
             />
-            <m3e-action-list v-else variant="segmented" class="task-list">
-              <m3e-list-action
+            <m3e-selection-list
+              v-else
+              variant="segmented"
+              hide-selection-indicator
+              class="task-list"
+              aria-label="任务列表"
+              @change="pickTask($event.target.value)"
+            >
+              <m3e-list-option
                 v-for="t in visible"
                 :key="t.id"
+                :value="t.id"
+                :selected="selectedId === t.id"
                 class="tk-item"
-                :class="{ selected: selectedId === t.id }"
-                @click="openTask(t)"
               >
                 <span class="tk-item-top">
                   <span class="ttl">{{ t.title }}</span>
@@ -1705,8 +1713,8 @@ onUnmounted(() => {
                   <span class="grow"></span>
                   <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                 </span>
-              </m3e-list-action>
-            </m3e-action-list>
+              </m3e-list-option>
+            </m3e-selection-list>
           </div>
 
           <!-- 详情 -->
@@ -1736,7 +1744,7 @@ onUnmounted(() => {
                       title="继续编辑草稿"
                       @click="startEdit(sel)"
                     >
-                      <m3e-icon variant="rounded" slot="icon" name="edit"></m3e-icon>
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
                       继续编辑
                     </m3e-button>
                     <m3e-button
@@ -1745,11 +1753,12 @@ onUnmounted(() => {
                       :title="dispatchBlockReason(sel)"
                       @click="askDispatch(sel)"
                     >
-                      <m3e-icon variant="rounded"
+                      <span
+                        class="material-symbols-rounded"
                         slot="icon"
                         :class="{ spin: isDispatching(sel.id) }"
-                        :name="isDispatching(sel.id) ? 'progress_activity' : dispatchActionOf(sel).icon"
-                      ></m3e-icon>
+                        aria-hidden="true"
+                      >{{ isDispatching(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon }}</span>
                       {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                     </m3e-button>
                   </template>
@@ -1760,11 +1769,12 @@ onUnmounted(() => {
                     :title="dispatchBlockReason(sel)"
                     @click="askDispatch(sel)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       slot="icon"
                       :class="{ spin: isDispatching(sel.id) }"
-                      :name="isDispatching(sel.id) ? 'progress_activity' : dispatchActionOf(sel).icon"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isDispatching(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon }}</span>
                     {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                   </m3e-button>
                   <m3e-icon-button
@@ -1775,10 +1785,11 @@ onUnmounted(() => {
                     :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
                     @click="commitTask(sel)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: isCommitting(sel.id) }"
-                      :name="isCommitting(sel.id) ? 'progress_activity' : 'commit'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isCommitting(sel.id) ? "progress_activity" : "commit" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button
                     v-if="sel.status === 'review' && sel.branch"
@@ -1788,10 +1799,11 @@ onUnmounted(() => {
                     :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
                     @click="mergeTask(sel)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: isMerging(sel.id) }"
-                      :name="isMerging(sel.id) ? 'progress_activity' : 'merge'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isMerging(sel.id) ? "progress_activity" : "merge" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button
                     v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)"
@@ -1801,10 +1813,11 @@ onUnmounted(() => {
                     :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
                     @click="markCompleteTask(sel)"
                   >
-                    <m3e-icon variant="rounded"
+                    <span
+                      class="material-symbols-rounded"
                       :class="{ spin: isCompleting(sel.id) }"
-                      :name="isCompleting(sel.id) ? 'progress_activity' : 'task_alt'"
-                    ></m3e-icon>
+                      aria-hidden="true"
+                    >{{ isCompleting(sel.id) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button
                     variant="tonal"
@@ -1812,7 +1825,7 @@ onUnmounted(() => {
                     title="查看事件流"
                     @click="openActivity(sel)"
                   >
-                    <m3e-icon variant="rounded" name="timeline"></m3e-icon>
+                    <span class="material-symbols-rounded" aria-hidden="true">timeline</span>
                   </m3e-icon-button>
                   <span class="grow"></span>
                   <m3e-icon-button
@@ -1822,7 +1835,7 @@ onUnmounted(() => {
                     :disabled="!canEditTask(sel)"
                     @click="startEdit(sel)"
                   >
-                    <m3e-icon variant="rounded" name="edit"></m3e-icon>
+                    <span class="material-symbols-rounded" aria-hidden="true">edit</span>
                   </m3e-icon-button>
                   <m3e-icon-button
                     aria-label="删除"
@@ -1830,7 +1843,7 @@ onUnmounted(() => {
                     :disabled="taskBusy(sel.id)"
                     @click="removeTask(sel)"
                   >
-                    <m3e-icon variant="rounded" name="delete"></m3e-icon>
+                    <span class="material-symbols-rounded" aria-hidden="true">delete</span>
                   </m3e-icon-button>
                 </div>
 
@@ -1865,12 +1878,7 @@ onUnmounted(() => {
                       @click="toggleAcceptance(sel, i)"
                     >
                       <span class="box" :class="{ on: a.done }" aria-hidden="true">
-                        <m3e-icon variant="rounded-fill"
-                          v-if="a.done"
-                          class="acc-check"
-                          name="check"
-                          aria-hidden="true"
-                        ></m3e-icon>
+                        <span v-if="a.done" class="material-symbols-rounded-fill acc-check" aria-hidden="true">check</span>
                       </span>
                       <span class="atext">{{ a.text }}</span>
                     </button>
@@ -2027,11 +2035,12 @@ onUnmounted(() => {
                             :disabled="isDispatching(sel.id)"
                             @click="propose(sel)"
                           >
-                            <m3e-icon variant="rounded"
+                            <span
+                              class="material-symbols-rounded"
                               slot="icon"
                               :class="{ spin: isDispatching(sel.id) }"
-                              :name="isDispatching(sel.id) ? 'progress_activity' : 'psychology'"
-                            ></m3e-icon>
+                              aria-hidden="true"
+                            >{{ isDispatching(sel.id) ? "progress_activity" : "psychology" }}</span>
                             Agent 评估
                           </m3e-button>
                           <template v-else>
@@ -2042,11 +2051,12 @@ onUnmounted(() => {
                               :title="dispatchBlockReason(sel)"
                               @click="askDispatch(sel)"
                             >
-                              <m3e-icon variant="rounded"
+                              <span
+                                class="material-symbols-rounded"
                                 slot="icon"
                                 :class="{ spin: isDispatching(sel.id) }"
-                                :name="isDispatching(sel.id) ? 'progress_activity' : 'play_arrow'"
-                              ></m3e-icon>
+                                aria-hidden="true"
+                              >{{ isDispatching(sel.id) ? "progress_activity" : "play_arrow" }}</span>
                               {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
                             </m3e-button>
                             <m3e-button
@@ -2055,7 +2065,7 @@ onUnmounted(() => {
                               :disabled="!canDispatchTask(sel)"
                               @click="propose(sel)"
                             >
-                              <m3e-icon variant="rounded" slot="icon" name="autorenew"></m3e-icon>
+                              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
                               重新评估
                             </m3e-button>
                           </template>
@@ -2121,7 +2131,7 @@ onUnmounted(() => {
                           aria-label="复制"
                           @click="copyReply(sel)"
                         >
-                          <m3e-icon variant="rounded" name="content_copy"></m3e-icon>
+                          <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                         </m3e-icon-button>
                       </div>
                       <pre v-if="sel.last_reply" class="answer big">{{ sel.last_reply }}</pre>
@@ -2140,7 +2150,7 @@ onUnmounted(() => {
                           class="file-chip"
                           :title="f"
                         >
-                          <m3e-icon variant="rounded" name="description" aria-hidden="true"></m3e-icon>{{ baseName(f) }}
+                          <span class="material-symbols-rounded" aria-hidden="true">description</span>{{ baseName(f) }}
                         </span>
                         <span v-if="sel.changed_files.length > 6" class="file-more">
                           +{{ sel.changed_files.length - 6 }}
@@ -2195,7 +2205,7 @@ onUnmounted(() => {
                   <m3e-card v-if="sel.knowledge_candidate" variant="outlined">
                     <div class="kb-cand">
                       <div class="row">
-                        <m3e-icon variant="rounded" class="kb-cand-ico" name="library_books" aria-hidden="true"></m3e-icon>
+                        <span class="material-symbols-rounded kb-cand-ico" aria-hidden="true">library_books</span>
                         <span class="flabel grow">知识候选</span>
                         <StatusChip
                           class="status-pill"
@@ -2213,11 +2223,12 @@ onUnmounted(() => {
                           :disabled="!!confirmingKb[sel.id]"
                           @click="confirmCandidate(sel, 'norm')"
                         >
-                          <m3e-icon variant="rounded"
+                          <span
+                            class="material-symbols-rounded"
                             slot="icon"
                             :class="{ spin: !!confirmingKb[sel.id] }"
-                            :name="confirmingKb[sel.id] ? 'progress_activity' : 'rule'"
-                          ></m3e-icon>
+                            aria-hidden="true"
+                          >{{ confirmingKb[sel.id] ? "progress_activity" : "rule" }}</span>
                           存规范
                         </m3e-button>
                         <m3e-button
@@ -2226,15 +2237,16 @@ onUnmounted(() => {
                           :disabled="!!confirmingKb[sel.id]"
                           @click="confirmCandidate(sel, 'consensus')"
                         >
-                          <m3e-icon variant="rounded"
+                          <span
+                            class="material-symbols-rounded"
                             slot="icon"
                             :class="{ spin: !!confirmingKb[sel.id] }"
-                            :name="confirmingKb[sel.id] ? 'progress_activity' : 'handshake'"
-                          ></m3e-icon>
+                            aria-hidden="true"
+                          >{{ confirmingKb[sel.id] ? "progress_activity" : "handshake" }}</span>
                           存共识
                         </m3e-button>
                         <m3e-button variant="text" size="extra-small" @click="dismissCandidate(sel)">
-                          <m3e-icon variant="rounded" slot="icon" name="close"></m3e-icon>
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
                           忽略
                         </m3e-button>
                       </div>
@@ -2479,10 +2491,6 @@ onUnmounted(() => {
   padding: 0;
 }
 
-.status-pill .msr {
-  font-size: 16px;
-}
-
 .proposal-actions {
   flex-wrap: wrap;
   gap: 8px;
@@ -2513,50 +2521,51 @@ onUnmounted(() => {
 .sector-blocks {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 6px;
 }
 
 .sector-grp {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   width: 100%;
   min-width: 0;
-  padding: 10px;
-  border-radius: 18px;
+  padding: 6px 8px 7px;
+  border-radius: 12px;
 }
 
 .sector-grp-name {
-  padding: 0 4px;
-  font-size: 12px;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 15px;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
 }
 
+/* 等宽自适应网格：同一分组内的板块卡片对齐排满，避免长宽不一留白 */
 .sector-grp-kids,
 .sector-solo-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 5px;
 }
 
 /* 独立板块与文件夹内卡片左对齐 */
 .sector-solo-row {
-  padding-left: 10px;
+  padding-left: 8px;
 }
 
 .sector-sec {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
   min-width: 0;
-  height: 58px;
-  padding: 9px 11px;
+  min-height: 30px;
+  padding: 5px 8px;
   border: none;
-  border-radius: var(--r-md);
+  border-radius: 10px;
   background: var(--surface-container-lowest);
   color: var(--on-surface);
   text-align: left;
@@ -2568,7 +2577,6 @@ onUnmounted(() => {
 
 .sector-sec:hover {
   background: var(--surface-container-high);
-  transform: translateY(-1px);
 }
 
 .sector-sec:active {
@@ -2584,15 +2592,15 @@ onUnmounted(() => {
 .sector-sec-top {
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+  flex: 1;
   min-width: 0;
-  max-width: 100%;
 }
 
 .sector-sec-name {
   min-width: 0;
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 12.5px;
+  line-height: 16px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2600,9 +2608,11 @@ onUnmounted(() => {
 }
 
 .sector-sec-meta {
-  font-size: 11.5px;
-  line-height: 16px;
+  flex: none;
+  font-size: 10.5px;
+  line-height: 14px;
   color: var(--on-surface-variant);
+  white-space: nowrap;
 }
 
 .sector-sec.on .sector-sec-meta {
@@ -2612,7 +2622,7 @@ onUnmounted(() => {
 
 .sector-sec-check {
   flex: none;
-  font-size: 14px;
+  font-size: 12px;
   animation: acc-check-in 200ms var(--ease-spatial-fast) both;
 }
 
@@ -2983,7 +2993,7 @@ onUnmounted(() => {
   --m3e-chip-padding-start: 0;
   --m3e-chip-padding-end: 0;
   --m3e-chip-container-height: 2rem;
-  --m3e-icon-size: 16px;
+  --m3e-chip-icon-size: 16px;
   width: 2rem;
   justify-content: center;
 }
@@ -2999,27 +3009,27 @@ onUnmounted(() => {
   padding: 16px;
 }
 
-.sector-sec-check {
-  --m3e-icon-size: 14px;
-}
-
 .acc-check {
-  --m3e-icon-size: 14px;
+  font-size: 14px;
 }
 
 .kb-cand-ico {
-  --m3e-icon-size: 18px;
+  font-size: 18px;
   color: var(--primary);
 }
 
-.file-chip m3e-icon {
-  --m3e-icon-size: 16px;
+.file-chip .material-symbols-rounded {
+  font-size: 16px;
 }
 
-/* 任务列表项：分段列表，容器色 / 形状 / 文本色走 m3e 的 list 令牌 */
+/* 任务列表项：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
 .task-list {
   --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
   --m3e-list-item-leading-space: 12px;
   --m3e-list-item-trailing-space: 12px;
   --m3e-list-item-one-line-top-space: 10px;
@@ -3046,15 +3056,6 @@ onUnmounted(() => {
 
 .tk-item .tmeta {
   margin-top: 4px;
-}
-
-.tk-item.selected {
-  --m3e-list-item-container-color: var(--secondary-container);
-  --_list-item-container-color: var(--secondary-container);
-  --m3e-list-item-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-hover-state-layer-color: var(--on-secondary-container);
-  --m3e-list-item-focus-state-layer-color: var(--on-secondary-container);
-  --m3e-list-item-pressed-state-layer-color: var(--on-secondary-container);
 }
 
 .trail {
@@ -3114,8 +3115,8 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-.fcard-ic m3e-icon {
-  --m3e-icon-size: 16px;
+.fcard-ic .material-symbols-rounded {
+  font-size: 16px;
 }
 
 .fcard-title {
@@ -3151,16 +3152,6 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-.fcard .sector-atlas {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.fcard .sector-blocks {
-  gap: 8px;
-}
-
 .fcard .ref-chips {
   max-height: 104px;
   overflow-y: auto;
@@ -3174,9 +3165,8 @@ onUnmounted(() => {
   padding: 0 4px;
 }
 
-.workspace-row m3e-icon {
-  --m3e-icon-size: 16px;
-  flex: none;
+.workspace-row .material-symbols-rounded {
+  font-size: 16px;
   color: var(--on-surface-variant);
   margin-top: 1px;
 }
@@ -3264,9 +3254,8 @@ onUnmounted(() => {
   line-height: 18px;
 }
 
-.disp-block m3e-icon {
-  --m3e-icon-size: 16px;
-  flex: none;
+.disp-block .material-symbols-rounded {
+  font-size: 16px;
   margin-top: 1px;
 }
 

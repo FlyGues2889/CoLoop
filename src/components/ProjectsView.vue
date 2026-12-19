@@ -376,10 +376,11 @@ onUnmounted(() => {
         :title="refreshing ? '正在扫描' : '扫描项目'"
         @click="scan({ manual: true })"
       >
-        <m3e-icon variant="rounded"
+        <span
+          class="material-symbols-rounded"
           :class="{ spin: refreshing }"
-          :name="refreshing ? 'progress_activity' : 'refresh'"
-        ></m3e-icon>
+          aria-hidden="true"
+        >{{ refreshing ? "progress_activity" : "refresh" }}</span>
       </m3e-fab>
     </PageFab>
 
@@ -392,7 +393,7 @@ onUnmounted(() => {
       fill
     >
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">
-        <m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}
       </m3e-button>
     </EmptyState>
@@ -459,12 +460,13 @@ onUnmounted(() => {
                       :title="sectorState(k.s).label"
                       :aria-label="sectorState(k.s).label"
                     >
-                      <m3e-icon variant="rounded"
-                        :class="{ spin: sectorState(k.s).spin }"
-                        :name="sectorState(k.s).icon"
-                        :filled="sectorState(k.s).fill"
+                      <span
+                        :class="[
+                          sectorState(k.s).fill ? 'material-symbols-rounded-fill' : 'material-symbols-rounded',
+                          { spin: sectorState(k.s).spin },
+                        ]"
                         aria-hidden="true"
-                      ></m3e-icon>
+                      >{{ sectorState(k.s).icon }}</span>
                     </span>
                   </span>
                   <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
@@ -512,12 +514,13 @@ onUnmounted(() => {
                     :title="sectorState(k.s).label"
                     :aria-label="sectorState(k.s).label"
                   >
-                    <m3e-icon variant="rounded"
-                      :class="{ spin: sectorState(k.s).spin }"
-                      :name="sectorState(k.s).icon"
-                      :filled="sectorState(k.s).fill"
+                    <span
+                      :class="[
+                        sectorState(k.s).fill ? 'material-symbols-rounded-fill' : 'material-symbols-rounded',
+                        { spin: sectorState(k.s).spin },
+                      ]"
                       aria-hidden="true"
-                    ></m3e-icon>
+                    >{{ sectorState(k.s).icon }}</span>
                   </span>
                 </span>
                 <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
@@ -648,7 +651,7 @@ onUnmounted(() => {
               :title="`在任务页打开：${t.title}`"
               @click="detail = null; openTask(t.id)"
             >
-              <m3e-icon variant="rounded" name="checklist" aria-hidden="true"></m3e-icon>
+              <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
               {{ t.title }}
               <span class="muted">{{ statusLabel(t.status) }}</span>
             </button>
@@ -696,11 +699,11 @@ onUnmounted(() => {
 
       <template #actions>
         <m3e-button variant="tonal" @click="detail = null; go('tasks')">
-          <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
           去任务
         </m3e-button>
         <m3e-button variant="filled" @click="detail = null">
-          <m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>
           关闭
         </m3e-button>
       </template>
@@ -977,9 +980,9 @@ onUnmounted(() => {
   border-radius: var(--r-sm);
 }
 
-.sec-state .msr,
-.sec-state .msr-fill {
-  font-size: 15px;
+.sec-state .material-symbols-rounded,
+.sec-state .material-symbols-rounded-fill {
+  font-size: 18px;
 }
 
 .sec-state.busy {
@@ -1005,27 +1008,6 @@ onUnmounted(() => {
 .sec-state.failed {
   background: var(--error-container);
   color: var(--on-error-container);
-}
-
-/* 执行中的板块：状态图标缓慢旋转，表明任务正在跑；分支进行中的图标保持静止 */
-.sec-state .is-spinning {
-  animation: sec-spin 1.6s linear infinite;
-}
-
-@keyframes sec-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.legend-items .sec-state {
-  width: 20px;
-  height: 20px;
-}
-
-.legend-items .sec-state .msr,
-.legend-items .sec-state .msr-fill {
-  font-size: 14px;
 }
 
 .sec-meta {
@@ -1297,12 +1279,8 @@ onUnmounted(() => {
   padding: 10px;
 }
 
-.sec-state m3e-icon {
-  --m3e-icon-size: 18px;
-}
-
-.ag-chip m3e-icon {
-  --m3e-icon-size: 16px;
+.ag-chip .material-symbols-rounded {
+  font-size: 16px;
 }
 
 .dlg-body {
@@ -1328,8 +1306,8 @@ onUnmounted(() => {
   background: var(--surface-container-highest);
 }
 
-.task-chip m3e-icon {
-  --m3e-icon-size: 15px;
+.task-chip .material-symbols-rounded {
+  font-size: 15px;
   color: var(--on-surface-variant);
 }
 

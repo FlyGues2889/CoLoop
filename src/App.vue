@@ -337,7 +337,7 @@ onUnmounted(() => {
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
-          <m3e-icon variant="rounded" name="remove" aria-hidden="true"></m3e-icon>
+          <span class="material-symbols-rounded" aria-hidden="true">remove</span>
         </button>
         <button
           class="win-btn"
@@ -345,10 +345,10 @@ onUnmounted(() => {
           :title="maximized ? '还原' : '最大化'"
           @click="toggleMaxWin"
         >
-          <m3e-icon variant="rounded" :name="maximized ? 'filter_none' : 'crop_square'" aria-hidden="true"></m3e-icon>
+          <span class="material-symbols-rounded" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square" }}</span>
         </button>
         <button class="win-btn close" aria-label="关闭" title="关闭" @click="closeWin">
-          <m3e-icon variant="rounded" name="close" aria-hidden="true"></m3e-icon>
+          <span class="material-symbols-rounded" aria-hidden="true">close</span>
         </button>
       </div>
     </header>
@@ -372,7 +372,7 @@ onUnmounted(() => {
               <span class="proj-name">{{ curName }}</span>
               <span class="proj-sub">{{ curSub }}</span>
             </span>
-            <m3e-icon variant="rounded" class="caret" :name="pickerOpen ? 'expand_less' : 'expand_more'"></m3e-icon>
+            <span class="material-symbols-rounded caret" aria-hidden="true">{{ pickerOpen ? "expand_less" : "expand_more" }}</span>
           </button>
 
           <m3e-menu id="proj-menu" ref="projMenu" class="proj-menu" @toggle="onMenuToggle">
@@ -386,21 +386,22 @@ onUnmounted(() => {
                 p.name.slice(0, 1).toUpperCase()
               }}</span>
               <span class="pick-name">{{ p.name }}</span>
-              <m3e-icon variant="rounded-fill"
+              <span
                 v-if="p.root === proj.root"
+                class="material-symbols-rounded-fill"
                 slot="trailing-icon"
-                name="check"
-              ></m3e-icon>
+                aria-hidden="true"
+              >check</span>
             </m3e-menu-item>
 
             <m3e-divider></m3e-divider>
 
             <m3e-menu-item :disabled="adding" @click="addFromFolder">
-              <m3e-icon variant="rounded" slot="icon" :name="adding ? 'progress_activity' : 'add'"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ adding ? "progress_activity" : "add" }}</span>
               {{ adding ? "正在打开…" : "添加项目" }}
             </m3e-menu-item>
             <m3e-menu-item v-if="proj.root" @click="askRemoveCurrent">
-              <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete</span>
               移除项目
             </m3e-menu-item>
           </m3e-menu>
@@ -419,8 +420,8 @@ onUnmounted(() => {
             :title="railCollapsed ? t.label : undefined"
             @click="tab = t.id"
           >
-            <m3e-icon variant="rounded" slot="icon" :name="t.icon"></m3e-icon>
-            <m3e-icon variant="rounded-fill" slot="selected-icon" :name="t.icon"></m3e-icon>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
+            <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
             {{ t.label }}
           </m3e-nav-item>
         </m3e-nav-rail>
@@ -442,7 +443,7 @@ onUnmounted(() => {
             :aria-expanded="!railCollapsed"
             @click="toggleRail"
           >
-            <m3e-icon variant="rounded" :name="railCollapsed ? 'menu' : 'menu_open'" aria-hidden="true"></m3e-icon>
+            <span class="material-symbols-rounded" aria-hidden="true">{{ railCollapsed ? "menu" : "menu_open" }}</span>
             <span v-if="!railCollapsed" class="rail-toggle-label">收起侧边栏</span>
           </button>
         </div>
@@ -570,8 +571,8 @@ onUnmounted(() => {
     color var(--spring-effects);
 }
 
-.win-btn m3e-icon {
-  --m3e-icon-size: 16px;
+.win-btn .material-symbols-rounded {
+  font-size: 16px;
 }
 
 .win-btn:hover {
@@ -660,9 +661,8 @@ onUnmounted(() => {
   background: var(--surface-container-highest);
 }
 
-.rail-toggle m3e-icon {
-  --m3e-icon-size: 20px;
-  flex: none;
+.rail-toggle .material-symbols-rounded {
+  font-size: 20px;
 }
 
 .rail.collapsed .rail-toggle {
@@ -752,7 +752,7 @@ onUnmounted(() => {
 }
 
 .caret {
-  --m3e-icon-size: 20px;
+  font-size: 20px;
   flex: none;
   color: var(--on-surface-variant);
 }

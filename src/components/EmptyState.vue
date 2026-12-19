@@ -11,7 +11,7 @@ defineProps({
 
 <template>
   <div class="empty" :class="{ 'is-fill': fill }">
-    <m3e-icon variant="rounded" class="empty-icon" :name="icon" aria-hidden="true"></m3e-icon>
+    <span class="material-symbols-rounded empty-icon" aria-hidden="true">{{ icon }}</span>
     <p v-if="title || $slots.title" class="empty-title">
       <slot name="title">{{ title }}</slot>
     </p>
@@ -42,7 +42,7 @@ defineProps({
 }
 
 .empty-icon {
-  --m3e-icon-size: 32px;
+  font-size: 32px;
   color: var(--outline);
 }
 

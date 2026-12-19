@@ -31,7 +31,7 @@ const vars = computed(() => {
 
 <template>
   <m3e-chip class="status-chip" :class="{ mono }" variant="elevated" :style="vars">
-    <m3e-icon variant="rounded" v-if="icon" slot="icon" :name="icon" aria-hidden="true"></m3e-icon>
+    <span v-if="icon" class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ icon }}</span>
     <slot />
   </m3e-chip>
 </template>
