@@ -82,8 +82,8 @@ const kindLabels = {
   border-radius: var(--r-md);
   background: var(--warn-container);
   color: var(--on-warn-container);
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .warn .material-symbols-rounded-fill {
@@ -101,6 +101,7 @@ const kindLabels = {
   flex: none;
   width: 32px;
   font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--on-surface-variant);
 }
@@ -108,8 +109,8 @@ const kindLabels = {
 .v {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
@@ -120,7 +121,7 @@ const kindLabels = {
   padding-top: 4px;
   border-top: 1px solid var(--outline-variant);
   font-size: 12px;
-  line-height: 17px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 </style>

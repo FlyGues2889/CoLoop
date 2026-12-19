@@ -236,6 +236,12 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .act-page {
   max-width: 1020px;
   padding-bottom: 96px;
@@ -285,7 +291,8 @@ onUnmounted(() => {
 }
 
 .aname {
-  font-size: 13.5px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 
@@ -313,7 +320,8 @@ onUnmounted(() => {
   padding: 8px 12px;
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .vmain {
@@ -366,7 +374,8 @@ onUnmounted(() => {
   gap: 10px;
   padding: 6px 10px;
   border-radius: var(--r-sm);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
   min-width: 0;
   transition: background var(--spring-effects);
 }
@@ -377,7 +386,8 @@ onUnmounted(() => {
 
 .etime {
   flex: none;
-  font-size: 11.5px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 

@@ -712,6 +712,11 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
 
 .map-page {
   max-width: 960px;
@@ -739,6 +744,7 @@ onUnmounted(() => {
 
 .repo-path {
   font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   word-break: break-all;
   user-select: text;
@@ -748,7 +754,8 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   min-width: 0;
 }
 
@@ -776,7 +783,8 @@ onUnmounted(() => {
   border-radius: var(--r-lg);
   background: var(--warn-container);
   color: var(--on-warn-container);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 /* ---- 图例：置于地图底部，分类换行显示 ---- */
@@ -810,7 +818,7 @@ onUnmounted(() => {
 .legend-title {
   flex: none;
   font-size: 11px;
-  line-height: 18px;
+  line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--on-surface-variant);
@@ -825,7 +833,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
@@ -903,6 +911,7 @@ onUnmounted(() => {
 
 .grp-name {
   font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
@@ -961,7 +970,7 @@ onUnmounted(() => {
 .sec-name {
   flex: 1;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   line-height: 20px;
   font-weight: 600;
   overflow: hidden;
@@ -1011,7 +1020,7 @@ onUnmounted(() => {
 }
 
 .sec-meta {
-  font-size: 11.5px;
+  font-size: 11px;
   line-height: 16px;
   color: var(--on-surface-variant);
   white-space: nowrap;
@@ -1104,7 +1113,7 @@ onUnmounted(() => {
 
 .kv .k {
   font-size: 12px;
-  line-height: 22px;
+  line-height: 20px;
   color: var(--on-surface-variant);
 }
 
@@ -1119,7 +1128,8 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .ag-chip.past {
@@ -1138,6 +1148,7 @@ onUnmounted(() => {
   background: var(--surface-container-lowest);
   font-family: var(--mono);
   font-size: 12px;
+  line-height: 16px;
   user-select: text;
 }
 
@@ -1145,7 +1156,8 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 14px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .lang {
@@ -1178,6 +1190,7 @@ onUnmounted(() => {
   border-radius: var(--r-sm);
   background: var(--surface-container-lowest);
   font-size: 12px;
+  line-height: 16px;
   user-select: text;
 }
 
@@ -1205,18 +1218,21 @@ onUnmounted(() => {
 }
 
 .branch {
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   user-select: text;
 }
 
 .task-sub {
   font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
 .task-file {
   font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1239,7 +1255,8 @@ onUnmounted(() => {
   border-radius: var(--r-lg);
   background: transparent;
   color: var(--on-surface);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   text-align: left;
   min-width: 0;
   transition: background var(--dur-effects) var(--ease-effects);
@@ -1250,7 +1267,8 @@ onUnmounted(() => {
 }
 
 .bname {
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   flex: none;
   max-width: 200px;
@@ -1307,7 +1325,7 @@ onUnmounted(() => {
 }
 
 .task-chip .material-symbols-rounded {
-  font-size: 15px;
+  font-size: 16px;
   color: var(--on-surface-variant);
 }
 

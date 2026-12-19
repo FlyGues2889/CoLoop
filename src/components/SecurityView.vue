@@ -210,6 +210,12 @@ onMounted(load);
 </template>
 
 <style scoped>
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
 .sec-page {
   max-width: 920px;
   padding-bottom: 96px;
@@ -249,6 +255,7 @@ onMounted(load);
   background: var(--ok-container);
   color: var(--on-ok-container);
   font-size: 12px;
+  line-height: 16px;
   font-weight: 700;
   margin-top: 1px;
 }
@@ -268,13 +275,14 @@ onMounted(load);
 
 .ltitle {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
 }
 
 .ltext {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
@@ -287,6 +295,7 @@ onMounted(load);
 
 .ppath {
   font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   word-break: break-all;
   user-select: text;
@@ -305,7 +314,8 @@ onMounted(load);
   padding: 7px 12px;
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
   min-width: 0;
 }
 

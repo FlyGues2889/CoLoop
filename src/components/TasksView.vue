@@ -11,7 +11,7 @@ import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
-import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
+import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
@@ -67,7 +67,6 @@ const busy = ref(false); // 只有第一次加载（没有缓存）才盖全屏�
 const refreshing = ref(false); // 手动刷新：按钮转圈
 const agentModels = ref({});
 const modelLoading = ref({});
-const paths = ref(null);
 const autosaveNote = ref("");
 
 function setFlag(mapRef, id, on) {
@@ -254,6 +253,36 @@ function taskSectors(t) {
   return t.sector ? [t.sector] : [];
 }
 
+/* 引用任务 id 归一化：旧数据里单选引用曾被存成字符串或被展开成字符数组
+   （如 ["t","-","8",...]），统一还原成任务 id 数组，避免详情页按字符拆成多条 */
+function normRefs(raw) {
+  const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const parts = list.map((x) => String(x ?? "")).filter(Boolean);
+  if (!parts.length) return [];
+  if (parts.every((x) => x.length <= 1)) {
+    const joined = parts.join("");
+    const ids = joined.split(/(?=t-[0-9a-z])/i).filter(Boolean);
+    return ids.length ? ids : [joined];
+  }
+  return parts;
+}
+
+function taskRefs(t) {
+  return normRefs(t?.refs);
+}
+
+function normalizeTask(t) {
+  if (!t || typeof t !== "object") return t;
+  const refs = taskRefs(t);
+  const cur = Array.isArray(t.refs) ? t.refs : [];
+  if (cur.length === refs.length && cur.every((x, i) => x === refs[i])) return t;
+  return { ...t, refs };
+}
+
+function kindIcon(kind) {
+  return KINDS.find((x) => x[0] === kind)?.[2] || "circle";
+}
+
 function toggleSector(id) {
   if (!editing.value) return;
   const cur = editing.value.sectors || [];
@@ -333,7 +362,7 @@ function decisionMeta(decision) {
 function applySnap(snap) {
   if (!snap) return;
   if (snap.info) info.value = snap.info;
-  if (snap.tasks) tasks.value = snap.tasks;
+  if (snap.tasks) tasks.value = snap.tasks.map(normalizeTask);
   syncNow();
 }
 
@@ -550,7 +579,6 @@ async function startNew() {
   };
   armEditDd();
   ensureModels(editing.value.agent);
-  loadPaths();
 }
 
 /* ---- 编辑已有任务（可修改说明/验收/引用任务等） ---- */
@@ -572,20 +600,22 @@ function startEdit(t) {
     thoughtConfigId: t.thought_config_id || null,
     sectorMode: t.sector_mode || "fixed",
     sectors: taskSectors(t),
-    refs: [...(t.refs || [])],
+    refs: taskRefs(t),
   };
   armEditDd();
   ensureModels(t.agent);
-  loadPaths();
 }
 
 /* ---- 任务引用 ---- */
 const refCandidates = computed(() =>
   tasks.value.filter((t) => t.id !== editing.value?.id)
 );
+function isRefOn(id) {
+  return (editing.value?.refs || []).includes(id);
+}
 function toggleRef(id) {
   if (!editing.value) return;
-  const cur = editing.value.refs || [];
+  const cur = normRefs(editing.value.refs);
   editing.value.refs = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
 }
 function quickPatchTask(id, patch) {
@@ -595,10 +625,10 @@ function taskById(id) {
   return tasks.value.find((t) => t.id === id) || null;
 }
 const selRefs = computed(() =>
-  (sel.value?.refs || []).map((id) => taskById(id) || { id, title: "已删除任务", status: "" })
+  taskRefs(sel.value).map((id) => taskById(id) || { id, title: "已删除任务", status: "" })
 );
 const selReferencedBy = computed(() =>
-  sel.value ? tasks.value.filter((t) => (t.refs || []).includes(sel.value.id)) : []
+  sel.value ? tasks.value.filter((t) => taskRefs(t).includes(sel.value.id)) : []
 );
 
 /* 引用任务展示正文内容：最多 8 个字，不足补全角空白占位对齐 */
@@ -647,26 +677,6 @@ function pickCustomCategory() {
   if (CATEGORIES.includes(editing.value.title)) editing.value.title = "";
 }
 
-/* 派发后的工作区位置预览（worktree 在派发时才创建） */
-async function loadPaths() {
-  if (!proj.root) {
-    paths.value = null;
-    return;
-  }
-  try {
-    paths.value = await invoke("app_paths", { root: proj.root });
-  } catch (_) {
-    paths.value = null;
-  }
-}
-
-const workspacePreview = computed(() => {
-  if (!proj.root) return "";
-  if (info.value && !info.value.is_git) return "";
-  const dir = paths.value?.worktrees_dir;
-  return dir ? `${dir}\\<任务 ID>` : "";
-});
-
 function hasDraftContent(e) {
   return !!(e && (e.title.trim() || e.goal.trim() || e.acceptanceText.trim()));
 }
@@ -699,7 +709,7 @@ function draftTask(e) {
     sector_mode: e.sectorMode || "fixed",
     sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
     sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
-    refs: [...(e.refs || [])],
+    refs: normRefs(e.refs),
     status: base.status || "draft",
   };
 }
@@ -1385,7 +1395,8 @@ onUnmounted(() => {
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">view_module</span>
                     </span>
-                    <span class="fl-title">板块决定方式</span>
+                    <span class="fl-title">板块</span>
+                    <span v-if="editing.sectorMode === 'fixed'" slot="trailing" class="fl-hint">不选 = 整个项目</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-filter-chip-set
                         class="chips"
@@ -1401,16 +1412,7 @@ onUnmounted(() => {
                           Agent 决定
                         </m3e-filter-chip>
                       </m3e-filter-chip-set>
-                    </span>
-                  </m3e-list-item>
-                  <m3e-list-item v-if="editing.sectorMode === 'fixed'" class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
-                      <span class="material-symbols-rounded">folder_open</span>
-                    </span>
-                    <span class="fl-title">指定板块</span>
-                    <span slot="trailing" class="fl-hint">不选 = 整个项目</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <div class="sector-atlas">
+                      <div v-if="editing.sectorMode === 'fixed'" class="sector-atlas">
                         <div class="sector-blocks">
                           <template v-for="(blk, bi) in sectorBlocks" :key="bi">
                             <div
@@ -1467,35 +1469,9 @@ onUnmounted(() => {
                           </template>
                         </div>
                       </div>
-                    </span>
-                  </m3e-list-item>
-                  <m3e-list-item v-else class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
-                      <span class="material-symbols-rounded">auto_awesome</span>
-                    </span>
-                    <span class="fl-title">板块建议</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <p class="agent-hint">
+                      <p v-else class="agent-hint">
                         派发前会先让 Agent 评估涉及板块，生成建议后由你确认再开工。
                       </p>
-                    </span>
-                  </m3e-list-item>
-                </m3e-list>
-
-                <m3e-list variant="segmented" class="form-list" aria-label="工作区">
-                  <m3e-list-item class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
-                      <span class="material-symbols-rounded">folder</span>
-                    </span>
-                    <span class="fl-title">工作区</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <span class="path-preview mono">
-                        <template v-if="info && !info.is_git">
-                          非 Git 仓库：直接在项目目录执行
-                        </template>
-                        <template v-else-if="workspacePreview">{{ workspacePreview }}</template>
-                        <template v-else>读取中…</template>
-                      </span>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1509,15 +1485,14 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">任务说明</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-textarea
-                        label="任务说明"
-                        hide-label
-                        variant="filled"
-                        :rows="7"
-                        :value="editing.goal"
+                      <textarea
+                        class="native-ta"
+                        rows="7"
+                        aria-label="任务说明"
                         placeholder="目标、范围与约束"
+                        :value="editing.goal"
                         @input="editing.goal = $event.target.value"
-                      ></m3e-textarea>
+                      ></textarea>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1529,15 +1504,14 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">验收标准</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-textarea
-                        label="验收标准"
-                        hide-label
-                        variant="filled"
-                        :rows="4"
-                        :value="editing.acceptanceText"
+                      <textarea
+                        class="native-ta"
+                        rows="4"
+                        aria-label="验收标准"
                         placeholder="每行一条"
+                        :value="editing.acceptanceText"
                         @input="editing.acceptanceText = $event.target.value"
-                      ></m3e-textarea>
+                      ></textarea>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1549,25 +1523,40 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">引用之前的任务</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-filter-chip-set
-                        v-if="refCandidates.length"
-                        class="chips ref-chips"
-                        multi
-                        aria-label="引用任务"
-                        @change="editing.refs = $event.target.value"
-                      >
-                        <m3e-filter-chip
+                      <div v-if="refCandidates.length" class="ref-picks" role="group" aria-label="引用之前的任务">
+                        <button
                           v-for="r in refCandidates"
                           :key="r.id"
-                          :value="r.id"
-                          :selected="(editing.refs || []).includes(r.id)"
+                          type="button"
+                          role="checkbox"
+                          class="ref-pick"
+                          :class="{ on: isRefOn(r.id) }"
+                          :aria-checked="isRefOn(r.id)"
                           :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
+                          @click="toggleRef(r.id)"
                         >
-                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">link</span>
-                          <span class="ref-chip-text">{{ refLabel(r) }}</span>
-                          <span class="ref-chip-st">{{ statusOf(r.status).label }}</span>
-                        </m3e-filter-chip>
-                      </m3e-filter-chip-set>
+                          <m3e-checkbox
+                            class="ref-pick-box"
+                            :checked="isRefOn(r.id)"
+                            tabindex="-1"
+                            aria-hidden="true"
+                          ></m3e-checkbox>
+                          <span class="ref-pick-main">
+                            <span class="ref-pick-title">{{ r.title || "未命名任务" }}</span>
+                            <span class="ref-pick-meta">
+                              <StatusChip
+                                plain
+                                :tone="statusOf(r.status).cls"
+                                :icon="statusOf(r.status).icon"
+                                :title="statusOf(r.status).label"
+                                :aria-label="statusOf(r.status).label"
+                              />
+                              <span class="ref-pick-status">{{ statusOf(r.status).label }}</span>
+                              <span class="ref-pick-id mono">{{ r.id }}</span>
+                            </span>
+                          </span>
+                        </button>
+                      </div>
                       <p v-else class="quiet">暂无可引用的任务</p>
                     </span>
                   </m3e-list-item>
@@ -1647,9 +1636,9 @@ onUnmounted(() => {
                 <span class="dk">验收</span>
                 <span class="dv">{{ dispatchTask.acceptance.length }} 条</span>
               </div>
-              <div v-if="dispatchTask.refs && dispatchTask.refs.length" class="disp-row">
+              <div v-if="taskRefs(dispatchTask).length" class="disp-row">
                 <span class="dk">引用</span>
-                <span class="dv">{{ dispatchTask.refs.length }} 个前置任务</span>
+                <span class="dv">{{ taskRefs(dispatchTask).length }} 个前置任务</span>
               </div>
             </div>
             <p class="disp-note">
@@ -1755,6 +1744,7 @@ onUnmounted(() => {
                   <span class="ttl">{{ t.title }}</span>
                   <span class="trail">
                     <StatusChip
+                      plain
                       class="status-pill"
                       :tone="statusOf(t.status).cls"
                       :icon="statusOf(t.status).icon"
@@ -1772,7 +1762,7 @@ onUnmounted(() => {
                   <span v-if="t.acceptance.length">
                     · 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}
                   </span>
-                  <span v-if="t.refs?.length">· 引用 {{ t.refs.length }}</span>
+                  <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
                   <span class="grow"></span>
                   <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                 </span>
@@ -1790,6 +1780,7 @@ onUnmounted(() => {
                     <span class="mono tiny">{{ sel.id }}</span>
                   </div>
                   <StatusChip
+                    plain
                     class="status-pill"
                     :tone="statusOf(sel.status).cls"
                     :icon="statusOf(sel.status).icon"
@@ -1958,6 +1949,7 @@ onUnmounted(() => {
                         @click="openTask(r)"
                       >
                         <StatusChip
+                          plain
                           class="status-pill"
                           :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon"
@@ -1984,6 +1976,7 @@ onUnmounted(() => {
                         @click="openTask(r)"
                       >
                         <StatusChip
+                          plain
                           class="status-pill"
                           :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon"
@@ -2068,6 +2061,7 @@ onUnmounted(() => {
                         <div class="row">
                           <span class="flabel grow">Agent 板块建议</span>
                           <StatusChip
+                            plain
                             class="status-pill"
                             :tone="sectorApprovalMeta(sel).cls"
                             :icon="sectorApprovalMeta(sel).icon"
@@ -2141,6 +2135,7 @@ onUnmounted(() => {
                     <div class="flabel">工作状态</div>
                     <div class="row status-row">
                       <StatusChip
+                        plain
                         class="status-pill"
                         :tone="statusOf(sel.status).cls"
                         :icon="statusOf(sel.status).icon"
@@ -2171,7 +2166,7 @@ onUnmounted(() => {
                         <div v-if="selLive.reply" class="live-reply">{{ selLive.reply }}</div>
                         <div v-if="selLive.events.length" class="live-list">
                           <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
-                            <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
+                            <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
                             <span class="live-text">{{ e.text }}</span>
                             <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                           </div>
@@ -2228,6 +2223,7 @@ onUnmounted(() => {
                     <div class="result">
                       <div class="row">
                         <StatusChip
+                          plain
                           class="status-pill"
                           :tone="stopMeta(selResult.outcome).cls"
                           :icon="stopMeta(selResult.outcome).icon"
@@ -2248,6 +2244,7 @@ onUnmounted(() => {
                       <div v-if="selResult.outcome.perms?.length" class="verdicts">
                         <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
                           <StatusChip
+                            plain
                             class="status-pill"
                             :tone="decisionMeta(p.decision).cls"
                             :icon="decisionMeta(p.decision).icon"
@@ -2271,6 +2268,7 @@ onUnmounted(() => {
                         <span class="material-symbols-rounded kb-cand-ico" aria-hidden="true">library_books</span>
                         <span class="flabel grow">知识候选</span>
                         <StatusChip
+                          plain
                           class="status-pill"
                           tone="warn"
                           icon="pending_actions"
@@ -2438,13 +2436,15 @@ onUnmounted(() => {
 
 .live-head {
   gap: 8px;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 .live-thought {
   max-height: 120px;
   overflow-y: auto;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   white-space: pre-wrap;
   word-break: break-word;
@@ -2453,7 +2453,8 @@ onUnmounted(() => {
 .live-reply {
   max-height: 220px;
   overflow-y: auto;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -2472,7 +2473,8 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 16px;
   animation: live-row-in 200ms var(--ease-effects) both;
 }
 
@@ -2493,16 +2495,6 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 工作区路径预览：只读文本，不加底色 */
-.path-preview {
-  padding: 0 2px;
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 18px;
-  word-break: break-all;
-  user-select: text;
 }
 
 .model-row {
@@ -2530,8 +2522,8 @@ onUnmounted(() => {
   margin: 0;
 }
 
-/* 详情 Tab 分区 */
-.detail-tabs {
+/* 详情 Tab 分区：密度只作用在 Tab 栏，面板内组件保持标准密度，避免 chip / 按钮被压扁 */
+.detail-tabs > m3e-tab {
   --md-sys-density-scale: -3;
 }
 
@@ -2549,10 +2541,10 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* 状态徽标只显示图标，宽高一致保持视觉对齐 */
+/* 状态图标：无底色，只留着色图标；固定占位保证列表 / 详情各行对齐 */
 .status-pill {
   justify-content: center;
-  width: 2rem;
+  width: 24px;
   padding: 0;
 }
 
@@ -2602,7 +2594,7 @@ onUnmounted(() => {
 .sector-grp-name {
   padding: 0 2px;
   font-size: 11px;
-  line-height: 15px;
+  line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
@@ -2664,7 +2656,7 @@ onUnmounted(() => {
 
 .sector-sec-name {
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   overflow: hidden;
@@ -2674,8 +2666,8 @@ onUnmounted(() => {
 
 .sector-sec-meta {
   flex: none;
-  font-size: 10.5px;
-  line-height: 14px;
+  font-size: 11px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   white-space: nowrap;
 }
@@ -2699,14 +2691,14 @@ onUnmounted(() => {
 }
 
 .kb-cand-ico {
-  font-size: 18px;
+  font-size: 20px;
   color: var(--primary);
 }
 
 .kb-cand-text {
   margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 20px;
   word-break: break-word;
   user-select: text;
   padding: 10px 12px;
@@ -2731,6 +2723,7 @@ onUnmounted(() => {
 
 .ttl {
   font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2743,6 +2736,7 @@ onUnmounted(() => {
   gap: 5px;
   flex: 1;
   font-size: 12px;
+  line-height: 16px;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
@@ -2791,9 +2785,9 @@ onUnmounted(() => {
 
 .detail-head h3 {
   margin: 0;
-  font-size: 18px;
-  line-height: 26px;
-  font-weight: 600;
+  font-size: 22px;
+  line-height: 28px;
+  font-weight: 500;
 }
 
 .goal {
@@ -2801,8 +2795,8 @@ onUnmounted(() => {
   padding: 12px 14px;
   border-radius: var(--r-lg);
   background: var(--surface-container-lowest);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -2825,7 +2819,8 @@ onUnmounted(() => {
   background: var(--surface-container-lowest);
   color: var(--on-surface);
   text-align: left;
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 20px;
   transition: background var(--dur-effects) var(--ease-effects);
 }
 
@@ -2929,8 +2924,8 @@ onUnmounted(() => {
   border-radius: var(--r-lg);
   background: var(--surface-container-lowest);
   font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 20px;
   white-space: pre-wrap;
   word-break: break-word;
   max-height: 260px;
@@ -2974,23 +2969,102 @@ onUnmounted(() => {
   margin: 12px 0;
 }
 
-/* 弹窗内引用任务选择 */
-.ref-chips {
-  max-height: 128px;
+/* 弹窗内引用任务：多选列表（整行可点 + m3e 复选框） */
+.ref-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 176px;
   overflow-y: auto;
-  padding: 2px 0;
+  overscroll-behavior: contain;
+  padding: 2px;
+  margin: -2px;
 }
 
-.ref-chip-text {
-  white-space: pre;
-  font-variant-numeric: tabular-nums;
+.ref-pick {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px 6px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-effects) var(--ease-effects),
+    border-color var(--dur-effects) var(--ease-effects);
 }
 
-.ref-chip-st {
-  margin-left: 4px;
-  font-size: 11px;
+.ref-pick:hover {
+  background: var(--surface-container-high);
+}
+
+.ref-pick.on {
+  background: var(--secondary-container);
+  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
+  color: var(--on-secondary-container);
+}
+
+.ref-pick-box {
+  flex: none;
+  pointer-events: none;
+  --m3e-checkbox-container-size: 28px;
+  --m3e-checkbox-icon-size: 18px;
+}
+
+.ref-pick-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ref-pick-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 500;
-  opacity: 0.62;
+}
+
+.ref-pick-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+.ref-pick.on .ref-pick-meta {
+  color: inherit;
+  opacity: 0.82;
+}
+
+.ref-pick-meta .status-plain {
+  min-width: 16px;
+  min-height: 16px;
+}
+
+.ref-pick-meta :deep(.status-plain-icon) {
+  font-size: 16px;
+}
+
+.ref-pick-status {
+  flex: none;
+}
+
+.ref-pick-id {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 详情里的引用 / 被引用任务 */
@@ -3011,13 +3085,14 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: none;
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
   color: var(--on-surface);
   text-align: left;
-  font-size: 12.5px;
+  font-size: 14px;
+  line-height: 20px;
   transition: background 140ms var(--ease-effects);
 }
 
@@ -3036,6 +3111,7 @@ onUnmounted(() => {
 
 .rel-note {
   font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   padding: 2px 2px 4px;
 }
@@ -3045,14 +3121,48 @@ onUnmounted(() => {
 <style scoped>
 /* m3e 元素接入后的补充样式 */
 
-/* 只放图标的状态标签：收掉 chip 的左右内边距，压成 2rem 圆点 */
-.tasks-page .status-pill {
-  --m3e-chip-padding-start: 0;
-  --m3e-chip-padding-end: 0;
-  --m3e-chip-container-height: 2rem;
-  --m3e-chip-icon-size: 16px;
-  width: 2rem;
-  justify-content: center;
+/* 全局 .quiet / .err 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet,
+.err {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* 原生文本框：按 M3E filled text area 的样式（顶部 4px 圆角、底部指示线、16/24 输入文字） */
+.native-ta {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 16px;
+  border: none;
+  border-radius: var(--r-xs) var(--r-xs) 0 0;
+  background: var(--surface-container-highest);
+  box-shadow: inset 0 -1px 0 var(--on-surface-variant);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  letter-spacing: 0.01em;
+  resize: vertical;
+  outline: none;
+  transition: background var(--dur-effects) var(--ease-effects),
+    box-shadow var(--dur-effects) var(--ease-effects);
+}
+
+.native-ta::placeholder {
+  color: var(--on-surface-variant);
+  opacity: 0.72;
+}
+
+.native-ta:hover {
+  background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest));
+  box-shadow: inset 0 -3px 0 var(--on-surface-variant);
+}
+
+.native-ta:focus {
+  background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest));
+  box-shadow: inset 0 -3px 0 var(--primary);
 }
 
 /* 卡片内边距：m3e-card 的表面在内部 .base 上，所以加在内容包裹层上 */
@@ -3071,7 +3181,7 @@ onUnmounted(() => {
 }
 
 .kb-cand-ico {
-  font-size: 18px;
+  font-size: 20px;
   color: var(--primary);
 }
 
@@ -3168,13 +3278,13 @@ onUnmounted(() => {
   --m3e-list-item-one-line-height: 0px;
   --m3e-list-item-two-line-height: 0px;
   --m3e-list-item-three-line-height: 0px;
-  --m3e-list-item-font-size: 13.5px;
+  --m3e-list-item-font-size: 14px;
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 600;
   --m3e-list-item-tracking: normal;
-  --m3e-list-item-supporting-text-font-size: 13px;
-  --m3e-list-item-supporting-text-line-height: 18px;
-  --m3e-list-item-trailing-text-font-size: 11.5px;
+  --m3e-list-item-supporting-text-font-size: 14px;
+  --m3e-list-item-supporting-text-line-height: 20px;
+  --m3e-list-item-trailing-text-font-size: 12px;
   --m3e-list-item-trailing-text-line-height: 16px;
 }
 
@@ -3229,18 +3339,12 @@ onUnmounted(() => {
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
   font-size: 12px;
-  line-height: 18px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
-.form-list .ref-chips {
-  max-height: 104px;
-  overflow-y: auto;
-}
-
-.fl-body .path-preview {
-  color: var(--on-surface-variant);
-  line-height: 18px;
+.fl-body .sector-atlas {
+  margin-top: 2px;
 }
 
 @media (max-width: 760px) {
@@ -3278,6 +3382,7 @@ onUnmounted(() => {
   flex: none;
   width: 38px;
   font-size: 12px;
+  line-height: 16px;
   font-weight: 600;
   color: var(--on-surface-variant);
 }
@@ -3285,8 +3390,8 @@ onUnmounted(() => {
 .disp-row .dv {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
-  line-height: 1.55;
+  font-size: 14px;
+  line-height: 20px;
   word-break: break-word;
   user-select: text;
 }
@@ -3299,8 +3404,8 @@ onUnmounted(() => {
 
 .disp-note {
   margin: 0;
-  font-size: 12.5px;
-  line-height: 19px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
@@ -3313,8 +3418,8 @@ onUnmounted(() => {
   border-radius: var(--r-md);
   background: var(--warn-container);
   color: var(--on-warn-container);
-  font-size: 12.5px;
-  line-height: 18px;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .disp-block .material-symbols-rounded {
@@ -3324,7 +3429,7 @@ onUnmounted(() => {
 
 .dlg-text {
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
 }
