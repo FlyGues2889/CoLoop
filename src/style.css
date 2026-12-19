@@ -558,16 +558,6 @@ select.input::-ms-expand {
   user-select: text;
 }
 
-.flash {
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--ok-container);
-  color: var(--on-ok-container);
-  font-size: 13px;
-  word-break: break-word;
-}
-
 .quiet {
   margin: 0;
   font-size: 13px;

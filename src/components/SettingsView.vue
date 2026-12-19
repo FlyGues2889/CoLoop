@@ -8,7 +8,7 @@ import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3MetaList from "./m3/M3MetaList.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -19,8 +19,6 @@ const pinfo = ref(null);
 const tasks = ref([]);
 const sessionCount = ref(0);
 const askTimeout = ref(60);
-const savedHint = ref("");
-const inited = ref("");
 const loading = ref(false);
 
 const installed = computed(() => agents.value.filter((a) => a.exists));
@@ -112,15 +110,14 @@ function saveTimeout() {
   try {
     localStorage.setItem("coloop.askTimeout", String(v));
   } catch (_) {}
-  savedHint.value = `已保存 · ${v} 秒`;
-  setTimeout(() => (savedHint.value = ""), 2200);
+  showSnackbar(`已保存 · ${v} 秒`);
 }
 
 async function initPolicy() {
   if (!proj.root) return;
   try {
     const p = await invoke("policy_init", { root: proj.root });
-    inited.value = `已生成 ${p}`;
+    showSnackbar(`已生成 ${p}`);
     pinfo.value = await invoke("policy_info", { root: proj.root });
   } catch (e) {
     showError(e);
@@ -161,7 +158,6 @@ onMounted(load);
             <b class="stitle">{{ s.title }}</b>
             <span class="tiny">{{ s.desc }}</span>
           </div>
-          <p v-if="inited && s.n === 4" class="tiny ok-text">{{ inited }}</p>
         </div>
         <M3Button
           v-if="s.n === 4 && !s.done && proj.root"
@@ -188,7 +184,6 @@ onMounted(load);
         <span class="tiny">秒</span>
         <M3Button variant="tonal" size="sm" icon="save" @click="saveTimeout">保存</M3Button>
       </div>
-      <p v-if="savedHint" class="flash" style="margin: 0">{{ savedHint }}</p>
     </M3Card>
 
     <!-- Agent -->
@@ -295,12 +290,6 @@ onMounted(load);
 .stitle {
   font-size: 14px;
   font-weight: 600;
-}
-
-.ok-text {
-  margin: 2px 0 0;
-  color: var(--tertiary);
-  word-break: break-all;
 }
 
 .set-panel {

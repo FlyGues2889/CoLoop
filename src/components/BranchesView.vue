@@ -12,10 +12,14 @@ import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3ListItem from "./m3/M3ListItem.vue";
 import M3IconButton from "./m3/M3IconButton.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
+import { entryOf, scanProject } from "../composables/useProjectScan.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+
+useNow();
 
 const info = ref(null);
 const tasks = ref([]);
@@ -25,8 +29,8 @@ const merging = ref(null);
 const deleting = ref(null);
 const completing = ref({});
 const confirmDel = ref(null);
-const flash = ref("");
-const loading = ref(false);
+const loading = ref(false); // 只有第一次加载（没有缓存）才盖全屏遮罩
+const refreshing = ref(false); // 手动刷新：按钮转圈
 const selectedKey = ref("");
 const filter = ref("all");
 
@@ -42,8 +46,9 @@ const STATUS = {
 };
 const DONE_STATUSES = ["merged", "completed"];
 
+/* 草稿还没派发过，没有「完成」可言；执行中 / 已合并 / 已完成也不需要手动兜底 */
 function canMarkComplete(status) {
-  return !["merged", "completed", "running"].includes(status);
+  return !["draft", "merged", "completed", "running"].includes(status);
 }
 function isCompleting(key) {
   return !!completing.value[key];
@@ -78,17 +83,6 @@ const historyTasks = computed(() =>
 
 function taskFor(branch) {
   return tasks.value.find((t) => t.branch === branch) || null;
-}
-
-function ago(ts) {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  if (isNaN(d)) return "";
-  const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return d.toLocaleDateString("zh-CN");
 }
 
 const sections = computed(() => {
@@ -235,9 +229,9 @@ async function precheckOne(branch, root) {
   }
 }
 
-async function loadLog(branch) {
+async function loadLog(branch, force = false) {
   if (!branch || !proj.root) return;
-  if (logs.value[branch] && !logs.value[branch].error) return;
+  if (!force && logs.value[branch] && !logs.value[branch].error) return;
   logs.value = { ...logs.value, [branch]: { loading: true, commits: [] } };
   try {
     const commits = await invoke("branch_log", { root: proj.root, branch, limit: 50 });
@@ -247,27 +241,49 @@ async function loadLog(branch) {
   }
 }
 
-async function refresh(showFlash = false) {
+/* 扫描结果落到页面：后台静默扫描回来后直接替换 */
+function applySnap(snap) {
+  if (!snap) return;
+  if (snap.info) info.value = snap.info;
+  if (snap.tasks) tasks.value = snap.tasks;
+  syncNow();
+}
+
+/* 冲突预检只补没预检过的任务分支：静默刷新不重复跑已有的预检 */
+async function syncChecks() {
+  if (!info.value?.is_git) return;
+  for (const b of taskBranches.value) {
+    if (!pre.value[b.name]) await precheckOne(b.name, proj.root);
+  }
+}
+
+/* manual = 点刷新按钮；recheck = 合并 / 删除 / 标记完成之后，预检与提交历史要重做 */
+let syncing = false;
+async function refresh({ manual = false, recheck = false } = {}) {
   if (!proj.root) {
     info.value = null;
     return;
   }
-  loading.value = true;
-  if (showFlash) flash.value = "";
-  try {
-    info.value = await invoke("project_open", { root: proj.root });
-    tasks.value = await invoke("tasks_list", { root: proj.root });
+  const cached = entryOf(proj.root);
+  if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
+  if (manual || recheck) {
     pre.value = {};
     logs.value = {};
-    if (info.value.is_git) {
-      for (const b of taskBranches.value) await precheckOne(b.name, proj.root);
-    }
+  }
+  if (manual) refreshing.value = true;
+  else if (!info.value) loading.value = true;
+  syncing = true;
+  try {
+    applySnap(await scanProject(proj.root));
+    await syncChecks();
     ensureSelection();
     if (selBranchName.value) loadLog(selBranchName.value);
   } catch (e) {
     showError(e);
   } finally {
+    syncing = false;
     loading.value = false;
+    refreshing.value = false;
   }
 }
 
@@ -279,7 +295,6 @@ async function mergeBranch(branch) {
     showError(reason);
     return;
   }
-  flash.value = "";
   merging.value = branch;
   try {
     await precheckOne(branch, proj.root);
@@ -290,9 +305,9 @@ async function mergeBranch(branch) {
       return;
     }
     const res = await invoke("branch_merge_run", { root: proj.root, branch });
-    flash.value = res.message;
+    showSnackbar(res.message);
     selectedKey.value = "";
-    await refresh();
+    await refresh({ recheck: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -303,12 +318,11 @@ async function mergeBranch(branch) {
 /* 手动标记完成：系统未识别到完成时兜底（引用的旧任务由后端一并完成） */
 async function markCompleteBranch(branch) {
   if (!branch || isCompleting(branch)) return;
-  flash.value = "";
   setCompleting(branch, true);
   try {
     const res = await invoke("branch_mark_complete", { root: proj.root, branch });
-    flash.value = res.message || `已标记完成：${branch}`;
-    await refresh();
+    showSnackbar(res.message || `已标记完成：${branch}`);
+    await refresh({ recheck: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -318,12 +332,11 @@ async function markCompleteBranch(branch) {
 
 async function markCompleteTask(t) {
   if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
-  flash.value = "";
   setCompleting(t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
-    flash.value = `「${res.title || t.title}」已标记完成`;
-    await refresh();
+    showSnackbar(`「${res.title || t.title}」已标记完成`);
+    await refresh({ recheck: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -339,13 +352,12 @@ async function removeBranch(force) {
   const branch = confirmDel.value?.branch;
   if (!branch || deleting.value) return;
   confirmDel.value = null;
-  flash.value = "";
   deleting.value = branch;
   try {
     const res = await invoke("branch_delete_run", { root: proj.root, branch, force });
-    flash.value = res.message;
+    showSnackbar(res.message);
     selectedKey.value = "";
-    await refresh();
+    await refresh({ recheck: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -360,6 +372,19 @@ watch(
   }
 );
 
+/* 选中分支的提交变了（后台扫描发现新提交）就重读提交历史 */
+watch(
+  () => {
+    const b = sel.value?.kind === "branch" ? sel.value.branch : null;
+    return b ? `${b.name}|${b.ahead}|${b.subject}` : "";
+  },
+  (sig, prev) => {
+    if (!sig || !prev || sig === prev) return;
+    const name = sig.split("|")[0];
+    if (name === prev.split("|")[0]) loadLog(name, true);
+  }
+);
+
 watch(filter, () => {
   const first = visibleSections.value.find((s) => s.items.length)?.items[0];
   if (first) selectedKey.value = first.key;
@@ -370,14 +395,30 @@ watch(filter, () => {
 
 watch(
   () => proj.root,
-  () => {
-    flash.value = "";
+  (r) => {
     selectedKey.value = "";
-    info.value = null;
-    tasks.value = [];
+    pre.value = {};
+    logs.value = {};
+    const cached = entryOf(r);
+    if (cached) applySnap(cached);
+    else {
+      info.value = null;
+      tasks.value = [];
+    }
     refresh();
   },
   { immediate: true }
+);
+
+/* 后台静默扫描 / 其他页面写回缓存时，页面跟着更新；只补新分支的预检 */
+watch(
+  () => entryOf(proj.root),
+  async (snap) => {
+    if (!snap || syncing) return;
+    applySnap(snap);
+    await syncChecks();
+    ensureSelection();
+  }
 );
 </script>
 
@@ -390,15 +431,13 @@ watch(
           v-if="proj.root"
           variant="tonal"
           icon="refresh"
-          :loading="loading"
-          @click="refresh(true)"
+          :loading="refreshing"
+          @click="refresh({ manual: true })"
         >
-          {{ loading ? "刷新中" : "刷新" }}
+          {{ refreshing ? "刷新中" : "刷新" }}
         </M3Button>
       </template>
     </M3PageHeader>
-
-    <p v-if="flash" class="flash">{{ flash }}</p>
 
     <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
       <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
@@ -474,7 +513,7 @@ watch(
                         <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
                         <span v-else>{{ it.task.title }}</span>
                         <span class="grow"></span>
-                        <span>{{ ago(it.time) }}</span>
+                        <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
                       </span>
                     </template>
                   </M3ListItem>
@@ -542,7 +581,7 @@ watch(
                   <div v-if="sel.branch.ahead"><span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span></div>
                   <div v-if="sel.branch.changed"><span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span></div>
                   <div><span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span></div>
-                  <div><span class="mk">时间</span><span class="mv">{{ ago(sel.branch.time) }}</span></div>
+                  <div><span class="mk">时间</span><span class="mv" :title="fullTime(sel.branch.time)">{{ ago(sel.branch.time) }}</span></div>
                   <div v-if="sel.branch.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span></div>
                 </div>
 
@@ -564,7 +603,7 @@ watch(
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
                     <span class="mono chash">{{ c.hash }}</span>
                     <span class="csub grow">{{ c.subject }}</span>
-                    <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                    <span class="tiny" :title="fullTime(c.time)">{{ c.author }} · {{ ago(c.time) }}</span>
                   </div>
                 </div>
                 <p v-else class="quiet">暂无提交记录</p>
@@ -597,7 +636,7 @@ watch(
                   <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
                   <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
                   <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
-                  <div><span class="mk">更新时间</span><span class="mv">{{ ago(sel.task.updated_at) }}</span></div>
+                  <div><span class="mk">更新时间</span><span class="mv" :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</span></div>
                 </div>
                 <M3SectionLabel>分支提交历史</M3SectionLabel>
                 <div v-if="selLog?.loading" class="quiet">读取中…</div>
@@ -605,7 +644,7 @@ watch(
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
                     <span class="mono chash">{{ c.hash }}</span>
                     <span class="csub grow">{{ c.subject }}</span>
-                    <span class="tiny">{{ c.author }} · {{ ago(c.time) }}</span>
+                    <span class="tiny" :title="fullTime(c.time)">{{ c.author }} · {{ ago(c.time) }}</span>
                   </div>
                 </div>
                 <p v-else class="quiet">分支已清理</p>

@@ -11,13 +11,18 @@ import M3EmptyState from "./m3/M3EmptyState.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
+import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
+import { entryOf, scanProject } from "../composables/useProjectScan.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
 
+useNow();
+
 const info = ref(null);
 const tasks = ref([]);
-const busy = ref(false);
+const busy = ref(false); // 只有第一次扫描（没有缓存）才盖全屏遮罩
+const refreshing = ref(false); // 手动扫描：按钮转圈，页面不打断
 const adding = ref(false);
 const detail = ref(null); // 弹窗中展示的板块
 
@@ -269,28 +274,32 @@ function size(b) {
   return `${(b / 1024 / 1024).toFixed(1)} MB`;
 }
 
-function ago(ts) {
-  if (!ts) return "";
-  const diff = Math.max(0, Math.floor(Date.now() / 1000) - ts);
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)} 天前`;
-  return new Date(ts * 1000).toLocaleDateString("zh-CN");
+/* 扫描结果落到页面：数据回来就替换，弹窗里的板块跟着换成新对象 */
+function applySnap(snap) {
+  if (!snap) return;
+  if (snap.info) info.value = snap.info;
+  if (snap.tasks) tasks.value = snap.tasks;
+  if (detail.value) {
+    const fresh = info.value?.sectors?.find((s) => s.id === detail.value.id);
+    if (fresh) detail.value = fresh;
+  }
+  syncNow();
 }
 
-async function scan() {
+async function scan({ manual = false } = {}) {
   const r = proj.root;
-  if (!r || busy.value) return;
-  busy.value = true;
+  if (!r) return;
+  const cached = entryOf(r);
+  if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
+  if (manual) refreshing.value = true;
+  else if (!info.value) busy.value = true;
   try {
-    const res = await invoke("project_open", { root: r });
-    info.value = res;
-    tasks.value = await invoke("tasks_list", { root: r });
+    applySnap(await scanProject(r));
   } catch (e) {
     showError(e);
   } finally {
     busy.value = false;
+    refreshing.value = false;
   }
 }
 
@@ -312,60 +321,56 @@ function onKey(e) {
   if (e.key === "Escape") detail.value = null;
 }
 
-/* 地图与任务状态同步：静默轮询任务列表，每 4 次再扫一遍仓库（脏文件/分支） */
+/* 地图与任务状态同步：后台轮询由 App 统一驱动（useProjectScan），
+   这里只负责在缓存更新时把新数据落到页面上 */
 const detailTasks = computed(() =>
   detail.value ? sectorTasks.value[detail.value.id] || [] : []
 );
-let timer = null;
-let tick = 0;
-async function refreshTasks() {
-  const r = proj.root;
-  if (!r || busy.value) return;
-  try {
-    tasks.value = await invoke("tasks_list", { root: r });
-    if (detail.value) {
-      const fresh = info.value?.sectors?.find((s) => s.id === detail.value.id);
-      if (fresh) detail.value = fresh;
-    }
-  } catch (_) {}
-  tick += 1;
-  if (tick % 4 === 0) {
-    try {
-      info.value = await invoke("project_open", { root: r });
-    } catch (_) {}
-  }
-}
 
 watch(
   () => proj.root,
   (r) => {
-    info.value = null;
-    tasks.value = [];
     detail.value = null;
+    const cached = entryOf(r);
+    if (cached) applySnap(cached);
+    else {
+      info.value = null;
+      tasks.value = [];
+    }
     if (r) scan();
   },
   { immediate: true }
 );
 
+/* 后台静默扫描 / 其他页面的改动写回缓存时，页面跟着更新 */
+watch(
+  () => entryOf(proj.root),
+  (snap) => {
+    if (snap) applySnap(snap);
+  }
+);
+
 onMounted(() => {
   window.addEventListener("keydown", onKey);
-  timer = window.setInterval(refreshTasks, 5000);
-  window.addEventListener("focus", refreshTasks);
 });
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey);
-  window.removeEventListener("focus", refreshTasks);
-  if (timer) window.clearInterval(timer);
 });
 </script>
 
 <template>
   <div class="page map-page">
-    <M3LoadingOverlay :show="busy" :label="info ? '正在重新扫描…' : '正在扫描项目…'" />
+    <M3LoadingOverlay :show="busy" label="正在扫描项目…" />
     <M3PageHeader title="地图">
       <template #actions>
-        <M3Button v-if="proj.root" variant="tonal" icon="refresh" :loading="busy" @click="scan">
-          {{ busy ? "扫描中" : "扫描" }}
+        <M3Button
+          v-if="proj.root"
+          variant="tonal"
+          icon="refresh"
+          :loading="refreshing"
+          @click="scan({ manual: true })"
+        >
+          {{ refreshing ? "扫描中" : "扫描" }}
         </M3Button>
       </template>
     </M3PageHeader>
@@ -396,7 +401,7 @@ onUnmounted(() => {
         <div v-if="info.head_subject" class="repo-head">
           <span class="dot" aria-hidden="true"></span>
           <span class="head-subject">{{ info.head_subject }}</span>
-          <span class="tiny">{{ info.head_author }} · {{ ago(info.head_time) }}</span>
+          <span class="tiny" :title="fullTime(info.head_time)">{{ info.head_author }} · {{ ago(info.head_time) }}</span>
         </div>
       </M3Card>
 
@@ -581,7 +586,7 @@ onUnmounted(() => {
             <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
             <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
             <span class="bsub grow">{{ b.subject || "无提交" }}</span>
-            <span class="tiny">{{ ago(b.time) }}</span>
+            <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
           </button>
         </M3Card>
       </template>
@@ -662,7 +667,7 @@ onUnmounted(() => {
                 <span class="mono branch">{{ t.branch }}</span>
                 <M3Pill tone="accent">领先 {{ t.ahead }}</M3Pill>
               </div>
-              <div class="task-sub">{{ t.subject }} · {{ ago(t.time) }}</div>
+              <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
               <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
             </div>
           </div>

@@ -10,7 +10,7 @@ defineProps({
   <div class="m3-meta-list" :style="{ '--m3-kv-label': labelWidth }">
     <div v-for="(it, i) in items" :key="i" class="m3-meta-row">
       <span class="m3-meta-k">{{ it.k }}</span>
-      <span class="m3-meta-v" :class="{ mono: it.mono }">{{ it.v }}</span>
+      <span class="m3-meta-v" :class="{ mono: it.mono }" :title="it.title || undefined">{{ it.v }}</span>
     </div>
   </div>
 </template>

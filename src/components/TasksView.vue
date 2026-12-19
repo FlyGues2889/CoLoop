@@ -19,11 +19,15 @@ import M3IconButton from "./m3/M3IconButton.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
+import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
 const perm = inject("perm", null);
+
+useNow();
 
 const mode = ref("tasks");
 const agents = ref([]);
@@ -38,8 +42,8 @@ const merging = ref({});
 const committing = ref({});
 const completing = ref({});
 const dresults = ref({});
-const flashes = ref({});
-const busy = ref(false);
+const busy = ref(false); // 只有第一次加载（没有缓存）才盖全屏遮罩
+const refreshing = ref(false); // 手动刷新：按钮转圈
 const agentModels = ref({});
 const modelLoading = ref({});
 const paths = ref(null);
@@ -71,17 +75,6 @@ function taskBusy(id) {
     completing.value[id]
   );
 }
-function setFlash(id, msg) {
-  flashes.value = { ...flashes.value, [id]: msg };
-}
-function clearFlash(id) {
-  const next = { ...flashes.value };
-  delete next[id];
-  flashes.value = next;
-}
-function flashOf(id) {
-  return flashes.value[id] || "";
-}
 function setResult(id, res) {
   if (res) dresults.value = { ...dresults.value, [id]: res };
   else {
@@ -94,8 +87,9 @@ function resultOf(id) {
   return dresults.value[id] || null;
 }
 
+/* 草稿还没派发过，没有「完成」可言；执行中 / 已合并 / 已完成也不需要手动兜底 */
 function canMarkComplete(status) {
-  return !["merged", "completed", "running"].includes(status);
+  return !["draft", "merged", "completed", "running"].includes(status);
 }
 function canEditTask(t) {
   return !!t && t.status !== "running" && !taskBusy(t.id);
@@ -264,7 +258,7 @@ const selMeta = computed(() => {
   if (t.worktree) rows.push({ k: "Worktree", v: t.worktree, mono: true });
   if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
   if (t.note) rows.push({ k: "备注", v: t.note });
-  rows.push({ k: "更新", v: ago(t.updated_at) });
+  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
@@ -276,17 +270,6 @@ const editingCanSave = computed(
     editing.value.agent
 );
 
-function ago(ts) {
-  if (!ts) return "";
-  const d = new Date(ts * 1000);
-  if (isNaN(d)) return "";
-  const diff = Math.max(0, Math.floor((Date.now() - d.getTime()) / 1000));
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return d.toLocaleDateString("zh-CN");
-}
-
 function stopLabel(s) {
   if (!s) return "结束";
   if (s.startsWith("EndTurn")) return "已完成";
@@ -295,16 +278,39 @@ function stopLabel(s) {
   return s;
 }
 
-async function loadProject(r) {
+/* 扫描结果落到页面：后台静默扫描回来后直接替换，不打断当前操作 */
+function applySnap(snap) {
+  if (!snap) return;
+  if (snap.info) info.value = snap.info;
+  if (snap.tasks) tasks.value = snap.tasks;
+  syncNow();
+}
+
+/* 本地改动任务后同步进缓存，避免下一次静默刷新把新状态盖回去 */
+function setTasks(list) {
+  tasks.value = list;
+  writeTasks(proj.root, list);
+}
+
+/* 只重扫仓库（板块 / 分支 / 脏文件），失败不影响已有页面 */
+async function rescan() {
+  try {
+    applySnap(await scanProject(proj.root));
+  } catch (_) {}
+}
+
+async function loadProject(r, { manual = false } = {}) {
   if (!r) {
     info.value = null;
     tasks.value = [];
     return;
   }
-  busy.value = true;
+  const cached = entryOf(r);
+  if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
+  if (manual) refreshing.value = true;
+  else if (!info.value) busy.value = true;
   try {
-    info.value = await invoke("project_open", { root: r });
-    tasks.value = await invoke("tasks_list", { root: r });
+    applySnap(await scanProject(r));
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -312,6 +318,7 @@ async function loadProject(r) {
     showError(e);
   } finally {
     busy.value = false;
+    refreshing.value = false;
   }
 }
 
@@ -397,7 +404,6 @@ function setTaskModel(t, value) {
 }
 
 function startNew() {
-  clearFlash("__new__");
   autosaveNote.value = "";
   editing.value = {
     _mode: "new",
@@ -420,7 +426,6 @@ function startNew() {
 /* ---- 编辑已有任务（可修改说明/验收/引用任务等） ---- */
 function startEdit(t) {
   if (!t || !canEditTask(t)) return;
-  clearFlash(t.id);
   setResult(t.id, null);
   autosaveNote.value = "";
   editing.value = {
@@ -453,7 +458,7 @@ function toggleRef(id) {
   editing.value.refs = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
 }
 function quickPatchTask(id, patch) {
-  tasks.value = tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t));
+  setTasks(tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 }
 function taskById(id) {
   return tasks.value.find((t) => t.id === id) || null;
@@ -479,8 +484,8 @@ async function confirmCandidate(t, kind) {
   confirmingKb.value = { ...confirmingKb.value, [t.id]: true };
   try {
     const updated = await invoke("task_knowledge_confirm", { root: proj.root, id: t.id, kind });
-    tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
-    setFlash(t.id, `已写入知识库（${kind === "consensus" ? "共识" : "规范"}）`);
+    setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
+    showSnackbar(`已写入知识库（${kind === "consensus" ? "共识" : "规范"}）`);
   } catch (e) {
     showError(e);
   } finally {
@@ -493,7 +498,7 @@ async function dismissCandidate(t) {
   if (!t) return;
   try {
     const updated = await invoke("task_knowledge_dismiss", { root: proj.root, id: t.id });
-    tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
+    setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
   } catch (e) {
     showError(e);
   }
@@ -577,7 +582,7 @@ async function saveDraftNow(e, root) {
   const wasNew = !task.id;
   const list = await invoke("task_upsert", { root, task });
   if (wasNew && list.length) e.id = list[0].id;
-  if (proj.root === root) tasks.value = list;
+  if (proj.root === root) setTasks(list);
   return list;
 }
 
@@ -641,11 +646,11 @@ async function saveNew() {
     try {
       const task = draftTask(e);
       const list = await invoke("task_upsert", { root: proj.root, task });
-      if (proj.root) tasks.value = list;
+      if (proj.root) setTasks(list);
       editing.value = null;
       autosaveNote.value = "";
       selectedId.value = task.id;
-      setFlash(task.id, "已保存修改");
+      showSnackbar("已保存修改");
     } catch (err) {
       showError(err);
     }
@@ -661,7 +666,7 @@ async function saveNew() {
 
 async function saveTask(t) {
   try {
-    tasks.value = await invoke("task_upsert", { root: proj.root, task: t });
+    setTasks(await invoke("task_upsert", { root: proj.root, task: t }));
   } catch (e) {
     showError(e);
   }
@@ -678,12 +683,11 @@ async function removeTask(t) {
   if (!t || taskBusy(t.id)) return;
   if (!confirm(`删除任务「${t.title}」？`)) return;
   try {
-    tasks.value = await invoke("task_delete", { root: proj.root, id: t.id });
+    setTasks(await invoke("task_delete", { root: proj.root, id: t.id }));
     if (selectedId.value === t.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
     setResult(t.id, null);
-    clearFlash(t.id);
   } catch (e) {
     showError(e);
   }
@@ -691,18 +695,17 @@ async function removeTask(t) {
 
 async function propose(t) {
   if (isDispatching(t.id)) return;
-  clearFlash(t.id);
   setResult(t.id, null);
   setFlag(dispatching, t.id, true);
   selectedId.value = t.id;
   try {
     await invoke("task_propose", { root: proj.root, id: t.id });
-    tasks.value = await invoke("tasks_list", { root: proj.root });
-    setFlash(t.id, "已生成板块建议，请在右侧确认");
+    setTasks(await syncTasks(proj.root));
+    showSnackbar("已生成板块建议，请在右侧确认");
   } catch (e) {
     showError(e);
     try {
-      tasks.value = await invoke("tasks_list", { root: proj.root });
+      setTasks(await syncTasks(proj.root));
     } catch (_) {}
   } finally {
     setFlag(dispatching, t.id, false);
@@ -711,14 +714,13 @@ async function propose(t) {
 
 async function approveAndStart(t) {
   if (isDispatching(t.id)) return;
-  clearFlash(t.id);
   setResult(t.id, null);
   selectedId.value = t.id;
   resetLive(t.id);
   setFlag(dispatching, t.id, true);
   try {
     const updated = await invoke("task_approve", { root: proj.root, id: t.id, sectors: null });
-    tasks.value = await invoke("tasks_list", { root: proj.root });
+    setTasks(await syncTasks(proj.root));
     selectedId.value = t.id;
     await dispatch(updated, true);
   } catch (e) {
@@ -767,7 +769,6 @@ async function dispatch(t, approved = false) {
     await propose(t);
     return;
   }
-  clearFlash(t.id);
   setResult(t.id, null);
   setFlag(dispatching, t.id, true);
   quickPatchTask(t.id, { status: "running" });
@@ -780,29 +781,26 @@ async function dispatch(t, approved = false) {
   try {
     const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout });
     setResult(t.id, res);
-    tasks.value = await invoke("tasks_list", { root: proj.root });
-    try {
-      info.value = await invoke("project_open", { root: proj.root });
-    } catch (_) {}
+    setTasks(await syncTasks(proj.root));
+    await rescan();
   } catch (e) {
     showError(e);
   } finally {
     setFlag(dispatching, t.id, false);
     try {
-      tasks.value = await invoke("tasks_list", { root: proj.root });
+      setTasks(await syncTasks(proj.root));
     } catch (_) {}
   }
 }
 
 async function mergeTask(t) {
   if (!t || isMerging(t.id) || taskBusy(t.id)) return;
-  clearFlash(t.id);
   setFlag(merging, t.id, true);
   try {
     const res = await invoke("task_merge", { root: proj.root, id: t.id });
-    setFlash(t.id, res.merge.message);
-    tasks.value = await invoke("tasks_list", { root: proj.root });
-    info.value = await invoke("project_open", { root: proj.root });
+    showSnackbar(res.merge.message);
+    setTasks(await syncTasks(proj.root));
+    await rescan();
   } catch (e) {
     showError(e);
   } finally {
@@ -813,12 +811,11 @@ async function mergeTask(t) {
 /* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
 async function commitTask(t) {
   if (!t || isCommitting(t.id) || taskBusy(t.id)) return;
-  clearFlash(t.id);
   setFlag(committing, t.id, true);
   try {
     const res = await invoke("task_commit", { root: proj.root, id: t.id });
-    setFlash(t.id, res.note || "已提交");
-    tasks.value = await invoke("tasks_list", { root: proj.root });
+    showSnackbar(res.note || "已提交");
+    setTasks(await syncTasks(proj.root));
   } catch (e) {
     showError(e);
   } finally {
@@ -830,15 +827,12 @@ async function commitTask(t) {
 async function markCompleteTask(t) {
   if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
   if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return;
-  clearFlash(t.id);
   setFlag(completing, t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
-    setFlash(t.id, `「${res.title || t.title}」已标记完成`);
-    tasks.value = await invoke("tasks_list", { root: proj.root });
-    try {
-      info.value = await invoke("project_open", { root: proj.root });
-    } catch (_) {}
+    showSnackbar(`「${res.title || t.title}」已标记完成`);
+    setTasks(await syncTasks(proj.root));
+    await rescan();
   } catch (e) {
     showError(e);
   } finally {
@@ -851,7 +845,6 @@ function openTask(t) {
   if (!real) return;
   selectedId.value = real.id;
   setResult(real.id, null);
-  clearFlash(real.id);
 }
 
 function baseName(p) {
@@ -871,15 +864,27 @@ watch(
   () => proj.root,
   (r) => {
     dresults.value = {};
-    flashes.value = {};
     lives.value = {};
     dispatching.value = {};
     merging.value = {};
     committing.value = {};
     completing.value = {};
+    const cached = entryOf(r);
+    if (cached) applySnap(cached);
+    else {
+      info.value = null;
+      tasks.value = [];
+    }
     loadProject(r);
   },
   { immediate: true }
+);
+/* 后台静默扫描 / 其他页面写回缓存时，页面跟着更新 */
+watch(
+  () => entryOf(proj.root),
+  (snap) => {
+    if (snap) applySnap(snap);
+  }
 );
 watch(
   () => sel.value?.agent,
@@ -932,11 +937,11 @@ onUnmounted(() => {
           <M3Button
             variant="tonal"
             icon="refresh"
-            :loading="busy"
-            :disabled="busy || !proj.root"
-            @click="loadProject(proj.root)"
+            :loading="refreshing"
+            :disabled="refreshing || !proj.root"
+            @click="loadProject(proj.root, { manual: true })"
           >
-            {{ busy ? "刷新中" : "刷新" }}
+            {{ refreshing ? "刷新中" : "刷新" }}
           </M3Button>
           <M3Button variant="filled" icon="add" :disabled="!proj.root || !!editing" @click="startNew">
             新建
@@ -1202,7 +1207,7 @@ onUnmounted(() => {
                   <span v-if="t.acceptance.length">· 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}</span>
                   <span v-if="t.refs?.length">· 引用 {{ t.refs.length }}</span>
                   <span class="grow"></span>
-                  <span>{{ ago(t.updated_at) }}</span>
+                  <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                 </span>
               </template>
             </M3ListItem>
@@ -1462,10 +1467,6 @@ onUnmounted(() => {
                   </div>
                   <p v-else-if="!selLive.reply && !selLive.thought" class="quiet">暂无事件</p>
                 </div>
-                </Transition>
-
-                <Transition name="expand">
-                  <p v-if="flashOf(sel.id)" class="flash" style="margin: 0">{{ flashOf(sel.id) }}</p>
                 </Transition>
 
                 <!-- 任务结果：最终回复 + 改动文件 -->
