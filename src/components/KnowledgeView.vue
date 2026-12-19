@@ -1,15 +1,11 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3Chip from "./m3/M3Chip.vue";
-import M3EmptyState from "./m3/M3EmptyState.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3IconButton from "./m3/M3IconButton.vue";
-import M3SectionLabel from "./m3/M3SectionLabel.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import PageHeader from "./PageHeader.vue";
+import SectionLabel from "./SectionLabel.vue";
+import EmptyState from "./EmptyState.vue";
+import StatusChip from "./StatusChip.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
@@ -107,75 +103,100 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 <template>
   <div class="page kb-page">
-    <M3LoadingOverlay :show="loading" label="正在加载知识库…" />
-    <M3PageHeader title="知识库" />
+    <LoadingOverlay :show="loading" label="正在加载知识库…" />
+    <PageHeader title="知识库" />
 
-    <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
-      <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
-    </M3EmptyState>
+    <EmptyState
+      v-if="!proj.root"
+      icon="folder_open"
+      title="还没有项目"
+      sub="先在项目选择器里选择一个本机文件夹"
+      fill
+    >
+      <m3e-button variant="filled" @click="go('map')">
+        <m3e-icon slot="icon" name="map"></m3e-icon>
+        去地图
+      </m3e-button>
+    </EmptyState>
 
     <template v-else>
       <p class="kb-intro">
         存放这个项目的共同规范和共识；每次派发任务都会随任务书交给 Agent 遵守。
       </p>
 
-      <M3Card class="add-panel">
-        <textarea
-          v-model="text"
-          class="input"
-          rows="2"
-          aria-label="添加知识库条目"
+      <m3e-card>
+<div class="add-panel">
+        <m3e-textarea
+          class="add-input"
+          label="添加知识库条目"
+          hide-label
+          variant="filled"
+          :rows="2"
+          :value="text"
           placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
-        ></textarea>
+          @input="text = $event.target.value"
+        ></m3e-textarea>
         <div class="add-foot">
-          <div class="chips" role="group" aria-label="条目分类">
-            <M3Chip
+          <m3e-filter-chip-set aria-label="条目分类" @change="kind = $event.target.value">
+            <m3e-filter-chip
               v-for="k in ['norm', 'consensus']"
               :key="k"
+              :value="k"
               :selected="kind === k"
-              :icon="KINDS[k].icon"
-              @click="kind = k"
-            >{{ KINDS[k].label }}</M3Chip>
-          </div>
-          <M3Button
+            >
+              <m3e-icon slot="icon" :name="KINDS[k].icon"></m3e-icon>
+              {{ KINDS[k].label }}
+            </m3e-filter-chip>
+          </m3e-filter-chip-set>
+          <m3e-button
             class="add-btn"
             variant="filled"
-            icon="add"
             :disabled="!text.trim() || busy"
-            :loading="busy"
             @click="add"
-          >添加</M3Button>
+          >
+            <m3e-icon
+              slot="icon"
+              :class="{ spin: busy }"
+              :name="busy ? 'progress_activity' : 'add'"
+            ></m3e-icon>
+            添加
+          </m3e-button>
         </div>
-      </M3Card>
+      </div></m3e-card>
 
       <div class="kb-bar">
-        <div class="chips" role="group" aria-label="筛选知识库">
-          <M3Chip
+        <m3e-filter-chip-set aria-label="筛选知识库" @change="filter = $event.target.value">
+          <m3e-filter-chip
             v-for="f in FILTERS"
             :key="f.id"
+            :value="f.id"
             :selected="filter === f.id"
-            :icon="f.icon"
-            :count="counts[f.id]"
-            @click="filter = f.id"
-          >{{ f.label }}</M3Chip>
-        </div>
+          >
+            <m3e-icon slot="icon" :name="f.icon"></m3e-icon>
+            {{ f.label }} · {{ counts[f.id] }}
+          </m3e-filter-chip>
+        </m3e-filter-chip-set>
       </div>
 
-      <M3SectionLabel>
-        {{ filter === "all" ? "全部条目" : KINDS[filter].label }}
+      <SectionLabel :title="filter === 'all' ? '全部条目' : KINDS[filter].label">
         <template #trailing>
-          <M3Pill :tone="shown.length ? 'ok' : 'neutral'">{{ shown.length }}</M3Pill>
+          <StatusChip :tone="shown.length ? 'ok' : 'neutral'">{{ shown.length }}</StatusChip>
         </template>
-      </M3SectionLabel>
+      </SectionLabel>
 
       <p v-if="!shown.length" class="quiet">
         {{ filter === "all" ? "知识库还是空的，先写一条项目规范或共识吧" : `暂无${KINDS[filter].label}` }}
       </p>
-      <M3Card v-else class="list-panel" pad="10px">
+      <m3e-card v-else>
+<div class="list-panel">
         <TransitionGroup name="list" tag="div" class="klist">
           <div v-for="it in shown" :key="it.id" class="kitem">
-            <span class="kicon msr" :class="{ consensus: normKind(it.kind) === 'consensus' }" aria-hidden="true">
-              {{ KINDS[normKind(it.kind)].icon }}
+            <span
+              class="kicon"
+              :class="{ consensus: normKind(it.kind) === 'consensus' }"
+              aria-hidden="true"
+            >
+              <m3e-icon :name="KINDS[normKind(it.kind)].icon"></m3e-icon>
             </span>
             <div class="grow">
               <p class="ktext">{{ it.text }}</p>
@@ -183,10 +204,12 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
                 {{ KINDS[normKind(it.kind)].label }} · {{ sourceLabel(it) }} · {{ when(it.created_at) }}
               </span>
             </div>
-            <M3IconButton icon="delete" size="xs" label="删除" @click="remove(it)" />
+            <m3e-icon-button aria-label="删除" size="extra-small" @click="remove(it)">
+              <m3e-icon name="delete"></m3e-icon>
+            </m3e-icon-button>
           </div>
         </TransitionGroup>
-      </M3Card>
+      </div></m3e-card>
 
       <p class="tiny kb-hint">
         任务完成时生成的知识候选会显示在对应任务的详情里，确认后才写入知识库。
@@ -211,6 +234,11 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 16px;
+}
+
+.add-input {
+  --m3e-form-field-container-color: var(--surface-container-highest);
 }
 
 .add-foot {
@@ -230,6 +258,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 }
 
 .list-panel {
+  display: block;
   padding: 10px;
 }
 
@@ -245,7 +274,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r-lg);
-  transition: background var(--dur-effects) var(--ease-effects);
+  transition: background var(--spring-effects);
 }
 
 .kitem:hover {
@@ -256,10 +285,16 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   flex: none;
   width: 28px;
   height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--r-sm);
   background: var(--primary-container);
   color: var(--on-primary-container);
-  font-size: 17px;
+}
+
+.kicon m3e-icon {
+  --m3e-icon-size: 17px;
 }
 
 .kicon.consensus {
@@ -277,5 +312,21 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 .kb-hint {
   margin-top: 14px;
+}
+
+.spin {
+  animation: kb-spin 0.9s linear infinite;
+}
+
+@keyframes kb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>

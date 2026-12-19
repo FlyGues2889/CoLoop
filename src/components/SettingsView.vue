@@ -1,13 +1,11 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3SectionLabel from "./m3/M3SectionLabel.vue";
-import M3MetaList from "./m3/M3MetaList.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import PageHeader from "./PageHeader.vue";
+import SectionLabel from "./SectionLabel.vue";
+import StatusChip from "./StatusChip.vue";
+import MetaList from "./MetaList.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 
@@ -149,27 +147,37 @@ onMounted(load);
 
 <template>
   <div class="page set-page">
-    <M3LoadingOverlay :show="loading" label="正在加载设置…" />
-    <M3PageHeader title="设置">
+    <LoadingOverlay :show="loading" label="正在加载设置…" />
+    <PageHeader title="设置">
       <template #actions>
-        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">刷新</M3Button>
+        <m3e-button variant="tonal" :disabled="loading" @click="load">
+          <m3e-icon
+            slot="icon"
+            :class="{ spin: loading }"
+            :name="loading ? 'progress_activity' : 'refresh'"
+          ></m3e-icon>
+          刷新
+        </m3e-button>
       </template>
-    </M3PageHeader>
+    </PageHeader>
 
     <!-- 接入 -->
-    <M3SectionLabel>
-      接入
+    <SectionLabel title="接入">
       <template #trailing>
         <span class="tiny">{{ doneCount }}/{{ steps.length }}</span>
       </template>
-    </M3SectionLabel>
-    <M3Card class="setup-panel">
-      <div class="track" role="progressbar" :aria-valuenow="doneCount" aria-valuemin="0" :aria-valuemax="steps.length">
-        <span class="fill" :style="{ width: (doneCount / steps.length) * 100 + '%' }"></span>
-      </div>
+    </SectionLabel>
+    <m3e-card>
+<div class="setup-panel">
+      <m3e-linear-progress-indicator
+        class="track"
+        :value="doneCount"
+        :max="steps.length"
+        aria-label="接入进度"
+      ></m3e-linear-progress-indicator>
       <div v-for="s in steps" :key="s.n" class="step">
         <span class="no" :class="{ done: s.done }" aria-hidden="true">
-          <span v-if="s.done" class="msr-fill step-check" aria-hidden="true">check</span>
+          <m3e-icon v-if="s.done" name="check" filled></m3e-icon>
           <template v-else>{{ s.n }}</template>
         </span>
         <div class="grow">
@@ -178,62 +186,83 @@ onMounted(load);
             <span class="tiny">{{ s.desc }}</span>
           </div>
         </div>
-        <M3Button
+        <m3e-button
           v-if="s.n === 4 && !s.done && proj.root"
           variant="tonal"
-          size="sm"
-          icon="description"
+          size="extra-small"
           @click="initPolicy"
-        >生成模板</M3Button>
-        <M3Button v-else-if="s.action" variant="text" size="sm" @click="go(s.tab)">
+        >
+          <m3e-icon slot="icon" name="description"></m3e-icon>
+          生成模板
+        </m3e-button>
+        <m3e-button v-else-if="s.action" variant="text" size="extra-small" @click="go(s.tab)">
           {{ s.action }}
-        </M3Button>
+        </m3e-button>
       </div>
-    </M3Card>
+    </div></m3e-card>
 
     <!-- 行为 -->
-    <M3SectionLabel>行为</M3SectionLabel>
-    <M3Card class="set-panel">
+    <SectionLabel title="行为" />
+    <m3e-card>
+<div class="set-panel">
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">权限确认超时</b>
           <p class="desc">10–600 秒，超时拒绝；随项目记忆保存</p>
         </div>
-        <input v-model.number="askTimeout" class="input num" type="number" min="10" max="600" aria-label="权限确认超时秒数" />
+        <m3e-number-field
+          class="num"
+          label="权限确认超时秒数"
+          hide-label
+          variant="filled"
+          :value="askTimeout"
+          :min="10"
+          :max="600"
+          @input="askTimeout = $event.target.value"
+        ></m3e-number-field>
         <span class="tiny">秒</span>
-        <M3Button variant="tonal" size="sm" icon="save" @click="saveTimeout">保存</M3Button>
+        <m3e-button variant="tonal" size="extra-small" @click="saveTimeout">
+          <m3e-icon slot="icon" name="save"></m3e-icon>
+          保存
+        </m3e-button>
       </div>
-    </M3Card>
+    </div></m3e-card>
 
     <!-- Agent -->
-    <M3SectionLabel>Agent</M3SectionLabel>
-    <M3Card class="set-panel">
+    <SectionLabel title="Agent" />
+    <m3e-card>
+<div class="set-panel">
       <div v-for="a in agents" :key="a.id" class="agent">
         <div class="row wrap">
           <b class="rowtitle">{{ a.display }}</b>
-          <M3Pill :tone="a.exists ? 'ok' : 'bad'">{{ a.exists ? "已安装" : "未安装" }}</M3Pill>
-          <M3Pill v-if="a.model" tone="neutral" mono>{{ a.model }}</M3Pill>
+          <StatusChip :tone="a.exists ? 'ok' : 'bad'">{{ a.exists ? "已安装" : "未安装" }}</StatusChip>
+          <StatusChip v-if="a.model" tone="neutral" mono>{{ a.model }}</StatusChip>
         </div>
-        <M3MetaList :items="[
-          { k: '可执行', v: a.bin, mono: true },
-          { k: '参数', v: a.args.join(' ') || '—', mono: true },
-        ]" />
+        <MetaList
+          :items="[
+            { k: '可执行', v: a.bin, mono: true },
+            { k: '参数', v: a.args.join(' ') || '—', mono: true },
+          ]"
+        />
       </div>
-    </M3Card>
+    </div></m3e-card>
 
     <!-- 存储 -->
-    <M3SectionLabel>存储</M3SectionLabel>
-    <M3Card v-if="paths" class="set-panel">
-      <M3MetaList :items="[
-        { k: '审计库', v: paths.audit_db, mono: true },
-        { k: '自检记录', v: paths.checks_dir, mono: true },
-        { k: '项目注册表', v: paths.projects_file, mono: true },
-        { k: '隔离目录', v: paths.worktrees_dir || '选择项目后显示', mono: true },
-        { k: '受管配置', v: paths.managed_dir, mono: true },
-        { k: '探测工作区', v: paths.probe_dir, mono: true },
-        { k: '自检工作区', v: paths.check_dir, mono: true },
-      ]" />
-    </M3Card>
+    <SectionLabel title="存储" />
+    <m3e-card v-if="paths">
+<div class="set-panel">
+      <MetaList
+        :items="[
+          { k: '审计库', v: paths.audit_db, mono: true },
+          { k: '自检记录', v: paths.checks_dir, mono: true },
+          { k: '项目注册表', v: paths.projects_file, mono: true },
+          { k: '隔离目录', v: paths.worktrees_dir || '选择项目后显示', mono: true },
+          { k: '受管配置', v: paths.managed_dir, mono: true },
+          { k: '探测工作区', v: paths.probe_dir, mono: true },
+          { k: '自检工作区', v: paths.check_dir, mono: true },
+        ]"
+      />
+    </div></m3e-card>
 
     <p class="about tiny">CoLoop v0.1.0</p>
   </div>
@@ -248,22 +277,13 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 6px;
+  padding: 16px;
 }
 
 .track {
-  height: 6px;
-  border-radius: var(--r-full);
-  background: var(--surface-container-highest);
-  overflow: hidden;
+  --m3e-linear-progress-indicator-thickness: 6px;
+  --m3e-linear-progress-indicator-shape: var(--r-full);
   margin-bottom: 8px;
-}
-
-.fill {
-  display: block;
-  height: 100%;
-  border-radius: var(--r-full);
-  background: var(--primary);
-  transition: width var(--dur-spatial) var(--ease-spatial);
 }
 
 .step {
@@ -273,7 +293,7 @@ onMounted(load);
   min-height: 44px;
   padding: 4px 6px;
   border-radius: var(--r-lg);
-  transition: background var(--dur-effects) var(--ease-effects);
+  transition: background var(--spring-effects);
 }
 
 .step:hover {
@@ -299,6 +319,10 @@ onMounted(load);
   color: var(--on-primary);
 }
 
+.no m3e-icon {
+  --m3e-icon-size: 15px;
+}
+
 .srow {
   display: flex;
   align-items: baseline;
@@ -315,6 +339,7 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 16px;
 }
 
 .wrap {
@@ -334,9 +359,8 @@ onMounted(load);
 }
 
 .num {
-  width: 84px;
+  --m3e-form-field-width: 96px;
   flex: none;
-  text-align: right;
 }
 
 .agent {
@@ -352,7 +376,19 @@ onMounted(load);
   margin: 24px 4px 0;
 }
 
-.step-check {
-  font-size: 15px;
+.spin {
+  animation: set-spin 0.9s linear infinite;
+}
+
+@keyframes set-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>

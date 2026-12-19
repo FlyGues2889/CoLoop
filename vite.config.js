@@ -5,7 +5,16 @@ const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
-  plugins: [vue()],
+  plugins: [
+    vue({
+      template: {
+        compilerOptions: {
+          // @m3e/web 组件是原生自定义元素，交给浏览器升级，不走 Vue 组件解析
+          isCustomElement: (tag) => tag.startsWith("m3e-"),
+        },
+      },
+    }),
+  ],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

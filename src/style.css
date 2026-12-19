@@ -1,60 +1,96 @@
 /* CoLoop — Material 3 Expressive。
-   配色由 m3-theme 生成器的官方算法 (material-color-utilities SchemeTonalSpot) 从种子色 #3f6e91 生成：
-   全部 --md-sys 角色成对给出，明暗两套；
-   表面用 surface-container-* 五级 tone 分层；形状与动效按 m3-expressive skill 的 tokens 落地：
-   位移/缩放/形状用 spatial spring（可过冲），颜色/透明度用 effects spring（不过冲）。 */
+   组件全部来自 @m3e/web（原生自定义元素），配色 / 形状 / 动效一律走 m3e-theme 生成的 --md-sys-* 令牌。
+   这个文件只做两件事：
+   1) 把应用里用到的短别名映射到 M3 角色——必须声明在 m3e-theme 上，令牌就在同一元素上可解析；
+   2) 页面级排版与少量工具类（组件本身的外观不再在这里重画）。 */
 
-:root {
-  color-scheme: light dark;
+m3e-theme {
+  display: contents;
 
-  /* ---- 主要角色（m3-theme 生成 · 浅色） ---- */
-  --primary: #29638a;
-  --on-primary: #ffffff;
-  --primary-container: #cbe6ff;
-  --on-primary-container: #004b71;
-  --secondary: #50606f;
-  --on-secondary: #ffffff;
-  --secondary-container: #d4e4f6;
-  --on-secondary-container: #394956;
-  --tertiary: #65587b;
-  --on-tertiary: #ffffff;
-  --tertiary-container: #ebdcff;
-  --on-tertiary-container: #4d4162;
-  --error: #ba1a1a;
-  --on-error: #ffffff;
-  --error-container: #ffdad6;
-  --on-error-container: #93000a;
+  /* ---- M3 颜色角色别名 ---- */
+  --primary: var(--md-sys-color-primary);
+  --on-primary: var(--md-sys-color-on-primary);
+  --primary-container: var(--md-sys-color-primary-container);
+  --on-primary-container: var(--md-sys-color-on-primary-container);
+  --secondary: var(--md-sys-color-secondary);
+  --on-secondary: var(--md-sys-color-on-secondary);
+  --secondary-container: var(--md-sys-color-secondary-container);
+  --on-secondary-container: var(--md-sys-color-on-secondary-container);
+  --tertiary: var(--md-sys-color-tertiary);
+  --on-tertiary: var(--md-sys-color-on-tertiary);
+  --tertiary-container: var(--md-sys-color-tertiary-container);
+  --on-tertiary-container: var(--md-sys-color-on-tertiary-container);
+  --error: var(--md-sys-color-error);
+  --on-error: var(--md-sys-color-on-error);
+  --error-container: var(--md-sys-color-error-container);
+  --on-error-container: var(--md-sys-color-on-error-container);
 
-  /* ---- 表面与轮廓 ---- */
-  --background: #f7f9ff;
-  --on-background: #181c20;
-  --surface: #f7f9ff;
-  --on-surface: #181c20;
-  --surface-variant: #dde3ea;
-  --on-surface-variant: #41474d;
-  --outline: #72787e;
-  --outline-variant: #c1c7ce;
-  --shadow: #000000;
-  --scrim: #000000;
-  --inverse-surface: #2d3135;
-  --inverse-on-surface: #eef1f6;
-  --inverse-primary: #97ccf8;
-  --surface-tint: #29638a;
-  --surface-dim: #d7dadf;
-  --surface-bright: #f7f9ff;
-  --surface-container-lowest: #ffffff;
-  --surface-container-low: #f1f4f9;
-  --surface-container: #ebeef3;
-  --surface-container-high: #e5e8ed;
-  --surface-container-highest: #e0e3e8;
+  --surface: var(--md-sys-color-surface);
+  --on-surface: var(--md-sys-color-on-surface);
+  --surface-variant: var(--md-sys-color-surface-variant);
+  --on-surface-variant: var(--md-sys-color-on-surface-variant);
+  --surface-dim: var(--md-sys-color-surface-dim);
+  --surface-bright: var(--md-sys-color-surface-bright);
+  --surface-container-lowest: var(--md-sys-color-surface-container-lowest);
+  --surface-container-low: var(--md-sys-color-surface-container-low);
+  --surface-container: var(--md-sys-color-surface-container);
+  --surface-container-high: var(--md-sys-color-surface-container-high);
+  --surface-container-highest: var(--md-sys-color-surface-container-highest);
+  --outline: var(--md-sys-color-outline);
+  --outline-variant: var(--md-sys-color-outline-variant);
+  --inverse-surface: var(--md-sys-color-inverse-surface);
+  --inverse-on-surface: var(--md-sys-color-inverse-on-surface);
+  --inverse-primary: var(--md-sys-color-inverse-primary);
+  --scrim: var(--md-sys-color-scrim);
 
-  /* 遮罩用纯黑带透明度（scrim 角色） */
-  --scrim-color: rgba(0, 0, 0, 0.32);
-  --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.16), 0 1px 3px 1px rgba(0, 0, 0, 0.08);
-  --elevation-2: 0 1px 2px rgba(0, 0, 0, 0.16), 0 2px 6px 2px rgba(0, 0, 0, 0.1);
-  --elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.2);
+  /* ---- 形状：M3 十级圆角 ----
+     注意：m3e-theme 只生成颜色与 spring 令牌，形状令牌在库里只有「带回退值的消费方」，
+     没有任何地方定义它们。这里按库内回退值补齐定义，组件与应用别名才都能解析。 */
+  --md-sys-shape-corner-value-none: 0;
+  --md-sys-shape-corner-value-extra-small: 4px;
+  --md-sys-shape-corner-value-small: 8px;
+  --md-sys-shape-corner-value-medium: 12px;
+  --md-sys-shape-corner-value-large: 16px;
+  --md-sys-shape-corner-value-large-increased: 20px;
+  --md-sys-shape-corner-value-extra-large: 28px;
+  --md-sys-shape-corner-value-extra-large-increased: 32px;
+  --md-sys-shape-corner-value-extra-extra-large: 48px;
+  --md-sys-shape-corner-full: 9999px;
 
-  /* 扩展语义：成功 / 提醒（同一算法从绿 / 琥珀种子生成） */
+  --r-xs: var(--md-sys-shape-corner-value-extra-small);
+  --r-sm: var(--md-sys-shape-corner-value-small);
+  --r-md: var(--md-sys-shape-corner-value-medium);
+  --r-lg: var(--md-sys-shape-corner-value-large);
+  --r-xl: var(--md-sys-shape-corner-value-large-increased);
+  --r-2xl: var(--md-sys-shape-corner-value-extra-large);
+  --r-3xl: var(--md-sys-shape-corner-value-extra-large-increased);
+  --r-4xl: var(--md-sys-shape-corner-value-extra-extra-large);
+  --r-full: var(--md-sys-shape-corner-full);
+
+  /* ---- 动效：M3 Expressive spring（令牌自带时长 + 缓动） ----
+     位移 / 缩放 / 形状走 spatial（可过冲），颜色 / 透明度走 effects（不过冲）。 */
+  --spring-spatial: var(--md-sys-motion-spring-default-spatial);
+  --spring-spatial-fast: var(--md-sys-motion-spring-fast-spatial);
+  --spring-effects: var(--md-sys-motion-spring-default-effects);
+  --spring-effects-fast: var(--md-sys-motion-spring-fast-effects);
+
+  /* ---- 兼容：各视图样式里仍在用的「时长 + 缓动」写法（数值与上面的 spring 令牌一致） ---- */
+  --dur-effects: 200ms;
+  --ease-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
+  --dur-spatial: 500ms;
+  --ease-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+  --dur-spatial-fast: 350ms;
+  --ease-spatial-fast: cubic-bezier(0.42, 1.67, 0.21, 0.9);
+  --dur-expressive-default-effects: 200ms;
+  --ease-expressive-default-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
+
+  --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
+
+  /* 应用外框尺寸：标题栏高度与侧边导航宽度（加载遮罩按此铺满右侧内容区） */
+  --titlebar-h: 40px;
+  --rail-w: 236px;
+
+  /* 扩展语义：成功 / 提醒（M3 没有这两个角色，按同算法从绿 / 琥珀种子生成） */
   --ok: #2f6a43;
   --on-ok: #ffffff;
   --ok-container: #b2f1c0;
@@ -64,7 +100,7 @@
   --warn-container: #ffdea0;
   --on-warn-container: #5c4300;
 
-  /* 身份色：Agent 标识（固定，与主题协调的莫奈色；用于徽标圆点） */
+  /* 身份色：Agent 标识（固定，与主题协调；用于徽标） */
   --agent-opencode: #36739c;
   --agent-workbuddy: #3f7f63;
   --agent-dsh: #6f5aa0;
@@ -87,91 +123,10 @@
   --grp-5: #2f6a43;
   --grp-6: #3a7a86;
   --grp-7: #7a6a54;
-
-  /* 形状比例：M3 Expressive 十级圆角（0 / 4 / 8 / 12 / 16 / 20 / 28 / 32 / 48 / full） */
-  --r-xs: 4px;
-  --r-sm: 8px;
-  --r-md: 12px;
-  --r-lg: 16px;
-  --r-xl: 20px;
-  --r-2xl: 28px;
-  --r-3xl: 32px;
-  --r-4xl: 48px;
-  --r-full: 999px;
-
-  /* 动效：M3 Expressive spring → web cubic-bezier + duration（来自 tokens.md）
-     spatial 允许回弹（y1 > 1）；effects 恒不过冲（damping 1.0）。 */
-  --ease-expressive-fast-spatial: cubic-bezier(0.42, 1.67, 0.21, 0.9);
-  --dur-expressive-fast-spatial: 350ms;
-  --ease-expressive-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
-  --dur-expressive-default-spatial: 500ms;
-  --ease-expressive-fast-effects: cubic-bezier(0.31, 0.94, 0.34, 1);
-  --dur-expressive-fast-effects: 150ms;
-  --ease-expressive-default-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
-  --dur-expressive-default-effects: 200ms;
-
-  /* 语义别名：位移/形状走 spatial，颜色/透明度走 effects */
-  --ease-spatial: var(--ease-expressive-default-spatial);
-  --dur-spatial: var(--dur-expressive-default-spatial);
-  --ease-spatial-fast: var(--ease-expressive-fast-spatial);
-  --dur-spatial-fast: var(--dur-expressive-fast-spatial);
-  --ease-effects: var(--ease-expressive-default-effects);
-  --dur-effects: var(--dur-expressive-default-effects);
-
-  --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
-
-  /* 应用外框尺寸：标题栏高度与侧边导航宽度（加载遮罩按此铺满右侧内容区） */
-  --titlebar-h: 40px;
-  --rail-w: 236px;
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
-    /* ---- 主要角色（m3-theme 生成 · 深色） ---- */
-    --primary: #97ccf8;
-    --on-primary: #00344f;
-    --primary-container: #004b71;
-    --on-primary-container: #cbe6ff;
-    --secondary: #b8c8d9;
-    --on-secondary: #22323f;
-    --secondary-container: #394956;
-    --on-secondary-container: #d4e4f6;
-    --tertiary: #d0bfe8;
-    --on-tertiary: #362b4a;
-    --tertiary-container: #4d4162;
-    --on-tertiary-container: #ebdcff;
-    --error: #ffb4ab;
-    --on-error: #690005;
-    --error-container: #93000a;
-    --on-error-container: #ffdad6;
-
-    --background: #101417;
-    --on-background: #e0e3e8;
-    --surface: #101417;
-    --on-surface: #e0e3e8;
-    --surface-variant: #41474d;
-    --on-surface-variant: #c1c7ce;
-    --outline: #8b9198;
-    --outline-variant: #41474d;
-    --shadow: #000000;
-    --scrim: #000000;
-    --inverse-surface: #e0e3e8;
-    --inverse-on-surface: #2d3135;
-    --inverse-primary: #29638a;
-    --surface-tint: #97ccf8;
-    --surface-dim: #101417;
-    --surface-bright: #363a3e;
-    --surface-container-lowest: #0b0f12;
-    --surface-container-low: #181c20;
-    --surface-container: #1c2024;
-    --surface-container-high: #262a2e;
-    --surface-container-highest: #313539;
-
-    --scrim-color: rgba(0, 0, 0, 0.6);
-    --elevation-1: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px 1px rgba(0, 0, 0, 0.24);
-    --elevation-2: 0 1px 2px rgba(0, 0, 0, 0.4), 0 2px 6px 2px rgba(0, 0, 0, 0.28);
-    --elevation-3: 0 4px 8px 3px rgba(0, 0, 0, 0.32), 0 1px 3px rgba(0, 0, 0, 0.4);
-
+  m3e-theme {
     --ok: #96d5a6;
     --on-ok: #00391b;
     --ok-container: #13512d;
@@ -230,22 +185,10 @@ body {
   overscroll-behavior: none;
 }
 
-button,
-input,
-textarea,
-select {
+button {
   font: inherit;
   color: inherit;
-}
-
-button {
   cursor: default;
-}
-
-input,
-textarea {
-  accent-color: var(--primary);
-  caret-color: var(--primary);
 }
 
 ::selection {
@@ -264,41 +207,9 @@ textarea {
 
 /* 禁用滚动回弹与过滚动链（WebView 内不出现果冻回弹） */
 .main,
-.dlg-body,
 .scroll-y {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-}
-
-/* ---------- Material Symbols（rounded 系列） ---------- */
-
-.msr,
-.msr-fill {
-  font-family: "Material Symbols Rounded";
-  font-weight: normal;
-  font-style: normal;
-  font-size: 20px;
-  line-height: 1;
-  letter-spacing: normal;
-  text-transform: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  white-space: nowrap;
-  word-wrap: normal;
-  direction: ltr;
-  flex: none;
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
-  -webkit-font-feature-settings: "liga";
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
-  user-select: none;
-  vertical-align: middle;
-}
-
-/* rounded-fill 变体：基于 rounded，仅 FILL 轴为 1 */
-.msr-fill {
-  font-variation-settings: "FILL" 1, "wght" 400, "GRAD" 0, "opsz" 24;
 }
 
 /* ---------- 页面排版 ---------- */
@@ -308,7 +219,7 @@ textarea {
   max-width: 940px;
   margin: 0 auto;
   padding: 30px 32px 64px;
-  animation: page-in var(--dur-spatial) var(--ease-spatial) both;
+  animation: page-in var(--spring-spatial) both;
 }
 
 @keyframes page-in {
@@ -356,63 +267,6 @@ textarea {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-/* ---------- 输入（M3 filled text field） ---------- */
-
-/* 背景色单独用 background-color：select 的自绘箭头走 background-image，
-   用 background 简写会在 :focus 时把箭头一起重置掉 */
-.input {
-  width: 100%;
-  padding: 11px 14px;
-  border: none;
-  border-radius: var(--r-md);
-  background-color: var(--surface-container-highest);
-  color: var(--on-surface);
-  font-size: 14px;
-  line-height: 20px;
-  user-select: text;
-  cursor: text;
-  transition: background-color var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects);
-}
-
-.input::placeholder {
-  color: var(--on-surface-variant);
-  opacity: 0.75;
-}
-
-.input:focus {
-  outline: none;
-  background-color: var(--surface-container-lowest);
-  box-shadow: 0 0 0 2px var(--primary);
-}
-
-textarea.input {
-  resize: vertical;
-  line-height: 1.55;
-}
-
-/* 自绘展开箭头：图标到右边缘留 12px，不再贴着边框 */
-select.input {
-  cursor: default;
-  appearance: none;
-  -webkit-appearance: none;
-  padding-right: 38px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2341474d' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  background-size: 16px 16px;
-}
-
-select.input::-ms-expand {
-  display: none;
-}
-
-@media (prefers-color-scheme: dark) {
-  select.input {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23c1c7ce' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  }
 }
 
 /* ---------- 滚动条：无两端三角按钮、无轨道底色 ---------- */
@@ -498,11 +352,6 @@ select.input::-ms-expand {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.file-chip .msr {
-  font-size: 14px;
-  opacity: 0.8;
 }
 
 .file-more {
@@ -598,7 +447,7 @@ select.input::-ms-expand {
   background: var(--surface-container);
   color: var(--on-surface);
   text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects);
+  transition: background var(--spring-effects);
 }
 
 .stat.clickable:hover {
@@ -624,7 +473,27 @@ select.input::-ms-expand {
   }
 }
 
-/* ---------- 动效：等待中的呼吸点（不过冲） ---------- */
+/* ---------- 状态点：等待中的呼吸点（不过冲） ---------- */
+
+.dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--outline);
+}
+
+.dot.ok {
+  background: var(--ok);
+}
+
+.dot.bad {
+  background: var(--error);
+}
+
+.dot.accent {
+  background: var(--primary);
+}
 
 @keyframes breathe {
   0%,
@@ -637,21 +506,21 @@ select.input::-ms-expand {
 }
 
 .pulse {
-  animation: breathe 1.4s var(--ease-effects) infinite;
+  animation: breathe 1.4s var(--spring-effects) infinite;
 }
 
-/* ---------- 通用过渡：页面切换 / 列表增删移动 / 弹窗淡入淡出 ---------- */
+/* ---------- 通用过渡：页面切换 / 列表增删移动 ---------- */
 
 .view-enter-active {
   transition:
-    opacity 200ms var(--ease-effects),
-    transform 300ms var(--ease-spatial);
+    opacity var(--spring-effects),
+    transform var(--spring-spatial);
 }
 
 .view-leave-active {
   transition:
-    opacity 120ms var(--ease-effects),
-    transform 120ms var(--ease-effects);
+    opacity var(--spring-effects-fast),
+    transform var(--spring-effects-fast);
 }
 
 .view-enter-from {
@@ -667,14 +536,14 @@ select.input::-ms-expand {
 /* TransitionGroup：列表项进入上浮、离开淡出、重排平滑移动 */
 .list-enter-active {
   transition:
-    opacity 220ms var(--ease-effects),
-    transform 300ms var(--ease-spatial);
+    opacity var(--spring-effects),
+    transform var(--spring-spatial);
 }
 
 .list-leave-active {
   transition:
-    opacity 120ms var(--ease-effects),
-    transform 120ms var(--ease-effects);
+    opacity var(--spring-effects-fast),
+    transform var(--spring-effects-fast);
 }
 
 .list-enter-from,
@@ -684,26 +553,20 @@ select.input::-ms-expand {
 }
 
 .list-move {
-  transition: transform var(--dur-spatial) var(--ease-spatial);
-}
-
-/* 弹窗：遮罩与内容整体淡入淡出 */
-.modal-enter-active,
-.modal-leave-active {
-  transition: opacity 160ms var(--ease-effects);
-}
-
-.modal-enter-from,
-.modal-leave-to {
-  opacity: 0;
+  transition: transform var(--spring-spatial);
 }
 
 /* 折叠 / 展开区域（实时面板、详情等） */
-.expand-enter-active,
+.expand-enter-active {
+  transition:
+    opacity var(--spring-effects),
+    transform var(--spring-spatial-fast);
+}
+
 .expand-leave-active {
   transition:
-    opacity 180ms var(--ease-effects),
-    transform 240ms var(--ease-spatial);
+    opacity var(--spring-effects-fast),
+    transform var(--spring-effects-fast);
 }
 
 .expand-enter-from,

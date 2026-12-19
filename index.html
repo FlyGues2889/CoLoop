@@ -9,7 +9,10 @@
   </head>
 
   <body>
-    <div id="app"></div>
+    <!-- 主题直接挂在 body 下：m3e-theme 会把背景与滚动条颜色写回 body -->
+    <m3e-theme id="theme" color="#3f6e91">
+      <div id="app"></div>
+    </m3e-theme>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

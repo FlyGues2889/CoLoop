@@ -1,7 +1,6 @@
 <script setup>
 /* 权限请求：单次允许 / 本会话全部允许 / 拒绝；高危操作只能逐次确认 */
-import ModalDialog from "./ModalDialog.vue";
-import M3Button from "./m3/M3Button.vue";
+import AppDialog from "./AppDialog.vue";
 
 const props = defineProps({
   req: { type: Object, required: true },
@@ -18,16 +17,17 @@ const kindLabels = {
 </script>
 
 <template>
-  <ModalDialog
-    title="权限请求"
-    :subtitle="`${req.tool || req.kind} · ${kindLabels[req.kind] || req.kind} · ${req.timeoutSecs} 秒后自动拒绝`"
-    :width="460"
-    aria-label="权限请求"
-    @close="emit('answer', false, false)"
-  >
+  <AppDialog open alert min-width="460px" @close="emit('answer', false, false)">
+    <template #header>
+      <span class="dlg-title">权限请求</span>
+      <span class="dlg-sub">
+        {{ `${req.tool || req.kind} · ${kindLabels[req.kind] || req.kind} · ${req.timeoutSecs} 秒后自动拒绝` }}
+      </span>
+    </template>
+
     <div class="detail">
       <div v-if="req.dangerous" class="warn">
-        <span class="msr-fill" aria-hidden="true">warning</span>
+        <m3e-icon name="warning" filled aria-hidden="true"></m3e-icon>
         <span>{{ req.dangerReason || "高危操作" }}：批量放行不覆盖，必须逐次确认。</span>
       </div>
       <div v-if="req.title" class="line">
@@ -42,17 +42,26 @@ const kindLabels = {
         <span class="k">命令</span>
         <span class="v mono">{{ req.command }}</span>
       </div>
-      <p v-if="!req.dangerous" class="hint">全部允许：本会话内后续请求不再询问，高危操作仍会逐次确认。</p>
+      <p v-if="!req.dangerous" class="hint">
+        全部允许：本会话内后续请求不再询问，高危操作仍会逐次确认。
+      </p>
     </div>
 
-    <template #foot>
-      <M3Button variant="text" icon="close" @click="emit('answer', false, false)">拒绝</M3Button>
-      <M3Button v-if="!req.dangerous" variant="tonal" icon="done_all" @click="emit('answer', true, true)">
+    <template #actions>
+      <m3e-button variant="text" @click="emit('answer', false, false)">
+        <m3e-icon slot="icon" name="close"></m3e-icon>
+        拒绝
+      </m3e-button>
+      <m3e-button v-if="!req.dangerous" variant="tonal" @click="emit('answer', true, true)">
+        <m3e-icon slot="icon" name="done_all"></m3e-icon>
         全部允许
-      </M3Button>
-      <M3Button variant="filled" icon="check" @click="emit('answer', true, false)">允许一次</M3Button>
+      </m3e-button>
+      <m3e-button variant="filled" @click="emit('answer', true, false)">
+        <m3e-icon slot="icon" name="check"></m3e-icon>
+        允许一次
+      </m3e-button>
     </template>
-  </ModalDialog>
+  </AppDialog>
 </template>
 
 <style scoped>
@@ -77,10 +86,10 @@ const kindLabels = {
   line-height: 1.5;
 }
 
-.warn .msr-fill {
+.warn m3e-icon {
+  --m3e-icon-size: 16px;
   flex: none;
-  font-size: 16px;
-  line-height: 19px;
+  margin-top: 2px;
 }
 
 .line {

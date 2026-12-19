@@ -1,21 +1,18 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import ModalDialog from "./ModalDialog.vue";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3Chip from "./m3/M3Chip.vue";
-import M3EmptyState from "./m3/M3EmptyState.vue";
-import M3SectionLabel from "./m3/M3SectionLabel.vue";
-import M3ListItem from "./m3/M3ListItem.vue";
-import M3IconButton from "./m3/M3IconButton.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import AppDialog from "./AppDialog.vue";
+import PageHeader from "./PageHeader.vue";
+import SectionLabel from "./SectionLabel.vue";
+import EmptyState from "./EmptyState.vue";
+import StatusChip from "./StatusChip.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
+
+
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -439,31 +436,45 @@ watch(
     ensureSelection();
   }
 );
+
 </script>
 
 <template>
   <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
-    <M3LoadingOverlay :show="loading" label="正在加载分支…" />
-    <M3PageHeader title="分支">
+    <LoadingOverlay :show="loading" label="正在加载分支…" />
+    <PageHeader title="分支">
       <template #actions>
-        <M3Button
+        <m3e-button
           v-if="proj.root"
           variant="tonal"
-          icon="refresh"
-          :loading="refreshing"
+          :disabled="refreshing"
           @click="refresh({ manual: true })"
         >
+          <m3e-icon
+            slot="icon"
+            :class="{ spin: refreshing }"
+            :name="refreshing ? 'progress_activity' : 'refresh'"
+          ></m3e-icon>
           {{ refreshing ? "刷新中" : "刷新" }}
-        </M3Button>
+        </m3e-button>
       </template>
-    </M3PageHeader>
+    </PageHeader>
 
-    <M3EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
-      <M3Button variant="filled" icon="map" @click="go('map')">去地图</M3Button>
-    </M3EmptyState>
+    <EmptyState
+      v-if="!proj.root"
+      icon="folder_open"
+      title="还没有项目"
+      sub="先在项目选择器里选择一个本机文件夹"
+      fill
+    >
+      <m3e-button variant="filled" @click="go('map')">
+        <m3e-icon slot="icon" name="map"></m3e-icon>
+        去地图
+      </m3e-button>
+    </EmptyState>
 
     <template v-else-if="info">
-      <M3EmptyState
+      <EmptyState
         v-if="!info.is_git"
         icon="call_split"
         :title="`${info.name} 还不是 Git 仓库`"
@@ -479,67 +490,82 @@ watch(
           <div class="stat"><span class="num">{{ historyTasks.length }}</span><span class="lab">历史记录</span></div>
         </div>
 
-        <div class="chips filter-row">
-          <M3Chip
+        <m3e-filter-chip-set
+          class="chips filter-row"
+          aria-label="按类别筛选分支"
+          @change="pickFilter($event.target.value || filter)"
+        >
+          <m3e-filter-chip
             v-for="f in FILTERS"
             :key="f.id"
+            :value="f.id"
             :selected="filter === f.id"
-            :icon="f.icon"
-            :count="filterCount(f.id)"
-            @click="pickFilter(f.id)"
           >
-            {{ f.label }}
-          </M3Chip>
-        </div>
+            <m3e-icon slot="icon" :name="f.icon"></m3e-icon>
+            {{ f.label }} · {{ filterCount(f.id) }}
+          </m3e-filter-chip>
+        </m3e-filter-chip-set>
 
         <div class="br-split">
           <!-- 左侧：按分支分类的列表 -->
           <div class="br-list">
             <template v-if="visibleSections.some((s) => s.items.length)">
               <div v-for="sec in visibleSections" :key="sec.id" class="br-section">
-                <M3SectionLabel>
-                  {{ sec.label }}
+                <SectionLabel :title="sec.label">
                   <template #trailing>
-                    <M3Pill tone="neutral">{{ sec.items.length }}</M3Pill>
+                    <StatusChip tone="neutral">{{ sec.items.length }}</StatusChip>
                   </template>
-                </M3SectionLabel>
+                </SectionLabel>
                 <TransitionGroup name="list" tag="div" class="list">
-                  <M3ListItem
+                  <button
                     v-for="it in sec.items"
                     :key="it.key"
-                    :selected="selectedKey === it.key"
+                    class="br-item"
+                    :class="{ selected: selectedKey === it.key }"
                     @click="selectItem(it.key)"
                   >
-                    <template #title>
-                      <span class="ttl mono">{{ it.kind === "branch" ? it.branch.name : it.branchName }}</span>
-                    </template>
-                    <template #trailing>
+                    <span class="br-item-top">
+                      <span class="ttl mono">{{
+                        it.kind === "branch" ? it.branch.name : it.branchName
+                      }}</span>
                       <span class="trail">
-                        <M3Pill :tone="it.pill.cls">{{ it.pill.text }}</M3Pill>
-                        <M3IconButton
+                        <StatusChip :tone="it.pill.cls">{{ it.pill.text }}</StatusChip>
+                        <m3e-icon-button
                           v-if="it.task && canMarkComplete(it.task.status)"
-                          icon="task_alt"
-                          label="标记完成"
-                          size="xs"
-                          :loading="isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)"
-                          @click.stop="it.kind === 'branch' ? markCompleteBranch(it.branch.name) : markCompleteTask(it.task)"
-                        />
+                          size="extra-small"
+                          aria-label="标记完成"
+                          :disabled="isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)"
+                          @click.stop="
+                            it.kind === 'branch'
+                              ? markCompleteBranch(it.branch.name)
+                              : markCompleteTask(it.task)
+                          "
+                        >
+                          <m3e-icon
+                            :class="{
+                              spin: isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id),
+                            }"
+                            :name="
+                              isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id)
+                                ? 'progress_activity'
+                                : 'task_alt'
+                            "
+                          ></m3e-icon>
+                        </m3e-icon-button>
                       </span>
-                    </template>
-                    <template #meta>
-                      <span class="tmeta">
-                        <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
-                        <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
-                        <span v-else>{{ it.task.title }}</span>
-                        <span class="grow"></span>
-                        <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
-                      </span>
-                    </template>
-                  </M3ListItem>
+                    </span>
+                    <span class="tmeta">
+                      <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
+                      <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
+                      <span v-else>{{ it.task.title }}</span>
+                      <span class="grow"></span>
+                      <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
+                    </span>
+                  </button>
                 </TransitionGroup>
               </div>
             </template>
-            <M3EmptyState
+            <EmptyState
               v-else
               :icon="filter === 'history' ? 'history' : 'call_split'"
               :title="filter === 'history' ? '还没有历史记录' : '没有该类分支'"
@@ -548,47 +574,62 @@ watch(
 
           <!-- 右侧：详情 + 提交历史 -->
           <div class="detail-col">
-            <M3Card v-if="sel && sel.kind === 'branch'" :key="sel.key" class="detail" pad="0">
+            <m3e-card v-if="sel && sel.kind === 'branch'" :key="sel.key" class="detail">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
                     <h3 class="mono">{{ sel.branch.name }}</h3>
                   </div>
-                  <M3Pill :tone="sel.branch.name === info.branch ? 'ok' : 'accent'">
+                  <StatusChip :tone="sel.branch.name === info.branch ? 'ok' : 'accent'">
                     {{ sel.branch.name === info.branch ? "当前" : "分支" }}
-                  </M3Pill>
+                  </StatusChip>
                 </div>
 
                 <div class="row ops">
-                  <M3Button
+                  <m3e-button
                     variant="filled"
-                    icon="merge"
-                    :loading="merging === sel.branch.name"
                     :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
                     @click="mergeBranch(sel.branch.name)"
                   >
+                    <m3e-icon
+                      slot="icon"
+                      :class="{ spin: merging === sel.branch.name }"
+                      :name="merging === sel.branch.name ? 'progress_activity' : 'merge'"
+                    ></m3e-icon>
                     {{ merging === sel.branch.name ? "合并中" : "合并" }}
-                  </M3Button>
-                  <M3IconButton
+                  </m3e-button>
+                  <m3e-icon-button
                     v-if="sel.task && canMarkComplete(sel.task.status)"
-                    icon="task_alt"
-                    label="标记完成"
-                    :loading="isCompleting(sel.branch.name)"
+                    aria-label="标记完成"
                     :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
                     @click="markCompleteBranch(sel.branch.name)"
-                  />
-                  <M3IconButton
-                    icon="delete"
-                    label="删除分支"
+                  >
+                    <m3e-icon
+                      :class="{ spin: isCompleting(sel.branch.name) }"
+                      :name="isCompleting(sel.branch.name) ? 'progress_activity' : 'task_alt'"
+                    ></m3e-icon>
+                  </m3e-icon-button>
+                  <m3e-icon-button
                     variant="tonal"
-                    :loading="deleting === sel.branch.name"
+                    aria-label="删除分支"
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
-                  />
+                  >
+                    <m3e-icon
+                      :class="{ spin: deleting === sel.branch.name }"
+                      :name="deleting === sel.branch.name ? 'progress_activity' : 'delete'"
+                    ></m3e-icon>
+                  </m3e-icon-button>
                   <span class="grow"></span>
-                  <M3Button v-if="sel.task" variant="text" size="sm" icon="checklist" @click="go('tasks')">
+                  <m3e-button
+                    v-if="sel.task"
+                    variant="text"
+                    size="extra-small"
+                    @click="go('tasks')"
+                  >
+                    <m3e-icon slot="icon" name="checklist"></m3e-icon>
                     去任务
-                  </M3Button>
+                  </m3e-button>
                 </div>
                 <p v-if="mergeBlockReason(sel.branch.name)" class="tiny op-hint">
                   {{ mergeBlockReason(sel.branch.name) }}
@@ -597,26 +638,46 @@ watch(
 
               <div class="detail-scroll scroll-y">
                 <div class="meta-grid">
-                  <div v-if="sel.branch.ahead"><span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span></div>
-                  <div v-if="sel.branch.changed"><span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span></div>
-                  <div><span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span></div>
-                  <div><span class="mk">时间</span><span class="mv" :title="fullTime(sel.branch.time)">{{ ago(sel.branch.time) }}</span></div>
-                  <div v-if="sel.branch.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span></div>
+                  <div v-if="sel.branch.ahead">
+                    <span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span>
+                  </div>
+                  <div v-if="sel.branch.changed">
+                    <span class="mk">改动文件</span><span class="mv">{{ sel.branch.changed }}</span>
+                  </div>
+                  <div>
+                    <span class="mk">最近提交</span><span class="mv">{{ sel.branch.subject || "无提交" }}</span>
+                  </div>
+                  <div>
+                    <span class="mk">时间</span>
+                    <span class="mv" :title="fullTime(sel.branch.time)">{{ ago(sel.branch.time) }}</span>
+                  </div>
+                  <div v-if="sel.branch.worktree">
+                    <span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span>
+                  </div>
                 </div>
 
                 <template v-if="sel.task">
                   <div class="task-line">
-                    <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
+                    <StatusChip :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</StatusChip>
                     <b>{{ sel.task.title }}</b>
                   </div>
                   <div class="gates">
-                    <div class="gate"><span class="gk">冲突预检</span><M3Pill :tone="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</M3Pill></div>
-                    <div class="gate"><span class="gk">验收标准</span><M3Pill :tone="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</M3Pill></div>
-                    <div class="gate"><span class="gk">测试通过</span><M3Pill :tone="gateTest().cls">{{ gateTest().text }}</M3Pill></div>
+                    <div class="gate">
+                      <span class="gk">冲突预检</span>
+                      <StatusChip :tone="gatePre(sel.branch.name).cls">{{ gatePre(sel.branch.name).text }}</StatusChip>
+                    </div>
+                    <div class="gate">
+                      <span class="gk">验收标准</span>
+                      <StatusChip :tone="gateAcceptance(sel.branch.name).cls">{{ gateAcceptance(sel.branch.name).text }}</StatusChip>
+                    </div>
+                    <div class="gate">
+                      <span class="gk">测试通过</span>
+                      <StatusChip :tone="gateTest().cls">{{ gateTest().text }}</StatusChip>
+                    </div>
                   </div>
                 </template>
 
-                <M3SectionLabel>提交历史</M3SectionLabel>
+                <SectionLabel title="提交历史" />
                 <div v-if="selLog?.loading" class="quiet">读取中…</div>
                 <div v-else-if="selLog?.commits?.length" class="commits">
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
@@ -627,25 +688,28 @@ watch(
                 </div>
                 <p v-else class="quiet">暂无提交记录</p>
               </div>
-            </M3Card>
+            </m3e-card>
 
-            <M3Card v-else-if="sel && sel.kind === 'history'" :key="sel.key" class="detail" pad="0">
+            <m3e-card v-else-if="sel && sel.kind === 'history'" :key="sel.key" class="detail">
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
                     <h3>{{ sel.task.title }}</h3>
                     <span class="mono tiny">{{ sel.task.id }}</span>
                   </div>
-                  <M3Pill :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</M3Pill>
+                  <StatusChip :tone="statusOf(sel.task.status).cls">{{ statusOf(sel.task.status).label }}</StatusChip>
                 </div>
                 <div v-if="canMarkComplete(sel.task.status)" class="row ops">
-                  <M3IconButton
-                    icon="task_alt"
-                    label="标记完成"
-                    :loading="isCompleting(sel.task.id)"
+                  <m3e-icon-button
+                    aria-label="标记完成"
                     :disabled="isCompleting(sel.task.id)"
                     @click="markCompleteTask(sel.task)"
-                  />
+                  >
+                    <m3e-icon
+                      :class="{ spin: isCompleting(sel.task.id) }"
+                      :name="isCompleting(sel.task.id) ? 'progress_activity' : 'task_alt'"
+                    ></m3e-icon>
+                  </m3e-icon-button>
                 </div>
               </div>
               <div class="detail-scroll scroll-y">
@@ -655,9 +719,12 @@ watch(
                   <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
                   <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
                   <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
-                  <div><span class="mk">更新时间</span><span class="mv" :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</span></div>
+                  <div>
+                    <span class="mk">更新时间</span>
+                    <span class="mv" :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</span>
+                  </div>
                 </div>
-                <M3SectionLabel>分支提交历史</M3SectionLabel>
+                <SectionLabel title="分支提交历史" />
                 <div v-if="selLog?.loading" class="quiet">读取中…</div>
                 <div v-else-if="selLog?.commits?.length" class="commits">
                   <div v-for="c in selLog.commits" :key="c.hash" class="commit-row">
@@ -668,41 +735,45 @@ watch(
                 </div>
                 <p v-else class="quiet">分支已清理</p>
               </div>
-            </M3Card>
+            </m3e-card>
 
-            <M3EmptyState v-else icon="touch_app" title="选择一个分支" />
+            <EmptyState v-else icon="touch_app" title="选择一个分支" />
           </div>
         </div>
       </template>
     </template>
 
-    <M3EmptyState v-else title="正在扫描…" icon="manage_search" fill />
+    <EmptyState v-else title="正在扫描…" icon="manage_search" fill />
 
-    <Transition name="modal">
-    <ModalDialog
-      v-if="confirmDel"
-      title="删除分支"
-      :subtitle="confirmDel.branch"
-      :width="480"
+    <AppDialog
+      :open="!!confirmDel"
+      dismissible
+      max-width="480px"
       @close="confirmDel = null"
     >
-      <p class="tiny">
+      <template #header>
+        <div class="dlg-title">删除分支</div>
+        <div class="dlg-sub">{{ confirmDel ? confirmDel.branch : "" }}</div>
+      </template>
+
+      <p v-if="confirmDel" class="tiny">
         <template v-if="taskFor(confirmDel.branch)">
           关联任务「{{ taskFor(confirmDel.branch).title }}」会标记为已终止。
         </template>
         强制删除会丢失未合并的提交。
       </p>
-      <template #foot>
-        <M3Button variant="text" @click="confirmDel = null">取消</M3Button>
-        <M3Button variant="tonal" @click="removeBranch(false)">安全删除</M3Button>
-        <M3Button variant="filled" @click="removeBranch(true)">强制删除</M3Button>
+
+      <template #actions>
+        <m3e-button variant="text" @click="confirmDel = null">取消</m3e-button>
+        <m3e-button variant="tonal" @click="removeBranch(false)">安全删除</m3e-button>
+        <m3e-button variant="filled" @click="removeBranch(true)">强制删除</m3e-button>
       </template>
-    </ModalDialog>
-    </Transition>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
+
 .br-page {
   max-width: 1020px;
 }
@@ -1024,5 +1095,71 @@ watch(
   align-items: center;
   gap: 2px;
   flex: none;
+}
+
+</style>
+
+<style scoped>
+/* m3e 元素接入后的补充样式 */
+.br-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--spring-effects), border-radius var(--spring-spatial);
+}
+
+.br-item:hover {
+  background: var(--surface-container-high);
+}
+
+.br-item.selected {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.br-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.br-split .ttl.mono {
+  display: inline-block;
+  vertical-align: bottom;
+  max-width: 150px;
+}
+
+.trail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  flex: none;
+}
+
+.spin {
+  animation: br-spin 0.9s linear infinite;
+}
+
+@keyframes br-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>

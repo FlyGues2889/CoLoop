@@ -1,12 +1,10 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3SectionLabel from "./m3/M3SectionLabel.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import PageHeader from "./PageHeader.vue";
+import SectionLabel from "./SectionLabel.vue";
+import StatusChip from "./StatusChip.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
@@ -134,29 +132,34 @@ onMounted(load);
 
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
-    <M3LoadingOverlay :show="loading" label="正在加载安全信息…" />
-    <M3PageHeader v-if="!embedded" title="安全">
+    <LoadingOverlay :show="loading" label="正在加载安全信息…" />
+    <PageHeader v-if="!embedded" title="安全">
       <template #actions>
-        <M3Button variant="tonal" icon="refresh" :loading="loading" @click="load">
+        <m3e-button variant="tonal" :disabled="loading" @click="load">
+          <m3e-icon
+            slot="icon"
+            :class="{ spin: loading }"
+            :name="loading ? 'progress_activity' : 'refresh'"
+          ></m3e-icon>
           {{ loading ? "刷新中" : "刷新" }}
-        </M3Button>
+        </m3e-button>
       </template>
-    </M3PageHeader>
+    </PageHeader>
 
     <!-- 防线 -->
-    <M3SectionLabel>
-      防线
+    <SectionLabel title="防线">
       <template #trailing>
         <span class="tiny">{{ okCount }}/{{ agents.length || 3 }} 通过自检</span>
       </template>
-    </M3SectionLabel>
-    <M3Card class="layer-panel" pad="10px">
+    </SectionLabel>
+    <m3e-card>
+<div class="layer-panel">
       <div v-for="l in layers" :key="l.lv" class="layer">
         <span class="lv" :class="l.cls">{{ l.lv }}</span>
         <div class="grow">
           <div class="lhead">
             <b class="ltitle">{{ l.title }}</b>
-            <M3Pill :tone="l.cls">{{ l.tag }}</M3Pill>
+            <StatusChip :tone="l.cls">{{ l.tag }}</StatusChip>
             <span v-if="l.extra" class="tiny">{{
               l.lv === "L0" ? l.extra.replace(/ 通过$/, "") + " 通过" : l.extra
             }}</span>
@@ -164,31 +167,37 @@ onMounted(load);
           <p class="ltext">{{ l.text }}</p>
         </div>
       </div>
-    </M3Card>
+    </div></m3e-card>
 
     <!-- 策略 -->
-    <M3SectionLabel>
-      策略
+    <SectionLabel title="策略">
       <template #trailing>
         <span v-if="pinfo" class="tiny">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</span>
       </template>
-    </M3SectionLabel>
-    <M3Card v-if="pinfo" class="pol">
+    </SectionLabel>
+    <m3e-card v-if="pinfo">
+<div class="pol">
       <div class="row" style="flex-wrap: wrap">
         <span class="mono ppath grow">{{ pinfo.path }}</span>
-        <M3Button v-if="!pinfo.exists" variant="tonal" size="sm" icon="description" @click="initPolicy">
+        <m3e-button
+          v-if="!pinfo.exists"
+          variant="tonal"
+          size="extra-small"
+          @click="initPolicy"
+        >
+          <m3e-icon slot="icon" name="description"></m3e-icon>
           生成模板
-        </M3Button>
+        </m3e-button>
       </div>
       <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }} · 先命中先生效</p>
       <div class="rules">
         <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">
-          <M3Pill :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</M3Pill>
+          <StatusChip :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</StatusChip>
           <span class="rtool mono">{{ r.tool || "任意" }}</span>
           <span class="rtarget mono">{{ r.path || r.command || "任意" }}</span>
         </div>
       </div>
-    </M3Card>
+    </div></m3e-card>
     <p v-else class="quiet">选择项目后显示其策略</p>
   </div>
 </template>
@@ -206,14 +215,15 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 10px;
 }
 
 .layer {
   display: flex;
   gap: 12px;
-  padding: 12px 12px;
+  padding: 12px;
   border-radius: var(--r-lg);
-  transition: background var(--dur-effects) var(--ease-effects);
+  transition: background var(--spring-effects);
 }
 
 .layer:hover {
@@ -264,6 +274,7 @@ onMounted(load);
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding: 16px;
 }
 
 .ppath {
@@ -304,5 +315,21 @@ onMounted(load);
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+}
+
+.spin {
+  animation: sec-spin 0.9s linear infinite;
+}
+
+@keyframes sec-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>

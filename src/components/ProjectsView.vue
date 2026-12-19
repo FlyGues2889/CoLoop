@@ -2,17 +2,17 @@
 import { ref, computed, watch, inject, onMounted, onUnmounted } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import AgentLogo from "./AgentLogo.vue";
-import ModalDialog from "./ModalDialog.vue";
-import M3PageHeader from "./m3/M3PageHeader.vue";
-import M3Button from "./m3/M3Button.vue";
-import M3Card from "./m3/M3Card.vue";
-import M3Pill from "./m3/M3Pill.vue";
-import M3EmptyState from "./m3/M3EmptyState.vue";
-import M3SectionLabel from "./m3/M3SectionLabel.vue";
-import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
+import AppDialog from "./AppDialog.vue";
+import PageHeader from "./PageHeader.vue";
+import SectionLabel from "./SectionLabel.vue";
+import EmptyState from "./EmptyState.vue";
+import StatusChip from "./StatusChip.vue";
+import LoadingOverlay from "./LoadingOverlay.vue";
 import { showError } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
+
+
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -356,61 +356,73 @@ onMounted(() => {
 onUnmounted(() => {
   window.removeEventListener("keydown", onKey);
 });
+
 </script>
 
 <template>
   <div class="page map-page">
-    <M3LoadingOverlay :show="busy" label="正在扫描项目…" />
-    <M3PageHeader title="地图">
+    <LoadingOverlay :show="busy" label="正在扫描项目…" />
+    <PageHeader title="地图">
       <template #actions>
-        <M3Button
+        <m3e-button
           v-if="proj.root"
           variant="tonal"
-          icon="refresh"
-          :loading="refreshing"
+          :disabled="refreshing"
           @click="scan({ manual: true })"
         >
+          <m3e-icon
+            slot="icon"
+            :class="{ spin: refreshing }"
+            :name="refreshing ? 'progress_activity' : 'refresh'"
+          ></m3e-icon>
           {{ refreshing ? "扫描中" : "扫描" }}
-        </M3Button>
+        </m3e-button>
       </template>
-    </M3PageHeader>
+    </PageHeader>
 
     <!-- 无项目 -->
-    <M3EmptyState
+    <EmptyState
       v-if="!proj.root"
       icon="folder_open"
       title="添加项目"
       sub="从本机选择一个文件夹作为项目，CoLoop 会扫描其中的代码结构"
       fill
     >
-      <M3Button variant="filled" icon="folder_open" :loading="adding" @click="addFirst">
+      <m3e-button variant="filled" :disabled="adding" @click="addFirst">
+        <m3e-icon slot="icon" name="folder_open"></m3e-icon>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}
-      </M3Button>
-    </M3EmptyState>
+      </m3e-button>
+    </EmptyState>
 
     <template v-else-if="info">
       <!-- 仓库 -->
-      <M3Card class="repo" pad="20px 22px">
+      <m3e-card>
+<div class="repo">
         <div class="repo-title">
           <span class="repo-name">{{ info.name }}</span>
-          <M3Pill v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</M3Pill>
-          <M3Pill v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</M3Pill>
-          <M3Pill tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</M3Pill>
+          <StatusChip v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</StatusChip>
+          <StatusChip v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</StatusChip>
+          <StatusChip tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</StatusChip>
         </div>
         <div class="repo-path mono">{{ info.root }}</div>
         <div v-if="info.head_subject" class="repo-head">
           <span class="dot" aria-hidden="true"></span>
           <span class="head-subject">{{ info.head_subject }}</span>
-          <span class="tiny" :title="fullTime(info.head_time)">{{ info.head_author }} · {{ ago(info.head_time) }}</span>
+          <span class="tiny" :title="fullTime(info.head_time)">
+            {{ info.head_author }} · {{ ago(info.head_time) }}
+          </span>
         </div>
-      </M3Card>
+      </div></m3e-card>
 
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <!-- 嵌套圆角矩形项目地图 -->
-      <M3SectionLabel>板块</M3SectionLabel>
+      <SectionLabel title="板块" />
 
-      <section class="atlas" :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`">
+      <section
+        class="atlas"
+        :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`"
+      >
         <div class="atlas-title">
           <b>{{ info.name }}</b>
           <span class="tiny">{{ info.sectors.length }} 板块</span>
@@ -425,61 +437,56 @@ onUnmounted(() => {
             >
               <span class="grp-name">{{ blk.name }}</span>
               <div class="grp-kids">
-              <button
-                v-for="k in blk.kids"
-                :key="k.s.id"
-                class="sec"
-                :class="sectorState(k.s)?.cls || ''"
-                :style="secStyle(k.s)"
-                :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
-                @click="detail = k.s"
-              >
-                <span class="sec-top">
-                  <span class="sec-name">{{ k.label }}</span>
-                  <span
-                    v-if="sectorState(k.s)"
-                    class="sec-state"
-                    :class="sectorState(k.s).cls"
-                    role="img"
-                    :title="sectorState(k.s).label"
-                    :aria-label="sectorState(k.s).label"
-                  >
+                <button
+                  v-for="k in blk.kids"
+                  :key="k.s.id"
+                  class="sec"
+                  :class="sectorState(k.s)?.cls || ''"
+                  :style="secStyle(k.s)"
+                  :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
+                  @click="detail = k.s"
+                >
+                  <span class="sec-top">
+                    <span class="sec-name">{{ k.label }}</span>
                     <span
-                      :class="[sectorState(k.s).fill ? 'msr-fill' : 'msr', sectorState(k.s).spin ? 'is-spinning' : '']"
-                      aria-hidden="true"
-                    >{{ sectorState(k.s).icon }}</span>
-                  </span>
-                </span>
-                <span class="sec-meta">
-                  {{ k.s.files }} 文件 · {{ size(k.s.bytes) }}
-                </span>
-                <span class="sec-bar" aria-hidden="true">
-                  <span
-                    v-for="l in k.s.langs"
-                    :key="l.name"
-                    :style="{ width: pct(l), background: colorFor(l.name) }"
-                  ></span>
-                  <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
-                </span>
-                <span class="sec-agents" :class="{ empty: !k.agents.length }">
-                  <template v-if="k.agents.length">
-                    <AgentLogo
-                      v-for="a in k.agents.slice(0, 4)"
-                      :key="a.agent"
-                      :agent="a.agent"
-                      :size="18"
-                      class="sec-agent"
-                      :class="a.active ? 'active' : 'past'"
-                      :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
-                    />
-                    <span class="tiny sec-agent-names">
-                      <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
-                        <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
-                      </template>
+                      v-if="sectorState(k.s)"
+                      class="sec-state"
+                      :class="sectorState(k.s).cls"
+                      role="img"
+                      :title="sectorState(k.s).label"
+                      :aria-label="sectorState(k.s).label"
+                    >
+                      <m3e-icon
+                        :class="{ spin: sectorState(k.s).spin }"
+                        :name="sectorState(k.s).icon"
+                        :filled="sectorState(k.s).fill"
+                        aria-hidden="true"
+                      ></m3e-icon>
                     </span>
-                  </template>
-                </span>
-              </button>
+                  </span>
+                  <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
+                  <span class="sec-bar" aria-hidden="true">
+                    <span
+                      v-for="l in k.s.langs"
+                      :key="l.name"
+                      :style="{ width: pct(l), background: colorFor(l.name) }"
+                    ></span>
+                    <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
+                  </span>
+                  <span class="sec-agents" :class="{ empty: !k.agents.length }">
+                    <template v-if="k.agents.length">
+                      <AgentLogo
+                        v-for="a in k.agents.slice(0, 4)"
+                        :key="a.agent"
+                        :agent="a.agent"
+                        :size="18"
+                        class="sec-agent"
+                        :class="a.active ? 'active' : 'past'"
+                        :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
+                      />
+                    </template>
+                  </span>
+                </button>
               </div>
             </div>
             <div v-else class="solo-row" :style="{ '--bi': bi }">
@@ -502,15 +509,15 @@ onUnmounted(() => {
                     :title="sectorState(k.s).label"
                     :aria-label="sectorState(k.s).label"
                   >
-                    <span
-                      :class="[sectorState(k.s).fill ? 'msr-fill' : 'msr', sectorState(k.s).spin ? 'is-spinning' : '']"
+                    <m3e-icon
+                      :class="{ spin: sectorState(k.s).spin }"
+                      :name="sectorState(k.s).icon"
+                      :filled="sectorState(k.s).fill"
                       aria-hidden="true"
-                    >{{ sectorState(k.s).icon }}</span>
+                    ></m3e-icon>
                   </span>
                 </span>
-                <span class="sec-meta">
-                  {{ k.s.files }} 文件 · {{ size(k.s.bytes) }}
-                </span>
+                <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
                 <span class="sec-bar" aria-hidden="true">
                   <span
                     v-for="l in k.s.langs"
@@ -530,42 +537,32 @@ onUnmounted(() => {
                       :class="a.active ? 'active' : 'past'"
                       :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
                     />
-                    <span class="tiny sec-agent-names">
-                      <template v-for="(a, ai) in k.agents.slice(0, 4)" :key="a.agent">
-                        <span v-if="ai < Math.min(k.agents.length, 4) - 1" class="ag-sep"> · </span>
-                      </template>
-                    </span>
                   </template>
                 </span>
               </button>
             </div>
           </template>
           <div v-if="langRank.length" class="legend-row">
-          <span class="legend-items">
-            <span v-for="ln in langRank" :key="ln" class="lg">
-              <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+            <span class="legend-items">
+              <span v-for="ln in langRank" :key="ln" class="lg">
+                <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+              </span>
             </span>
-          </span>
+          </div>
         </div>
-        </div>
-      </section>
-
-      <!-- 图例：移至底部，分类各占一行 -->
-      <section class="map-legend" aria-label="图例">
-        
       </section>
 
       <!-- 分支 -->
       <template v-if="info.is_git && info.branches.length">
-        <M3SectionLabel>
-          分支
+        <SectionLabel title="分支">
           <template #trailing>
-            <M3Button variant="text" size="sm" @click="go('branches')">合并预检</M3Button>
+            <m3e-button variant="text" size="extra-small" @click="go('branches')">合并预检</m3e-button>
           </template>
-        </M3SectionLabel>
-        <M3Card class="branches" pad="10px">
+        </SectionLabel>
+        <m3e-card>
+<div class="branches">
           <button v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
-            <M3Pill
+            <StatusChip
               :tone="
                 b.name === info.branch
                   ? 'accent'
@@ -581,30 +578,39 @@ onUnmounted(() => {
                   ? "任务"
                   : "分支"
               }}
-            </M3Pill>
+            </StatusChip>
             <span class="mono bname">{{ b.name }}</span>
             <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
             <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
             <span class="bsub grow">{{ b.subject || "无提交" }}</span>
             <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
           </button>
-        </M3Card>
+        </div></m3e-card>
       </template>
     </template>
 
-    <M3EmptyState v-else title="正在扫描…" icon="manage_search" fill />
+    <EmptyState v-else title="正在扫描…" icon="manage_search" fill />
 
     <!-- 板块详情弹窗 -->
-    <Teleport to="body">
-      <Transition name="modal">
-      <ModalDialog
-        v-if="detail"
-:title="detail.dir === '.' ? '.\\' : detail.name"
-        :subtitle="`${detail.dir === '.' ? '.\\' : detail.dir + '/'} · ${detail.files} 文件 · ${size(detail.bytes)}`"
-        :width="540"
-        :aria-label="`${detail.dir === '.' ? '.\\' : detail.name} 板块详情`"
-        @close="detail = null"
-      >
+    <AppDialog
+      :open="!!detail"
+      dismissible
+      max-width="540px"
+      :aria-label="detail ? `${detail.dir === '.' ? '.\\' : detail.name} 板块详情` : ''"
+      @close="detail = null"
+    >
+      <template #header>
+        <div class="dlg-title">{{ detail ? (detail.dir === "." ? ".\\" : detail.name) : "" }}</div>
+        <div class="dlg-sub">
+          {{
+            detail
+              ? `${detail.dir === "." ? ".\\" : detail.dir + "/"} · ${detail.files} 文件 · ${size(detail.bytes)}`
+              : ""
+          }}
+        </div>
+      </template>
+
+      <div v-if="detail" class="dlg-body">
         <div class="kv">
           <span class="k">绑定路径</span>
           <span class="v">
@@ -632,7 +638,7 @@ onUnmounted(() => {
           <span class="k">任务</span>
           <span class="v agents-row">
             <span v-for="t in detailTasks" :key="t.id" class="ag-chip">
-              <span class="msr" aria-hidden="true">checklist</span>
+              <m3e-icon name="checklist" aria-hidden="true"></m3e-icon>
               {{ t.title }}
               <span class="muted">{{ statusLabel(t.status) }}</span>
             </span>
@@ -665,7 +671,7 @@ onUnmounted(() => {
             <div v-for="t in detail.tasks" :key="t.branch" class="task">
               <div class="row">
                 <span class="mono branch">{{ t.branch }}</span>
-                <M3Pill tone="accent">领先 {{ t.ahead }}</M3Pill>
+                <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
               </div>
               <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
               <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
@@ -676,18 +682,24 @@ onUnmounted(() => {
         <p v-if="!detail.dirty.length && !detail.tasks.length && !detailAgents.length" class="quiet">
           无改动，无任务分支
         </p>
+      </div>
 
-        <template #foot>
-          <M3Button variant="tonal" icon="checklist" @click="detail = null; go('tasks')">去任务</M3Button>
-          <M3Button variant="filled" icon="check" @click="detail = null">关闭</M3Button>
-        </template>
-      </ModalDialog>
-      </Transition>
-    </Teleport>
+      <template #actions>
+        <m3e-button variant="tonal" @click="detail = null; go('tasks')">
+          <m3e-icon slot="icon" name="checklist"></m3e-icon>
+          去任务
+        </m3e-button>
+        <m3e-button variant="filled" @click="detail = null">
+          <m3e-icon slot="icon" name="check"></m3e-icon>
+          关闭
+        </m3e-button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
 <style scoped>
+
 .map-page {
   max-width: 960px;
 }
@@ -1258,5 +1270,48 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+</style>
+
+<style scoped>
+/* m3e 元素接入后的补充样式 */
+.repo {
+  padding: 20px 22px;
+}
+
+.branches {
+  padding: 10px;
+}
+
+.sec-state m3e-icon {
+  --m3e-icon-size: 18px;
+}
+
+.ag-chip m3e-icon {
+  --m3e-icon-size: 16px;
+}
+
+.dlg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.spin {
+  animation: map-spin 0.9s linear infinite;
+}
+
+@keyframes map-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }
 </style>
