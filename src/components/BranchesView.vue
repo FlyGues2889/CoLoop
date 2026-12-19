@@ -437,6 +437,12 @@ watch(
   }
 );
 
+/* 路径按目录切段，折行时只在 / 后断开，不把目录名拆开 */
+function pathSegs(p) {
+  if (!p) return [];
+  return String(p).match(/[^/]+\/?|\//g) || [String(p)];
+}
+
 </script>
 
 <template>
@@ -652,7 +658,7 @@ watch(
                     <span class="mv" :title="fullTime(sel.branch.time)">{{ ago(sel.branch.time) }}</span>
                   </div>
                   <div v-if="sel.branch.worktree">
-                    <span class="mk">Worktree</span><span class="mv mono">{{ sel.branch.worktree }}</span>
+                    <span class="mk">Worktree</span><span class="mv mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.branch.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
                   </div>
                 </div>
 
@@ -717,7 +723,7 @@ watch(
                 <div class="meta-grid">
                   <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
                   <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
-                  <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono">{{ sel.task.worktree }}</span></div>
+                  <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.task.worktree)" :key="i" class="pseg">{{ seg }}</span></span></div>
                   <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
                   <div>
                     <span class="mk">更新时间</span>
@@ -1015,8 +1021,23 @@ watch(
 .mv {
   font-size: 12.5px;
   line-height: 18px;
-  word-break: break-word;
+  overflow-wrap: break-word;
   min-width: 0;
+}
+
+.path-wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.pseg {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.pseg + .pseg {
+  margin-left: 0;
 }
 
 .task-line {

@@ -380,18 +380,26 @@ function modelOptions(id) {
   return agentModels.value[id]?.options || [];
 }
 
+/* m3e-option 把 value="" 视为「空选项」，不会在收起的选择框里显示文字；
+   平台默认用哨兵值占位，写回任务时再还原为空。 */
+const DEFAULT_OPT = "__default__";
+
 function modelSelectOptions(id) {
   return [
-    { value: "", label: `平台默认${defaultHint(id)}` },
+    { value: DEFAULT_OPT, label: `平台默认${defaultHint(id)}` },
     ...modelOptions(id).map((o) => ({ value: o.value, label: o.label || o.value })),
   ];
 }
 
 function thoughtSelectOptions(id) {
   return [
-    { value: "", label: "平台默认" },
+    { value: DEFAULT_OPT, label: "平台默认" },
     ...thoughtOptions(id).map((o) => ({ value: o.value, label: o.label || o.value })),
   ];
+}
+
+function actualValue(v) {
+  return v && v !== DEFAULT_OPT ? v : "";
 }
 
 /* ---- 思考强度（ACP thought_level / reasoning 配置项） ---- */
@@ -403,7 +411,8 @@ function thoughtOptions(id) {
   return thoughtInfo(id)?.options || [];
 }
 
-function setTaskThought(t, value) {
+function setTaskThought(t, raw) {
+  const value = actualValue(raw);
   const cfg = t.thought_config_id || thoughtInfo(t.agent)?.id || null;
   saveTask({
     ...t,
@@ -464,7 +473,8 @@ function pickAgent(a) {
   rememberChoices();
 }
 
-function setTaskModel(t, value) {
+function setTaskModel(t, raw) {
+  const value = actualValue(raw);
   saveTask({ ...t, model: value || null });
   rememberAgentPref(t.agent, { model: value || null });
 }
@@ -475,15 +485,15 @@ function setSectorMode(mode) {
   rememberChoices();
 }
 
-function setEditModel(value) {
+function setEditModel(raw) {
   if (!editing.value) return;
-  editing.value.model = value;
+  editing.value.model = actualValue(raw);
   rememberChoices();
 }
 
-function setEditThought(value) {
+function setEditThought(raw) {
   if (!editing.value) return;
-  editing.value.thoughtLevel = value;
+  editing.value.thoughtLevel = actualValue(raw);
   rememberChoices();
 }
 
@@ -1164,7 +1174,7 @@ onUnmounted(() => {
                       <m3e-dropdown
                         label="模型"
                         hide-label
-                        :value="editing.model || ''"
+                        :value="editing.model || DEFAULT_OPT"
                         @change="setEditModel($event.target.value)"
                       >
                         <m3e-option
@@ -1183,7 +1193,7 @@ onUnmounted(() => {
                       <m3e-dropdown
                         label="思考强度"
                         hide-label
-                        :value="editing.thoughtLevel || ''"
+                        :value="editing.thoughtLevel || DEFAULT_OPT"
                         :disabled="!thoughtOptions(editing.agent).length"
                         @change="setEditThought($event.target.value)"
                       >
@@ -1643,7 +1653,7 @@ onUnmounted(() => {
                         <m3e-dropdown
                           label="模型"
                           hide-label
-                          :value="sel.model || ''"
+                          :value="sel.model || DEFAULT_OPT"
                           :disabled="
                             taskBusy(sel.id) || sel.status === 'running' || sel.status === 'merged'
                           "
@@ -1666,7 +1676,7 @@ onUnmounted(() => {
                         <m3e-dropdown
                           label="思考强度"
                           hide-label
-                          :value="sel.thought_level || ''"
+                          :value="sel.thought_level || DEFAULT_OPT"
                           :disabled="
                             taskBusy(sel.id) ||
                             sel.status === 'running' ||

@@ -359,7 +359,8 @@ onMounted(load);
 }
 
 .num {
-  --m3e-form-field-width: 96px;
+  /* 右侧带一对步进图标按钮，留出足够宽度让数字可见 */
+  --m3e-form-field-width: 168px;
   flex: none;
 }
 

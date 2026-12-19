@@ -376,6 +376,18 @@ button {
   padding-left: 2px;
 }
 
+/* ---------- 表单控件：默认撑满容器（m3e form-field 默认固定 270px，在弹窗双栏里会溢出） ---------- */
+
+m3e-text-field,
+m3e-textarea,
+m3e-select,
+m3e-dropdown,
+m3e-number-field {
+  --m3e-form-field-width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
 /* ---------- 过滤 / 选择片容器 ---------- */
 
 .chips {
