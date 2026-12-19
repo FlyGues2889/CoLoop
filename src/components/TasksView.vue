@@ -218,7 +218,7 @@ function isSectorOn(id) {
 }
 
 function statusOf(s) {
-  return STATUS[s] || { label: s || "未知", cls: "neutral" };
+  return STATUS[s] || { label: s || "未知", cls: "neutral", icon: "help" };
 }
 
 function agentName(id) {
@@ -286,6 +286,27 @@ function stopLabel(s) {
   if (s.startsWith("Cancelled")) return "已取消";
   if (s.startsWith("MaxTokens")) return "超出 Token";
   return s;
+}
+
+function stopMeta(outcome) {
+  const label = stopLabel(outcome.stop_reason);
+  if (outcome.stop_reason?.startsWith("EndTurn")) return { cls: "ok", icon: "task_alt", label };
+  if (outcome.error) return { cls: "bad", icon: "error", label };
+  if (outcome.stop_reason?.startsWith("Cancelled")) return { cls: "warn", icon: "cancel", label };
+  if (outcome.stop_reason?.startsWith("MaxTokens")) return { cls: "warn", icon: "data_usage", label };
+  return { cls: "warn", icon: "flag", label };
+}
+
+function sectorApprovalMeta(t) {
+  if (t.sector_approved) return { cls: "ok", icon: "check_circle", label: "已审批" };
+  if (t.proposal) return { cls: "warn", icon: "pending_actions", label: "待审批" };
+  return { cls: "neutral", icon: "radio_button_unchecked", label: "未评估" };
+}
+
+function decisionMeta(decision) {
+  return decision === "allow"
+    ? { cls: "ok", icon: "check_circle", label: "已允许" }
+    : { cls: "bad", icon: "block", label: "已拒绝" };
 }
 
 /* 扫描结果落到页面：后台静默扫描回来后直接替换，不打断当前操作 */
@@ -1272,7 +1293,14 @@ onUnmounted(() => {
               </template>
               <template #trailing>
                 <span class="trail">
-                  <M3Pill :tone="statusOf(t.status).cls">{{ statusOf(t.status).label }}</M3Pill>
+                  <M3Pill
+                    class="status-pill"
+                    :tone="statusOf(t.status).cls"
+                    :title="statusOf(t.status).label"
+                    :aria-label="statusOf(t.status).label"
+                  >
+                    <span class="msr" aria-hidden="true">{{ statusOf(t.status).icon }}</span>
+                  </M3Pill>
                   <M3IconButton
                     v-if="canMarkComplete(t.status) && !isDispatching(t.id)"
                     icon="task_alt"
@@ -1307,7 +1335,14 @@ onUnmounted(() => {
                     <h3>{{ sel.title }}</h3>
                     <span class="mono tiny">{{ sel.id }}</span>
                   </div>
-                  <M3Pill :tone="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</M3Pill>
+                  <M3Pill
+                    class="status-pill"
+                    :tone="statusOf(sel.status).cls"
+                    :title="statusOf(sel.status).label"
+                    :aria-label="statusOf(sel.status).label"
+                  >
+                    <span class="msr" aria-hidden="true">{{ statusOf(sel.status).icon }}</span>
+                  </M3Pill>
                 </div>
 
                 <div class="row action-row">
@@ -1380,7 +1415,14 @@ onUnmounted(() => {
                         class="ref-item"
                         @click="openTask(r)"
                       >
-                        <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
+                        <M3Pill
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        >
+                          <span class="msr" aria-hidden="true">{{ statusOf(r.status).icon }}</span>
+                        </M3Pill>
                         <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
                         <span class="mono tiny">{{ r.id }}</span>
                       </button>
@@ -1400,7 +1442,14 @@ onUnmounted(() => {
                         class="ref-item"
                         @click="openTask(r)"
                       >
-                        <M3Pill :tone="statusOf(r.status).cls">{{ statusOf(r.status).label }}</M3Pill>
+                        <M3Pill
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        >
+                          <span class="msr" aria-hidden="true">{{ statusOf(r.status).icon }}</span>
+                        </M3Pill>
                         <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
                         <span class="mono tiny">{{ r.id }}</span>
                       </button>
@@ -1460,8 +1509,13 @@ onUnmounted(() => {
                     <M3Card v-if="sel.sector_mode === 'agent'" variant="outlined" class="proposal-box" pad="12px 14px">
                       <div class="row">
                         <span class="flabel grow">Agent 板块建议</span>
-                        <M3Pill :tone="sel.sector_approved ? 'ok' : sel.proposal ? 'warn' : 'neutral'">
-                          {{ sel.sector_approved ? "已审批" : sel.proposal ? "待审批" : "未评估" }}
+                        <M3Pill
+                          class="status-pill"
+                          :tone="sectorApprovalMeta(sel).cls"
+                          :title="sectorApprovalMeta(sel).label"
+                          :aria-label="sectorApprovalMeta(sel).label"
+                        >
+                          <span class="msr" aria-hidden="true">{{ sectorApprovalMeta(sel).icon }}</span>
                         </M3Pill>
                       </div>
                       <template v-if="sel.proposal">
@@ -1513,7 +1567,14 @@ onUnmounted(() => {
                   <div class="sec">
                     <div class="flabel">工作状态</div>
                     <div class="row status-row">
-                      <M3Pill :tone="statusOf(sel.status).cls">{{ statusOf(sel.status).label }}</M3Pill>
+                      <M3Pill
+                        class="status-pill"
+                        :tone="statusOf(sel.status).cls"
+                        :title="statusOf(sel.status).label"
+                        :aria-label="statusOf(sel.status).label"
+                      >
+                        <span class="msr" aria-hidden="true">{{ statusOf(sel.status).icon }}</span>
+                      </M3Pill>
                       <span class="tiny">{{ sel.status === "running" ? "Agent 正在执行" : sel.updated_at ? `最后更新 ${ago(sel.updated_at)}` : "" }}</span>
                     </div>
                     <M3MetaList :items="selWorkMeta" label-width="72px" />
@@ -1577,8 +1638,13 @@ onUnmounted(() => {
                   <!-- 最近一次派发结果 -->
                   <M3Card v-if="selResult" variant="outlined" class="result">
                     <div class="row">
-                      <M3Pill :tone="selResult.outcome.stop_reason?.startsWith('EndTurn') ? 'ok' : selResult.outcome.error ? 'bad' : 'warn'">
-                        {{ stopLabel(selResult.outcome.stop_reason) }}
+                      <M3Pill
+                        class="status-pill"
+                        :tone="stopMeta(selResult.outcome).cls"
+                        :title="stopMeta(selResult.outcome).label"
+                        :aria-label="stopMeta(selResult.outcome).label"
+                      >
+                        <span class="msr" aria-hidden="true">{{ stopMeta(selResult.outcome).icon }}</span>
                       </M3Pill>
                       <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
                       <span class="grow"></span>
@@ -1589,8 +1655,13 @@ onUnmounted(() => {
                     <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
                     <div v-if="selResult.outcome.perms?.length" class="verdicts">
                       <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
-                        <M3Pill :tone="p.decision === 'allow' ? 'ok' : 'bad'">
-                          {{ p.decision === "allow" ? "已允许" : "已拒绝" }}
+                        <M3Pill
+                          class="status-pill"
+                          :tone="decisionMeta(p.decision).cls"
+                          :title="decisionMeta(p.decision).label"
+                          :aria-label="decisionMeta(p.decision).label"
+                        >
+                          <span class="msr" aria-hidden="true">{{ decisionMeta(p.decision).icon }}</span>
                         </M3Pill>
                         <span class="vtext">
                           {{ p.tool || p.kind }}
@@ -1606,7 +1677,9 @@ onUnmounted(() => {
                     <div class="row">
                       <span class="msr kb-cand-ico" aria-hidden="true">library_books</span>
                       <span class="flabel grow">知识候选</span>
-                      <M3Pill tone="warn">待确认</M3Pill>
+                      <M3Pill class="status-pill" tone="warn" title="待确认" aria-label="待确认">
+                        <span class="msr" aria-hidden="true">pending_actions</span>
+                      </M3Pill>
                     </div>
                     <p class="kb-cand-text">{{ sel.knowledge_candidate.text }}</p>
                     <div class="row kb-cand-actions">
@@ -1894,6 +1967,17 @@ onUnmounted(() => {
 
 .status-row {
   gap: 8px;
+}
+
+/* 状态徽标只显示图标，宽高一致保持视觉对齐 */
+.status-pill {
+  justify-content: center;
+  width: 24px;
+  padding: 0;
+}
+
+.status-pill .msr {
+  font-size: 16px;
 }
 
 .ops {
