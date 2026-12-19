@@ -12,6 +12,13 @@ import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import M3Snackbar from "./components/m3/M3Snackbar.vue";
 import { showError } from "./composables/useSnackbar.js";
+import {
+  entryOf,
+  scanProject,
+  forgetScan,
+  startProjectPoller,
+  stopProjectPoller,
+} from "./composables/useProjectScan.js";
 
 const tab = ref("map");
 /* 并行任务可能同时请求权限：按到达顺序排队，一次显示一个 */
@@ -68,39 +75,49 @@ function go(id) {
 provide("go", go);
 
 /* ---- 项目状态：应用以项目为主导，标题栏即项目选择器 ---- */
+function metaOf(info) {
+  return info ? { name: info.name, branch: info.branch, is_git: info.is_git } : null;
+}
+
 const proj = reactive({
   root: "",
   projects: [],
   meta: null, // { name, branch, is_git }
   ready: false,
+  /* 切换项目：先拿上次扫描的结果把标题栏填上，再后台静默重扫 */
   async switchTo(root) {
     if (!root) return;
     proj.root = root;
     try {
       localStorage.setItem("coloop.lastProject", root);
     } catch (_) {}
+    const cached = entryOf(root);
+    proj.meta = metaOf(cached?.info);
     try {
-      const info = await invoke("project_open", { root });
-      proj.root = info.root;
-      proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+      const snap = await scanProject(root);
+      if (proj.root === root) proj.meta = metaOf(snap?.info);
       proj.projects = await invoke("projects_list");
     } catch (e) {
-      proj.meta = null;
+      if (!cached) {
+        proj.meta = null;
+        showError(e);
+      }
     }
   },
   async add(path) {
     const r = (path || "").trim();
     if (!r) return;
-    const info = await invoke("project_open", { root: r });
+    const snap = await scanProject(r, { force: true });
     proj.projects = await invoke("projects_list");
-    proj.root = info.root;
-    proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+    proj.root = snap?.info?.root || r;
+    proj.meta = metaOf(snap?.info);
     try {
-      localStorage.setItem("coloop.lastProject", info.root);
+      localStorage.setItem("coloop.lastProject", proj.root);
     } catch (_) {}
   },
   async removeCurrent() {
     if (!proj.root) return;
+    forgetScan(proj.root);
     proj.projects = await invoke("project_forget", { root: proj.root });
     proj.root = "";
     proj.meta = null;
@@ -110,8 +127,8 @@ const proj = reactive({
     proj.projects = await invoke("projects_list");
     if (proj.root) {
       try {
-        const info = await invoke("project_open", { root: proj.root });
-        proj.meta = { name: info.name, branch: info.branch, is_git: info.is_git };
+        const snap = await scanProject(proj.root);
+        proj.meta = metaOf(snap?.info) || proj.meta;
       } catch (_) {}
     }
   },
@@ -225,12 +242,15 @@ onMounted(async () => {
     console.error(e);
   } finally {
     proj.ready = true;
+    /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
+    startProjectPoller(() => proj.root);
   }
 });
 
 onUnmounted(() => {
   if (unlisten) unlisten();
   if (unWinState) unWinState();
+  stopProjectPoller();
 });
 </script>
 

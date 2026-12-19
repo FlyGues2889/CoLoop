@@ -7,7 +7,7 @@ import M3Card from "./m3/M3Card.vue";
 import M3Pill from "./m3/M3Pill.vue";
 import M3SectionLabel from "./m3/M3SectionLabel.vue";
 import M3LoadingOverlay from "./m3/M3LoadingOverlay.vue";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const proj = inject("project");
@@ -17,7 +17,6 @@ const agents = ref([]);
 const stats = ref({ allow: 0, deny: 0, total: 0 });
 const pinfo = ref(null);
 const loading = ref(false);
-const inited = ref("");
 
 const okCount = computed(() => agents.value.filter((a) => a.ok === true).length);
 
@@ -122,7 +121,7 @@ async function initPolicy() {
   if (!proj.root) return;
   try {
     const p = await invoke("policy_init", { root: proj.root });
-    inited.value = `已生成 ${p}`;
+    showSnackbar(`已生成 ${p}`);
     await loadPolicy(proj.root);
   } catch (e) {
     showError(e);
@@ -181,7 +180,6 @@ onMounted(load);
           生成模板
         </M3Button>
       </div>
-      <p v-if="inited" class="flash" style="margin: 0">{{ inited }}</p>
       <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }} · 先命中先生效</p>
       <div class="rules">
         <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">

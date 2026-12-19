@@ -18,9 +18,11 @@ defineProps({
         aria-live="polite"
         :aria-label="label"
       >
-        <div class="m3-loading-box">
-          <span class="m3-loading-spin msr" aria-hidden="true">progress_activity</span>
-          <span class="m3-loading-label">{{ label }}</span>
+        <div class="m3-loading-content">
+          <span class="m3-loading-indicator" aria-hidden="true">
+            <span class="msr m3-loading-spin">progress_activity</span>
+          </span>
+          <p v-if="label" class="m3-loading-status">{{ label }}</p>
         </div>
       </div>
     </Transition>
@@ -28,8 +30,8 @@ defineProps({
 </template>
 
 <style scoped>
-/* 加载遮罩：默认铺满右侧内容区（父级页面容器），不局限于某一页当前内容高度；
-   local 时改为覆盖最近的定位父容器（卡片等局部区域）。 */
+/* 加载遮罩参考 pystudio 的 loadingModal：不透明 surface 铺满内容区，
+   中间一个 contained 指示器，状态文字在下方；不用半透明遮罩 + 悬浮卡片。 */
 .m3-loading-overlay {
   position: fixed;
   top: var(--titlebar-h, 40px);
@@ -40,7 +42,7 @@ defineProps({
   display: flex;
   align-items: center;
   justify-content: center;
-  background: color-mix(in srgb, var(--surface) 72%, transparent);
+  background: var(--surface);
 }
 
 .m3-loading-overlay.is-local {
@@ -49,25 +51,36 @@ defineProps({
   border-radius: inherit;
 }
 
-.m3-loading-box {
+.m3-loading-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.m3-loading-indicator {
+  width: 48px;
+  height: 48px;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  padding: 12px 18px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-high);
-  color: var(--on-surface-variant);
-  box-shadow: var(--elevation-1);
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
+  justify-content: center;
+  border-radius: var(--r-full);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
 }
 
 .m3-loading-spin {
-  font-size: 20px;
+  font-size: 24px;
   line-height: 1;
-  color: var(--primary);
-  animation: m3-loading-rotate 0.9s linear infinite;
+  animation: m3-loading-rotate 1s linear infinite;
+}
+
+.m3-loading-status {
+  margin: 20px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0.02em;
+  color: var(--on-surface-variant);
+  user-select: none;
 }
 
 @keyframes m3-loading-rotate {
@@ -78,7 +91,7 @@ defineProps({
 
 .lo-fade-enter-active,
 .lo-fade-leave-active {
-  transition: opacity 140ms var(--ease-effects);
+  transition: opacity var(--dur-expressive-default-effects) var(--ease-expressive-default-effects);
 }
 
 .lo-fade-enter-from,

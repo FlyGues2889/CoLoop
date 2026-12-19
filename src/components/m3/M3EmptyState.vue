@@ -28,15 +28,17 @@ defineProps({
 </template>
 
 <style scoped>
+/* 空占位参考 pystudio 的 emptyState：不要底色卡片和圆形图标底，
+   只留图标 + 一行说明 + 一行提示，整体退到次要色。 */
 .m3-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 24px;
-  border-radius: var(--r-2xl);
-  background: var(--surface-container);
+  gap: 6px;
+  padding: 20px 12px;
   text-align: center;
+  color: var(--on-surface-variant);
 }
 
 .m3-empty--fill {
@@ -44,16 +46,10 @@ defineProps({
 }
 
 .m3-empty__icon {
-  width: 64px;
-  height: 64px;
-  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 18px;
-  border-radius: var(--r-full);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
+  color: var(--outline);
 }
 
 .m3-empty__icon .msr {
@@ -63,18 +59,16 @@ defineProps({
 
 .m3-empty__title {
   margin: 0;
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
-  letter-spacing: 0;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .m3-empty__sub {
-  margin: 8px auto 0;
+  margin: 0;
   max-width: 420px;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 0.8;
 }
 
 .m3-empty__actions {
@@ -82,7 +76,7 @@ defineProps({
   justify-content: center;
   align-items: center;
   gap: 8px;
-  margin-top: 20px;
+  margin-top: 12px;
   flex-wrap: wrap;
 }
 </style>
