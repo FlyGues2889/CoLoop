@@ -113,7 +113,7 @@ onMounted(refresh);
     <PageHeader title="Agent">
       <template #actions>
         <m3e-button variant="tonal" :disabled="anyRunning" @click="runAll">
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: anyRunning }"
             :name="anyRunning ? 'progress_activity' : 'health_and_safety'"
@@ -173,7 +173,7 @@ onMounted(refresh);
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
           >
-            <m3e-icon
+            <m3e-icon variant="rounded"
               slot="icon"
               :class="{ spin: running[a.id] }"
               :name="running[a.id] ? 'progress_activity' : 'fact_check'"
@@ -184,7 +184,7 @@ onMounted(refresh);
             :aria-label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
             @click="toggle(a.id)"
           >
-            <m3e-icon :name="openId === a.id ? 'close' : 'expand_more'"></m3e-icon>
+            <m3e-icon variant="rounded" :name="openId === a.id ? 'close' : 'expand_more'"></m3e-icon>
           </m3e-icon-button>
         </div>
 

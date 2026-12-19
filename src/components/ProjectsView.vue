@@ -370,7 +370,7 @@ onUnmounted(() => {
           :disabled="refreshing"
           @click="scan({ manual: true })"
         >
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: refreshing }"
             :name="refreshing ? 'progress_activity' : 'refresh'"
@@ -389,7 +389,7 @@ onUnmounted(() => {
       fill
     >
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">
-        <m3e-icon slot="icon" name="folder_open"></m3e-icon>
+        <m3e-icon variant="rounded" slot="icon" name="folder_open"></m3e-icon>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}
       </m3e-button>
     </EmptyState>
@@ -456,7 +456,7 @@ onUnmounted(() => {
                       :title="sectorState(k.s).label"
                       :aria-label="sectorState(k.s).label"
                     >
-                      <m3e-icon
+                      <m3e-icon variant="rounded"
                         :class="{ spin: sectorState(k.s).spin }"
                         :name="sectorState(k.s).icon"
                         :filled="sectorState(k.s).fill"
@@ -509,7 +509,7 @@ onUnmounted(() => {
                     :title="sectorState(k.s).label"
                     :aria-label="sectorState(k.s).label"
                   >
-                    <m3e-icon
+                    <m3e-icon variant="rounded"
                       :class="{ spin: sectorState(k.s).spin }"
                       :name="sectorState(k.s).icon"
                       :filled="sectorState(k.s).fill"
@@ -638,7 +638,7 @@ onUnmounted(() => {
           <span class="k">任务</span>
           <span class="v agents-row">
             <span v-for="t in detailTasks" :key="t.id" class="ag-chip">
-              <m3e-icon name="checklist" aria-hidden="true"></m3e-icon>
+              <m3e-icon variant="rounded" name="checklist" aria-hidden="true"></m3e-icon>
               {{ t.title }}
               <span class="muted">{{ statusLabel(t.status) }}</span>
             </span>
@@ -686,11 +686,11 @@ onUnmounted(() => {
 
       <template #actions>
         <m3e-button variant="tonal" @click="detail = null; go('tasks')">
-          <m3e-icon slot="icon" name="checklist"></m3e-icon>
+          <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
           去任务
         </m3e-button>
         <m3e-button variant="filled" @click="detail = null">
-          <m3e-icon slot="icon" name="check"></m3e-icon>
+          <m3e-icon variant="rounded" slot="icon" name="check"></m3e-icon>
           关闭
         </m3e-button>
       </template>

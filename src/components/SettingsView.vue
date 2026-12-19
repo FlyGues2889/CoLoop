@@ -151,7 +151,7 @@ onMounted(load);
     <PageHeader title="设置">
       <template #actions>
         <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: loading }"
             :name="loading ? 'progress_activity' : 'refresh'"
@@ -177,7 +177,7 @@ onMounted(load);
       ></m3e-linear-progress-indicator>
       <div v-for="s in steps" :key="s.n" class="step">
         <span class="no" :class="{ done: s.done }" aria-hidden="true">
-          <m3e-icon v-if="s.done" name="check" filled></m3e-icon>
+          <m3e-icon variant="rounded-fill" v-if="s.done" name="check"></m3e-icon>
           <template v-else>{{ s.n }}</template>
         </span>
         <div class="grow">
@@ -192,7 +192,7 @@ onMounted(load);
           size="extra-small"
           @click="initPolicy"
         >
-          <m3e-icon slot="icon" name="description"></m3e-icon>
+          <m3e-icon variant="rounded" slot="icon" name="description"></m3e-icon>
           生成模板
         </m3e-button>
         <m3e-button v-else-if="s.action" variant="text" size="extra-small" @click="go(s.tab)">
@@ -222,7 +222,7 @@ onMounted(load);
         ></m3e-number-field>
         <span class="tiny">秒</span>
         <m3e-button variant="tonal" size="extra-small" @click="saveTimeout">
-          <m3e-icon slot="icon" name="save"></m3e-icon>
+          <m3e-icon variant="rounded" slot="icon" name="save"></m3e-icon>
           保存
         </m3e-button>
       </div>

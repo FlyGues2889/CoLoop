@@ -109,7 +109,7 @@ onUnmounted(() => {
     <PageHeader v-if="!embedded" title="活动">
       <template #actions>
         <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: loading }"
             :name="loading ? 'progress_activity' : 'refresh'"
@@ -127,7 +127,7 @@ onUnmounted(() => {
       fill
     >
       <m3e-button variant="filled" @click="go('tasks')">
-        <m3e-icon slot="icon" name="checklist"></m3e-icon>
+        <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
         去任务
       </m3e-button>
     </EmptyState>
@@ -200,7 +200,7 @@ onUnmounted(() => {
               :selected="kindFilter === k[0]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
             >
-              <m3e-icon slot="icon" :name="k[2]"></m3e-icon>
+              <m3e-icon variant="rounded" slot="icon" :name="k[2]"></m3e-icon>
               {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
             </m3e-filter-chip>
           </m3e-filter-chip-set>

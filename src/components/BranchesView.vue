@@ -456,7 +456,7 @@ function pathSegs(p) {
           :disabled="refreshing"
           @click="refresh({ manual: true })"
         >
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: refreshing }"
             :name="refreshing ? 'progress_activity' : 'refresh'"
@@ -474,7 +474,7 @@ function pathSegs(p) {
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
-        <m3e-icon slot="icon" name="map"></m3e-icon>
+        <m3e-icon variant="rounded" slot="icon" name="map"></m3e-icon>
         去地图
       </m3e-button>
     </EmptyState>
@@ -507,7 +507,7 @@ function pathSegs(p) {
             :value="f.id"
             :selected="filter === f.id"
           >
-            <m3e-icon slot="icon" :name="f.icon"></m3e-icon>
+            <m3e-icon variant="rounded" slot="icon" :name="f.icon"></m3e-icon>
             {{ f.label }} · {{ filterCount(f.id) }}
           </m3e-filter-chip>
         </m3e-filter-chip-set>
@@ -547,7 +547,7 @@ function pathSegs(p) {
                               : markCompleteTask(it.task)
                           "
                         >
-                          <m3e-icon
+                          <m3e-icon variant="rounded"
                             :class="{
                               spin: isCompleting(it.kind === 'branch' ? it.branch.name : it.task.id),
                             }"
@@ -597,7 +597,7 @@ function pathSegs(p) {
                     :disabled="!!mergeBlockReason(sel.branch.name) || !!merging || !!deleting"
                     @click="mergeBranch(sel.branch.name)"
                   >
-                    <m3e-icon
+                    <m3e-icon variant="rounded"
                       slot="icon"
                       :class="{ spin: merging === sel.branch.name }"
                       :name="merging === sel.branch.name ? 'progress_activity' : 'merge'"
@@ -610,7 +610,7 @@ function pathSegs(p) {
                     :disabled="!!merging || !!deleting || isCompleting(sel.branch.name)"
                     @click="markCompleteBranch(sel.branch.name)"
                   >
-                    <m3e-icon
+                    <m3e-icon variant="rounded"
                       :class="{ spin: isCompleting(sel.branch.name) }"
                       :name="isCompleting(sel.branch.name) ? 'progress_activity' : 'task_alt'"
                     ></m3e-icon>
@@ -621,7 +621,7 @@ function pathSegs(p) {
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
                   >
-                    <m3e-icon
+                    <m3e-icon variant="rounded"
                       :class="{ spin: deleting === sel.branch.name }"
                       :name="deleting === sel.branch.name ? 'progress_activity' : 'delete'"
                     ></m3e-icon>
@@ -633,7 +633,7 @@ function pathSegs(p) {
                     size="extra-small"
                     @click="go('tasks')"
                   >
-                    <m3e-icon slot="icon" name="checklist"></m3e-icon>
+                    <m3e-icon variant="rounded" slot="icon" name="checklist"></m3e-icon>
                     去任务
                   </m3e-button>
                 </div>
@@ -711,7 +711,7 @@ function pathSegs(p) {
                     :disabled="isCompleting(sel.task.id)"
                     @click="markCompleteTask(sel.task)"
                   >
-                    <m3e-icon
+                    <m3e-icon variant="rounded"
                       :class="{ spin: isCompleting(sel.task.id) }"
                       :name="isCompleting(sel.task.id) ? 'progress_activity' : 'task_alt'"
                     ></m3e-icon>

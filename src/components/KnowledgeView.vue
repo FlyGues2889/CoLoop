@@ -114,7 +114,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
-        <m3e-icon slot="icon" name="map"></m3e-icon>
+        <m3e-icon variant="rounded" slot="icon" name="map"></m3e-icon>
         去地图
       </m3e-button>
     </EmptyState>
@@ -144,7 +144,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :value="k"
               :selected="kind === k"
             >
-              <m3e-icon slot="icon" :name="KINDS[k].icon"></m3e-icon>
+              <m3e-icon variant="rounded" slot="icon" :name="KINDS[k].icon"></m3e-icon>
               {{ KINDS[k].label }}
             </m3e-filter-chip>
           </m3e-filter-chip-set>
@@ -154,7 +154,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             :disabled="!text.trim() || busy"
             @click="add"
           >
-            <m3e-icon
+            <m3e-icon variant="rounded"
               slot="icon"
               :class="{ spin: busy }"
               :name="busy ? 'progress_activity' : 'add'"
@@ -172,7 +172,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             :value="f.id"
             :selected="filter === f.id"
           >
-            <m3e-icon slot="icon" :name="f.icon"></m3e-icon>
+            <m3e-icon variant="rounded" slot="icon" :name="f.icon"></m3e-icon>
             {{ f.label }} · {{ counts[f.id] }}
           </m3e-filter-chip>
         </m3e-filter-chip-set>
@@ -196,7 +196,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :class="{ consensus: normKind(it.kind) === 'consensus' }"
               aria-hidden="true"
             >
-              <m3e-icon :name="KINDS[normKind(it.kind)].icon"></m3e-icon>
+              <m3e-icon variant="rounded" :name="KINDS[normKind(it.kind)].icon"></m3e-icon>
             </span>
             <div class="grow">
               <p class="ktext">{{ it.text }}</p>
@@ -205,7 +205,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               </span>
             </div>
             <m3e-icon-button aria-label="删除" size="extra-small" @click="remove(it)">
-              <m3e-icon name="delete"></m3e-icon>
+              <m3e-icon variant="rounded" name="delete"></m3e-icon>
             </m3e-icon-button>
           </div>
         </TransitionGroup>

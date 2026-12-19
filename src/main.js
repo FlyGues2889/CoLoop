@@ -1,6 +1,6 @@
 import { createApp } from "vue";
-// m3e-icon 默认 variant 是 outlined，字体族名必须是 "Material Symbols Outlined"，否则图标会退化成字面文本
-import "material-symbols/outlined.css";
+// 全项目图标统一使用 Material Symbols Rounded 系列；m3e-icon 通过 variant="rounded"（或 rounded-fill）匹配该字体族
+import "material-symbols/rounded.css";
 import "./m3e.js";
 import "./style.css";
 import App from "./App.vue";

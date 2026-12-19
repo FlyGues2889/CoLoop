@@ -307,7 +307,7 @@ onUnmounted(() => {
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
-          <m3e-icon name="remove" aria-hidden="true"></m3e-icon>
+          <m3e-icon variant="rounded" name="remove" aria-hidden="true"></m3e-icon>
         </button>
         <button
           class="win-btn"
@@ -315,10 +315,10 @@ onUnmounted(() => {
           :title="maximized ? '还原' : '最大化'"
           @click="toggleMaxWin"
         >
-          <m3e-icon :name="maximized ? 'filter_none' : 'crop_square'" aria-hidden="true"></m3e-icon>
+          <m3e-icon variant="rounded" :name="maximized ? 'filter_none' : 'crop_square'" aria-hidden="true"></m3e-icon>
         </button>
         <button class="win-btn close" aria-label="关闭" title="关闭" @click="closeWin">
-          <m3e-icon name="close" aria-hidden="true"></m3e-icon>
+          <m3e-icon variant="rounded" name="close" aria-hidden="true"></m3e-icon>
         </button>
       </div>
     </header>
@@ -340,7 +340,7 @@ onUnmounted(() => {
               <span class="proj-name">{{ curName }}</span>
               <span class="proj-sub">{{ curSub }}</span>
             </span>
-            <m3e-icon class="caret" :name="pickerOpen ? 'expand_less' : 'expand_more'"></m3e-icon>
+            <m3e-icon variant="rounded" class="caret" :name="pickerOpen ? 'expand_less' : 'expand_more'"></m3e-icon>
           </button>
 
           <m3e-menu id="proj-menu" ref="projMenu" class="proj-menu" @toggle="onMenuToggle">
@@ -354,22 +354,21 @@ onUnmounted(() => {
                 p.name.slice(0, 1).toUpperCase()
               }}</span>
               {{ p.name }}
-              <m3e-icon
+              <m3e-icon variant="rounded-fill"
                 v-if="p.root === proj.root"
                 slot="trailing-icon"
                 name="check"
-                filled
               ></m3e-icon>
             </m3e-menu-item>
 
             <m3e-divider></m3e-divider>
 
             <m3e-menu-item :disabled="adding" @click="addFromFolder">
-              <m3e-icon slot="icon" :name="adding ? 'progress_activity' : 'add'"></m3e-icon>
+              <m3e-icon variant="rounded" slot="icon" :name="adding ? 'progress_activity' : 'add'"></m3e-icon>
               {{ adding ? "正在打开…" : "添加项目" }}
             </m3e-menu-item>
             <m3e-menu-item v-if="proj.root" @click="removeCurrent">
-              <m3e-icon slot="icon" name="delete"></m3e-icon>
+              <m3e-icon variant="rounded" slot="icon" name="delete"></m3e-icon>
               移除项目
             </m3e-menu-item>
           </m3e-menu>
@@ -383,8 +382,8 @@ onUnmounted(() => {
             :selected="tab === t.id"
             @click="tab = t.id"
           >
-            <m3e-icon slot="icon" :name="t.icon"></m3e-icon>
-            <m3e-icon slot="selected-icon" :name="t.icon" filled></m3e-icon>
+            <m3e-icon variant="rounded" slot="icon" :name="t.icon"></m3e-icon>
+            <m3e-icon variant="rounded-fill" slot="selected-icon" :name="t.icon"></m3e-icon>
             {{ t.label }}
           </m3e-nav-item>
         </m3e-nav-rail>

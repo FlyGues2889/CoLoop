@@ -4,6 +4,28 @@
    1) 把应用里用到的短别名映射到 M3 角色——必须声明在 m3e-theme 上，令牌就在同一元素上可解析；
    2) 页面级排版与少量工具类（组件本身的外观不再在这里重画）。 */
 
+/* ---- 图标字体（Material Symbols Rounded）----
+   基础 @font-face 与 .material-symbols-rounded 由 material-symbols/rounded.css 提供；
+   这里补 rounded-fill 变体：与 rounded 相同，只是把 FILL 轴设为 1。 */
+.material-symbols-rounded-fill {
+  font-family: "Material Symbols Rounded";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "liga";
+  font-variation-settings: "FILL" 1;
+}
+
 m3e-theme {
   display: contents;
 
