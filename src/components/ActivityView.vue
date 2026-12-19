@@ -104,6 +104,7 @@ onUnmounted(() => {
     <LoadingOverlay
       :show="loading || eventsLoading"
       :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'"
+      :local="embedded"
     />
     <PageHeader v-if="!embedded" title="活动">
       <template #actions>
@@ -226,6 +227,8 @@ onUnmounted(() => {
 
 .act-embed {
   position: relative;
+  /* 加载中内部还没有内容，给遮罩留出高度 */
+  min-height: 360px;
 }
 
 .act-detail {

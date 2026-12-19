@@ -132,7 +132,7 @@ onMounted(load);
 
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
-    <LoadingOverlay :show="loading" label="正在加载安全信息…" />
+    <LoadingOverlay :show="loading" label="正在加载安全信息…" :local="embedded" />
     <PageHeader v-if="!embedded" title="安全">
       <template #actions>
         <m3e-button variant="tonal" :disabled="loading" @click="load">

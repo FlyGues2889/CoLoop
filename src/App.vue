@@ -19,6 +19,7 @@ import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
+import LoadingOverlay from "./components/LoadingOverlay.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
 import {
   entryOf,
@@ -398,10 +399,14 @@ onUnmounted(() => {
         </m3e-badge>
       </aside>
 
-      <main class="main">
-        <Transition name="view" mode="out-in">
-          <component :is="VIEWS[tab]" :key="tab" />
-        </Transition>
+      <main class="stage">
+        <div class="main">
+          <Transition name="view" mode="out-in">
+            <component v-if="proj.ready" :is="VIEWS[tab]" :key="tab" />
+          </Transition>
+        </div>
+        <!-- 程序初始化（读取项目列表 + 首次扫描）期间只显示遮罩，不先渲染页面内容 -->
+        <LoadingOverlay :show="!proj.ready" label="正在加载项目…" />
       </main>
     </div>
 
@@ -644,9 +649,22 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+/* 内容区舞台：不滚动，承载滚动区 .main 与加载遮罩（遮罩绝对定位铺满舞台） */
+.stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+}
+
 .main {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
