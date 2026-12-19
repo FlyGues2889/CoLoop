@@ -1,5 +1,5 @@
 <script setup>
-/* 权限请求：单次允许 / 本会话全部允许 / 拒绝；高危操作只能逐次确认 */
+/* 权限请求：单次允许 / 本会话无限制 / 拒绝；本会话无限制后所有操作自动放行，不再询问 */
 import AppDialog from "./AppDialog.vue";
 
 const props = defineProps({
@@ -28,7 +28,7 @@ const kindLabels = {
     <div class="detail">
       <div v-if="req.dangerous" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
-        <span>{{ req.dangerReason || "高危操作" }}：批量放行不覆盖，必须逐次确认。</span>
+        <span>{{ req.dangerReason || "高危操作" }}：选择“本会话无限制”后也会自动放行，不再询问。</span>
       </div>
       <div v-if="req.title" class="line">
         <span class="k">操作</span>
@@ -42,8 +42,8 @@ const kindLabels = {
         <span class="k">命令</span>
         <span class="v mono">{{ req.command }}</span>
       </div>
-      <p v-if="!req.dangerous" class="hint">
-        全部允许：本会话内后续请求不再询问，高危操作仍会逐次确认。
+      <p class="hint">
+        本会话无限制：本会话内所有操作（含高危操作）自动放行，不再询问。
       </p>
     </div>
 
@@ -52,9 +52,9 @@ const kindLabels = {
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
         拒绝
       </m3e-button>
-      <m3e-button v-if="!req.dangerous" variant="tonal" @click="emit('answer', true, true)">
+      <m3e-button variant="tonal" @click="emit('answer', true, true)">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">done_all</span>
-        全部允许
+        本会话无限制
       </m3e-button>
       <m3e-button variant="filled" @click="emit('answer', true, false)">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>

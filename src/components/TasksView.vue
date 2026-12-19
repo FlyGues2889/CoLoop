@@ -53,6 +53,7 @@ function armEditDd() {
   });
 }
 const savingNew = ref(false);
+const unattendedIds = ref([]);
 const activitySession = ref("");
 /* 派发确认弹窗：记录目标任务 id，随任务列表更新保持同步 */
 const dispatchFor = ref("");
@@ -110,6 +111,40 @@ function resultOf(id) {
 /* 草稿还没派发过，没有「完成」可言；执行中 / 已合并 / 已完成也不需要手动兜底 */
 function canMarkComplete(status) {
   return !["draft", "merged", "completed", "running"].includes(status);
+}
+
+/* ---- 无人值守模式：默认允许所有操作、不询问，直到任务完成（按任务 id 存在项目内） ---- */
+function isUnattended(id) {
+  return !!id && unattendedIds.value.includes(id);
+}
+async function loadUnattended(root) {
+  if (!root) {
+    unattendedIds.value = [];
+    return;
+  }
+  try {
+    const ids = await invoke("task_unattended_list", { root });
+    if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
+  } catch (_) {}
+}
+async function setTaskUnattended(id, on, root = proj.root) {
+  if (!id || !root) return;
+  try {
+    const ids = await invoke("task_unattended_set", { root, id, on: !!on });
+    if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
+  } catch (e) {
+    showError(e);
+  }
+}
+async function syncUnattended(root, id, on) {
+  if (!id || !root) return;
+  if (unattendedIds.value.includes(id) === !!on) return;
+  await setTaskUnattended(id, on, root);
+}
+function toggleUnattended(on) {
+  if (!editing.value) return;
+  editing.value.unattended = !!on;
+  if (editing.value.id) void setTaskUnattended(editing.value.id, !!on);
 }
 function canEditTask(t) {
   return !!t && t.status !== "running" && !taskBusy(t.id);
@@ -305,6 +340,7 @@ const selAgentMeta = computed(() => {
   if (!t) return [];
   const rows = [{ k: "Agent", v: agentName(t.agent) }];
   if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
+  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守（全部操作自动允许）" });
   if (t.note) rows.push({ k: "备注", v: t.note });
   rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
@@ -376,6 +412,7 @@ function setTasks(list) {
 async function rescan() {
   try {
     applySnap(await scanProject(proj.root));
+    await loadUnattended(proj.root);
   } catch (_) {}
 }
 
@@ -383,8 +420,10 @@ async function loadProject(r, { manual = false } = {}) {
   if (!r) {
     info.value = null;
     tasks.value = [];
+    unattendedIds.value = [];
     return;
   }
+  void loadUnattended(r);
   const cached = entryOf(r);
   if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
   if (manual) refreshing.value = true;
@@ -576,6 +615,7 @@ async function startNew() {
     sectorMode: memory.value.sector_mode === "agent" ? "agent" : "fixed",
     sectors,
     refs: [],
+    unattended: false,
   };
   armEditDd();
   ensureModels(editing.value.agent);
@@ -601,6 +641,7 @@ function startEdit(t) {
     sectorMode: t.sector_mode || "fixed",
     sectors: taskSectors(t),
     refs: taskRefs(t),
+    unattended: isUnattended(t.id),
   };
   armEditDd();
   ensureModels(t.agent);
@@ -724,6 +765,7 @@ async function saveDraftNow(e, root) {
   const list = await invoke("task_upsert", { root, task });
   if (wasNew && list.length) e.id = list[0].id;
   if (proj.root === root) setTasks(list);
+  if (e.id) await syncUnattended(root, e.id, !!e.unattended);
   return list;
 }
 
@@ -848,6 +890,7 @@ async function confirmRemoveTask() {
   if (!target) return;
   try {
     setTasks(await invoke("task_delete", { root: proj.root, id: target.id }));
+    unattendedIds.value = unattendedIds.value.filter((x) => x !== target.id);
     if (selectedId.value === target.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -1566,9 +1609,22 @@ onUnmounted(() => {
           </div>
 
           <template #actions>
-            <span v-if="autosaveNote" class="tiny grow">{{ autosaveNote }}</span>
-            <span v-else-if="editing && editing._mode !== 'edit'" class="tiny grow">内容会自动暂存为草稿</span>
-            <span v-else class="tiny grow"></span>
+            <div class="dlg-foot-left grow">
+              <label class="unattended-toggle" :class="{ on: !!(editing && editing.unattended) }">
+                <m3e-switch
+                  :checked="!!(editing && editing.unattended)"
+                  :disabled="savingNew"
+                  aria-label="无人值守模式"
+                  @change="toggleUnattended($event.target.checked)"
+                ></m3e-switch>
+                <span class="unattended-copy">
+                  <span class="unattended-title">无人值守模式</span>
+                  <span class="unattended-sub">默认允许所有操作，不询问，直到任务完成</span>
+                </span>
+              </label>
+              <span v-if="autosaveNote" class="tiny">{{ autosaveNote }}</span>
+              <span v-else-if="editing && editing._mode !== 'edit'" class="tiny">内容会自动暂存为草稿</span>
+            </div>
             <m3e-button variant="text" @click="cancelEdit">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
               {{ editing && editing._mode === "edit" ? "取消" : "关闭" }}
@@ -1629,6 +1685,16 @@ onUnmounted(() => {
                 <span class="dv">{{ dispatchSectorsText(dispatchTask) }}</span>
               </div>
               <div class="disp-row">
+                <span class="dk">权限</span>
+                <span class="dv">
+                  {{
+                    isUnattended(dispatchTask.id)
+                      ? "无人值守 · 自动允许所有操作"
+                      : "执行中逐次询问"
+                  }}
+                </span>
+              </div>
+              <div class="disp-row">
                 <span class="dk">说明</span>
                 <span class="dv goal-prev">{{ dispatchTask.goal }}</span>
               </div>
@@ -1647,6 +1713,9 @@ onUnmounted(() => {
               </template>
               <template v-else-if="dispatchActionOf(dispatchTask).kind === 'approve'">
                 确认板块建议后批准开工，任务会立即开始执行。
+              </template>
+              <template v-else-if="isUnattended(dispatchTask.id)">
+                无人值守模式：执行中所有操作自动允许，不再询问，直到任务完成。
               </template>
               <template v-else>
                 派发后 Agent 会在独立工作区执行，执行中可能弹出权限确认。
@@ -1755,6 +1824,7 @@ onUnmounted(() => {
                 </span>
                 <span slot="supporting-text" class="tmeta">
                   <span>{{ agentName(t.agent) }}</span>
+                  <span v-if="isUnattended(t.id)">· 无人值守</span>
                   <span v-if="taskSectors(t).length" class="mono">
                     · {{ taskSectors(t).map(sectorName).join("、") }}
                   </span>
@@ -3245,6 +3315,49 @@ onUnmounted(() => {
 .task-form {
   min-width: 0;
   padding: 2px 2px 4px;
+}
+
+/* 任务弹窗左下角：无人值守模式开关 */
+.dlg-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.unattended-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+  user-select: none;
+}
+
+.unattended-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.unattended-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+
+.unattended-toggle.on .unattended-title {
+  color: var(--primary);
+}
+
+.unattended-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
 }
 
 .form-cols {
