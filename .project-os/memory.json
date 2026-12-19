@@ -17,9 +17,8 @@
   "sector_mode": "agent",
   "sectors": [
     "src-components",
-    "src-assets",
     "src"
   ],
   "branch_filter": null,
-  "updated_at": 1797672862
+  "updated_at": 1797676434
 }
