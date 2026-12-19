@@ -1,5 +1,78 @@
 [
   {
+    "id": "t-8cdeb641",
+    "title": "优化",
+    "goal": "将任务页面内所有表示状态的badge（不是chip）内的文字改为仅图标",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "draft",
+    "created_at": 1797659796,
+    "updated_at": 1797659796,
+    "session_id": null,
+    "branch": null,
+    "worktree": null,
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-8cd612e0",
+    "title": "优化",
+    "goal": "修改一下任务页面详情区域的布局：\n1.将页面改为tab标签页切换，分类为：概览、工作和回复\n2.概览页写明提示词和agent相关信息\n3.工作页写明涉及板块和工作状态\n4.回复写明agent最终回复和相关操作",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797659492
+    },
+    "status": "review",
+    "created_at": 1797659251,
+    "updated_at": 1797659750,
+    "session_id": "e672557a-f7a4-475c-9925-17de8ffc699f",
+    "branch": "task/src-components/t-8cd612e0",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8cd612e0",
+    "note": "已提交 2 个改动文件到 task/src-components/t-8cd612e0；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8cd612e0",
+    "last_reply": "任务详情区已改成三个标签页切换：概览、工作、回复。改动只涉及 `src/components/TasksView.vue`。\n\n- **概览**：提示词、验收标准、引用/关联任务，以及 Agent 信息（模型、思考强度下拉，Agent、Session、备注、更新时间）。\n- **工作**：涉及板块（含 Agent 板块建议与审批操作）、工作状态（状态标签、分支/Worktree/创建更新时间、执行中的实时进度）。\n- **回复**：最终回复与复制、改动文件、最近一次派发结果、知识候选，以及相关操作（提交、合并到主分支、标记完成、查看事件流）。\n\n顶部固定区只保留主操作（派发/重新派发/批准开工）和编辑、删除，切换任务时自动回到概览页。\n\n验证：模板标签配对和 `<script setup>` 语法检查均通过；项目未安装 `node_modules`，没有跑 `vite build`。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「优化」完成：修改一下任务页面详情区域的布局： 1.将页面改为tab标签页切换，分类为：概览、工作和回复 2.概览页写明提示词和agent相关信息 3.工作页写明涉及板块和工作状态 4.回复写明agent最终回复和相关操作",
+      "kind": "norm",
+      "at": 1797659750
+    }
+  },
+  {
     "id": "t-8c2b5a12",
     "title": "优化",
     "goal": "1. 权限请求：批量操作调整为会话内全部允许，同类重复操作无需审批；高危危险操作仍保留审批要求\n2. Chip 组件：修正组件本身，移除夸张动画，不要通过额外样式覆盖的方式关闭动画\n3.注入的提示词关于知识库相关的部分应该写入至.project-os特定的文件，这样提示词文字就只需要让它阅读这个文件即可\n4.权限请求默认超时时间改为120秒\n5.将新建任务对应的模型和思考强度选择，权限超时时间等所有和任务、分支、项目agent相关的设置项都要做到随着项目记忆储存。你可以自行思考和拓展所有需要记忆的内容，我不希望我花费大量时间重复选取agent等内容。最大化用户体验，按照前面的要求更改其他板块和逻辑。\n6.人物和分支标签页应该添加当前非完成的活跃会话数badge",
@@ -29,13 +102,13 @@
       "raw": "[\"crates-coloop-core\",\"src\",\"src-components\",\"src-composables\",\"src-tauri\"]",
       "at": 1797648081
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797648011,
-    "updated_at": 1797649392,
+    "updated_at": 1797658200,
     "session_id": "4720dc97-232b-43cc-8d9a-55f9337b39b1",
     "branch": "task/crates-coloop-core/t-8c2b5a12",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8c2b5a12",
-    "note": "已提交 15 个改动文件到 task/crates-coloop-core/t-8c2b5a12；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8c2b5a12",
+    "note": "已合并 task/crates-coloop-core/t-8c2b5a12 到 main（2617eeb）",
     "last_reply": "我先摸清项目结构和相关代码。输出出现编码问题，我改用 Read 工具读取。Now the decision logic in the permission handler:Now updating the tauri layer:六项都改完了，改动只落在允许的板块内，核心测试全绿。\n\n| # | 需求 | 落地 |\n|---|---|---|\n| 1 | 批量操作会话内全部允许 | `runner` 用会话级 `allow_all` 取代按工具名记忆；高危请求（删除类工具、`rm -rf`/`git push`/`reg`/`shutdown`/管道执行脚本等、写 `.git/`）仍逐次审批，弹窗对高危请求隐藏「全部允许」并显示原因 |\n| 2 | Chip 去夸张动画 | `M3Chip.vue` 删掉 check/icon 两个 keyframes 和圆角变形过渡，只留颜色过渡，没有加任何覆盖样式 |\n| 3 | 知识库写进 `.project-os` 文件 | 派发时生成 `.project-os/knowledge.md`，任务书只留一句「去读这个文件」；策略与板块沙箱只放行「整条请求只读这一个文件」，其余 `.project-os` 照旧拒绝；该文件不进版本库 |\n| 4 | 权限超时默认 120 秒 | `memory::DEFAULT_ASK_TIMEOUT_SECS = 120`，后端、设置页、派发三处统一 |\n| 5 | 设置随项目记忆 | 新增 `.project-os/memory.json` + `memory_get/memory_save`：默认 Agent、各 Agent 的模型与思考强度、权限超时、板块决定方式与板块、分支页筛选；新建任务自动回填，选完即存，派发时再记一次实际用的 |\n| 6 | 任务/分支活跃会话 badge | 导航两项显示「执行中」任务数，分支只算带分支的 |\n\n验证：`cargo test -p coloop-core` 15 passed（含新增的知识库文件、高危判定、项目记忆、临时文件不入库用例）；`src-tauri` 与 `coloop-cli` `cargo check` 无错误无警告；27 个 SFC 用 `@vue/compiler-sfc` 编译通过，7 个 js 语法检查通过。\n\n几点需要你知道：\n- 高危判定是保守的关键词匹配，标题里带 delete/remove 的普通编辑也会被要求逐次确认；清单在 `crates/coloop-core/src/policy.rs` 的 `DANGEROUS_COMMANDS` / `DANGEROUS_TOOLS`，可以随时增删。\n- `memory.json` 归在 `.project-os/` 下，会跟任务状态文件一起提交；`knowledge.md` 只在派发时写进 worktree，合并时不会带进主分支。\n- 分支相关目前只有「分支页筛选」可记，App 里没有其他分支设置项，所以没凭空虚构。\n- 改动未提交，留在当前分支 `task/crates-coloop-core/t-8c2b5a12`。\n- 校验用的临时目录（我的工作区，约 10MB 的 pnpm 包）删除被沙箱拒绝，没清掉；它不在项目里，不影响仓库。",
     "last_error": null,
     "changed_files": [
@@ -57,11 +130,7 @@
     ],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": {
-      "text": "任务「优化」完成：1. 权限请求：批量操作调整为会话内全部允许，同类重复操作无需审批；高危危险操作仍保留审批要求 2. Chip 组件：修正组件本身，移除夸张动画，不要通过额外样式覆盖的方式关闭动画 3.注入的提示词关于知识库相关的部分应该写入至.proje",
-      "kind": "norm",
-      "at": 1797649392
-    }
+    "knowledge_candidate": null
   },
   {
     "id": "t-8bef6008",

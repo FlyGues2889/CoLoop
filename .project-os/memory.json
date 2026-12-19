@@ -1,0 +1,23 @@
+{
+  "version": 0,
+  "default_agent": "doubao",
+  "agents": {
+    "doubao": {
+      "model": null,
+      "thought_config_id": null,
+      "thought_level": null
+    },
+    "opencode": {
+      "model": null,
+      "thought_config_id": null,
+      "thought_level": null
+    }
+  },
+  "ask_timeout_secs": null,
+  "sector_mode": "fixed",
+  "sectors": [
+    "src-components"
+  ],
+  "branch_filter": null,
+  "updated_at": 1797659796
+}
