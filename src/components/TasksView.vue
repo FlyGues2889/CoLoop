@@ -1060,19 +1060,31 @@ onUnmounted(() => {
             新建
           </m3e-button>
         </template>
-        <m3e-segmented-button
+        <m3e-button-group
+          class="mode-bar"
+          variant="connected"
           aria-label="任务视图"
-          @change="mode = $event.target.value || mode"
+          @change="mode = $event.target.dataset.mode || mode"
         >
-          <m3e-button-segment value="tasks" :checked="mode === 'tasks'">
+          <m3e-button
+            variant="tonal"
+            toggle
+            data-mode="tasks"
+            :selected="mode === 'tasks'"
+          >
             <m3e-icon slot="icon" name="checklist"></m3e-icon>
             任务
-          </m3e-button-segment>
-          <m3e-button-segment value="activity" :checked="mode === 'activity'">
+          </m3e-button>
+          <m3e-button
+            variant="tonal"
+            toggle
+            data-mode="activity"
+            :selected="mode === 'activity'"
+          >
             <m3e-icon slot="icon" name="timeline"></m3e-icon>
             活动
-          </m3e-button-segment>
-        </m3e-segmented-button>
+          </m3e-button>
+        </m3e-button-group>
       </template>
     </PageHeader>
 
@@ -1396,8 +1408,8 @@ onUnmounted(() => {
               :icon="tasks.length ? 'filter_alt_off' : 'checklist'"
               :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
             />
-            <TransitionGroup v-else name="list" tag="div" class="list-inner">
-              <button
+            <m3e-action-list v-else variant="segmented" class="task-list">
+              <m3e-list-action
                 v-for="t in visible"
                 :key="t.id"
                 class="tk-item"
@@ -1441,8 +1453,8 @@ onUnmounted(() => {
                   <span class="grow"></span>
                   <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                 </span>
-              </button>
-            </TransitionGroup>
+              </m3e-list-action>
+            </m3e-action-list>
           </div>
 
           <!-- 详情 -->
@@ -1549,26 +1561,22 @@ onUnmounted(() => {
                   </m3e-icon-button>
                 </div>
 
-                <m3e-segmented-button
-                  class="detail-tabs"
-                  aria-label="任务详情分区"
-                  @change="detailTab = $event.target.value || detailTab"
-                >
-                  <m3e-button-segment
-                    v-for="t in DETAIL_TABS"
-                    :key="t.value"
-                    :value="t.value"
-                    :checked="detailTab === t.value"
-                  >
-                    <m3e-icon slot="icon" :name="t.icon"></m3e-icon>
-                    {{ t.label }}
-                  </m3e-button-segment>
-                </m3e-segmented-button>
-              </div>
+                </div>
 
-              <div class="detail-scroll scroll-y">
+              <m3e-tabs class="detail-tabs" variant="primary" aria-label="任务详情分区">
+                <m3e-tab
+                  v-for="t in DETAIL_TABS"
+                  :key="t.value"
+                  :for="`task-tab-${t.value}`"
+                  :selected="detailTab === t.value"
+                  @click="detailTab = t.value"
+                >
+                  <m3e-icon slot="icon" :name="t.icon"></m3e-icon>
+                  {{ t.label }}
+                </m3e-tab>
+
                 <!-- 概览：提示词 + Agent 信息 -->
-                <template v-if="detailTab === 'overview'">
+                <m3e-tab-panel id="task-tab-overview" class="detail-panel scroll-y">
                   <div class="sec">
                     <div class="flabel">提示词</div>
                     <p class="goal">{{ sel.goal }}</p>
@@ -1698,10 +1706,10 @@ onUnmounted(() => {
                     </div>
                     <MetaList :items="selAgentMeta" label-width="72px" />
                   </div>
-                </template>
+                </m3e-tab-panel>
 
                 <!-- 工作：涉及板块 + 工作状态 -->
-                <template v-else-if="detailTab === 'work'">
+                <m3e-tab-panel id="task-tab-work" class="detail-panel scroll-y">
                   <div class="sec">
                     <div class="flabel">涉及板块</div>
                     <div class="chips">
@@ -1827,10 +1835,10 @@ onUnmounted(() => {
                       </div>
                     </Transition>
                   </div>
-                </template>
+                </m3e-tab-panel>
 
                 <!-- 回复：最终回复 -->
-                <template v-else>
+                <m3e-tab-panel id="task-tab-reply" class="detail-panel scroll-y">
                   <m3e-card variant="outlined">
                     <div class="result-card">
                       <div class="row">
@@ -1961,8 +1969,8 @@ onUnmounted(() => {
                     </div>
                   </m3e-card>
 
-                </template>
-              </div>
+                </m3e-tab-panel>
+              </m3e-tabs>
             </m3e-card>
 
             <EmptyState v-else icon="checklist" title="还没有任务" />
@@ -2024,14 +2032,12 @@ onUnmounted(() => {
   max-height: 100%;
 }
 
-.tasks-page.fixed-layout .detail-fixed {
-  border-bottom: 1px solid var(--outline-variant);
-}
-
-.tasks-page.fixed-layout .detail-scroll {
+.tasks-page.fixed-layout .detail-tabs {
   flex: 1 1 0;
   min-height: 0;
-  overflow-y: auto;
+}
+
+.tasks-page.fixed-layout .detail-panel {
   overscroll-behavior: contain;
 }
 
@@ -2059,7 +2065,12 @@ onUnmounted(() => {
     height: auto;
   }
 
-  .tasks-page.fixed-layout .detail-scroll {
+  .tasks-page.fixed-layout .detail-tabs {
+    flex: none;
+    min-height: auto;
+  }
+
+  .tasks-page.fixed-layout .detail-panel {
     overflow: visible;
   }
 }
@@ -2171,7 +2182,7 @@ onUnmounted(() => {
 
 /* 详情 Tab 分区 */
 .detail-tabs {
-  align-self: flex-start;
+  --md-sys-density-scale: -3;
 }
 
 .sec {
@@ -2256,6 +2267,11 @@ onUnmounted(() => {
   flex-wrap: wrap;
   align-items: flex-start;
   gap: 8px;
+}
+
+/* 独立板块与文件夹内卡片左对齐 */
+.sector-solo-row {
+  padding-left: 10px;
 }
 
 .sector-sec {
@@ -2403,23 +2419,18 @@ onUnmounted(() => {
   }
 }
 
-.list-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .detail-fixed {
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 18px 20px 14px;
+  padding: 18px 20px 8px;
 }
 
-.detail-scroll {
+.detail-panel {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
   gap: 14px;
   padding: 16px 20px 20px;
 }
@@ -2732,30 +2743,25 @@ onUnmounted(() => {
   --m3e-icon-size: 16px;
 }
 
-/* 任务列表项 */
-.tk-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  padding: 10px 12px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--spring-effects), border-radius var(--spring-spatial);
-}
-
-.tk-item:hover {
-  background: var(--surface-container-high);
-}
-
-.tk-item.selected {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
+/* 任务列表项：分段列表，容器色 / 形状 / 文本色走 m3e 的 list 令牌 */
+.task-list {
+  --m3e-segmented-list-segment-gap: 6px;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+  --m3e-list-item-one-line-top-space: 10px;
+  --m3e-list-item-one-line-bottom-space: 10px;
+  --m3e-list-item-two-line-top-space: 10px;
+  --m3e-list-item-two-line-bottom-space: 10px;
+  --m3e-list-item-three-line-top-space: 10px;
+  --m3e-list-item-three-line-bottom-space: 10px;
+  --m3e-list-item-one-line-height: 0px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-three-line-height: 0px;
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
 }
 
 .tk-item-top {
@@ -2763,6 +2769,19 @@ onUnmounted(() => {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.tk-item .tmeta {
+  margin-top: 4px;
+}
+
+.tk-item.selected {
+  --m3e-list-item-container-color: var(--secondary-container);
+  --_list-item-container-color: var(--secondary-container);
+  --m3e-list-item-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-hover-state-layer-color: var(--on-secondary-container);
+  --m3e-list-item-focus-state-layer-color: var(--on-secondary-container);
+  --m3e-list-item-pressed-state-layer-color: var(--on-secondary-container);
 }
 
 .trail {
