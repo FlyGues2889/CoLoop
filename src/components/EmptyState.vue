@@ -11,7 +11,7 @@ defineProps({
 
 <template>
   <div class="empty" :class="{ 'is-fill': fill }">
-    <m3e-icon class="empty-icon" :name="icon" aria-hidden="true"></m3e-icon>
+    <m3e-icon variant="rounded" class="empty-icon" :name="icon" aria-hidden="true"></m3e-icon>
     <p v-if="title || $slots.title" class="empty-title">
       <slot name="title">{{ title }}</slot>
     </p>

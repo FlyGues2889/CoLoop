@@ -136,7 +136,7 @@ onMounted(load);
     <PageHeader v-if="!embedded" title="安全">
       <template #actions>
         <m3e-button variant="tonal" :disabled="loading" @click="load">
-          <m3e-icon
+          <m3e-icon variant="rounded"
             slot="icon"
             :class="{ spin: loading }"
             :name="loading ? 'progress_activity' : 'refresh'"
@@ -185,7 +185,7 @@ onMounted(load);
           size="extra-small"
           @click="initPolicy"
         >
-          <m3e-icon slot="icon" name="description"></m3e-icon>
+          <m3e-icon variant="rounded" slot="icon" name="description"></m3e-icon>
           生成模板
         </m3e-button>
       </div>
