@@ -14,11 +14,10 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "fixed",
+  "sector_mode": "agent",
   "sectors": [
-    "src-components",
-    "src"
+    "src-components"
   ],
   "branch_filter": null,
-  "updated_at": 1797694994
+  "updated_at": 1797696528
 }
