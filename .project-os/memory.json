@@ -16,8 +16,8 @@
   "ask_timeout_secs": null,
   "sector_mode": "fixed",
   "sectors": [
-    "src-components"
+    "docs"
   ],
   "branch_filter": null,
-  "updated_at": 1797660001
+  "updated_at": 1797661285
 }
