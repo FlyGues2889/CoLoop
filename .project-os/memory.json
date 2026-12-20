@@ -1,21 +1,31 @@
 {
   "version": 0,
-  "default_agent": "doubao",
+  "default_agent": "workbuddy",
   "agents": {
     "doubao": {
       "model": null,
       "thought_config_id": "effort",
       "thought_level": "xhigh"
     },
+    "dsh": {
+      "model": null,
+      "thought_config_id": null,
+      "thought_level": null
+    },
     "opencode": {
+      "model": null,
+      "thought_config_id": null,
+      "thought_level": null
+    },
+    "workbuddy": {
       "model": null,
       "thought_config_id": null,
       "thought_level": null
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "agent",
+  "sector_mode": "fixed",
   "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797772042
+  "updated_at": 1797774332
 }
