@@ -414,7 +414,7 @@ async fn dispatch_to_agent(
     };
 
     // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
-    let on_event: Option<EventHandler> = task_id.map(|tid| {
+    let on_event: Option<EventHandler> = task_id.clone().map(|tid| {
         let app_ev = app.clone();
         Arc::new(move |sid: &str, kind: &str, payload: &str| {
             let _ = app_ev.emit(
@@ -571,7 +571,6 @@ async fn run_task(
         None,
         vec![],
         timeout,
-        None,
         None,
         None,
         None,
@@ -1434,6 +1433,9 @@ async fn task_dispatch_impl(
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
         return Err(format!("项目目录不存在：{}", root_p.display()));
+    }
+    if CLOSING.load(Ordering::SeqCst) {
+        return Err("应用正在关闭，无法派发任务".to_string());
     }
     let resume_mode = resume_note.is_some();
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -2564,7 +2566,19 @@ async fn task_resolve_conflict(
         ResolvePrep::Ready { conflicts } => conflicts,
     };
 
-    let prompt = resolve_conflict_prompt(&conflicts);
+    let mut prompt = resolve_conflict_prompt(&conflicts);
+    // 没有历史会话可续时，新会话要带上任务目标，避免 Agent 不知道要保留什么改动
+    if t.session_id.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        let goal = t.goal.trim();
+        if !goal.is_empty() {
+            prompt = format!(
+                "任务「{}」的原任务说明：\n{}\n\n{}",
+                t.title.trim(),
+                goal,
+                prompt
+            );
+        }
+    }
     let res = task_dispatch_impl(
         app,
         state.inner(),
