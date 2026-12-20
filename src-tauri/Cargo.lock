@@ -539,6 +539,7 @@ dependencies = [
  "chrono",
  "coloop-core",
  "rfd",
+ "rusqlite",
  "serde",
  "serde_json",
  "tauri",

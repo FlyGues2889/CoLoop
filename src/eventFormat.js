@@ -9,6 +9,7 @@ export const KINDS = [
   ["agent_thought", "思考", "psychology"],
   ["permission_request", "权限", "shield"],
   ["user_interject", "插话", "campaign"],
+  ["connection", "连接", "wifi_tethering"],
   ["usage", "用量", "data_usage"],
   ["update", "其它", "more_horiz"],
 ];
@@ -22,6 +23,7 @@ export function kindCls(k) {
   if (k === "permission_request") return "warn";
   if (k === "tool_call" || k === "user_interject") return "accent";
   if (k === "agent_message") return "ok";
+  if (k === "connection") return "accent";
   return "neutral";
 }
 
@@ -79,6 +81,9 @@ export function summarize(kind, raw) {
     return t.replace(/\s+/g, " ").slice(0, 200) || "（空）";
   }
   if (kind === "user_interject") return String(d.text || "").slice(0, 200);
+  if (kind === "connection") {
+    return String(d.message || d.reason || d.phase || "连接状态更新").slice(0, 200);
+  }
   if (d.sessionUpdate === "available_commands_update") {
     return `可用命令 ${d.availableCommands?.length ?? 0} 个`;
   }

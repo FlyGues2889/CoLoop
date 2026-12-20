@@ -76,6 +76,8 @@ struct AppState {
     gate: Arc<Mutex<PermGate>>,
     /// 正在本进程执行的派发：任务 id → 取消令牌
     running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    /// 正在本进程执行的任务连接状态：任务 id → 连接句柄（刷新检测 / 活动页查看是否重连）
+    connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
 }
 
 /// 无人值守状态文件（.project-os/unattended.json）读写锁
@@ -371,6 +373,7 @@ async fn dispatch_to_agent(
     task_id: Option<String>,
     resume: Option<String>,
     cancel: Option<session::CancelToken>,
+    conn: Option<session::ConnectionHandle>,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
     let policy = Policy::load_for_workspace(policy_root);
@@ -425,6 +428,7 @@ async fn dispatch_to_agent(
         },
         resume,
         cancel,
+        conn,
     )
     .await;
     // 会话结束：清掉本会话的无限制标记，下次派发重新按正常流程确认
@@ -524,6 +528,7 @@ async fn run_task(
         None,
         None,
         None,
+        None,
     )
     .await;
     Ok(outcome)
@@ -566,19 +571,190 @@ fn answer_permission(
 }
 
 #[tauri::command]
-fn audit_sessions(limit: Option<usize>) -> Vec<SessionSummary> {
+fn audit_sessions(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> Vec<SessionSummary> {
+    // 刷新活动 / 对话页时顺带检测一次运行中任务的连接，检测事件会被随后的 audit_events 读到
+    let _ = check_running_connections(&app, state.inner(), false);
     match AuditStore::open_default() {
         Ok(store) => store.recent_sessions(limit.unwrap_or(30)),
         Err(_) => vec![],
     }
 }
 
+/// 读取会话最近 limit 条事件（按时间正序返回），保证长会话刷新后也能看到最新的连接 / 重连记录
+fn recent_session_events(session_id: &str, limit: usize) -> Vec<EventRow> {
+    let path = coloop_core::audit::default_audit_db_path();
+    let Ok(conn) = rusqlite::Connection::open(&path) else {
+        return vec![];
+    };
+    // 执行中 Agent 可能正在并发写事件，给读连接留一点等锁时间，避免偶发读到空列表
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
+    let Ok(mut st) = conn.prepare(
+        "SELECT ts, kind, payload FROM events WHERE session_id=?1 ORDER BY id DESC LIMIT ?2",
+    ) else {
+        return vec![];
+    };
+    let rows = st.query_map(rusqlite::params![session_id, limit as i64], |r| {
+        Ok(EventRow {
+            ts: r.get(0)?,
+            kind: r.get(1)?,
+            payload: r.get(2)?,
+        })
+    });
+    let Ok(it) = rows else {
+        return vec![];
+    };
+    let mut events: Vec<EventRow> = it.filter_map(|x| x.ok()).collect();
+    events.reverse();
+    events
+}
+
 #[tauri::command]
 fn audit_events(session_id: String, limit: Option<usize>) -> Vec<EventRow> {
-    match AuditStore::open_default() {
-        Ok(store) => store.session_events(&session_id, limit.unwrap_or(600)),
-        Err(_) => vec![],
+    recent_session_events(&session_id, limit.unwrap_or(600))
+}
+
+/// 刷新时检测运行中任务的 Agent 连接：把检测结果写入会话事件流（活动 / 对话可见）；
+/// 连接已中断、正在重连或长时间无响应的，立即触发一次重连，不等退避计时。
+fn check_running_connections(
+    app: &AppHandle,
+    state: &AppState,
+    emit_live: bool,
+) -> Vec<serde_json::Value> {
+    let handles: Vec<(String, session::ConnectionHandle)> = state
+        .connections
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut out = Vec::new();
+    let store = AuditStore::open_default().ok();
+    for (task_id, handle) in handles {
+        let snap = handle.snapshot();
+        let stale = snap.status == "connected"
+            && snap.last_activity_secs > session::STALE_ACTIVITY_SECS
+            && snap.waiting_input == 0;
+        let (phase, message) = match snap.status.as_str() {
+            "reconnecting" => ("reconnecting", format!("连接检测：{}", snap.message)),
+            "lost" => ("lost", format!("连接检测：{}，已请求立即重连", snap.message)),
+            "failed" => ("failed", format!("连接检测：{}", snap.message)),
+            "connecting" => ("connecting", "连接检测：正在建立连接".to_string()),
+            _ if snap.waiting_input > 0 => (
+                "ok",
+                "连接检测：连接正常（正在等待权限确认）".to_string(),
+            ),
+            _ if stale => (
+                "stale",
+                format!(
+                    "连接检测：已 {} 秒无响应，正在尝试重新连接",
+                    snap.last_activity_secs
+                ),
+            ),
+            _ => (
+                "ok",
+                format!(
+                    "连接检测：连接正常（最近活动 {} 秒前）",
+                    snap.last_activity_secs
+                ),
+            ),
+        };
+        let need_reconnect =
+            snap.status == "reconnecting" || snap.status == "lost" || phase == "stale";
+        if need_reconnect {
+            let why = if phase == "stale" {
+                "刷新检测：会话长时间无响应"
+            } else if snap.status == "lost" {
+                "刷新检测：连接已中断，立即重连"
+            } else {
+                "刷新检测：立即继续重连"
+            };
+            handle.request_reconnect(why);
+        }
+        let payload = serde_json::json!({
+            "kind": "connection",
+            "phase": phase,
+            "status": snap.status,
+            "message": message,
+            "attempt": snap.attempt,
+            "maxAttempts": session::RECONNECT_MAX_ATTEMPTS,
+            "reason": snap.last_error,
+            "sessionId": snap.session_id,
+        });
+        let payload_str = payload.to_string();
+        if !snap.session_id.trim().is_empty() {
+            if let Some(store) = &store {
+                let agent = if snap.agent.trim().is_empty() {
+                    "coloop"
+                } else {
+                    snap.agent.as_str()
+                };
+                store.record_event(&snap.session_id, agent, "connection", &payload_str);
+            }
+        }
+        if emit_live {
+            let _ = app.emit(
+                "task-event",
+                serde_json::json!({
+                    "taskId": task_id,
+                    "sessionId": snap.session_id,
+                    "kind": "connection",
+                    "payload": payload_str,
+                    "ts": chrono::Utc::now().to_rfc3339(),
+                }),
+            );
+        }
+        out.push(serde_json::json!({
+            "taskId": task_id,
+            "agent": snap.agent,
+            "status": snap.status,
+            "phase": phase,
+            "message": message,
+            "attempt": snap.attempt,
+            "sessionId": snap.session_id,
+            "lastError": snap.last_error,
+            "lastActivitySecs": snap.last_activity_secs,
+        }));
     }
+    out
+}
+
+/// 仅读取当前运行中任务的连接状态（不写事件）
+#[tauri::command]
+fn task_connection_status(state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    let handles: Vec<(String, session::ConnectionHandle)> = state
+        .connections
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    handles
+        .into_iter()
+        .map(|(task_id, handle)| {
+            let snap = handle.snapshot();
+            serde_json::json!({
+                "taskId": task_id,
+                "agent": snap.agent,
+                "status": snap.status,
+                "message": snap.message,
+                "attempt": snap.attempt,
+                "sessionId": snap.session_id,
+                "lastError": snap.last_error,
+                "lastActivitySecs": snap.last_activity_secs,
+                "updatedAt": snap.updated_at,
+            })
+        })
+        .collect()
+}
+
+/// 主动检测运行中任务的 Agent 连接：返回状态并把检测事件写入会话事件流
+#[tauri::command]
+fn task_check_connection(app: AppHandle, state: State<'_, AppState>) -> Vec<serde_json::Value> {
+    check_running_connections(&app, state.inner(), true)
 }
 
 #[tauri::command]
@@ -768,9 +944,11 @@ fn task_delete_many(
     Ok(taskmeta::enrich_tasks(&root_p, &list))
 }
 
-/// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败
+/// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败；
+/// 同时做一次运行中任务的连接检测（刷新任务页即可在活动 / 对话里看到是否已重新连接）
 #[tauri::command]
 fn task_recover_orphans(
+    app: AppHandle,
     state: State<'_, AppState>,
     root: String,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -778,6 +956,7 @@ fn task_recover_orphans(
     if !root_p.is_dir() {
         return Ok(vec![]);
     }
+    let _ = check_running_connections(&app, state.inner(), true);
     let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
     let now = chrono::Utc::now().timestamp();
     let tasks = task::load_tasks(&root_p);
@@ -1313,11 +1492,17 @@ async fn task_dispatch_impl(
     };
     let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
     let cancel = session::CancelToken::new();
+    let conn = session::ConnectionHandle::new();
     state
         .running
         .lock()
         .unwrap()
         .insert(id.clone(), cancel.clone());
+    state
+        .connections
+        .lock()
+        .unwrap()
+        .insert(id.clone(), conn.clone());
     let resume_session = if resume_mode { t.session_id.clone() } else { None };
     let outcome = dispatch_to_agent(
         app.clone(),
@@ -1335,9 +1520,11 @@ async fn task_dispatch_impl(
         Some(id.clone()),
         resume_session,
         Some(cancel),
+        Some(conn),
     )
     .await;
     state.running.lock().unwrap().remove(&id);
+    state.connections.lock().unwrap().remove(&id);
 
     // 冲突解决会话的硬校验：未解决 / 未提交都不能按正常收尾处理
     let mut resolve_error: Option<String> = None;
@@ -2561,6 +2748,8 @@ pub fn run() {
             task_recover_orphans,
             task_cancel,
             task_interject,
+            task_connection_status,
+            task_check_connection,
             task_resume,
             gate_config_get,
             gate_config_save,
