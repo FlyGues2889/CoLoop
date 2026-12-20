@@ -196,7 +196,7 @@ onMounted(load);
           生成模板
         </m3e-button>
       </div>
-      <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }} · 先命中先生效</p>
+      <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }}</p>
       <div class="rules">
         <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">
           <StatusChip :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</StatusChip>

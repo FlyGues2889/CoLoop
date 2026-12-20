@@ -123,7 +123,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       v-if="!proj.root"
       icon="folder_open"
       title="还没有项目"
-      sub="先在项目选择器里选择一个本机文件夹"
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
@@ -133,20 +132,18 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     </EmptyState>
 
     <template v-else>
-      <p class="kb-intro">
-        存放这个项目的共同规范和共识；每次派发任务都会随任务书交给 Agent 遵守。
-      </p>
-
       <m3e-card>
-<div class="add-panel">
+        <div class="add-panel">
         <m3e-textarea
           class="add-input"
           label="添加知识库条目"
           hide-label
           variant="filled"
+          autocomplete="off"
+          spellcheck="false"
           :rows="2"
           :value="text"
-          placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
+          placeholder="例如：提交前先跑一遍测试"
           @input="text = $event.target.value"
         ></m3e-textarea>
         <div class="add-foot">
@@ -199,7 +196,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       </SectionLabel>
 
       <p v-if="!shown.length" class="quiet">
-        {{ filter === "all" ? "知识库还是空的，先写一条项目规范或共识吧" : `暂无${KINDS[filter].label}` }}
+        {{ filter === "all" ? "还没有条目" : `暂无${KINDS[filter].label}` }}
       </p>
       <m3e-card v-else>
 <div class="list-panel">
@@ -224,10 +221,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           </div>
         </TransitionGroup>
       </div></m3e-card>
-
-      <p class="tiny kb-hint">
-        任务完成时生成的知识候选会显示在对应任务的详情里，确认后才写入知识库。
-      </p>
     </template>
 
     <AppDialog
@@ -265,12 +258,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   max-width: 880px;
 }
 
-.kb-intro {
-  margin: -8px 0 14px;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-}
 
 .add-panel {
   display: flex;
@@ -352,9 +339,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   user-select: text;
 }
 
-.kb-hint {
-  margin-top: 14px;
-}
 
 .spin {
   animation: kb-spin 0.9s linear infinite;

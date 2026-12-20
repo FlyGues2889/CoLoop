@@ -807,6 +807,34 @@ fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<S
     Ok("已终止孤立任务".to_string())
 }
 
+/// 任务执行中插话：补充指令立即注入当前会话（打断当前回合，在同一上下文里继续完成）
+#[tauri::command]
+fn task_interject(
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+    text: String,
+) -> Result<String, String> {
+    let root_p = clean_dir(&root);
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Err("插话内容不能为空".to_string());
+    }
+    if text.chars().count() > 4000 {
+        return Err("插话内容最多 4000 字".to_string());
+    }
+    let token = state.running.lock().unwrap().get(&id).cloned();
+    let Some(tok) = token else {
+        let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        if t.status == "running" {
+            return Err("任务不在本进程执行，无法插话".to_string());
+        }
+        return Err("任务没有在执行中".to_string());
+    };
+    tok.interject(text);
+    Ok("已发送插话".to_string())
+}
+
 // ---------------- 合并门禁（测试 / 检查命令） ----------------
 
 #[tauri::command]
@@ -1952,6 +1980,7 @@ pub fn run() {
             task_delete_many,
             task_recover_orphans,
             task_cancel,
+            task_interject,
             task_resume,
             gate_config_get,
             gate_config_save,

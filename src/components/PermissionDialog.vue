@@ -28,7 +28,7 @@ const kindLabels = {
     <div class="detail">
       <div v-if="req.dangerous" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
-        <span>{{ req.dangerReason || "高危操作" }}：选择“本会话无限制”后也会自动放行，不再询问。</span>
+        <span>{{ req.dangerReason || "高危操作" }}：选“本会话无限制”也会自动放行。</span>
       </div>
       <div v-if="req.title" class="line">
         <span class="k">操作</span>
@@ -42,9 +42,6 @@ const kindLabels = {
         <span class="k">命令</span>
         <span class="v mono">{{ req.command }}</span>
       </div>
-      <p class="hint">
-        本会话无限制：本会话内所有操作（含高危操作）自动放行，不再询问。
-      </p>
     </div>
 
     <template #actions>
@@ -116,12 +113,4 @@ const kindLabels = {
   user-select: text;
 }
 
-.hint {
-  margin: 0;
-  padding-top: 4px;
-  border-top: 1px solid var(--outline-variant);
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
 </style>

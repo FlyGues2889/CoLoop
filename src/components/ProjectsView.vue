@@ -386,7 +386,6 @@ onUnmounted(() => {
       v-if="!proj.root"
       icon="folder_open"
       title="添加项目"
-      sub="从本机选择一个文件夹作为项目，CoLoop 会扫描其中的代码结构"
       fill
     >
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">

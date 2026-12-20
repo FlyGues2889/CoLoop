@@ -233,6 +233,13 @@ button {
   outline-offset: 2px;
 }
 
+/* 原生文本输入控件不叠全局外框：焦点样式由所在组件承担（m3e 输入框的指示线、搜索条胶囊、.native-ta） */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
+}
+
 .mono {
   font-family: var(--mono);
 }
@@ -406,6 +413,11 @@ button {
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
   padding-left: 2px;
+}
+
+/* ---------- Snackbar：圆角取 M3 大圆角（库默认 extra-small 只有 4px，几乎看不出圆角） ---------- */
+m3e-snackbar {
+  --m3e-snackbar-container-shape: var(--r-lg);
 }
 
 /* ---------- 表单控件：默认撑满容器（m3e form-field 默认固定 270px，在弹窗双栏里会溢出） ---------- */

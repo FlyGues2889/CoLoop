@@ -114,13 +114,13 @@ async function saveTimeout() {
   askTimeout.value = v;
   if (proj.root) {
     await saveMemory({ ask_timeout_secs: v });
-    showSnackbar(`已保存到项目记忆 · ${v} 秒`);
+    showSnackbar(`已保存 · ${v} 秒`);
     return;
   }
   try {
     localStorage.setItem("coloop.askTimeout", String(v));
   } catch (_) {}
-  showSnackbar(`已保存 · ${v} 秒（未选项目，仅本机默认）`);
+  showSnackbar(`已保存 · ${v} 秒`);
 }
 
 async function initPolicy() {
@@ -216,13 +216,14 @@ onMounted(load);
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">权限确认超时</b>
-          <p class="desc">10–600 秒，超时拒绝；随项目记忆保存</p>
+          <p class="desc">10–600 秒，超时拒绝</p>
         </div>
         <m3e-number-field
           class="num"
           label="权限确认超时秒数"
           hide-label
           variant="filled"
+          autocomplete="off"
           :value="askTimeout"
           :min="10"
           :max="600"

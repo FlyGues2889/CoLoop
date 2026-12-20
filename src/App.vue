@@ -455,9 +455,7 @@ onUnmounted(() => {
         <div class="dlg-title">移除项目</div>
         <div class="dlg-sub">{{ curName }}</div>
       </template>
-      <p class="dlg-text">
-        只把它从项目列表里移除；本机文件、任务记录和知识库都不会被删除，之后可以重新添加。
-      </p>
+      <p class="dlg-text">不会删除本机文件，之后可以重新添加。</p>
       <template #actions>
         <m3e-button variant="text" @click="confirmRemove = false">取消</m3e-button>
         <m3e-button variant="filled" @click="removeCurrent">移除</m3e-button>

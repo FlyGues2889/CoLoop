@@ -138,7 +138,6 @@ onUnmounted(() => {
       v-if="!sessions.length && !loading"
       icon="history"
       title="还没有执行记录"
-      sub="任务派发并开始执行后，这里会出现会话与事件记录"
       fill
     >
       <m3e-button variant="filled" @click="go('tasks')">
