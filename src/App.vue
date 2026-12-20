@@ -196,15 +196,28 @@ const tabs = [
 /* 设置固定在侧边栏底部，不占用主导航分组 */
 const settingsTab = { id: "settings", label: "设置", icon: "settings" };
 
-/* 活跃会话：已派发、还没跑完的任务会话（执行中）。任务 / 分支标签各显示一个角标 */
-const activeSessions = computed(() =>
-  (entryOf(proj.root)?.tasks || []).filter((t) => t.status === "running")
+/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数）
+   分支角标：所有未闭合的本地分支（主分支以外，还留在仓库里的都算） */
+const unfinishedTasks = computed(() =>
+  (entryOf(proj.root)?.tasks || []).filter(
+    (t) => !t.archived && !["merged", "completed"].includes(t.status)
+  )
 );
+const unclosedBranches = computed(() => {
+  const info = entryOf(proj.root)?.info;
+  if (!info?.is_git) return [];
+  return (info.branches || []).filter((b) => !!b.name && b.name !== info.main_branch);
+});
 
 function badgeOf(id) {
-  if (id === "tasks") return activeSessions.value.length;
-  if (id === "branches") return activeSessions.value.filter((t) => !!t.branch).length;
+  if (id === "tasks") return unfinishedTasks.value.length;
+  if (id === "branches") return unclosedBranches.value.length;
   return 0;
+}
+function badgeTitleOf(id) {
+  if (id === "tasks") return `${badgeOf(id)} 个未完成 / 未合并的任务`;
+  if (id === "branches") return `${badgeOf(id)} 个未闭合分支`;
+  return "";
 }
 
 const VIEWS = {
@@ -444,7 +457,7 @@ onUnmounted(() => {
           v-for="t in tabs.filter((x) => badgeOf(x.id))"
           :key="`badge-${t.id}`"
           :for="`nav-${t.id}`"
-          :title="`${badgeOf(t.id)} 个未完成的活跃会话`"
+          :title="badgeTitleOf(t.id)"
           position="after"
         >
           {{ badgeOf(t.id) }}

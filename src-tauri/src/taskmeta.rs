@@ -14,8 +14,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 #[allow(dead_code)]
-pub const CATEGORIES: &[&str] = &["修复", "新增", "删除", "优化", "重构", "文档"];
-const LEGACY_CATEGORIES: &[&str] = &["修复", "新增", "增加功能", "删除", "优化", "重构", "文档"];
+pub const CATEGORIES: &[&str] = &["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
+/// 询问分类：只回答问题、给出建议，不修改文件，也不涉及板块
+pub const INQUIRY_CATEGORY: &str = "询问";
+const LEGACY_CATEGORIES: &[&str] = &[
+    "修复", "新增", "增加功能", "删除", "优化", "重构", "文档", "询问",
+];
+
+pub fn is_inquiry_category(category: &str) -> bool {
+    category.trim() == INQUIRY_CATEGORY
+}
 
 static META_LOCK: Mutex<()> = Mutex::new(());
 

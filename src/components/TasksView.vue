@@ -301,7 +301,12 @@ const STATUS = {
 const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed", "archived"];
 const DONE_STATUSES = ["merged", "completed"];
 const FINISHED_STATUSES = ["merged", "completed", "terminated", "failed"];
-const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
+const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
+/* 询问：只回答问题、给出建议，不修改文件，也不涉及板块 */
+const INQUIRY_CATEGORY = "询问";
+function isInquiryCategory(c) {
+  return String(c ?? "").trim() === INQUIRY_CATEGORY;
+}
 const LEGACY_CATEGORY_TITLES = [...CATEGORIES, "增加功能"];
 const CATEGORY_ICONS = {
   修复: "build",
@@ -310,6 +315,7 @@ const CATEGORY_ICONS = {
   优化: "speed",
   重构: "autorenew",
   文档: "description",
+  询问: "question_answer",
 };
 const SORT_OPTIONS = [
   { value: "updated", label: "最近更新", icon: "update" },
@@ -451,7 +457,6 @@ function toggleSector(id) {
   if (!editing.value) return;
   const cur = editing.value.sectors || [];
   editing.value.sectors = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
-  rememberChoices();
 }
 
 const activeTasks = computed(() => tasks.value.filter((t) => !t.archived));
@@ -541,6 +546,7 @@ const editCustomCategory = computed(() => {
   const c = String(editing.value?.category || "").trim();
   return !!c && !CATEGORIES.includes(c);
 });
+const editIsInquiry = computed(() => isInquiryCategory(editing.value?.category));
 
 function stopLabel(s) {
   if (!s) return "结束";
@@ -709,7 +715,8 @@ function rememberAgentPref(agentId, patch) {
   saveMemory({ agents, default_agent: agentId });
 }
 
-/* 新建 / 编辑弹窗里的选择：Agent、模型、思考强度、板块决定方式与板块 */
+/* 新建 / 编辑弹窗里的选择：Agent、模型、思考强度、板块决定方式（只记 chip，不记具体板块）
+   询问状态不涉及板块：保持记忆里原有的板块决定方式，不覆盖 */
 function rememberChoices() {
   const e = editing.value;
   if (!e || !e.agent) return;
@@ -719,24 +726,24 @@ function rememberChoices() {
     thought_config_id: e.thoughtLevel ? thoughtInfo(e.agent)?.id || e.thoughtConfigId || null : null,
     thought_level: e.thoughtLevel || null,
   };
-  saveMemory({
+  const patch = {
     default_agent: e.agent,
     agents,
-    sector_mode: e.sectorMode || "fixed",
-    sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
     unattended: !!e.unattended,
-  });
+  };
+  if (!isInquiryCategory(e.category)) patch.sector_mode = e.sectorMode || "fixed";
+  saveMemory(patch);
 }
 
-/* 实际派发时用的选择也记下来 */
+/* 实际派发时用的选择也记下来（询问任务同样不动板块记忆） */
 function rememberTask(t) {
   if (!t) return;
-  saveMemory({
+  const patch = {
     default_agent: t.agent || "",
-    sector_mode: t.sector_mode || "fixed",
-    sectors: taskSectors(t),
     unattended: isUnattended(t.id),
-  });
+  };
+  if (!isInquiryCategory(taskCategory(t))) patch.sector_mode = t.sector_mode || "fixed";
+  saveMemory(patch);
 }
 
 function pickAgent(a) {
@@ -782,9 +789,7 @@ async function startNew() {
   const remembered = usable.find((a) => a.id === memory.value.default_agent);
   const agent = (remembered || usable[0])?.id || "";
   const pref = agentPref(agent);
-  /* 记住的板块可能已经不在项目里，只回填还存在的 */
-  const known = new Set((info.value?.sectors || []).map((s) => s.id));
-  const sectors = (memory.value.sectors || []).filter((id) => known.has(id));
+  /* 板块记忆只到 chip（指定板块 / Agent 决定），不记具体板块，从空选开始 */
   editing.value = {
     _mode: "new",
     id: "",
@@ -796,7 +801,7 @@ async function startNew() {
     model: pref.model || "",
     thoughtLevel: pref.thought_level || "",
     sectorMode: memory.value.sector_mode === "agent" ? "agent" : "fixed",
-    sectors,
+    sectors: [],
     refs: [],
     unattended: memory.value.unattended === true,
   };
@@ -928,6 +933,9 @@ function draftTask(e) {
   const category = String(e.category || "").trim();
   const isEdit = e._mode === "edit" && e._base;
   const base = isEdit ? { ...e._base } : {};
+  /* 询问任务不修改文件，也不涉及板块：不管 chip 记忆是什么，都按无板块保存 */
+  const inquiry = isInquiryCategory(category);
+  const fixed = !inquiry && (e.sectorMode || "fixed") === "fixed";
   return {
     ...base,
     id: e.id || "",
@@ -941,9 +949,9 @@ function draftTask(e) {
       ? thoughtInfo(e.agent)?.id || e.thoughtConfigId || null
       : null,
     thought_level: e.thoughtLevel || null,
-    sector_mode: e.sectorMode || "fixed",
-    sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
-    sector: e.sectorMode === "fixed" ? e.sectors?.[0] || null : null,
+    sector_mode: inquiry ? "fixed" : e.sectorMode || "fixed",
+    sectors: fixed ? [...(e.sectors || [])] : [],
+    sector: fixed ? e.sectors?.[0] || null : null,
     refs: normRefs(e.refs),
     status: base.status || "draft",
   };
@@ -1038,8 +1046,8 @@ async function saveNew() {
     }
     return;
   }
-  /* 新建：指定板块 → 暂存；Agent 决定板块 → 暂存后立即让 Agent 评估 */
-  const evaluate = (e.sectorMode || "fixed") === "agent";
+  /* 新建：指定板块 / 询问 → 暂存；Agent 决定板块 → 暂存后立即让 Agent 评估（询问不评估板块） */
+  const evaluate = !isInquiryCategory(e.category) && (e.sectorMode || "fixed") === "agent";
   savingNew.value = true;
   try {
     const ok = await requestDraftSave();
@@ -1134,6 +1142,14 @@ async function approveAndStart(t) {
 /* 任务当前应执行的派发动作：评估 / 批准 / 派发。所有入口（详情按钮、提案卡片）都经过派发弹窗确认 */
 function dispatchActionOf(t) {
   if (!t) return { kind: "dispatch", label: "派发", confirmLabel: "派发", icon: "play_arrow" };
+  if (isInquiryCategory(taskCategory(t))) {
+    return {
+      kind: "dispatch",
+      label: t.status === "draft" ? "派发" : "重新派发",
+      confirmLabel: t.status === "draft" ? "派发" : "重新派发",
+      icon: "play_arrow",
+    };
+  }
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
     if (t.proposal) {
       return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_arrow" };
@@ -1160,6 +1176,7 @@ function dispatchBusyLabel(t) {
 
 function dispatchSectorsText(t) {
   if (!t) return "";
+  if (isInquiryCategory(taskCategory(t))) return "不涉及板块（只读询问）";
   if ((t.sector_mode || "fixed") === "agent") {
     if (t.sector_approved) return taskSectors(t).map(sectorName).join("、") || "整个项目";
     if (t.proposal) {
@@ -1204,7 +1221,12 @@ function openActivity(t) {
 
 async function dispatch(t, approved = false) {
   if (!approved && isDispatching(t.id)) return;
-  if (!approved && (t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
+  if (
+    !approved &&
+    !isInquiryCategory(taskCategory(t)) &&
+    (t.sector_mode || "fixed") === "agent" &&
+    !t.sector_approved
+  ) {
     await propose(t);
     return;
   }
@@ -1727,7 +1749,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'tasks' && !!proj.root }">
+  <div class="page tasks-page"
+    :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
     <LoadingOverlay v-if="mode === 'tasks'" :show="busy" label="正在加载任务…" />
     <PageHeader title="任务">
       <template #actions>
@@ -1810,6 +1833,10 @@ onUnmounted(() => {
                     </span>
                   </m3e-list-item>
                 </m3e-list>
+                <p v-if="editIsInquiry" class="inq-note">
+                  <span class="material-symbols-rounded" aria-hidden="true">info</span>
+                  询问只回答问题、给出建议，不修改任何文件，也不涉及板块。
+                </p>
 
                 <m3e-list variant="segmented" class="form-list" aria-label="任务标题">
                   <m3e-list-item class="form-item">
@@ -1887,7 +1914,7 @@ onUnmounted(() => {
                   </m3e-list-item>
                 </m3e-list>
 
-                <m3e-list variant="segmented" class="form-list" aria-label="板块">
+                <m3e-list v-if="!editIsInquiry" variant="segmented" class="form-list" aria-label="板块">
                   <m3e-list-item class="form-item">
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">view_module</span>
@@ -1983,14 +2010,6 @@ onUnmounted(() => {
                     <span id="task-ref-label" class="fl-title">引用之前的任务</span>
                   </div>
                   <div class="form-card-body">
-                    <div v-if="selectedRefTasks.length" class="ref-picked-list">
-                      <span v-for="r in selectedRefTasks" :key="r.id" class="ref-picked"
-                        :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`">
-                        <span class="material-symbols-rounded" aria-hidden="true">{{ statusOf(r.status).icon }}</span>
-                        <span class="ref-picked-title">{{ taskTitle(r) }}</span>
-                      </span>
-                    </div>
-
                     <div v-if="refCandidates.length" class="ref-picker">
                       <m3e-button variant="tonal" size="small" class="ref-trigger">
                         <m3e-menu-trigger for="task-ref-menu">
@@ -2047,14 +2066,14 @@ onUnmounted(() => {
                   ? "progress_activity"
                   : editing && editing._mode === "edit"
                     ? "save"
-                    : editing && editing.sectorMode === "agent"
+                    : editing && !editIsInquiry && editing.sectorMode === "agent"
                       ? "psychology"
                       : "save"
               }}</span>
               {{
                 editing && editing._mode === "edit"
                   ? "保存修改"
-                  : editing && editing.sectorMode === "agent"
+                  : editing && !editIsInquiry && editing.sectorMode === "agent"
                     ? "让 Agent 评估"
                     : "暂存"
               }}
@@ -2499,7 +2518,10 @@ onUnmounted(() => {
                 <m3e-tab-panel id="task-tab-work" class="detail-panel scroll-y">
                   <div class="sec">
                     <div class="flabel">涉及板块</div>
-                    <div class="chips">
+                    <p v-if="isInquiryCategory(taskCategory(sel))" class="quiet">
+                      询问任务只回答问题，不修改文件，也不涉及板块
+                    </p>
+                    <div v-else class="chips">
                       <StatusChip v-for="sid in taskSectors(sel)" :key="sid" tone="accent">
                         {{ sectorName(sid) }}
                       </StatusChip>
@@ -2508,7 +2530,7 @@ onUnmounted(() => {
                       </span>
                     </div>
 
-                    <m3e-card v-if="sel.sector_mode === 'agent'" variant="outlined">
+                    <m3e-card v-if="sel.sector_mode === 'agent' && !isInquiryCategory(taskCategory(sel))" variant="outlined">
                       <div class="proposal-box">
                         <div class="row">
                           <span class="flabel grow">Agent 板块建议</span>
@@ -2791,6 +2813,15 @@ onUnmounted(() => {
   overscroll-behavior: contain;
 }
 
+/* 活动页（嵌入）：页头固定，左侧会话列表占满剩余高度并在内部滚动 */
+.tasks-page.fixed-layout > .act-embed {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
 @media (max-width: 820px) {
   .tasks-page.fixed-layout {
     height: auto;
@@ -2823,6 +2854,11 @@ onUnmounted(() => {
   }
 
   .tasks-page.fixed-layout .detail-panel {
+    overflow: visible;
+  }
+
+  .tasks-page.fixed-layout > .act-embed {
+    flex: none;
     overflow: visible;
   }
 }
@@ -3406,37 +3442,23 @@ onUnmounted(() => {
   margin-inline-end: -2px;
 }
 
-.ref-picked-list {
+/* 询问分类提示：只读回答，不改文件也不涉及板块 */
+.inq-note {
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 6px;
-  min-width: 0;
-}
-
-.ref-picked {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 3px 9px 3px 7px;
-  border-radius: 999px;
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-low);
+  color: var(--on-surface-variant);
   font-size: 12px;
   line-height: 16px;
 }
 
-.ref-picked .material-symbols-rounded {
+.inq-note .material-symbols-rounded {
   flex: none;
-  font-size: 14px;
-}
-
-.ref-picked-title {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 16px;
 }
 
 .ref-menu {
@@ -3557,7 +3579,9 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   font-size: 16px;
   line-height: 24px;
   letter-spacing: 0.01em;
-  resize: vertical;
+  /* 原生 textarea 不提供拖拽改高度，高度随卡片伸缩 */
+  resize: none;
+  overflow-y: auto;
   outline: none;
   transition: background var(--dur-effects) var(--ease-effects),
     box-shadow var(--dur-effects) var(--ease-effects);
