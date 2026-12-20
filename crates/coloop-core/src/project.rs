@@ -504,7 +504,7 @@ pub fn scan_project(root: &Path) -> ProjectInfo {
                             sectors.push(make_sector(&root, &rel, &child, true, &mut budget));
                         }
                     }
-                    let loose = make_sector(&root, &fname, &fname, false, &mut budget);
+                    let loose = make_sector(&root, &fname, ".\\", false, &mut budget);
                     if loose.files > 0 {
                         sectors.push(loose);
                     }
@@ -882,6 +882,9 @@ mod tests {
         assert_eq!(web.tasks.len(), 1);
         assert_eq!(web.tasks[0].branch, "task/src-web/t1");
         assert_eq!(web.tasks[0].files, vec!["src/web/app.js".to_string()]);
+
+        let loose = info.sectors.iter().find(|s| s.id == "src").unwrap();
+        assert_eq!(loose.name, ".\\");
 
         let docs = info.sectors.iter().find(|s| s.id == "docs").unwrap();
         assert_eq!(docs.dirty, vec!["docs/guide.md".to_string()]);
