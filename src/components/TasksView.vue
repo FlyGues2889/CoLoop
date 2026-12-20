@@ -20,6 +20,7 @@ import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
+import { agentSupportsLoadSession } from "../composables/useAgentCapabilities.js";
 
 
 
@@ -1370,14 +1371,21 @@ function canResume(t) {
     !taskBusy(t.id)
   );
 }
+function canResumeAgent(t) {
+  return !!t && agentSupportsLoadSession(t.agent);
+}
+function resumeBlockReason(t) {
+  if (!t || canResumeAgent(t)) return "";
+  return `${agentName(t.agent)} 不支持恢复历史会话（未声明 session/load 能力），请改用「重新派发」`;
+}
 function askResume(t) {
-  if (!canResume(t)) return;
+  if (!canResume(t) || !canResumeAgent(t)) return;
   resumeFor.value = t.id;
   resumeNote.value = "";
 }
 async function confirmResume() {
   const t = resumeTarget.value;
-  if (!t || resuming.value) return;
+  if (!t || resuming.value || !canResumeAgent(t)) return;
   resumeFor.value = "";
   setResult(t.id, null);
   setFlag(dispatching, t.id, true);
@@ -2367,7 +2375,8 @@ onUnmounted(() => {
                       aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "cancel" }}</span>
                     {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
                   </m3e-button>
-                  <m3e-button v-if="canResume(sel)" variant="tonal" title="沿用原会话继续执行" @click="askResume(sel)">
+                  <m3e-button v-if="canResume(sel)" variant="tonal" :disabled="!canResumeAgent(sel)"
+                    :title="canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)" @click="askResume(sel)">
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
                     继续会话
                   </m3e-button>
