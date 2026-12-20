@@ -20,13 +20,13 @@
       "raw": "[\"src-components\",\"crates-coloop-core\"]",
       "at": 1797738048
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797738037,
-    "updated_at": 1797740312,
+    "updated_at": 1797740754,
     "session_id": "b7f01bbf-658a-4700-b0f4-811a94c364ee",
     "branch": "task/general/t-918767fd",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-918767fd",
-    "note": "已提交 7 个改动文件到 task/general/t-918767fd；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-918767fd",
+    "note": "task/general/t-918767fd 已包含在 main 中，没有新提交可合并（c5ed5b5）；已删除分支 task/general/t-918767fd",
     "last_reply": "改完了，四点分别处理如下：\n\n1. **导航栏角标**：已经是原生用法。`m3e-nav-item` 没有 badge 插槽，当前用的是 `m3e-badge` 的 `for` 锚定加默认插槽，也没有自定义样式，所以没动。\n2. **侧边栏**：删掉了展开/收起按钮和那条分界线，相关收起逻辑也一并清掉；设置项单独放在侧边栏底部。\n3. **板块名**：容器目录里和子文件夹同级的文件，统一显示为 `.\\`，不再出现「直属」；地图、任务选择器、详情弹窗都改了，旧缓存的数据也能正确显示。\n4. **不领先的分支合并**：合并后会真正清理分支和 worktree（目录被进程占用时先摘离分支再删）；没有关联任务的普通分支不领先时也会清理；不领先的分支不再被测试门禁拦住。后端改动要重启一下应用才会编译生效。\n\n后端 `cargo test` 15 项全过、前端构建通过。",
     "last_error": null,
     "changed_files": [
