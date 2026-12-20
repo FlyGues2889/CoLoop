@@ -93,15 +93,15 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "review",
+    "status": "completed",
     "created_at": 1797741537,
-    "updated_at": 1797743140,
+    "updated_at": 1797750744,
     "session_id": "368c3c3b-f28d-4186-8ebf-224faa2c0bdb",
     "branch": "task/general/t-91bee88f",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-91bee88f",
-    "note": "已提交 17 个改动文件到 task/general/t-91bee88f；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-91bee88f",
+    "note": "已手动标记完成",
     "last_reply": "六项都已完成，改动仍留在工作区，尚未提交。\n\n1. **关闭自动补全**：全部 `m3e-text-field`、`m3e-textarea`、`m3e-number-field`、原生 `textarea` 和搜索框均加上 `autocomplete=\"off\"`、`spellcheck=\"false\"`。\n2. **搜索框方框**：全局 `:focus-visible` 的外框覆盖了 m3e 搜索框自带的 `outline: unset`；现在原生输入控件不再叠加全局外框。\n3. **执行中插话**：运行中的任务工作区新增「插话」输入框，按 Enter 或点发送即可。后端新增 `task_interject`，会向 Agent 发送 `session/cancel` 停止当前回合，再在同一会话上下文里注入补充要求继续执行；插话记入审计事件并显示在实时面板与活动页，10 秒内未停下则报错退出。\n4. **文案审查**：按 UX Writer 方式删除了弹窗副标题、派发说明、知识库介绍与脚注、空态副文案、重复的权限说明等，缩短了危险确认与提示。策略卡——定位：本地多 Agent 编码任务桌面工具；用户：熟悉 Git 与 Agent 的开发者，高频使用；语气：中性简短、正式说明、按钮「动词＋对象」；词表：项目 / 任务 / 工作区 / 会话 / 板块 / 分支 / 权限确认 / 插话 / 无人值守模式。\n5. **Snackbar 圆角**：设置 `--m3e-snackbar-container-shape: var(--r-lg)`（16px）。\n6. **无人值守记忆**：项目记忆新增 `unattended`，新建任务自动回填上次开关状态，切换即保存；说明文字改为标题旁的 info 图标（悬停提示与 `aria-label`），未新增模式。\n\n验证：`vite build` 通过（151 modules）；`coloop-core` 15 项测试通过；`src-tauri` 6 项测试通过（含新增插话队列测试）。未做真实 Agent 的插话端到端手测，实际停下速度取决于各 Agent 对 `session/cancel` 的响应。",
-    "last_error": null,
+    "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
     "changed_files": [
       ".project-os/policy.json",
       "CHANGELOG.md",
@@ -126,7 +126,7 @@
     "knowledge_candidate": {
       "text": "任务「修改」完成：1.所有的文本框不需要自动补全功能 2.搜索框在选中时会意外地出现方框 3.应该让任务执行时可以实现类似插话的内容效果，而不是仅仅中断才可以 4.现在调用UX-writer检查所有文案，删除所有非必要的说明内容和解释文字 5.snackba",
       "kind": "norm",
-      "at": 1797743140
+      "at": 1797750744
     }
   },
   {
