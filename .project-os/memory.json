@@ -16,13 +16,11 @@
   "ask_timeout_secs": null,
   "sector_mode": "agent",
   "sectors": [
-    "src-components",
-    "src-composables",
-    "src",
     "src-tauri",
-    "crates-coloop-core"
+    "src-composables",
+    "src"
   ],
   "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797751329
+  "updated_at": 1797753004
 }

@@ -1,5 +1,56 @@
 [
   {
+    "id": "t-926d56fb",
+    "title": "应用程序会突然出现agent平台失去本地电脑连接的情况",
+    "goal": "应用程序会突然出现agent平台失去本地电脑连接的情况",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "xhigh",
+    "sector": "src-tauri",
+    "sectors": [
+      "src-tauri",
+      "src-composables",
+      "src"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-tauri",
+        "src-composables",
+        "src"
+      ],
+      "raw": "[\"src-tauri\",\"src-composables\",\"src\"]",
+      "at": 1797752997
+    },
+    "status": "review",
+    "created_at": 1797752989,
+    "updated_at": 1797754109,
+    "session_id": "41709d38-cfc0-49c5-a187-d39819e9c2b9",
+    "branch": "task/src-tauri/t-926d56fb",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-926d56fb",
+    "note": "已提交 6 个改动文件到 task/src-tauri/t-926d56fb；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-926d56fb",
+    "last_reply": "接下来我会编辑 `session.rs`，在 `CancelToken` 后插入连接状态跟踪代码（`ConnectionHandle`、常量与事件辅助函数），为后续自动重连和刷新检测打基础。已处理：应用和 Agent 平台之间的连接一旦断开，现在会自动重连；刷新后也能在对话记录里直接看到连接状态。\n\n**自动重连**\n- 会话运行中遇到连接类错误，例如包含「本地电脑」、断线、连接重置、进程异常退出等，或者会话已建好后传输中断，就会按 `连接中断 → 正在重连 → 已重新连接 / 重连失败` 记录事件。\n- 最多重连 3 次，退避间隔依次为 2s、4s、8s。重连时通过 `session/load` 沿用原会话续聊，并把原任务说明一起带上，让 Agent 接着完成未做完的部分，不会从头重跑。\n\n**刷新即检测**\n- 点任务页刷新时，`task_recover_orphans` 会顺带检测运行中任务的连接状态；点活动页刷新时，`audit_sessions` 也会做同样的检测。检测结果会写成「连接」事件，进入活动页的对话时间线。\n- 如果连接处于中断或重连状态，或者已超过 120 秒没有任何活动，刷新会立刻触发重连，不用等退避计时。若当时正在等待用户点权限确认，则不会误判为掉线。\n- 原先活动页只读取最早 600 条事件，导致长会话刷新后看不到最新记录。现在改为读取最近 600 条事件，重连记录一定能显示出来。\n- 另外新增了 `task_check_connection` 和 `task_connection_status` 两个命令，方便后续前端直接调用。\n\n改动在 `src-tauri/src/session.rs`、`src-tauri/src/lib.rs`、`src-tauri/Cargo.toml`（新增 rusqlite 依赖）、`src/eventFormat.js`。后端 10 个单测全部通过，并用临时假 Agent 端到端验证了「断线自动续聊」和「刷新触发重连」两条路径，验证脚本已清理。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src-tauri/Cargo.lock",
+      "src-tauri/Cargo.toml",
+      "src-tauri/src/lib.rs",
+      "src-tauri/src/session.rs",
+      "src/eventFormat.js"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「应用程序会突然出现agent平台失去本地电脑连接的情况」完成：应用程序会突然出现agent平台失去本地电脑连接的情况",
+      "kind": "norm",
+      "at": 1797754109
+    }
+  },
+  {
     "id": "t-9252b497",
     "title": "板块地图的新想法",
     "goal": "关注模式（最值得先做）​：地图顶部加筛选层——执行中 / 待审查 / 有未提交 / 有冲突 / 门禁失败 / 久未触碰；非关注板块降噪变淡。让地图从“浏览图”变成“今天该看哪”的入口。\n从地图直接派活 + 沙箱边界可视化：在地图上点选板块（或卡片“在此板块新建任务”），直接带入新建任务弹窗的板块选择；派发后在卡片上标出“Agent 可写范围”，其余板块置灰，把安全链路做成看得见的边界。\n板块下钻与面包屑：现在只按顶层目录分组，src 里的子目录都压在一组里。点分组可放大进入下一层（项目 › src › components），配面包屑返回；根目录不再占一张卡，改成底部/侧边“直属文件”入口。\n关联层（隐藏耦合）​：加“关联”开关，用 git log --name-only 统计板块间同次提交的共同变更频次，悬停某板块时给常一起改的板块连线/加权；再叠加任务 refs 依赖关系。能看到“哪些板块其实是一体”，也能反推合并/拆分。\n活跃度与健康层：按近 7/30 天提交或任务数给卡片加热度/冷却色层；叠加门禁失败、未提交、进行中、久未改动（冷区）标记；卡片宽度可切换按文件数 / 字节 / 活跃度编码。\n板块职责卡 + 知识绑定：给板块写一句职责/边界/禁区；知识条目增加 sector_id，任务完成自动关联板块并在卡片显示“约定 N 条”；派发时只注入相关板块的约定，板块大改后旧知识标“待复核”。\n自定义板块（落 .project-os/sectors.json）​：Sector.inferred 已预留；支持重命名、合并（如 src/assets + public）、忽略（legacy/）、跨目录虚拟板块（把测试、文档、配置归为“工程基建”）、置顶/图标/颜色。\n板块时间线：点开板块弹窗加“历史”页签：经手任务、合并提交、改动文件、关联知识按时间排；活动页支持按板块过滤；卡片可直接跳该板块的任务筛选结果。\n地图快照对比：保存每次扫描快照，展示新增/删除/改名板块、体积变化、首次被某 AI 经手的板块；可导出 SVG/Markdown 项目地图放进 README。\n实时施工态：结合已有 task-event 流，执行中的板块卡片显示当前工具/阶段与耗时，点击直达实时事件面板；完成后短暂标记“新合并”。",
@@ -67,13 +118,13 @@
       "raw": "[\"src-components\",\"src-tauri\"]",
       "at": 1797751216
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797751208,
-    "updated_at": 1797752553,
+    "updated_at": 1797752963,
     "session_id": "003db0c1-5f1a-4f52-a475-d2273548c5dc",
     "branch": "task/src-components/t-92501b96",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-92501b96",
-    "note": "已提交 10 个改动文件到 task/src-components/t-92501b96；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-92501b96",
+    "note": "task/src-components/t-92501b96 已包含在 main 中，没有新提交可合并（8761e7e）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-92501b96；已删除分支 task/src-components/t-92501b96",
     "last_reply": "完成了，三部分改动如下：\n\n**1. 跨出板块限制权限弹窗**\n- `src-tauri/src/session.rs`：路径超出板块范围时，不再直接拒绝，改为走询问流程；策略本身拒绝（如 `.project-os` 写入）和自检模式仍保持拒绝。校验通过后，审计记录会标注「跨出板块限制：…」。\n- `src-tauri/src/lib.rs`：权限请求事件新增 `sectorOutside` 和 `sectorReason` 字段，系统通知标题会区分「跨出板块申请」。\n- `src/components/PermissionDialog.vue`：跨板块请求显示「跨出板块申请」标题和板块范围警告，操作仍为 拒绝 / 本会话无限制 / 允许一次；弹窗由 App 全局挂载，**没有往任务详情卡片里加任何内容**。无人值守或已选「本会话无限制」时仍自动放行。\n\n**2. 按钮与图标按钮层级**\n按「一个操作组至多一个 filled 主操作、一个 tonal 次要操作、一个 outlined 次要操作，其余为 text/standard」统一梳理：\n- **TasksView**：详情操作行去掉大量 tonal 图标按钮。主操作保持 filled，继续会话或取消执行占 tonal，合并到主分支用 outlined，提交、标记完成、事件流、归档、编辑、删除改为 standard；派发弹窗「重新评估」、板块提案「重新评估」、放弃解决、清空已归档改为 outlined；知识候选改为 filled「存规范」+ tonal「存共识」+ text「忽略」。\n- **BranchesView**：分支操作行（filled 合并 / tonal 标记完成 / outlined 删除分支 / text 去任务）、门禁行（tonal 运行测试 / outlined 配置命令）、冲突解决区（filled 手动解决 / outlined 关闭临时 worktree / outlined 放弃解决）、历史操作行（filled 去任务 / tonal 标记完成）、删除弹窗（filled 安全删除 / outlined 强制删除）、门禁弹窗「保存」按是否有「保存并运行」自适应 filled/tonal。\n- **AgentsView / KnowledgeView / SecurityView / SettingsView**：卡片内唯一主操作（自检、编辑、生成模板、保存）改为 filled，辅助图标显式用 standard。\n\n**验证**：`cargo check`、`cargo test --lib`（7 passed）和前端 Vite 构建均通过。",
     "last_error": null,
     "changed_files": [
