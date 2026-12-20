@@ -58,6 +58,16 @@ const activitySession = ref("");
 /* 派发确认弹窗：记录目标任务 id，随任务列表更新保持同步 */
 const dispatchFor = ref("");
 const confirmDelete = ref(null);
+/* 列表检索 / 排序 / 归档 */
+const search = ref("");
+const sortBy = ref("updated");
+const archiveBusy = ref(false);
+const confirmPurge = ref(false);
+/* 取消执行 / 继续会话 */
+const cancelling = ref({});
+const resumeFor = ref("");
+const resumeNote = ref("");
+const resuming = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
@@ -159,6 +169,8 @@ function canDispatchTask(t) {
 function dispatchBlockReason(t) {
   if (!t) return "";
   if (t.status === "running") return "任务正在执行中，结束后可重新派发";
+  const ag = agents.value.find((x) => x.id === t.agent);
+  if (ag && ag.expired) return "该 Agent 的自检已过期，先到 Agent 页重新自检";
   if (!agentReady(t.agent)) return "先让该 Agent 在 Agent 页通过自检";
   if (taskBusy(t.id)) return "任务正在处理中，请稍候";
   return "";
@@ -250,9 +262,11 @@ const STATUS = {
   terminated: { label: "已终止", cls: "neutral", icon: "block" },
   failed: { label: "失败", cls: "bad", icon: "error" },
 };
-const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed"];
+const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed", "archived"];
 const DONE_STATUSES = ["merged", "completed"];
+const FINISHED_STATUSES = ["merged", "completed", "terminated", "failed"];
 const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档"];
+const LEGACY_CATEGORY_TITLES = [...CATEGORIES, "增加功能"];
 const CATEGORY_ICONS = {
   修复: "build",
   新增: "add",
@@ -261,9 +275,84 @@ const CATEGORY_ICONS = {
   重构: "autorenew",
   文档: "description",
 };
+const SORT_OPTIONS = [
+  { value: "updated", label: "最近更新" },
+  { value: "created", label: "最新创建" },
+  { value: "duration", label: "耗时最长" },
+  { value: "files", label: "改动最多" },
+  { value: "category", label: "按分类" },
+];
 function filterIcon(f) {
+  if (f === "archived") return "archive";
   return f === "all" ? "apps" : statusOf(f).icon;
 }
+function filterLabel(f) {
+  if (f === "all") return "全部";
+  if (f === "archived") return "已归档";
+  return statusOf(f).label;
+}
+
+/* ---- 任务可辨识性：分类与标题分开存（兼容旧数据 title 即分类），列表展示 goal 摘要 / 文件数 / 耗时 ---- */
+function taskCategory(t) {
+  const c = String(t?.category || "").trim();
+  if (c) return c;
+  const title = String(t?.title || "").trim();
+  if (title === "增加功能") return "新增";
+  return LEGACY_CATEGORY_TITLES.includes(title) ? title : "";
+}
+function goalSummary(goal, max = 64) {
+  const s = String(goal || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  const chars = Array.from(s);
+  return chars.length > max ? chars.slice(0, max).join("") + "…" : s;
+}
+function taskTitle(t) {
+  const title = String(t?.title || "").trim();
+  if (title && title !== "未命名任务" && !LEGACY_CATEGORY_TITLES.includes(title)) return title;
+  return goalSummary(t?.goal, 30) || title || taskCategory(t) || "未命名任务";
+}
+function showGoalLine(t) {
+  const g = goalSummary(t?.goal, 64);
+  if (!g) return false;
+  const title = taskTitle(t).replace(/…$/, "");
+  return !(title && g.startsWith(title));
+}
+function taskDuration(t) {
+  const s = Number(t?.started_at) || 0;
+  const e = Number(t?.ended_at) || 0;
+  if (!s || !e || e < s) return null;
+  return e - s;
+}
+function fmtDuration(secs) {
+  if (secs == null) return "";
+  if (secs < 60) return `${secs} 秒`;
+  if (secs < 3600) return `${Math.floor(secs / 60)} 分${secs % 60 ? ` ${secs % 60} 秒` : ""}`;
+  return `${Math.floor(secs / 3600)} 时 ${Math.floor((secs % 3600) / 60)} 分`;
+}
+function taskHaystack(t) {
+  return [
+    taskCategory(t),
+    taskTitle(t),
+    t.goal || "",
+    agentName(t.agent),
+    t.id || "",
+    t.branch || "",
+    taskSectors(t).map(sectorName).join(" "),
+    t.note || "",
+    t.last_error || "",
+  ]
+    .join("\n")
+    .toLowerCase();
+}
+const SORTERS = {
+  updated: (a, b) => (b.updated_at || 0) - (a.updated_at || 0),
+  created: (a, b) => (b.created_at || 0) - (a.created_at || 0),
+  duration: (a, b) => (taskDuration(b) ?? -1) - (taskDuration(a) ?? -1),
+  files: (a, b) => (b.changed_files?.length || 0) - (a.changed_files?.length || 0),
+  category: (a, b) =>
+    (taskCategory(a) || "～").localeCompare(taskCategory(b) || "～", "zh") ||
+    (b.updated_at || 0) - (a.updated_at || 0),
+};
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
 
@@ -325,22 +414,57 @@ function toggleSector(id) {
   rememberChoices();
 }
 
+const activeTasks = computed(() => tasks.value.filter((t) => !t.archived));
+const archivedTasks = computed(() => tasks.value.filter((t) => t.archived));
+const finishedCount = computed(
+  () => activeTasks.value.filter((t) => FINISHED_STATUSES.includes(t.status)).length
+);
 function countOf(f) {
-  return f === "all" ? tasks.value.length : tasks.value.filter((t) => t.status === f).length;
+  if (f === "all") return activeTasks.value.length;
+  if (f === "archived") return archivedTasks.value.length;
+  return activeTasks.value.filter((t) => t.status === f).length;
 }
 
-const visible = computed(() =>
-  filter.value === "all" ? tasks.value : tasks.value.filter((t) => t.status === filter.value)
-);
+const visible = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  const base =
+    filter.value === "archived"
+      ? archivedTasks.value
+      : activeTasks.value.filter((t) => filter.value === "all" || t.status === filter.value);
+  const matched = q ? base.filter((t) => taskHaystack(t).includes(q)) : base;
+  const sorted = matched.slice();
+  sorted.sort(SORTERS[sortBy.value] || SORTERS.updated);
+  return sorted;
+});
+
+function ensureSelectedVisible() {
+  if (selectedId.value && visible.value.some((t) => t.id === selectedId.value)) return;
+  selectedId.value = visible.value.length ? visible.value[0].id : null;
+}
+function setFilter(f) {
+  filter.value = f;
+  ensureSelectedVisible();
+}
+function setSearch(v) {
+  search.value = v;
+  ensureSelectedVisible();
+}
+function setSort(v) {
+  sortBy.value = v;
+}
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
 
 const selAgentMeta = computed(() => {
   const t = sel.value;
   if (!t) return [];
-  const rows = [{ k: "Agent", v: agentName(t.agent) }];
+  const rows = [];
+  if (taskCategory(t)) rows.push({ k: "分类", v: taskCategory(t) });
+  rows.push({ k: "Agent", v: agentName(t.agent) });
   if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
   if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守（全部操作自动允许）" });
+  if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
+  if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
   if (t.note) rows.push({ k: "备注", v: t.note });
   rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
@@ -352,6 +476,14 @@ const selWorkMeta = computed(() => {
   const rows = [];
   if (t.branch) rows.push({ k: "分支", v: t.branch, mono: true });
   if (t.worktree) rows.push({ k: "Worktree", v: t.worktree, mono: true });
+  if (t.changed_files?.length) rows.push({ k: "改动", v: `${t.changed_files.length} 个文件` });
+  if (t.gate_result) {
+    rows.push({
+      k: "测试门禁",
+      v: `${t.gate_result.passed ? "通过" : "未通过"} · ${t.gate_result.note}`,
+      title: t.gate_result.head ? `HEAD ${t.gate_result.head.slice(0, 10)}` : "",
+    });
+  }
   if (t.created_at) rows.push({ k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
   rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
@@ -360,10 +492,15 @@ const selWorkMeta = computed(() => {
 const editingCanSave = computed(
   () =>
     editing.value &&
-    editing.value.title.trim().length > 0 &&
+    (String(editing.value.category || "").trim().length > 0 ||
+      editing.value.title.trim().length > 0) &&
     editing.value.goal.trim().length > 0 &&
     editing.value.agent
 );
+const editCustomCategory = computed(() => {
+  const c = String(editing.value?.category || "").trim();
+  return !!c && !CATEGORIES.includes(c);
+});
 
 function stopLabel(s) {
   if (!s) return "结束";
@@ -429,6 +566,10 @@ async function loadProject(r, { manual = false } = {}) {
   if (manual) refreshing.value = true;
   else if (!info.value) busy.value = true;
   try {
+    /* 回收孤立任务：上次应用退出后还停在 running 的任务标为失败（本进程正在执行的不受影响） */
+    try {
+      await invoke("task_recover_orphans", { root: r });
+    } catch (_) {}
     applySnap(await scanProject(r));
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
@@ -605,8 +746,8 @@ async function startNew() {
   editing.value = {
     _mode: "new",
     id: "",
+    category: "",
     title: "",
-    customCategory: false,
     goal: "",
     acceptanceText: "",
     agent,
@@ -630,8 +771,8 @@ function startEdit(t) {
     _mode: "edit",
     _base: { ...t },
     id: t.id,
-    title: t.title || "",
-    customCategory: !CATEGORIES.includes(t.title || ""),
+    category: taskCategory(t),
+    title: taskTitle(t) || "",
     goal: t.goal || "",
     acceptanceText: (t.acceptance || []).map((a) => a.text).join("\n"),
     agent: t.agent || "",
@@ -708,18 +849,22 @@ async function dismissCandidate(t) {
 
 function pickCategory(c) {
   if (!editing.value) return;
-  editing.value.customCategory = false;
-  editing.value.title = c;
+  editing.value.category = c;
 }
 
 function pickCustomCategory() {
   if (!editing.value) return;
-  editing.value.customCategory = true;
-  if (CATEGORIES.includes(editing.value.title)) editing.value.title = "";
+  if (CATEGORIES.includes(editing.value.category || "")) editing.value.category = "";
 }
 
 function hasDraftContent(e) {
-  return !!(e && (e.title.trim() || e.goal.trim() || e.acceptanceText.trim()));
+  return !!(
+    e &&
+    (String(e.category || "").trim() ||
+      e.title.trim() ||
+      e.goal.trim() ||
+      e.acceptanceText.trim())
+  );
 }
 
 function parseAcceptance(text, prev = []) {
@@ -733,12 +878,14 @@ function parseAcceptance(text, prev = []) {
 
 function draftTask(e) {
   const title = e.title.trim();
+  const category = String(e.category || "").trim();
   const isEdit = e._mode === "edit" && e._base;
   const base = isEdit ? { ...e._base } : {};
   return {
     ...base,
     id: e.id || "",
-    title: title || "未命名任务",
+    category,
+    title,
     goal: e.goal.trim(),
     acceptance: parseAcceptance(e.acceptanceText, base.acceptance || []),
     agent: e.agent || "",
@@ -882,7 +1029,7 @@ function toggleAcceptance(t, idx) {
 
 function removeTask(t) {
   if (!t || taskBusy(t.id)) return;
-  confirmDelete.value = { id: t.id, title: t.title };
+  confirmDelete.value = { id: t.id, title: taskTitle(t) };
 }
 async function confirmRemoveTask() {
   const target = confirmDelete.value;
@@ -1031,6 +1178,139 @@ async function dispatch(t, approved = false) {
     showError(e);
   } finally {
     setFlag(dispatching, t.id, false);
+    if (cancelling.value[t.id]) {
+      const next = { ...cancelling.value };
+      delete next[t.id];
+      cancelling.value = next;
+    }
+    try {
+      setTasks(await syncTasks(proj.root));
+    } catch (_) {}
+  }
+}
+
+/* ---- 归档 / 批量清理 ---- */
+async function archiveTasks(ids, archived) {
+  const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+  if (!list.length || archiveBusy.value) return;
+  archiveBusy.value = true;
+  try {
+    setTasks(await invoke("task_archive", { root: proj.root, ids: list, archived }));
+    ensureSelectedVisible();
+    showSnackbar(archived ? `已归档 ${list.length} 个任务` : "已取消归档");
+  } catch (e) {
+    showError(e);
+  } finally {
+    archiveBusy.value = false;
+  }
+}
+
+async function archiveFinished() {
+  if (archiveBusy.value) return;
+  archiveBusy.value = true;
+  try {
+    setTasks(await invoke("task_archive_finished", { root: proj.root }));
+    ensureSelectedVisible();
+    showSnackbar("已归档全部已结束任务");
+  } catch (e) {
+    showError(e);
+  } finally {
+    archiveBusy.value = false;
+  }
+}
+
+async function purgeArchived() {
+  confirmPurge.value = false;
+  if (archiveBusy.value) return;
+  const ids = archivedTasks.value.map((t) => t.id);
+  if (!ids.length) return;
+  archiveBusy.value = true;
+  try {
+    setTasks(await invoke("task_delete_many", { root: proj.root, ids }));
+    ensureSelectedVisible();
+    showSnackbar(`已清理 ${ids.length} 个已归档任务`);
+  } catch (e) {
+    showError(e);
+  } finally {
+    archiveBusy.value = false;
+  }
+}
+
+/* ---- 取消执行 / 继续会话 ---- */
+async function cancelTask(t) {
+  if (!t || cancelling.value[t.id]) return;
+  cancelling.value = { ...cancelling.value, [t.id]: true };
+  try {
+    await invoke("task_cancel", { root: proj.root, id: t.id });
+    showSnackbar("已请求取消，正在等待 Agent 停止…");
+    if (!isDispatching(t.id)) pollUntilSettled(t.id);
+  } catch (e) {
+    showError(e);
+    const next = { ...cancelling.value };
+    delete next[t.id];
+    cancelling.value = next;
+  }
+}
+
+/* 不是本页面发起的派发（例如刷新过页面）没有 invoke 回调可等，轮询同步直到状态落定 */
+async function pollUntilSettled(id) {
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const list = await syncTasks(proj.root);
+      setTasks(list);
+      const cur = list.find((x) => x.id === id);
+      if (!cur || cur.status !== "running") break;
+    } catch (_) {
+      break;
+    }
+  }
+  const next = { ...cancelling.value };
+  delete next[id];
+  cancelling.value = next;
+}
+
+const resumeTarget = computed(() => tasks.value.find((t) => t.id === resumeFor.value) || null);
+function canResume(t) {
+  return (
+    !!t &&
+    !!t.session_id &&
+    ["failed", "terminated", "review"].includes(t.status) &&
+    !taskBusy(t.id)
+  );
+}
+function askResume(t) {
+  if (!canResume(t)) return;
+  resumeFor.value = t.id;
+  resumeNote.value = "";
+}
+async function confirmResume() {
+  const t = resumeTarget.value;
+  if (!t || resuming.value) return;
+  resumeFor.value = "";
+  setResult(t.id, null);
+  setFlag(dispatching, t.id, true);
+  quickPatchTask(t.id, { status: "running" });
+  selectedId.value = t.id;
+  resetLive(t.id);
+  rememberTask(t);
+  resuming.value = true;
+  const note = resumeNote.value.trim() || null;
+  const askTimeout = memory.value.ask_timeout_secs || null;
+  try {
+    const res = await invoke("task_resume", { root: proj.root, id: t.id, askTimeout, note });
+    setResult(t.id, res);
+    setTasks(await syncTasks(proj.root));
+    await rescan();
+    showSnackbar("已继续上次会话");
+  } catch (e) {
+    showError(e);
+  } finally {
+    resuming.value = false;
+    setFlag(dispatching, t.id, false);
+    const next = { ...cancelling.value };
+    delete next[t.id];
+    cancelling.value = next;
     try {
       setTasks(await syncTasks(proj.root));
     } catch (_) {}
@@ -1074,7 +1354,7 @@ async function markCompleteTask(t) {
   setFlag(completing, t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
-    showSnackbar(`「${res.title || t.title}」已标记完成`);
+    showSnackbar(`「${res.title || taskTitle(t)}」已标记完成`);
     setTasks(await syncTasks(proj.root));
     await rescan();
   } catch (e) {
@@ -1121,7 +1401,11 @@ function applyTaskFocus() {
   const t = taskById(f.id);
   if (!t) return;
   lastFocusTs = f.ts;
-  if (filter.value !== "all" && t.status !== filter.value) filter.value = "all";
+  if (t.archived) filter.value = "archived";
+  else if (filter.value !== "all" && t.status !== filter.value) filter.value = "all";
+  if (search.value.trim() && !taskHaystack(t).includes(search.value.trim().toLowerCase())) {
+    search.value = "";
+  }
   selectedId.value = t.id;
   setResult(t.id, null);
   /* 消费掉这次跳转请求，避免之后重新进入任务页时又跳回旧任务 */
@@ -1165,6 +1449,7 @@ watch(
   () =>
     editing.value
       ? JSON.stringify([
+          editing.value.category,
           editing.value.title,
           editing.value.goal,
           editing.value.acceptanceText,
@@ -1322,23 +1607,46 @@ onUnmounted(() => {
                           v-for="c in CATEGORIES"
                           :key="c"
                           :value="c"
-                          :selected="!editing.customCategory && editing.title === c"
+                          :selected="editing.category === c"
                         >
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
                           {{ c }}
                         </m3e-filter-chip>
-                        <m3e-filter-chip value="__custom__" :selected="editing.customCategory">
+                        <m3e-filter-chip
+                          value="__custom__"
+                          :selected="!editing.category || editCustomCategory"
+                        >
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
                           自定义
                         </m3e-filter-chip>
                       </m3e-filter-chip-set>
                       <m3e-text-field
-                        v-if="editing.customCategory"
+                        v-if="!editing.category || editCustomCategory"
                         label="自定义分类"
                         hide-label
                         variant="filled"
-                        :value="editing.title"
+                        :value="editCustomCategory ? editing.category : ''"
                         placeholder="例如：性能优化"
+                        @input="editing.category = $event.target.value"
+                      ></m3e-text-field>
+                    </span>
+                  </m3e-list-item>
+                </m3e-list>
+
+                <m3e-list variant="segmented" class="form-list" aria-label="任务标题">
+                  <m3e-list-item class="form-item">
+                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                      <span class="material-symbols-rounded">title</span>
+                    </span>
+                    <span class="fl-title">标题</span>
+                    <span v-if="!(editing.title || '').trim()" slot="trailing" class="fl-hint">留空取任务说明首行</span>
+                    <span slot="supporting-text" class="fl-body">
+                      <m3e-text-field
+                        label="任务标题"
+                        hide-label
+                        variant="filled"
+                        :value="editing.title"
+                        placeholder="一句话说清要改什么（可留空）"
                         @input="editing.title = $event.target.value"
                       ></m3e-text-field>
                     </span>
@@ -1366,7 +1674,7 @@ onUnmounted(() => {
                           :value="a.id"
                           :selected="editing.agent === a.id"
                           :disabled="!(a.exists && a.ok === true)"
-                          :title="a.ok === true ? '' : '未通过自检'"
+                          :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'"
                         >
                           {{ a.display }}
                         </m3e-filter-chip>
@@ -1585,7 +1893,7 @@ onUnmounted(() => {
                             aria-hidden="true"
                           ></m3e-checkbox>
                           <span class="ref-pick-main">
-                            <span class="ref-pick-title">{{ r.title || "未命名任务" }}</span>
+                            <span class="ref-pick-title">{{ taskTitle(r) }}</span>
                             <span class="ref-pick-meta">
                               <StatusChip
                                 plain
@@ -1632,7 +1940,7 @@ onUnmounted(() => {
             <m3e-button
               variant="filled"
               :disabled="!editingCanSave || savingNew"
-              :title="editingCanSave ? '' : '填写分类、任务说明并选择可用 Agent 后继续'"
+              :title="editingCanSave ? '' : '填写分类或标题、任务说明并选择可用 Agent 后继续'"
               @click="saveNew"
             >
               <span
@@ -1669,7 +1977,7 @@ onUnmounted(() => {
         >
           <template #header>
             <div class="dlg-title">派发任务</div>
-            <div class="dlg-sub">{{ dispatchTask ? dispatchTask.title : "" }}</div>
+            <div class="dlg-sub">{{ dispatchTask ? taskTitle(dispatchTask) : "" }}</div>
           </template>
           <div v-if="dispatchTask" class="disp-body">
             <div class="disp-summary">
@@ -1769,11 +2077,72 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
+        <!-- 继续会话确认 -->
+        <AppDialog
+          :open="!!resumeTarget"
+          dismissible
+          max-width="560px"
+          @close="resumeFor = ''"
+        >
+          <template #header>
+            <div class="dlg-title">继续会话</div>
+            <div class="dlg-sub">{{ resumeTarget ? taskTitle(resumeTarget) : "" }}</div>
+          </template>
+          <div v-if="resumeTarget" class="resume-body">
+            <p class="dlg-text">
+              沿用上次会话 <span class="mono">{{ resumeTarget.session_id }}</span> 继续执行，保留原上下文，不新建会话。
+            </p>
+            <m3e-text-field
+              label="补充说明（可选）"
+              variant="filled"
+              :value="resumeNote"
+              placeholder="留空则让 Agent 接着上次中断的地方继续"
+              @input="resumeNote = $event.target.value"
+            ></m3e-text-field>
+            <p v-if="resumeTarget.last_error" class="disp-block">
+              <span class="material-symbols-rounded" aria-hidden="true">info</span>
+              {{ resumeTarget.last_error }}
+            </p>
+          </div>
+          <template #actions>
+            <m3e-button variant="text" @click="resumeFor = ''">取消</m3e-button>
+            <m3e-button variant="filled" :disabled="resuming" @click="confirmResume">
+              <span
+                class="material-symbols-rounded"
+                slot="icon"
+                :class="{ spin: resuming }"
+                aria-hidden="true"
+              >{{ resuming ? "progress_activity" : "history" }}</span>
+              继续执行
+            </m3e-button>
+          </template>
+        </AppDialog>
+
+        <!-- 清空已归档确认 -->
+        <AppDialog
+          :open="confirmPurge"
+          dismissible
+          max-width="440px"
+          @close="confirmPurge = false"
+        >
+          <template #header>
+            <div class="dlg-title">清空已归档</div>
+          </template>
+          <p class="dlg-text">将删除 {{ archivedTasks.length }} 个已归档任务记录，无法恢复。</p>
+          <template #actions>
+            <m3e-button variant="text" @click="confirmPurge = false">取消</m3e-button>
+            <m3e-button variant="filled" @click="purgeArchived">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
+              清空
+            </m3e-button>
+          </template>
+        </AppDialog>
+
         <!-- 状态筛选 -->
         <m3e-filter-chip-set
           class="chips filter-row"
           aria-label="按状态筛选任务"
-          @change="filter = $event.target.value || filter"
+          @change="setFilter($event.target.value || filter)"
         >
           <m3e-filter-chip
             v-for="f in FILTERS"
@@ -1782,17 +2151,63 @@ onUnmounted(() => {
             :selected="filter === f"
           >
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
-            {{ f === "all" ? "全部" : statusOf(f).label }} · {{ countOf(f) }}
+            {{ filterLabel(f) }} · {{ countOf(f) }}
           </m3e-filter-chip>
         </m3e-filter-chip-set>
+
+        <!-- 搜索 / 排序 / 归档 -->
+        <div class="list-tools">
+          <m3e-text-field
+            class="tk-search"
+            label="搜索任务"
+            hide-label
+            variant="filled"
+            :value="search"
+            placeholder="搜索分类、标题、说明、Agent、分支"
+            @input="setSearch($event.target.value)"
+          >
+            <span slot="prefix" class="material-symbols-rounded" aria-hidden="true">search</span>
+          </m3e-text-field>
+          <m3e-dropdown
+            class="tk-sort"
+            label="排序"
+            hide-label
+            hide-subscript="always"
+            :value="sortBy"
+            @change="setSort($event.target.value || 'updated')"
+          >
+            <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
+          </m3e-dropdown>
+          <m3e-button
+            v-if="finishedCount"
+            variant="tonal"
+            size="small"
+            :disabled="archiveBusy"
+            :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`"
+            @click="archiveFinished"
+          >
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
+            归档已结束 · {{ finishedCount }}
+          </m3e-button>
+          <m3e-button
+            v-if="filter === 'archived' && archivedTasks.length"
+            variant="text"
+            size="small"
+            :disabled="archiveBusy"
+            @click="confirmPurge = true"
+          >
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
+            清空已归档
+          </m3e-button>
+        </div>
 
         <div class="split">
           <!-- 列表 -->
           <div class="list">
             <EmptyState
               v-if="!visible.length"
-              :icon="tasks.length ? 'filter_alt_off' : 'checklist'"
-              :title="tasks.length ? '没有该状态的任务' : '还没有任务'"
+              :icon="search.trim() ? 'search_off' : tasks.length ? 'filter_alt_off' : 'checklist'"
+              :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '还没有归档任务' : tasks.length ? '没有该状态的任务' : '还没有任务'"
             />
             <m3e-selection-list
               v-else
@@ -1810,8 +2225,19 @@ onUnmounted(() => {
                 class="tk-item"
               >
                 <span class="tk-item-top">
-                  <span class="ttl">{{ t.title }}</span>
+                  <span class="ttl">
+                    <span v-if="taskCategory(t)" class="tk-cat" :title="`分类：${taskCategory(t)}`">
+                      <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(t)] || "label" }}</span>{{ taskCategory(t) }}
+                    </span>
+                    <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
+                  </span>
                   <span class="trail">
+                    <span
+                      v-if="t.archived"
+                      class="material-symbols-rounded tk-archived"
+                      title="已归档"
+                      aria-label="已归档"
+                    >archive</span>
                     <StatusChip
                       plain
                       class="status-pill"
@@ -1822,19 +2248,24 @@ onUnmounted(() => {
                     />
                   </span>
                 </span>
-                <span slot="supporting-text" class="tmeta">
-                  <span>{{ agentName(t.agent) }}</span>
-                  <span v-if="isUnattended(t.id)">· 无人值守</span>
-                  <span v-if="taskSectors(t).length" class="mono">
-                    · {{ taskSectors(t).map(sectorName).join("、") }}
+                <span slot="supporting-text" class="tmeta tk-meta">
+                  <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
+                  <span class="tk-sub">
+                    <span>{{ agentName(t.agent) }}</span>
+                    <span v-if="isUnattended(t.id)">· 无人值守</span>
+                    <span v-if="taskSectors(t).length" class="mono">
+                      · {{ taskSectors(t).map(sectorName).join("、") }}
+                    </span>
+                    <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
+                    <span v-if="t.acceptance.length">
+                      · 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}
+                    </span>
+                    <span v-if="t.changed_files?.length">· 改动 {{ t.changed_files.length }} 文件</span>
+                    <span v-if="taskDuration(t) != null">· 耗时 {{ fmtDuration(taskDuration(t)) }}</span>
+                    <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
+                    <span class="grow"></span>
+                    <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                   </span>
-                  <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
-                  <span v-if="t.acceptance.length">
-                    · 验收 {{ t.acceptance.filter((a) => a.done).length }}/{{ t.acceptance.length }}
-                  </span>
-                  <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
-                  <span class="grow"></span>
-                  <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                 </span>
               </m3e-list-option>
             </m3e-selection-list>
@@ -1846,8 +2277,19 @@ onUnmounted(() => {
               <div class="detail-fixed">
                 <div class="detail-head">
                   <div class="grow">
-                    <h3>{{ sel.title }}</h3>
-                    <span class="mono tiny">{{ sel.id }}</span>
+                    <h3>
+                      <span v-if="taskCategory(sel)" class="tk-cat" :title="`分类：${taskCategory(sel)}`">
+                        <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(sel)] || "label" }}</span>{{ taskCategory(sel) }}
+                      </span>
+                      {{ taskTitle(sel) }}
+                    </h3>
+                    <div class="detail-sub">
+                      <span v-if="sel.archived" class="tk-arch-tag">
+                        <span class="material-symbols-rounded" aria-hidden="true">archive</span>已归档
+                        <template v-if="sel.archived_at"> · {{ fullTime(sel.archived_at) }}</template>
+                      </span>
+                      <span class="mono tiny">{{ sel.id }}</span>
+                    </div>
                   </div>
                   <StatusChip
                     plain
@@ -1858,6 +2300,7 @@ onUnmounted(() => {
                     :aria-label="statusOf(sel.status).label"
                   />
                 </div>
+                <p v-if="showGoalLine(sel)" class="detail-goal">{{ goalSummary(sel.goal, 120) }}</p>
 
                 <div class="row action-row">
                   <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
@@ -1900,6 +2343,30 @@ onUnmounted(() => {
                       aria-hidden="true"
                     >{{ isDispatching(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon }}</span>
                     {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
+                  </m3e-button>
+                  <m3e-button
+                    v-if="sel.status === 'running'"
+                    variant="tonal"
+                    :disabled="!!cancelling[sel.id]"
+                    :title="cancelling[sel.id] ? '正在停止 Agent 进程' : '中止当前执行，保留会话以便之后继续'"
+                    @click="cancelTask(sel)"
+                  >
+                    <span
+                      class="material-symbols-rounded"
+                      slot="icon"
+                      :class="{ spin: !!cancelling[sel.id] }"
+                      aria-hidden="true"
+                    >{{ cancelling[sel.id] ? "progress_activity" : "cancel" }}</span>
+                    {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
+                  </m3e-button>
+                  <m3e-button
+                    v-if="canResume(sel)"
+                    variant="tonal"
+                    title="沿用原会话继续执行"
+                    @click="askResume(sel)"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
+                    继续会话
                   </m3e-button>
                   <m3e-icon-button
                     v-if="sel.status === 'review' && sel.branch"
@@ -1952,6 +2419,15 @@ onUnmounted(() => {
                     <span class="material-symbols-rounded" aria-hidden="true">timeline</span>
                   </m3e-icon-button>
                   <span class="grow"></span>
+                  <m3e-icon-button
+                    variant="tonal"
+                    :aria-label="sel.archived ? '取消归档' : '归档'"
+                    :title="sel.status === 'running' ? '执行中的任务不能归档' : sel.archived ? '取消归档' : '归档'"
+                    :disabled="archiveBusy || sel.status === 'running' || isDispatching(sel.id)"
+                    @click="archiveTasks(sel.id, !sel.archived)"
+                  >
+                    <span class="material-symbols-rounded" aria-hidden="true">{{ sel.archived ? "unarchive" : "archive" }}</span>
+                  </m3e-icon-button>
                   <m3e-icon-button
                     v-if="sel.status !== 'draft'"
                     aria-label="编辑"
@@ -3546,6 +4022,164 @@ onUnmounted(() => {
   font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
+}
+
+/* 列表工具条：搜索 / 排序 / 归档 */
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.tk-search {
+  flex: 1;
+  min-width: 0;
+  --m3e-form-field-width: 100%;
+}
+
+.tk-search .material-symbols-rounded {
+  font-size: 20px;
+  color: var(--on-surface-variant);
+}
+
+.tk-sort {
+  flex: none;
+  width: 132px;
+  --m3e-form-field-width: 132px;
+}
+
+.list-tools > m3e-button {
+  flex: none;
+}
+
+/* 任务列表项：分类标签 + 标题 + goal 摘要 + 元信息 */
+.ttl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tk-ttl-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-cat {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tk-cat .material-symbols-rounded {
+  font-size: 13px;
+}
+
+h3 .tk-cat {
+  margin-right: 6px;
+  vertical-align: 1px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+h3 .tk-cat .material-symbols-rounded {
+  font-size: 14px;
+}
+
+.tk-archived {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+}
+
+.tk-item .tmeta {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 4px;
+  white-space: normal;
+  overflow: visible;
+}
+
+.tk-goal {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+/* 详情头：归档标签 / goal 摘要 */
+.detail-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.tk-arch-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px 0 5px;
+  border-radius: 999px;
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.tk-arch-tag .material-symbols-rounded {
+  font-size: 13px;
+}
+
+.detail-goal {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+/* 继续会话弹窗 */
+.resume-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.resume-body .mono {
+  word-break: break-all;
 }
 
 .spin {

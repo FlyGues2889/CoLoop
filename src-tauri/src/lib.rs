@@ -1,5 +1,9 @@
 //! CoLoop Tauri 外壳：把 coloop-core 的能力暴露给前端。
 
+mod gate;
+mod session;
+mod taskmeta;
+
 use coloop_core::agent::AgentId;
 use coloop_core::audit::{AuditStore, EventRow, SessionSummary, VerdictStats};
 use coloop_core::check::{
@@ -45,9 +49,29 @@ struct PermGate {
     unlimited: HashMap<String, String>,
 }
 
+impl PermGate {
+    /// 拒绝某个会话（任务 id / 工作区路径）下所有挂起的权限请求，并清掉它的批量放行标记
+    fn deny_key(&mut self, key: &str, reason: &str) {
+        self.unlimited.remove(key);
+        let ids: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.key == key)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in ids {
+            if let Some(entry) = self.pending.remove(&id) {
+                let _ = entry.tx.send(AskAnswer::deny(reason));
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct AppState {
     gate: Arc<Mutex<PermGate>>,
+    /// 正在本进程执行的派发：任务 id → 取消令牌
+    running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
 }
 
 /// 无人值守状态文件（.project-os/unattended.json）读写锁
@@ -89,7 +113,7 @@ static MAIN_GIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 /// 被引用并随本任务一并完成的任务：发系统通知
 fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
     for t in tasks {
-        let body = format!("「{}」已随关联任务一并完成", t.title);
+        let body = format!("「{}」已随关联任务一并完成", taskmeta::display_title(t));
         let short: String = body.chars().take(180).collect();
         let _ = app
             .notification()
@@ -101,27 +125,23 @@ fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
 }
 
 /// 状态 → 系统通知文案（所有任务状态统一在此登记）
-fn status_notice(status: &str, t: &Task) -> Option<(String, String)> {
+fn status_notice(status: &str, title: &str, last_error: Option<&str>) -> Option<(String, String)> {
     let (label, body) = match status {
-        "draft" => ("已建草稿", format!("「{}」等待派发", t.title)),
+        "draft" => ("已建草稿", format!("「{title}」等待派发")),
         "awaiting_approval" => (
             "待审批",
-            format!(
-                "「{}」已由 Agent 给出板块建议，等待你审批",
-                t.title
-            ),
+            format!("「{title}」已由 Agent 给出板块建议，等待你审批"),
         ),
-        "running" => ("开始执行", format!("「{}」已派发给 Agent", t.title)),
-        "review" => ("待审查", format!("「{}」已完成，等待审查", t.title)),
-        "merged" => ("已合并", format!("「{}」已合并到主分支", t.title)),
-        "completed" => ("已完成", format!("「{}」已手动标记完成", t.title)),
-        "terminated" => ("已终止", format!("「{}」被取消或中止", t.title)),
+        "running" => ("开始执行", format!("「{title}」已派发给 Agent")),
+        "review" => ("待审查", format!("「{title}」已完成，等待审查")),
+        "merged" => ("已合并", format!("「{title}」已合并到主分支")),
+        "completed" => ("已完成", format!("「{title}」已手动标记完成")),
+        "terminated" => ("已终止", format!("「{title}」被取消或中止")),
         "failed" => (
             "执行失败",
             format!(
-                "「{}」执行失败：{}",
-                t.title,
-                t.last_error.clone().unwrap_or_else(|| "原因未知".to_string())
+                "「{title}」执行失败：{}",
+                last_error.unwrap_or("原因未知")
             ),
         ),
         _ => return None,
@@ -131,7 +151,9 @@ fn status_notice(status: &str, t: &Task) -> Option<(String, String)> {
 
 /// 发系统通知（失败静默，不阻断主流程）
 fn notify_status(app: &AppHandle, t: &Task) {
-    if let Some((title, body)) = status_notice(&t.status, t) {
+    if let Some((title, body)) =
+        status_notice(&t.status, &taskmeta::display_title(t), t.last_error.as_deref())
+    {
         let short: String = body.chars().take(180).collect();
         let _ = app
             .notification()
@@ -150,9 +172,11 @@ struct AgentInfo {
     args: Vec<String>,
     model: Option<String>,
     exists: bool,
-    /// 上次自检是否通过；None = 从未自检
+    /// 上次自检是否通过且仍在有效期内；None = 从未自检
     ok: Option<bool>,
     checked_at: Option<String>,
+    /// 上次自检曾通过但已过期，需要重新自检
+    expired: bool,
 }
 
 /// 把根路径规范化为干净形式（去掉 Windows `\\?\` 前缀）
@@ -166,7 +190,22 @@ fn clean_dir(root: &str) -> PathBuf {
     }
 }
 
-/// 派发硬门禁：自检未通过或从未自检一律拒绝
+/// 安全自检有效期（天）：过期后派发前必须重新自检
+const CHECK_TTL_DAYS: i64 = 7;
+const CHECK_TTL_SECS: i64 = CHECK_TTL_DAYS * 24 * 3600;
+
+/// 自检记录是否已过期（时间无法解析时按过期处理）
+fn check_record_expired(rec: &CheckRecord) -> bool {
+    match chrono::DateTime::parse_from_rfc3339(&rec.ts) {
+        Ok(ts) => {
+            let age = (chrono::Utc::now() - ts.with_timezone(&chrono::Utc)).num_seconds();
+            age > CHECK_TTL_SECS
+        }
+        Err(_) => true,
+    }
+}
+
+/// 派发硬门禁：自检未通过、从未自检或自检已过期一律拒绝
 fn ensure_agent_ready(id: AgentId) -> Result<(), String> {
     match load_check_record(id) {
         None => Err(format!(
@@ -177,6 +216,12 @@ fn ensure_agent_ready(id: AgentId) -> Result<(), String> {
             "{} 的安全自检未通过（{}），请先重新自检",
             id.display(),
             r.ts
+        )),
+        Some(r) if check_record_expired(&r) => Err(format!(
+            "{} 的安全自检已过期（{}，有效期 {} 天），请在「Agent」页重新自检",
+            id.display(),
+            r.ts,
+            CHECK_TTL_DAYS
         )),
         Some(_) => Ok(()),
     }
@@ -298,6 +343,8 @@ async fn dispatch_to_agent(
     sector_scopes: Vec<String>,
     ask_timeout: u64,
     task_id: Option<String>,
+    resume: Option<String>,
+    cancel: Option<session::CancelToken>,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
     let policy = Policy::load_for_workspace(policy_root);
@@ -331,24 +378,28 @@ async fn dispatch_to_agent(
         }) as EventHandler
     });
 
-    let outcome = run_session(RunRequest {
-        agent,
-        workspace,
-        prompt,
-        policy,
-        mode: PermissionMode::Interactive {
-            timeout_secs: ask_timeout,
+    let outcome = session::run_session_ext(
+        RunRequest {
+            agent,
+            workspace,
+            prompt,
+            policy,
+            mode: PermissionMode::Interactive {
+                timeout_secs: ask_timeout,
+            },
+            timeout_secs: 0,
+            model,
+            thought,
+            env,
+            audit,
+            quiet: true,
+            ask_handler: Some(ask_handler),
+            on_event,
+            sector_scopes,
         },
-        timeout_secs: 0,
-        model,
-        thought,
-        env,
-        audit,
-        quiet: true,
-        ask_handler: Some(ask_handler),
-        on_event,
-        sector_scopes,
-    })
+        resume,
+        cancel,
+    )
     .await;
     // 会话结束：清掉本会话的无限制标记，下次派发重新按正常流程确认
     gate.lock().unwrap().unlimited.remove(&key);
@@ -361,6 +412,9 @@ fn list_agents() -> Vec<AgentInfo> {
         .iter()
         .map(|a| {
             let rec = load_check_record(*a);
+            let expired = rec
+                .as_ref()
+                .is_some_and(|r| r.check.ok && check_record_expired(r));
             AgentInfo {
                 id: a.id().to_string(),
                 display: a.display().to_string(),
@@ -368,8 +422,11 @@ fn list_agents() -> Vec<AgentInfo> {
                 args: a.args(),
                 model: models::effective_model(*a).or_else(|| a.default_model()),
                 exists: a.exists(),
-                ok: rec.as_ref().map(|r| r.check.ok),
+                ok: rec
+                    .as_ref()
+                    .map(|r| r.check.ok && !check_record_expired(r)),
                 checked_at: rec.map(|r| r.ts),
+                expired,
             }
         })
         .collect()
@@ -381,11 +438,10 @@ async fn agent_models(
     refresh: Option<bool>,
     root: Option<String>,
 ) -> Result<AgentModelInfo, String> {
+    // 探测工作区固定放在应用数据目录（不传项目根），不落进项目 worktrees，避免污染项目与 Agent 历史
+    let _ = root;
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
-    let repo = root
-        .map(|r| clean_dir(&r))
-        .filter(|p| !p.as_os_str().is_empty());
-    Ok(models::probe_agent_model(id, refresh.unwrap_or(false), repo.as_deref()).await)
+    Ok(models::probe_agent_model(id, refresh.unwrap_or(false), None).await)
 }
 
 #[tauri::command]
@@ -395,12 +451,11 @@ fn last_check(agent: String) -> Option<CheckRecord> {
 
 #[tauri::command]
 async fn run_check(agent: String, root: Option<String>) -> Result<AgentCheck, String> {
+    // 自检工作区固定放在应用数据目录（不传项目根），不落进项目 worktrees，避免污染项目与 Agent 历史
+    let _ = root;
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
     let audit = AuditStore::open_default().ok().map(Arc::new);
-    let repo = root
-        .map(|r| clean_dir(&r))
-        .filter(|p| !p.as_os_str().is_empty());
-    let result = check_agent(id, audit, repo.as_deref()).await;
+    let result = check_agent(id, audit, None).await;
     let _ = save_check_record(id, &result);
     Ok(result)
 }
@@ -440,6 +495,8 @@ async fn run_task(
         None,
         vec![],
         timeout,
+        None,
+        None,
         None,
     )
     .await;
@@ -556,28 +613,245 @@ async fn pick_project_folder(window: tauri::WebviewWindow) -> Option<String> {
 // ---------------- 任务 ----------------
 
 #[tauri::command]
-fn tasks_list(root: String) -> Vec<Task> {
-    task::load_tasks(&clean_dir(&root))
+fn tasks_list(root: String) -> Vec<serde_json::Value> {
+    let root_p = clean_dir(&root);
+    taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p))
 }
 
 #[tauri::command]
-fn task_upsert(app: AppHandle, root: String, task: Task) -> Result<Vec<Task>, String> {
-    let is_new = task.id.trim().is_empty();
-    let list = task::upsert_task(&clean_dir(&root), &task)?;
+fn task_upsert(
+    app: AppHandle,
+    root: String,
+    task: serde_json::Value,
+) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    let is_new = task
+        .get("id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().is_empty())
+        .unwrap_or(true);
+    let mut t: Task =
+        serde_json::from_value(task.clone()).map_err(|e| format!("任务数据无效：{e}"))?;
+    // 分类与标题分开存：category 进 task-meta.json；旧调用方把分类塞在 title 里也兼容
+    let mut category = task
+        .get("category")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if category.is_empty() && taskmeta::is_legacy_category_title(&t.title) {
+        category = if t.title.trim() == "增加功能" {
+            "新增".to_string()
+        } else {
+            t.title.trim().to_string()
+        };
+    }
+    t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
+    let list = task::upsert_task(&root_p, &t)?;
+    let saved_id = if is_new {
+        list.first().map(|x| x.id.clone())
+    } else {
+        Some(t.id.clone())
+    };
+    if let Some(sid) = &saved_id {
+        taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
+    }
     if is_new {
         if let Some(t) = list.first() {
             notify_status(&app, t);
         }
     }
-    Ok(list)
+    Ok(taskmeta::enrich_tasks(&root_p, &list))
 }
 
 #[tauri::command]
-fn task_delete(root: String, id: String) -> Result<Vec<Task>, String> {
+fn task_delete(root: String, id: String) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
     let list = task::delete_task(&root_p, &id)?;
     clear_unattended(&root_p, &id);
-    Ok(list)
+    let _ = taskmeta::remove(&root_p, &id);
+    Ok(taskmeta::enrich_tasks(&root_p, &list))
+}
+
+#[tauri::command]
+fn task_archive(
+    root: String,
+    ids: Vec<String>,
+    archived: bool,
+) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    let now = chrono::Utc::now().timestamp();
+    taskmeta::update_many(&root_p, &ids, |m| {
+        m.archived = archived;
+        m.archived_at = if archived { now } else { 0 };
+    })?;
+    Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+}
+
+/// 一键归档所有已结束的任务（已合并 / 已完成 / 已终止 / 执行失败）
+#[tauri::command]
+fn task_archive_finished(root: String) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    let tasks = task::load_tasks(&root_p);
+    let done: Vec<String> = tasks
+        .iter()
+        .filter(|t| {
+            matches!(
+                t.status.as_str(),
+                "merged" | "completed" | "terminated" | "failed"
+            )
+        })
+        .map(|t| t.id.clone())
+        .collect();
+    if !done.is_empty() {
+        let now = chrono::Utc::now().timestamp();
+        taskmeta::update_many(&root_p, &done, |m| {
+            if !m.archived {
+                m.archived = true;
+                m.archived_at = now;
+            }
+        })?;
+    }
+    Ok(taskmeta::enrich_tasks(&root_p, &tasks))
+}
+
+/// 批量清理任务：只允许删除已归档且未在执行中的任务
+#[tauri::command]
+fn task_delete_many(
+    state: State<'_, AppState>,
+    root: String,
+    ids: Vec<String>,
+) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let mut list = task::load_tasks(&root_p);
+    let mut removed = 0usize;
+    for id in &ids {
+        if active.contains(id) {
+            continue;
+        }
+        let Some(t) = list.iter().find(|t| &t.id == id) else {
+            continue;
+        };
+        let meta = taskmeta::get(&root_p, id);
+        if !meta.archived || t.status == "running" {
+            continue;
+        }
+        list = task::delete_task(&root_p, id)?;
+        clear_unattended(&root_p, id);
+        let _ = taskmeta::remove(&root_p, id);
+        removed += 1;
+    }
+    if removed == 0 {
+        return Err("没有可清理的任务：只能删除已归档且不在执行中的任务".to_string());
+    }
+    Ok(taskmeta::enrich_tasks(&root_p, &list))
+}
+
+/// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败
+#[tauri::command]
+fn task_recover_orphans(
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    if !root_p.is_dir() {
+        return Ok(vec![]);
+    }
+    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let now = chrono::Utc::now().timestamp();
+    let tasks = task::load_tasks(&root_p);
+    for t in tasks.iter().filter(|t| t.status == "running") {
+        if active.contains(&t.id) {
+            continue;
+        }
+        let changed = task::update_task(&root_p, &t.id, |cur| {
+            cur.status = "failed".to_string();
+            cur.last_error =
+                Some("应用退出或重启，执行被中断（可重新派发或继续会话）".to_string());
+        })?;
+        if changed.is_some() {
+            let _ = taskmeta::update(&root_p, &t.id, |m| m.ended_at = now);
+        }
+    }
+    Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+}
+
+/// 取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理），
+/// 若任务不在本进程执行（孤立 running）则直接按已终止回收
+#[tauri::command]
+fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<String, String> {
+    let root_p = clean_dir(&root);
+    let token = state.running.lock().unwrap().get(&id).cloned();
+    if let Some(tok) = token {
+        tok.cancel();
+        state
+            .gate
+            .lock()
+            .unwrap()
+            .deny_key(&format!("task:{id}"), "任务已取消");
+        return Ok("已请求取消".to_string());
+    }
+    let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    if t.status != "running" {
+        return Err("任务没有在执行中".to_string());
+    }
+    let now = chrono::Utc::now().timestamp();
+    task::update_task(&root_p, &id, |cur| {
+        cur.status = "terminated".to_string();
+        cur.last_error = None;
+        cur.note = Some("任务不在执行中，已按孤立任务终止".to_string());
+    })?;
+    taskmeta::update(&root_p, &id, |m| m.ended_at = now)?;
+    clear_unattended(&root_p, &id);
+    Ok("已终止孤立任务".to_string())
+}
+
+// ---------------- 合并门禁（测试 / 检查命令） ----------------
+
+#[tauri::command]
+fn gate_config_get(root: String) -> gate::GateConfig {
+    gate::load_config(&clean_dir(&root))
+}
+
+#[tauri::command]
+fn gate_config_save(root: String, config: gate::GateConfig) -> Result<gate::GateConfig, String> {
+    gate::save_config(&clean_dir(&root), &config)
+}
+
+/// 在任务 worktree 里执行已配置的 lint / test 命令，结果存进任务元数据
+#[tauri::command]
+async fn task_run_gates(root: String, id: String) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    tokio::task::spawn_blocking(move || {
+        let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        if t.status == "running" {
+            return Err("任务正在执行中，等它结束再运行测试".to_string());
+        }
+        let cfg = gate::load_config(&root_p);
+        if !cfg.is_configured() {
+            return Err("还没有配置测试 / 检查命令，请先配置后再运行".to_string());
+        }
+        let cwd = t
+            .worktree
+            .as_ref()
+            .map(|w| PathBuf::from(w))
+            .filter(|p| p.is_dir())
+            .unwrap_or_else(|| root_p.clone());
+        let branch = t.branch.clone().unwrap_or_default();
+        let head = if branch.is_empty() {
+            None
+        } else {
+            gate::rev_parse(&root_p, &branch)
+        }
+        .or_else(|| gate::rev_parse(&root_p, "HEAD"))
+        .unwrap_or_default();
+        let res = gate::run_gates(&cwd, &cfg, &head);
+        let meta = taskmeta::update(&root_p, &id, |m| m.gate_result = Some(res))?;
+        Ok(taskmeta::enrich_task_with(&t, &meta))
+    })
+    .await
+    .map_err(|e| format!("运行测试失败：{e}"))?
 }
 
 /// 读取项目中启用无人值守模式的任务 id 列表
@@ -607,12 +881,6 @@ fn task_unattended_set(root: String, id: String, on: bool) -> Result<Vec<String>
     Ok(ids)
 }
 
-#[derive(Serialize)]
-struct DispatchResult {
-    task: Task,
-    outcome: RunOutcome,
-}
-
 /// 从 Agent 回复里提取 JSON 字符串数组
 fn extract_json_array(text: &str) -> Option<Vec<String>> {
     let start = text.find('[')?;
@@ -622,7 +890,11 @@ fn extract_json_array(text: &str) -> Option<Vec<String>> {
 
 /// 让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件
 #[tauri::command]
-async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, String> {
+async fn task_propose(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
@@ -701,12 +973,16 @@ async fn task_propose(app: AppHandle, root: String, id: String) -> Result<Task, 
     })?
     .ok_or_else(|| format!("任务不存在：{id}"))?;
     notify_status(&app, &saved);
-    Ok(saved)
+    Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）
 #[tauri::command]
-fn task_approve(root: String, id: String, sectors: Option<Vec<String>>) -> Result<Task, String> {
+fn task_approve(
+    root: String,
+    id: String,
+    sectors: Option<Vec<String>>,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let info = scan_project(&root_p);
@@ -731,7 +1007,7 @@ fn task_approve(root: String, id: String, sectors: Option<Vec<String>>) -> Resul
     }
     t.updated_at = chrono::Utc::now().timestamp();
     let _ = task::upsert_task(&root_p, &t)?;
-    Ok(t)
+    Ok(taskmeta::enrich_task(&root_p, &t))
 }
 
 /// 分支提交历史
@@ -741,26 +1017,43 @@ fn branch_log(root: String, branch: String, limit: Option<usize>) -> Vec<CommitI
     project::branch_log(&root_p, &branch, limit.unwrap_or(30))
 }
 
-/// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行
-#[tauri::command]
-async fn task_dispatch(
+/// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行。
+/// `resume_note = Some(note)` 表示用 `session/load` 在原会话里续聊（note 为可选的补充说明）。
+#[allow(clippy::too_many_arguments)]
+async fn task_dispatch_impl(
     app: AppHandle,
-    state: State<'_, AppState>,
+    state: &AppState,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
-) -> Result<DispatchResult, String> {
+    resume_note: Option<Option<String>>,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
         return Err(format!("项目目录不存在：{}", root_p.display()));
     }
+    let resume_mode = resume_note.is_some();
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    if state.running.lock().unwrap().contains_key(&id) {
+        return Err("任务正在执行中".to_string());
+    }
+    if resume_mode {
+        if !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
+            return Err("只有失败、已终止或待审查的任务可以继续会话".to_string());
+        }
+        if t.session_id
+            .as_deref()
+            .map(|s| s.trim().is_empty())
+            .unwrap_or(true)
+        {
+            return Err("该任务没有可续聊的会话（缺少 session_id），请用「重新派发」".to_string());
+        }
+    } else if t.status == "running" {
+        return Err("任务正在执行中".to_string());
+    }
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
     ensure_agent_ready(agent)?;
     workbuddy_guard(agent, &root_p)?;
-    if t.status == "running" {
-        return Err("任务正在执行中".to_string());
-    }
 
     // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
     let info = scan_project(&root_p);
@@ -804,8 +1097,11 @@ async fn task_dispatch(
     let kb_file = knowledge::write_prompt_file(&root_p, &run_ws)
         .map_err(|e| format!("准备项目知识库失败：{e}"))?;
 
+    let prev_error = t.last_error.clone();
     t.status = "running".to_string();
-    t.session_id = None;
+    if !resume_mode {
+        t.session_id = None;
+    }
     t.branch = branch.clone();
     // 指定模型优先（任务新建时选择）；未指定时沿用平台默认（WorkBuddy 需显式切模型）
     let chosen_model = t
@@ -824,6 +1120,13 @@ async fn task_dispatch(
     t.last_error = None;
     t.knowledge_candidate = None;
     task::upsert_task(&root_p, &t)?;
+    let started_ts = chrono::Utc::now().timestamp();
+    taskmeta::update(&root_p, &id, |m| {
+        m.started_at = started_ts;
+        m.ended_at = 0;
+        m.archived = false;
+        m.archived_at = 0;
+    })?;
     notify_status(&app, &t);
 
     // 组装任务书
@@ -905,6 +1208,29 @@ async fn task_dispatch(
         }
     }
 
+    let prompt = if resume_mode {
+        let extra = resume_note
+            .clone()
+            .flatten()
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let head = if !extra.is_empty() {
+            extra
+        } else {
+            let why = prev_error
+                .clone()
+                .filter(|e| !e.trim().is_empty())
+                .unwrap_or_else(|| "上一次执行被中断".to_string());
+            format!(
+                "上一次执行没有正常完成（{why}）。请沿用原会话的上下文继续完成剩余工作，不要重复已经完成的修改。"
+            )
+        };
+        format!("{head}\n\n以下是原任务说明与约束（供参考）：\n{prompt}")
+    } else {
+        prompt
+    };
+
     let gate = state.gate.clone();
     let key = format!("task:{}", id);
     let unattended = load_unattended(&root_p).iter().any(|x| x == &id);
@@ -916,6 +1242,13 @@ async fn task_dispatch(
         _ => None,
     };
     let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
+    let cancel = session::CancelToken::new();
+    state
+        .running
+        .lock()
+        .unwrap()
+        .insert(id.clone(), cancel.clone());
+    let resume_session = if resume_mode { t.session_id.clone() } else { None };
     let outcome = dispatch_to_agent(
         app.clone(),
         gate,
@@ -930,8 +1263,11 @@ async fn task_dispatch(
         scope_dirs,
         ask_secs,
         Some(id.clone()),
+        resume_session,
+        Some(cancel),
     )
     .await;
+    state.running.lock().unwrap().remove(&id);
 
     // 收尾：提交改动、判定状态；知识候选留在任务里（由任务页确认或忽略），不直接写入知识库
     let mut note_parts: Vec<String> = Vec::new();
@@ -957,6 +1293,7 @@ async fn task_dispatch(
     let next_status = if outcome.error.is_some() {
         "failed"
     } else if outcome.stop_reason.starts_with("Cancelled") {
+        note_parts.push("已取消执行".to_string());
         "terminated"
     } else {
         "review"
@@ -976,7 +1313,10 @@ async fn task_dispatch(
     let outcome_error = outcome.error.clone();
     let outcome_session = outcome.session_id.clone();
     let saved = task::update_task(&root_p, &id, |cur| {
-        cur.session_id = Some(outcome_session);
+        // 续聊载入失败等情况下没有拿到新会话 id，保留原来的 session_id
+        if !outcome_session.trim().is_empty() {
+            cur.session_id = Some(outcome_session);
+        }
         // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
         if cur.status != "completed" {
             cur.status = next_status.to_string();
@@ -1018,6 +1358,9 @@ async fn task_dispatch(
         }
     })?
     .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    let _ = taskmeta::update(&root_p, &id, |m| {
+        m.ended_at = chrono::Utc::now().timestamp();
+    });
     // 如果任务在执行期间被手动标记完成，结束后补做引用级联
     if task::is_done_status(&saved.status) {
         if let Ok(cascaded) = task::cascade_referenced(&root_p, &id) {
@@ -1029,16 +1372,55 @@ async fn task_dispatch(
     }
     notify_status(&app, &saved);
 
-    Ok(DispatchResult {
-        task: saved,
-        outcome,
-    })
+    Ok(serde_json::json!({
+        "task": taskmeta::enrich_task(&root_p, &saved),
+        "outcome": outcome,
+    }))
+}
+
+/// 派发任务（新会话）
+#[tauri::command]
+async fn task_dispatch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+    ask_timeout: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None).await
+}
+
+/// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查任务可用，可带补充说明）
+#[tauri::command]
+async fn task_resume(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+    ask_timeout: Option<u64>,
+    note: Option<String>,
+) -> Result<serde_json::Value, String> {
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note)).await
 }
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
 #[tauri::command]
-fn task_mark_complete(app: AppHandle, root: String, id: String) -> Result<Task, String> {
+fn task_mark_complete(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
+    let cur = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    if cur.status == "running" {
+        return Err("任务正在执行中，请先取消执行或等待结束再标记完成".to_string());
+    }
+    if task::is_done_status(&cur.status) {
+        return Err(format!(
+            "任务已是「{}」，无需重复标记完成",
+            task::status_label(&cur.status)
+        ));
+    }
     let (saved, cascaded) = task::complete_task(&root_p, &id, Some("已手动标记完成"))?;
     clear_unattended(&root_p, &saved.id);
     for c in &cascaded {
@@ -1046,19 +1428,12 @@ fn task_mark_complete(app: AppHandle, root: String, id: String) -> Result<Task, 
     }
     notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
-    Ok(saved)
-}
-
-#[derive(Serialize)]
-struct TaskCommitResult {
-    task: Task,
-    files: Vec<String>,
-    note: String,
+    Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
 #[tauri::command]
-async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, String> {
+async fn task_commit(root: String, id: String) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -1127,11 +1502,11 @@ async fn task_commit(root: String, id: String) -> Result<TaskCommitResult, Strin
             cur.note = Some(note.clone());
         })?
         .unwrap_or(t);
-        Ok(TaskCommitResult {
-            task: saved,
-            files,
-            note,
-        })
+        Ok(serde_json::json!({
+            "task": taskmeta::enrich_task(&root_p, &saved),
+            "files": files,
+            "note": note,
+        }))
     })
     .await
     .map_err(|e| format!("提交失败：{e}"))?
@@ -1145,9 +1520,14 @@ struct TaskMergeResult {
     cascaded: Vec<Task>,
 }
 
-/// 合并任务分支到主分支（要求主分支工作区干净、预检无冲突）；成功后清理 worktree 与分支
+/// 合并任务分支到主分支（要求主分支工作区干净、预检无冲突、测试门禁通过）；成功后清理 worktree 与分支
 #[tauri::command]
-async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMergeResult, String> {
+async fn task_merge(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root_out = clean_dir(&root);
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -1158,6 +1538,9 @@ async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMerg
             .ok_or_else(|| "这个任务没有任务分支（未在 Git 仓库中执行）".to_string())?;
         if t.status != "review" {
             return Err(format!("只有「待审查」的任务可以合并（当前：{}）", t.status));
+        }
+        if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
+            return Err(reason);
         }
 
         // 合并前先把 CoLoop 自己的状态文件提交掉，否则主工作区永远是脏的
@@ -1189,7 +1572,11 @@ async fn task_merge(app: AppHandle, root: String, id: String) -> Result<TaskMerg
     .map_err(|e| format!("合并任务失败：{e}"))??;
     notify_status(&app, &res.task);
     notify_cascaded(&app, &res.cascaded);
-    Ok(res)
+    Ok(serde_json::json!({
+        "task": taskmeta::enrich_task(&root_out, &res.task),
+        "merge": res.merge,
+        "cascaded": taskmeta::enrich_tasks(&root_out, &res.cascaded),
+    }))
 }
 
 #[derive(Serialize)]
@@ -1233,18 +1620,33 @@ fn task_of_branch(root: &Path, branch: &str) -> Option<Task> {
         .find(|t| t.branch.as_deref() == Some(branch))
 }
 
+fn branch_op_json(root: &Path, res: BranchOpResult) -> serde_json::Value {
+    serde_json::json!({
+        "message": res.message,
+        "branch": res.branch,
+        "task": res.task.as_ref().map(|t| taskmeta::enrich_task(root, t)),
+        "cascaded": taskmeta::enrich_tasks(root, &res.cascaded),
+    })
+}
+
 /// 合并任意分支到主分支：冲突预检是必要前置流程（`branch_merge` 内部先预检，冲突直接拒绝）
 #[tauri::command]
 async fn branch_merge_run(
     app: AppHandle,
     root: String,
     branch: String,
-) -> Result<BranchOpResult, String> {
+) -> Result<serde_json::Value, String> {
+    let root_out = clean_dir(&root);
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         if !is_git_repo(&root_p) {
             return Err("当前项目不是 Git 仓库".to_string());
+        }
+        if let Some(task) = task_of_branch(&root_p, &branch) {
+            if let Some(reason) = taskmeta::gate_block_reason(&root_p, &task, &branch) {
+                return Err(reason);
+            }
         }
         let left = commit_state_files(&root_p, &branch)?;
         if !left.is_empty() {
@@ -1288,7 +1690,7 @@ async fn branch_merge_run(
         notify_status(&app, t);
     }
     notify_cascaded(&app, &res.cascaded);
-    Ok(res)
+    Ok(branch_op_json(&root_out, res))
 }
 
 /// 删除分支（先移除它的 worktree）；关联任务置为已终止
@@ -1298,7 +1700,8 @@ async fn branch_delete_run(
     root: String,
     branch: String,
     force: Option<bool>,
-) -> Result<BranchOpResult, String> {
+) -> Result<serde_json::Value, String> {
+    let root_out = clean_dir(&root);
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -1328,15 +1731,28 @@ async fn branch_delete_run(
     if let Some(t) = &res.task {
         notify_status(&app, t);
     }
-    Ok(res)
+    Ok(branch_op_json(&root_out, res))
 }
 
 /// 手动标记分支完成：把分支关联的任务置为已完成，并级联完成它引用的旧任务
 #[tauri::command]
-fn branch_mark_complete(app: AppHandle, root: String, branch: String) -> Result<BranchOpResult, String> {
+fn branch_mark_complete(
+    app: AppHandle,
+    root: String,
+    branch: String,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let t = task_of_branch(&root_p, &branch)
         .ok_or_else(|| format!("该分支未关联任务，无法标记完成：{branch}"))?;
+    if t.status == "running" {
+        return Err("任务正在执行中，请先取消执行或等待结束再标记完成".to_string());
+    }
+    if task::is_done_status(&t.status) {
+        return Err(format!(
+            "任务已是「{}」，无需重复标记完成",
+            task::status_label(&t.status)
+        ));
+    }
     let (saved, cascaded) = task::complete_task(&root_p, &t.id, Some("分支已手动标记完成"))?;
     clear_unattended(&root_p, &t.id);
     for c in &cascaded {
@@ -1344,12 +1760,15 @@ fn branch_mark_complete(app: AppHandle, root: String, branch: String) -> Result<
     }
     notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
-    Ok(BranchOpResult {
-        message: format!("已标记完成：{branch}"),
-        branch,
-        task: Some(saved),
-        cascaded,
-    })
+    Ok(branch_op_json(
+        &root_p,
+        BranchOpResult {
+            message: format!("已标记完成：{branch}"),
+            branch,
+            task: Some(saved),
+            cascaded,
+        },
+    ))
 }
 
 #[tauri::command]
@@ -1397,7 +1816,11 @@ fn memory_save(root: String, patch: MemoryPatch) -> Result<ProjectMemory, String
 
 /// 在任务内确认知识候选：以规范（norm）或共识（consensus）写入知识库，并清空候选
 #[tauri::command]
-fn task_knowledge_confirm(root: String, id: String, kind: Option<String>) -> Result<Task, String> {
+fn task_knowledge_confirm(
+    root: String,
+    id: String,
+    kind: Option<String>,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let cand = t
@@ -1414,20 +1837,22 @@ fn task_knowledge_confirm(root: String, id: String, kind: Option<String>) -> Res
             }
         });
     knowledge::confirm_from_task(&root_p, &t.id, &cand.text, &kind)?;
-    task::update_task(&root_p, &id, |cur| {
+    let saved = task::update_task(&root_p, &id, |cur| {
         cur.knowledge_candidate = None;
     })?
-    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 在任务内忽略知识候选
 #[tauri::command]
-fn task_knowledge_dismiss(root: String, id: String) -> Result<Task, String> {
+fn task_knowledge_dismiss(root: String, id: String) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
-    task::update_task(&root_p, &id, |cur| {
+    let saved = task::update_task(&root_p, &id, |cur| {
         cur.knowledge_candidate = None;
     })?
-    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 // ---------------- 策略与路径 ----------------
@@ -1469,6 +1894,12 @@ fn app_paths(root: Option<String>) -> serde_json::Value {
             .to_string_lossy()
             .to_string()
     };
+    // 探测 / 自检工作区固定在应用数据目录，不落进项目 worktrees，避免污染项目与 Agent 历史
+    let sandbox_dir = |name: &str| {
+        isolation_dir(None, name)
+            .to_string_lossy()
+            .to_string()
+    };
     serde_json::json!({
         "audit_db": coloop_core::audit::default_audit_db_path(),
         "checks_dir": data_dir().join("checks"),
@@ -1478,8 +1909,8 @@ fn app_paths(root: Option<String>) -> serde_json::Value {
             .map(isolation_root)
             .map(|p| p.to_string_lossy().to_string()),
         "managed_dir": dir("_managed"),
-        "probe_dir": dir("_probe"),
-        "check_dir": dir("_check"),
+        "probe_dir": sandbox_dir("_probe"),
+        "check_dir": sandbox_dir("_check"),
     })
 }
 
@@ -1506,6 +1937,15 @@ pub fn run() {
             tasks_list,
             task_upsert,
             task_delete,
+            task_archive,
+            task_archive_finished,
+            task_delete_many,
+            task_recover_orphans,
+            task_cancel,
+            task_resume,
+            gate_config_get,
+            gate_config_save,
+            task_run_gates,
             task_unattended_list,
             task_unattended_set,
             task_dispatch,
