@@ -306,6 +306,52 @@ onUnmounted(() => {
   min-height: 0;
 }
 
+/* 嵌入任务页固定布局：双栏撑满剩余高度，左侧会话列表与右侧详情各自内部滚动 */
+.act-embed > .act-split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.act-embed > .act-split > .act-side,
+.act-embed > .act-split > .act-detail {
+  min-height: 0;
+  height: 100%;
+}
+
+.act-embed > .act-split > .act-side > .act-list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.act-embed > .act-split > .act-detail {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@media (max-width: 820px) {
+  .act-embed > .act-split {
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side,
+  .act-embed > .act-split > .act-detail {
+    height: auto;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side > .act-list {
+    flex: none;
+    max-height: 620px;
+  }
+}
+
 .act-sector-chip {
   display: inline-flex;
   align-items: center;

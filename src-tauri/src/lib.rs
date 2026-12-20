@@ -2,6 +2,7 @@
 
 mod gate;
 mod session;
+mod sysnotify;
 mod taskmeta;
 
 use coloop_core::agent::AgentId;
@@ -37,7 +38,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
-use tauri_plugin_notification::NotificationExt;
 use tokio::sync::oneshot;
 
 struct PendingPerm {
@@ -121,12 +121,7 @@ fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
     for t in tasks {
         let body = format!("「{}」已随关联任务完成", taskmeta::display_title(t));
         let short: String = body.chars().take(180).collect();
-        let _ = app
-            .notification()
-            .builder()
-            .title("CoLoop · 关联任务完成")
-            .body(short)
-            .show();
+        sysnotify::show(app, "CoLoop · 关联任务完成", &short);
     }
 }
 
@@ -158,12 +153,7 @@ fn notify_status(app: &AppHandle, t: &Task) {
         status_notice(&t.status, &taskmeta::display_title(t), t.last_error.as_deref())
     {
         let short: String = body.chars().take(180).collect();
-        let _ = app
-            .notification()
-            .builder()
-            .title(title)
-            .body(short)
-            .show();
+        sysnotify::show(app, &title, &short);
     }
 }
 
@@ -318,16 +308,15 @@ fn make_ask_handler(
                 format!("{tool_label} 请求{kind_label}权限：{detail}")
             };
             let short: String = body.chars().take(180).collect();
-            let _ = app
-                .notification()
-                .builder()
-                .title(if sector_outside {
+            sysnotify::show(
+                &app,
+                if sector_outside {
                     "CoLoop · 跨出板块申请"
                 } else {
                     "CoLoop · 权限请求"
-                })
-                .body(short)
-                .show();
+                },
+                &short,
+            );
             let payload = serde_json::json!({
                 "id": req_id,
                 "taskId": task_id,
@@ -374,6 +363,7 @@ async fn dispatch_to_agent(
     resume: Option<String>,
     cancel: Option<session::CancelToken>,
     conn: Option<session::ConnectionHandle>,
+    read_only: bool,
 ) -> RunOutcome {
     let audit = AuditStore::open_default().ok().map(Arc::new);
     let policy = Policy::load_for_workspace(policy_root);
@@ -382,13 +372,27 @@ async fn dispatch_to_agent(
     let _ = std::fs::create_dir_all(&managed);
     let env = setup_env(agent, &managed);
 
-    if unattended {
+    if unattended && !read_only {
         gate.lock().unwrap().unlimited.insert(
             key.clone(),
             "无人值守模式：自动放行所有操作，不再询问".to_string(),
         );
     }
-    let ask_handler = make_ask_handler(app.clone(), gate.clone(), task_id.clone(), key.clone());
+    // 只读任务（询问）：除策略自动放行的只读操作外，其余权限请求一律拒绝，不改文件也不弹窗
+    let ask_handler: AskHandler = if read_only {
+        Arc::new(|p: AskPrompt| {
+            Box::pin(async move {
+                let what = p.title.trim().to_string();
+                AskAnswer::deny(if what.is_empty() {
+                    "询问任务只读：不修改文件".to_string()
+                } else {
+                    format!("询问任务只读：不修改文件（{what}）")
+                })
+            })
+        })
+    } else {
+        make_ask_handler(app.clone(), gate.clone(), task_id.clone(), key.clone())
+    };
 
     // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
     let on_event: Option<EventHandler> = task_id.map(|tid| {
@@ -529,6 +533,7 @@ async fn run_task(
         None,
         None,
         None,
+        false,
     )
     .await;
     Ok(outcome)
@@ -885,6 +890,17 @@ fn task_upsert(
         };
     }
     t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
+    if taskmeta::is_inquiry_category(&category) {
+        // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
+        t.sectors.clear();
+        t.sector = None;
+        t.sector_mode = "fixed".to_string();
+        t.sector_approved = false;
+        t.proposal = None;
+        if t.status == "awaiting_approval" {
+            t.status = "draft".to_string();
+        }
+    }
     let list = task::upsert_task(&root_p, &t)?;
     let saved_id = if is_new {
         list.first().map(|x| x.id.clone())
@@ -1167,6 +1183,9 @@ async fn task_propose(
     if t.status == "running" {
         return Err("任务正在执行中".to_string());
     }
+    if taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category) {
+        return Err("询问任务只读回答，不涉及板块，无需评估".to_string());
+    }
     let info = scan_project(&root_p);
     let mut table = String::new();
     for s in &info.sectors {
@@ -1251,6 +1270,20 @@ fn task_approve(
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    if taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category) {
+        // 询问任务不涉及板块：审批不写入任何板块，直接回到草稿
+        t.sectors.clear();
+        t.sector = None;
+        t.sector_mode = "fixed".to_string();
+        t.sector_approved = false;
+        t.proposal = None;
+        if t.status == "awaiting_approval" {
+            t.status = "draft".to_string();
+        }
+        t.updated_at = chrono::Utc::now().timestamp();
+        let _ = task::upsert_task(&root_p, &t)?;
+        return Ok(taskmeta::enrich_task(&root_p, &t));
+    }
     let info = scan_project(&root_p);
     let chosen: Vec<String> = match sectors {
         Some(v) => v,
@@ -1326,35 +1359,41 @@ async fn task_dispatch_impl(
     ensure_agent_ready(agent)?;
     workbuddy_guard(agent, &root_p)?;
 
+    // 询问分类：只读回答，不修改文件、不涉及板块、不建分支
+    let inquiry = taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category);
+
     // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
     let info = scan_project(&root_p);
-    let agent_mode = t.sector_mode == "agent";
-    if agent_mode && !t.sector_approved {
-        return Err("该任务由 Agent 决定板块：请先让 Agent 评估并审批后再开工".to_string());
-    }
-    let mut chosen_ids: Vec<String> = t.sectors.clone();
-    if chosen_ids.is_empty() {
-        if let Some(s) = &t.sector {
-            if !s.trim().is_empty() {
-                chosen_ids.push(s.clone());
+    let mut chosen_ids: Vec<String> = Vec::new();
+    let mut scope_dirs: Vec<String> = Vec::new();
+    if !inquiry {
+        let agent_mode = t.sector_mode == "agent";
+        if agent_mode && !t.sector_approved {
+            return Err("该任务由 Agent 决定板块：请先让 Agent 评估并审批后再开工".to_string());
+        }
+        chosen_ids = t.sectors.clone();
+        if chosen_ids.is_empty() {
+            if let Some(s) = &t.sector {
+                if !s.trim().is_empty() {
+                    chosen_ids.push(s.clone());
+                }
             }
         }
-    }
-    let mut scope_dirs: Vec<String> = Vec::new();
-    for sid in &chosen_ids {
-        let sec = info
-            .sectors
-            .iter()
-            .find(|s| s.id == *sid)
-            .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
-        for d in sec.scope_dirs() {
-            if !scope_dirs.contains(&d) {
-                scope_dirs.push(d);
+        for sid in &chosen_ids {
+            let sec = info
+                .sectors
+                .iter()
+                .find(|s| s.id == *sid)
+                .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
+            for d in sec.scope_dirs() {
+                if !scope_dirs.contains(&d) {
+                    scope_dirs.push(d);
+                }
             }
         }
     }
     // 冲突解决会话：把冲突文件所在目录临时追加进沙箱范围（取父目录，根目录文件用 "."）
-    let merge_state = if resume_mode {
+    let merge_state = if resume_mode && !inquiry {
         taskmeta::get(&root_p, &id).merge_state
     } else {
         None
@@ -1373,10 +1412,16 @@ async fn task_dispatch_impl(
     }
     t.sectors = chosen_ids.clone();
     t.sector = chosen_ids.first().cloned();
+    if inquiry {
+        t.sector_mode = "fixed".to_string();
+    }
 
     // 任务分支与 worktree
     let git = is_git_repo(&root_p);
-    let (branch, worktree, run_ws) = if git {
+    let (branch, worktree, run_ws) = if inquiry {
+        // 询问任务直接在主工作区只读执行：不建分支也不建 worktree
+        (None, None, root_p.clone())
+    } else if git {
         let wt_root = isolation_root(&root_p);
         let (b, wt) = ensure_task_worktree(&root_p, t.sector.as_deref(), &t.id, &wt_root)?;
         // 新 worktree 里没有 .project-os；策略文件从主工作区读取（相对路径一致）
@@ -1387,17 +1432,22 @@ async fn task_dispatch_impl(
     };
 
     // 项目知识库：只注入通用约定 + 本任务所选板块的约定；正文写进 Agent 工作区
-    let mut sector_names: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
-    for s in &info.sectors {
-        sector_names.insert(s.id.clone(), s.name.clone());
-    }
-    let kb_scope: Option<&[String]> = if chosen_ids.is_empty() {
+    // 询问任务只读：不写任何文件，直接引用主工作区里已有的知识库
+    let kb_file = if inquiry {
         None
     } else {
-        Some(chosen_ids.as_slice())
+        let mut sector_names: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+        for s in &info.sectors {
+            sector_names.insert(s.id.clone(), s.name.clone());
+        }
+        let kb_scope: Option<&[String]> = if chosen_ids.is_empty() {
+            None
+        } else {
+            Some(chosen_ids.as_slice())
+        };
+        knowledge::write_prompt_file_for(&root_p, &run_ws, kb_scope, &sector_names)
+            .map_err(|e| format!("准备项目知识库失败：{e}"))?
     };
-    let kb_file = knowledge::write_prompt_file_for(&root_p, &run_ws, kb_scope, &sector_names)
-        .map_err(|e| format!("准备项目知识库失败：{e}"))?;
 
     let prev_error = t.last_error.clone();
     t.status = "running".to_string();
@@ -1414,7 +1464,9 @@ async fn task_dispatch_impl(
     let run_model = chosen_model.or_else(|| agent.default_model());
     t.model = run_model.clone();
     t.worktree = worktree.as_ref().map(|p| p.to_string_lossy().to_string());
-    t.note = if git {
+    t.note = if inquiry {
+        Some("询问任务：只读回答，不修改文件、不涉及板块，不建任务分支".to_string())
+    } else if git {
         None
     } else {
         Some("当前项目不是 Git 仓库：直接在工作区执行，不建任务分支".to_string())
@@ -1432,7 +1484,12 @@ async fn task_dispatch_impl(
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
-    if kb_file.is_some() {
+    if inquiry {
+        prompt = format!(
+            "这是一次只读的询问任务：只回答问题或给出建议，不要修改任何文件，也不要执行会改动文件的命令。\n\n{prompt}"
+        );
+    }
+    if kb_file.is_some() || (inquiry && root_p.join(knowledge::PROMPT_FILE).exists()) {
         prompt.push_str("\n\n");
         prompt.push_str(&knowledge::prompt_instruction());
     }
@@ -1502,10 +1559,14 @@ async fn task_dispatch_impl(
             }
         }
         if !ctx.is_empty() {
-            prompt.push_str(&format!(
-                "\n关联任务背景（这些旧任务由本任务一并处理，本任务完成后它们会被一并标记为已完成；若存在分支冲突或状态异常请一并修复）：\n{}",
-                ctx
-            ));
+            if inquiry {
+                prompt.push_str(&format!("\n关联任务背景（仅供参考）：\n{ctx}"));
+            } else {
+                prompt.push_str(&format!(
+                    "\n关联任务背景（这些旧任务由本任务一并处理，本任务完成后它们会被一并标记为已完成；若存在分支冲突或状态异常请一并修复）：\n{}",
+                    ctx
+                ));
+            }
         }
     }
 
@@ -1534,7 +1595,7 @@ async fn task_dispatch_impl(
 
     let gate = state.gate.clone();
     let key = format!("task:{}", id);
-    let unattended = load_unattended(&root_p).iter().any(|x| x == &id);
+    let unattended = !inquiry && load_unattended(&root_p).iter().any(|x| x == &id);
     let thought = match (
         t.thought_config_id.clone(),
         t.thought_level.clone(),
@@ -1573,6 +1634,7 @@ async fn task_dispatch_impl(
         resume_session,
         Some(cancel),
         Some(conn),
+        inquiry,
     )
     .await;
     state.running.lock().unwrap().remove(&id);
@@ -1608,10 +1670,13 @@ async fn task_dispatch_impl(
     // 收尾：提交改动、判定状态；知识候选留在任务里（由任务页确认或忽略），不直接写入知识库
     let mut note_parts: Vec<String> = Vec::new();
     let mut changed_files: Vec<String> = Vec::new();
-    if !git {
+    if inquiry {
+        note_parts.push("询问任务：只读回答，不修改文件、不涉及板块".to_string());
+    }
+    if !git && !inquiry {
         note_parts.push("非 Git 仓库：未建任务分支".to_string());
     }
-    if resolve_error.is_none() {
+    if resolve_error.is_none() && !inquiry {
         if let (Some(b), Some(wt)) = (&branch, &worktree) {
             match commit_task_worktree(&root_p, wt, b, &format!("task({}): {}", t.id, t.title)) {
                 Ok(CommitOutcome {
@@ -1637,12 +1702,12 @@ async fn task_dispatch_impl(
         "review"
     };
 
-    if next_status == "review" {
+    if next_status == "review" && !inquiry {
         t.knowledge_candidate = Some(task::make_knowledge_candidate(&t.title, &t.goal));
     }
 
     // 收尾按 id 回读最新任务再写入结果：执行期间用户可能编辑了任务或并行完成了其他任务
-    let candidate = if next_status == "review" {
+    let candidate = if next_status == "review" && !inquiry {
         t.knowledge_candidate.clone()
     } else {
         None
@@ -1730,8 +1795,8 @@ async fn task_dispatch_impl(
             let _ = knowledge::mark_sector_for_review(&root_p, &big, &note);
         }
     }
-    // 如果任务在执行期间被手动标记完成，结束后补做引用级联
-    if task::is_done_status(&saved.status) {
+    // 如果任务在执行期间被手动标记完成，结束后补做引用级联（询问任务只读，不改动其它任务）
+    if !inquiry && task::is_done_status(&saved.status) {
         if let Ok(cascaded) = task::cascade_referenced(&root_p, &id) {
             for c in &cascaded {
                 clear_unattended(&root_p, &c.id);

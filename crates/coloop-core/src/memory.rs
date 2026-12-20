@@ -1,7 +1,7 @@
 //! 项目记忆：`.project-os/memory.json`（随 Git 版本化）。
 //!
 //! 记住每个项目上次的选择：默认 Agent、各 Agent 的模型与思考强度、权限确认超时、
-//! 板块决定方式与板块、无人值守开关、分支页筛选。新建任务时直接回填，不必每次重选。
+//! 板块决定方式（chip，不记具体板块）、无人值守开关、分支页筛选。新建任务时直接回填，不必每次重选。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -35,12 +35,9 @@ pub struct ProjectMemory {
     /// 权限确认超时（秒）
     #[serde(default)]
     pub ask_timeout_secs: Option<u64>,
-    /// 板块决定方式：fixed | agent
+    /// 板块决定方式：fixed | agent（只记到 chip，不记具体板块）
     #[serde(default)]
     pub sector_mode: Option<String>,
-    /// 上次选的板块 id
-    #[serde(default)]
-    pub sectors: Vec<String>,
     /// 新建任务时「无人值守模式」是否打开
     #[serde(default)]
     pub unattended: Option<bool>,
@@ -66,8 +63,6 @@ pub struct MemoryPatch {
     pub ask_timeout_secs: Option<u64>,
     #[serde(default)]
     pub sector_mode: Option<String>,
-    #[serde(default)]
-    pub sectors: Option<Vec<String>>,
     #[serde(default)]
     pub unattended: Option<bool>,
     #[serde(default)]
@@ -143,17 +138,6 @@ pub fn apply_patch(root: &Path, patch: &MemoryPatch) -> Result<ProjectMemory, St
             _ => mem.sector_mode,
         };
     }
-    if let Some(list) = &patch.sectors {
-        let mut out: Vec<String> = vec![];
-        for s in list {
-            if let Some(v) = clean_opt(s) {
-                if !out.contains(&v) {
-                    out.push(v);
-                }
-            }
-        }
-        mem.sectors = out;
-    }
     if let Some(v) = patch.unattended {
         mem.unattended = Some(v);
     }
@@ -194,7 +178,6 @@ mod tests {
                 default_agent: Some("opencode".into()),
                 ask_timeout_secs: Some(5),
                 sector_mode: Some("agent".into()),
-                sectors: Some(vec!["src".into(), " ".into(), "src".into()]),
                 unattended: Some(true),
                 ..Default::default()
             },
@@ -203,7 +186,6 @@ mod tests {
         assert_eq!(mem.default_agent.as_deref(), Some("opencode"));
         assert_eq!(mem.ask_timeout_secs, Some(MIN_ASK_TIMEOUT_SECS));
         assert_eq!(mem.sector_mode.as_deref(), Some("agent"));
-        assert_eq!(mem.sectors, vec!["src".to_string()]);
         assert_eq!(mem.unattended, Some(true));
         assert_eq!(resolve_ask_timeout(&root, None), MIN_ASK_TIMEOUT_SECS);
         assert_eq!(resolve_ask_timeout(&root, Some(300)), 300);
