@@ -414,6 +414,7 @@ onUnmounted(() => {
           :key="`badge-${t.id}`"
           :for="`nav-${t.id}`"
           :title="`${badgeOf(t.id)} 个未完成的活跃会话`"
+          position="after"
         >
           {{ badgeOf(t.id) }}
         </m3e-badge>
@@ -706,9 +707,8 @@ onUnmounted(() => {
   --m3e-nav-rail-expanded-width: 100%;
   --m3e-nav-rail-top-space: 0;
   --m3e-nav-rail-bottom-space: 0;
-  --m3e-nav-rail-inline-padding: 0;
+  --m3e-nav-rail-inline-padding: 0.5rem;
   --m3e-nav-bar-container-color: transparent;
-  --m3e-nav-rail-expanded-item-height: 48px;
   flex: none;
 }
 
