@@ -1,5 +1,77 @@
 [
   {
+    "id": "t-93ea09f3",
+    "title": "1.为对应agent平台条件调整项目操作按钮的禁用状态，如D…",
+    "goal": "1.为对应agent平台条件调整项目操作按钮的禁用状态，如DSH (DeepSeek Harness) 不支持恢复历史会话（未声明 session/load 能力），那就用disabled禁用继续对话按钮\n2.地图页面的筛选按钮区域没有替换完全为m3e按钮，分组按钮用button-group，而且按钮是有toggle属性的",
+    "acceptance": [],
+    "agent": "workbuddy",
+    "model": "deepseek-v4.1-flash",
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "src-composables"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "src-composables"
+      ],
+      "raw": "[\"src-components\", \"src-composables\"][\"src-components\", \"src-composables\"]",
+      "at": 1797778059
+    },
+    "status": "review",
+    "created_at": 1797778050,
+    "updated_at": 1797778369,
+    "session_id": "49c3eb52-08ba-47b6-8502-7d5352f30562",
+    "branch": "task/src-components/t-93ea09f3",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-93ea09f3",
+    "note": "已提交 1 个改动文件到 task/src-components/t-93ea09f3；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93ea09f3",
+    "last_reply": "已完成：在 `TasksView.vue` 中，回复 tab 现在仅在当前任务存在非空 `last_reply` 时显示；它出现时会排在其他 tab 前面，顺序为「回复、概览、工作」，没有回复时只显示「概览、工作」。没有回复时，程序会自动切回「概览」；回复面板本身也同步加上了 `v-if=\"hasReply\"`。\n\n`TasksView.vue` 已通过 `@vue/compiler-sfc` 的脚本与模板编译检查。已完成：在 `TasksView.vue` 中，回复 tab 现在仅在当前任务存在非空 `last_reply` 时显示；它出现时会排在其他 tab 前面，顺序为「回复、概览、工作」，没有回复时只显示「概览、工作」。没有回复时，程序会自动切回「概览」；回复面板本身也同步加上了 `v-if=\"hasReply\"`。\n\n`TasksView.vue` 已通过 `@vue/compiler-sfc` 的脚本与模板编译检查。",
+    "last_error": null,
+    "changed_files": [
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「1.为对应agent平台条件调整项目操作按钮的禁用状态，如D…」完成：1.为对应agent平台条件调整项目操作按钮的禁用状态，如DSH (DeepSeek Harness) 不支持恢复历史会话（未声明 session/load 能力），那就用disabled禁用继续对话按钮 2.地图页面的筛选按钮区域没有替换",
+      "kind": "norm",
+      "at": 1797778369
+    }
+  },
+  {
+    "id": "t-93ddb9dd",
+    "title": "豆包CLI一直无法正常工作，重新登录也不行。排查原因",
+    "goal": "豆包CLI一直无法正常工作，重新登录也不行。排查原因",
+    "acceptance": [],
+    "agent": "dsh",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "failed",
+    "created_at": 1797777139,
+    "updated_at": 1797777881,
+    "session_id": "9c3ed807-c55b-4183-a7cc-c36de9d01f59",
+    "branch": null,
+    "worktree": null,
+    "note": "询问任务：只读回答，不修改文件、不涉及板块",
+    "last_reply": null,
+    "last_error": "DSH (DeepSeek Harness) 不支持恢复历史会话（未声明 session/load 能力），请改用「重新派发」",
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
     "id": "t-93999a79",
     "title": "接替修复",
     "goal": "接替修复引用",
@@ -57,13 +129,13 @@
       "raw": "[\"src-tauri\",\"src-composables\"]",
       "at": 1797773675
     },
-    "status": "review",
+    "status": "completed",
     "created_at": 1797772042,
-    "updated_at": 1797775992,
+    "updated_at": 1797776504,
     "session_id": "ses_d6c5651f2ffeMk6QLXn6ZGHSsv",
     "branch": "task/general/t-93903486",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-93903486",
-    "note": "已提交 1 个改动文件到 task/general/t-93903486；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93903486",
+    "note": "已提交 1 个改动文件到 task/general/t-93903486；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93903486；已手动标记完成",
     "last_reply": "I'll start by reading the project knowledge base and understanding the current state.\n\n已完成两处修复，改动落在 `src-tauri/src/lib.rs` 和 `src-tauri/src/session.rs` 两个文件中。\n\n- **续聊与插话提示词精简**：在续聊（`resume_mode`）和断线重连时，提示词只保留续跑说明或补充说明，不再拼接原任务说明；插话提示词本身只包含插话内容。另外，当任务没有历史会话可续时，冲突解决提示词会单独带上任务目标。\n- **重启后会话可继续、任务可关闭**：\n  - 拿到 `session_id` 后立即写入任务文件（回调按会话去重）。\n  - 关闭窗口时先取消正在运行的任务，并等待它们把最终状态写入文件（最多约 15 秒；超时后直接放行，避免窗口关不掉）；关闭期间拒绝派发新任务。\n  - 打开项目或启动时统一回收孤立的 `running` 任务：标记为失败、写入 `ended_at`、清理无人值守状态；如果任务已有会话，就向审计库写入 `connection` 失败事件并推送 `task-event`，使重启后会话仍可检测，任务可继续会话、标记完成或归档。\n  - 提前占用执行槽位并用 `RunningGuard` 统一清理，避免刚派发的任务被回收逻辑误判。\n\n验证：`cargo check` 退出码 0；`cargo test --lib` 10 项全部通过；本次产生的临时 diff 文件已删除。\n\n备注：`docs/task-control-and-gates.md` 第 51 行仍写“续聊指令之后附上原任务说明”，该描述已过时，但文档不在允许修改的路径范围内，未改动。",
     "last_error": null,
     "changed_files": [
