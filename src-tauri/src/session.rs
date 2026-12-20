@@ -128,6 +128,298 @@ async fn wait_cancelled(tok: Option<&CancelToken>) {
     }
 }
 
+/// 连接中断后的自动重连上限
+pub const RECONNECT_MAX_ATTEMPTS: u32 = 3;
+/// 刷新检测时判定会话「无响应」的静默阈值（秒）
+pub const STALE_ACTIVITY_SECS: u64 = 120;
+
+/// 连接状态快照（供任务页 / 刷新检测 / 活动页展示）
+#[derive(Clone, serde::Serialize)]
+pub struct ConnectionSnapshot {
+    pub agent: String,
+    /// connecting | connected | reconnecting | lost | failed
+    pub status: String,
+    pub message: String,
+    /// 已成功重连的次数
+    pub attempt: u32,
+    pub session_id: String,
+    pub last_error: Option<String>,
+    pub last_activity_secs: u64,
+    /// 正在等待用户确认权限的请求数（此时无事件属正常，不应判定为掉线）
+    pub waiting_input: u64,
+    pub updated_at: String,
+}
+
+#[derive(Default)]
+struct ConnInner {
+    agent: Mutex<String>,
+    status: Mutex<String>,
+    message: Mutex<String>,
+    attempt: Mutex<u32>,
+    last_error: Mutex<Option<String>>,
+    session_id: Mutex<String>,
+    last_activity: Mutex<Option<std::time::Instant>>,
+    waiting_input: AtomicU64,
+    updated_at: Mutex<String>,
+    recheck_seq: AtomicU64,
+    recheck_reason: Mutex<Option<String>>,
+    recheck_notify: tokio::sync::Notify,
+}
+
+/// 连接状态句柄：每个任务一份，由会话执行器更新；刷新检测时读取快照并可按需触发立即重连
+#[derive(Clone)]
+pub struct ConnectionHandle(Arc<ConnInner>);
+
+impl Default for ConnectionHandle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ConnectionHandle {
+    pub fn new() -> Self {
+        let inner = ConnInner::default();
+        *inner.status.lock().unwrap() = "connecting".to_string();
+        *inner.message.lock().unwrap() = "正在连接 Agent 平台".to_string();
+        *inner.updated_at.lock().unwrap() = chrono::Utc::now().to_rfc3339();
+        Self(Arc::new(inner))
+    }
+
+    pub fn set_agent(&self, agent: &str) {
+        if !agent.trim().is_empty() {
+            *self.0.agent.lock().unwrap() = agent.to_string();
+        }
+    }
+
+    fn set_status(&self, status: &str, message: String) {
+        *self.0.status.lock().unwrap() = status.to_string();
+        *self.0.message.lock().unwrap() = message;
+        *self.0.updated_at.lock().unwrap() = chrono::Utc::now().to_rfc3339();
+    }
+
+    /// 收到任意 Agent 事件 / 权限请求时刷新「最近活动」时间
+    pub fn touch(&self) {
+        *self.0.last_activity.lock().unwrap() = Some(std::time::Instant::now());
+    }
+
+    fn begin_wait_input(&self) {
+        self.0.waiting_input.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+    }
+
+    fn end_wait_input(&self) {
+        let _ = self
+            .0
+            .waiting_input
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| {
+                Some(v.saturating_sub(1))
+            });
+        self.touch();
+    }
+
+    fn waiting_input(&self) -> u64 {
+        self.0.waiting_input.load(Ordering::SeqCst)
+    }
+
+    fn set_session(&self, sid: &str) {
+        if !sid.trim().is_empty() {
+            *self.0.session_id.lock().unwrap() = sid.to_string();
+        }
+    }
+
+    fn mark_connected(&self, sid: &str, attempt: u32) {
+        self.set_session(sid);
+        self.touch();
+        *self.0.attempt.lock().unwrap() = attempt;
+        *self.0.last_error.lock().unwrap() = None;
+        if attempt > 0 {
+            self.set_status(
+                "connected",
+                format!("已重新连接 Agent 平台（第 {attempt} 次重连成功）"),
+            );
+        } else {
+            self.set_status("connected", "已连接 Agent 平台".to_string());
+        }
+    }
+
+    fn mark_lost(&self, reason: &str) {
+        *self.0.last_error.lock().unwrap() = Some(reason.to_string());
+        self.set_status(
+            "lost",
+            format!("与 Agent 平台的连接中断：{}", short_reason(reason)),
+        );
+    }
+
+    fn mark_reconnecting(&self, attempt: u32, reason: &str) {
+        *self.0.attempt.lock().unwrap() = attempt;
+        *self.0.last_error.lock().unwrap() = Some(reason.to_string());
+        self.set_status(
+            "reconnecting",
+            format!("正在重新连接 Agent 平台（第 {attempt}/{RECONNECT_MAX_ATTEMPTS} 次）"),
+        );
+    }
+
+    fn mark_failed(&self, reason: &str) {
+        *self.0.last_error.lock().unwrap() = Some(reason.to_string());
+        self.set_status(
+            "failed",
+            format!("Agent 平台连接不可用：{}", short_reason(reason)),
+        );
+    }
+
+    pub fn snapshot(&self) -> ConnectionSnapshot {
+        let last_secs = self
+            .0
+            .last_activity
+            .lock()
+            .unwrap()
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0);
+        ConnectionSnapshot {
+            agent: self.0.agent.lock().unwrap().clone(),
+            status: self.0.status.lock().unwrap().clone(),
+            message: self.0.message.lock().unwrap().clone(),
+            attempt: *self.0.attempt.lock().unwrap(),
+            session_id: self.0.session_id.lock().unwrap().clone(),
+            last_error: self.0.last_error.lock().unwrap().clone(),
+            last_activity_secs: last_secs,
+            waiting_input: self.0.waiting_input.load(Ordering::SeqCst),
+            updated_at: self.0.updated_at.lock().unwrap().clone(),
+        }
+    }
+
+    /// 手动检测要求立即重连：记录原因并唤醒主循环 / 重连退避等待
+    pub fn request_reconnect(&self, reason: &str) {
+        *self.0.recheck_reason.lock().unwrap() = Some(reason.to_string());
+        self.0.recheck_seq.fetch_add(1, Ordering::SeqCst);
+        self.0.recheck_notify.notify_waiters();
+    }
+
+    fn recheck_seq(&self) -> u64 {
+        self.0.recheck_seq.load(Ordering::SeqCst)
+    }
+
+    fn take_recheck(&self) -> Option<String> {
+        self.0.recheck_reason.lock().unwrap().take()
+    }
+
+    async fn recheck_after(&self, seen: &mut u64) {
+        loop {
+            let notified = self.0.recheck_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let cur = self.0.recheck_seq.load(Ordering::SeqCst);
+            if cur != *seen {
+                *seen = cur;
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+/// 截断成单行短原因，用于事件文案与任务错误
+fn short_reason(raw: &str) -> String {
+    let cleaned = raw.replace(['\r', '\n', '\t'], " ");
+    let one = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short: String = one.chars().take(160).collect();
+    if short.is_empty() {
+        "原因未知".to_string()
+    } else {
+        short
+    }
+}
+
+/// 判断错误文本是否属于「Agent 平台 / 本地电脑连接」类中断
+pub fn is_connection_loss_text(raw: &str) -> bool {
+    let s = raw.to_lowercase();
+    const NEEDLES: &[&str] = &[
+        "本地电脑",
+        "失去连接",
+        "连接断开",
+        "连接已断开",
+        "连接中断",
+        "断开连接",
+        "重新连接",
+        "重连",
+        "断线",
+        "离线",
+        "网络错误",
+        "网络异常",
+        "网络连接",
+        "disconnected",
+        "connection lost",
+        "connection closed",
+        "connection reset",
+        "connection refused",
+        "connection aborted",
+        "broken pipe",
+        "unexpected eof",
+        "stream closed",
+        "channel closed",
+        "transport closed",
+        "peer closed",
+        "offline",
+        "network error",
+        "network is unreachable",
+        "timed out",
+        "timeout",
+        "os error 10053",
+        "os error 10054",
+        "os error 10060",
+    ];
+    NEEDLES.iter().any(|n| s.contains(n))
+}
+
+fn reconnect_max_attempts() -> u32 {
+    std::env::var("COLOOP_RECONNECT_MAX_ATTEMPTS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .unwrap_or(RECONNECT_MAX_ATTEMPTS)
+}
+
+fn reconnect_delay(attempt: u32) -> Duration {
+    if let Ok(ms) = std::env::var("COLOOP_RECONNECT_BACKOFF_MS") {
+        if let Ok(v) = ms.trim().parse::<u64>() {
+            return Duration::from_millis(v.max(1).saturating_mul(attempt as u64 + 1));
+        }
+    }
+    let secs = 2u64.saturating_mul(1u64 << attempt.min(4));
+    Duration::from_secs(secs)
+}
+
+/// 把连接事件写入审计库并推到实时事件流（agent 对话 / 活动页可见）
+#[allow(clippy::too_many_arguments)]
+fn emit_connection_event(
+    audit: &Option<Arc<coloop_core::audit::AuditStore>>,
+    on_event: &Option<EventHandler>,
+    agent_id: &str,
+    session_id: &str,
+    phase: &str,
+    message: &str,
+    attempt: u32,
+    reason: Option<&str>,
+) {
+    let payload = json!({
+        "kind": "connection",
+        "phase": phase,
+        "message": message,
+        "attempt": attempt,
+        "maxAttempts": RECONNECT_MAX_ATTEMPTS,
+        "reason": reason,
+        "sessionId": session_id,
+    })
+    .to_string();
+    if let Some(a) = audit {
+        if !session_id.trim().is_empty() {
+            a.record_event(session_id, agent_id, "connection", &payload);
+        }
+    }
+    if let Some(h) = on_event {
+        h(session_id, "connection", &payload);
+    }
+}
+
 struct State {
     agent_id: String,
     policy: Policy,
@@ -298,12 +590,204 @@ fn pick_option(params: &Value, want_allow: bool) -> Option<String> {
     })
 }
 
+struct AttemptResult {
+    outcome: RunOutcome,
+    connection_lost: bool,
+    loss_reason: String,
+}
+
 /// 执行一次会话：`resume` 为 None 时新建会话，为 Some(session_id) 时用 `session/load` 续聊。
+/// 途中若检测到 Agent 平台 / 本地电脑连接中断，会自动重连（沿用原会话续聊）并把连接事件写入事件流。
 pub async fn run_session_ext(
     req: RunRequest,
     resume: Option<String>,
     cancel: Option<CancelToken>,
+    conn: Option<ConnectionHandle>,
 ) -> RunOutcome {
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let conn = conn.unwrap_or_default();
+    let agent_id = req.agent.id().to_string();
+    conn.set_agent(&agent_id);
+    let max_attempts = reconnect_max_attempts();
+    let quiet = req.quiet;
+
+    let mut acc_text = String::new();
+    let mut acc_perms: Vec<PermRecord> = vec![];
+    let mut acc_updates = 0usize;
+    let mut acc_session = String::new();
+    let mut stop_reason = String::new();
+    let final_error: Option<String>;
+    let mut attempt: u32 = 0;
+    let mut resume_now = resume.clone();
+    let mut prompt_now = req.prompt.clone();
+
+    loop {
+        let res = run_once(
+            &req,
+            resume_now.clone(),
+            prompt_now.clone(),
+            cancel.clone(),
+            conn.clone(),
+            attempt,
+        )
+        .await;
+        // 事件挂在会话 id 下：优先本次尝试拿到的，其次此前累计的
+        let ev_sid = if !res.outcome.session_id.trim().is_empty() {
+            res.outcome.session_id.clone()
+        } else {
+            acc_session.clone()
+        };
+        acc_updates += res.outcome.updates;
+        acc_perms.extend(res.outcome.perms.clone());
+        if !res.outcome.assistant_text.is_empty() {
+            if !acc_text.is_empty() && !acc_text.ends_with('\n') {
+                acc_text.push_str("\n\n");
+            }
+            acc_text.push_str(&res.outcome.assistant_text);
+        }
+        if !res.outcome.session_id.trim().is_empty() {
+            acc_session = res.outcome.session_id.clone();
+        }
+        if !res.outcome.stop_reason.is_empty() {
+            stop_reason = res.outcome.stop_reason.clone();
+        }
+
+        let cancelled = cancel.as_ref().is_some_and(|c| c.is_cancelled());
+        if cancelled {
+            final_error = None;
+            if !stop_reason.starts_with("Cancelled") {
+                stop_reason = "Cancelled（用户取消）".to_string();
+            }
+            break;
+        }
+        if res.outcome.error.is_none() && !res.connection_lost {
+            final_error = None;
+            break;
+        }
+
+        let full_reason = if res.loss_reason.trim().is_empty() {
+            res.outcome
+                .error
+                .clone()
+                .unwrap_or_else(|| "连接中断".to_string())
+        } else {
+            res.loss_reason.clone()
+        };
+        let short = short_reason(&full_reason);
+
+        if res.connection_lost && attempt < max_attempts {
+            let next = attempt + 1;
+            conn.mark_lost(&full_reason);
+            emit_connection_event(
+                &req.audit,
+                &req.on_event,
+                &agent_id,
+                &ev_sid,
+                "lost",
+                &format!("Agent 平台连接中断：{short}；准备第 {next}/{max_attempts} 次重连"),
+                next,
+                Some(&short),
+            );
+            if !quiet {
+                eprintln!("[conn] 连接中断：{short}；{next}/{max_attempts} 后重连");
+            }
+            // 退避等待：用户取消则停止；刷新检测要求立即重连则提前结束等待
+            if !wait_retry(reconnect_delay(attempt), cancel.as_ref(), &conn).await {
+                final_error = None;
+                if !stop_reason.starts_with("Cancelled") {
+                    stop_reason = "Cancelled（用户取消）".to_string();
+                }
+                break;
+            }
+            conn.mark_reconnecting(next, &full_reason);
+            emit_connection_event(
+                &req.audit,
+                &req.on_event,
+                &agent_id,
+                &ev_sid,
+                "reconnecting",
+                &format!("正在重新连接 Agent 平台（第 {next}/{max_attempts} 次）"),
+                next,
+                Some(&short),
+            );
+            attempt = next;
+            if !acc_session.trim().is_empty() {
+                // 已建立过会话：用 session/load 续聊，让 Agent 从中断处接着做
+                resume_now = Some(acc_session.clone());
+                prompt_now = format!(
+                    "与 Agent 平台的连接中途断开（{short}）。请沿用原会话上下文继续完成尚未完成的任务，不要重复已经完成的修改与操作。\n\n原任务说明与约束（供参考）：\n{}",
+                    req.prompt
+                );
+            } else {
+                resume_now = resume.clone();
+                prompt_now = req.prompt.clone();
+            }
+            continue;
+        }
+
+        // 非连接类错误，或重连次数用尽
+        if res.connection_lost {
+            conn.mark_failed(&full_reason);
+            emit_connection_event(
+                &req.audit,
+                &req.on_event,
+                &agent_id,
+                &ev_sid,
+                "failed",
+                &format!("重新连接失败：已尝试 {attempt} 次，{short}"),
+                attempt,
+                Some(&short),
+            );
+            final_error = Some(format!(
+                "Agent 平台连接中断，已重连 {attempt} 次仍失败：{short}"
+            ));
+        } else {
+            let err = res
+                .outcome
+                .error
+                .clone()
+                .unwrap_or_else(|| "执行失败".to_string());
+            conn.mark_failed(&err);
+            final_error = res.outcome.error.clone();
+        }
+        break;
+    }
+
+    RunOutcome {
+        session_id: acc_session,
+        stop_reason,
+        assistant_text: acc_text,
+        perms: acc_perms,
+        updates: acc_updates,
+        started_at,
+        ended_at: chrono::Utc::now().to_rfc3339(),
+        error: final_error,
+    }
+}
+
+async fn wait_retry(delay: Duration, cancel: Option<&CancelToken>, conn: &ConnectionHandle) -> bool {
+    let mut seen = conn.recheck_seq();
+    let deadline = tokio::time::Instant::now() + delay;
+    loop {
+        tokio::select! {
+            _ = wait_cancelled(cancel) => return false,
+            _ = conn.recheck_after(&mut seen) => {
+                let _ = conn.take_recheck();
+                return true;
+            }
+            _ = tokio::time::sleep_until(deadline) => return true,
+        }
+    }
+}
+
+async fn run_once(
+    req: &RunRequest,
+    resume: Option<String>,
+    prompt: String,
+    cancel: Option<CancelToken>,
+    conn: ConnectionHandle,
+    attempt: u32,
+) -> AttemptResult {
     let started_at = chrono::Utc::now().to_rfc3339();
     let state = Arc::new(Mutex::new(State {
         agent_id: req.agent.id().to_string(),
@@ -344,7 +828,9 @@ pub async fn run_session_ext(
     let ws_perm = req.workspace.clone();
     let ws_conn = req.workspace.clone();
     let state_conn = state.clone();
-    let prompt = req.prompt.clone();
+    let conn_notif = conn.clone();
+    let conn_perm = conn.clone();
+    let conn_conn = conn.clone();
     let model = req.model.clone();
     let thought = req.thought.clone();
     let quiet = req.quiet;
@@ -356,6 +842,7 @@ pub async fn run_session_ext(
         .v1()
         .on_receive_notification(
             async move |n: SessionNotification, _cx| {
+                conn_notif.touch();
                 let (sid, ag, kind, payload, audit, handler) = {
                     let mut s = st_notif.lock().unwrap();
                     s.updates += 1;
@@ -398,6 +885,7 @@ pub async fn run_session_ext(
                         s.on_event.clone(),
                     )
                 };
+                conn_notif.set_session(&sid);
                 if let Some(a) = &audit {
                     a.record_event(&sid, &ag, kind, &payload);
                 }
@@ -410,6 +898,7 @@ pub async fn run_session_ext(
         )
         .on_receive_request(
             async move |rq: UntypedMessage, responder, _cx| {
+                conn_perm.touch();
                 let info = parse_perm(&rq.params, &ws_perm);
                 let danger = dangerous_reason(&info);
 
@@ -489,6 +978,7 @@ pub async fn run_session_ext(
                             s.pending_asks += 1;
                             s.last_activity = std::time::Instant::now();
                         }
+                        conn_perm.begin_wait_input();
                         let ans = if let Some(handler) = &ask_handler {
                             let sector_reason = if sector_scopes.is_empty() {
                                 None
@@ -516,6 +1006,7 @@ pub async fn run_session_ext(
                         } else {
                             AskAnswer::deny("没有可用的权限确认通道")
                         };
+                        conn_perm.end_wait_input();
                         {
                             let mut s = st_perm.lock().unwrap();
                             s.pending_asks = s.pending_asks.saturating_sub(1);
@@ -542,6 +1033,7 @@ pub async fn run_session_ext(
 
                 rec.decision = decision.clone();
                 rec.reason = reason.clone();
+                conn_perm.touch();
 
                 // 3) 落审计（锁内）
                 let perm_payload = serde_json::to_string(&rec).unwrap_or_default();
@@ -641,9 +1133,27 @@ pub async fn run_session_ext(
                     }
                 }
             };
+            let sid_str = session_id.0.to_string();
             {
                 let mut s = state_conn.lock().unwrap();
-                s.session_id = session_id.0.to_string();
+                s.session_id = sid_str.clone();
+            }
+            conn_conn.mark_connected(&sid_str, attempt);
+            if attempt > 0 {
+                let (audit_c, ev_c, ag_c) = {
+                    let s = state_conn.lock().unwrap();
+                    (s.audit.clone(), s.on_event.clone(), s.agent_id.clone())
+                };
+                emit_connection_event(
+                    &audit_c,
+                    &ev_c,
+                    &ag_c,
+                    &sid_str,
+                    "reconnected",
+                    &format!("已重新连接 Agent 平台（第 {attempt} 次重连成功）"),
+                    attempt,
+                    None,
+                );
             }
 
             if let Some(m) = &model {
@@ -783,6 +1293,9 @@ pub async fn run_session_ext(
     let started_mono = std::time::Instant::now();
     let mut outcome_error: Option<String> = None;
     let mut forced_cancel = false;
+    let mut transport_err = false;
+    let mut manual_lost: Option<String> = None;
+    let mut recheck_seen = conn.recheck_seq();
     let deadline = if req.timeout_secs > 0 {
         Some(std::time::Instant::now() + Duration::from_secs(req.timeout_secs))
     } else {
@@ -798,8 +1311,26 @@ pub async fn run_session_ext(
                 r = &mut fut => {
                     match r {
                         Ok(()) => {}
-                        Err(e) => outcome_error = Some(format!("{e:?}")),
+                        Err(e) => {
+                            outcome_error = Some(format!("{e:?}"));
+                            transport_err = true;
+                        }
                     }
+                    break;
+                }
+                _ = conn.recheck_after(&mut recheck_seen) => {
+                    // 刷新检测判定会话无响应：立刻断开当前连接走重连流程
+                    let reason = conn
+                        .take_recheck()
+                        .unwrap_or_else(|| "手动检测：会话长时间无响应".to_string());
+                    if conn.waiting_input() > 0 {
+                        // 正在等用户点权限确认，连接仍然存活：忽略本次重连请求
+                        if !quiet {
+                            eprintln!("[conn] 正在等待权限确认，忽略刷新检测的重连请求");
+                        }
+                        continue;
+                    }
+                    manual_lost = Some(reason);
                     break;
                 }
                 _ = wait_cancelled(cancel.as_ref()), if cancel.is_some() && cancel_deadline.is_none() => {
@@ -887,10 +1418,13 @@ pub async fn run_session_ext(
         }
     };
     let fatal = state.lock().unwrap().fatal.clone();
-    if let Some(f) = fatal {
-        outcome_error = Some(f);
+    let session_established = !outcome.session_id.trim().is_empty();
+    if let Some(f) = &fatal {
+        outcome_error = Some(f.clone());
     }
     let user_cancelled = cancel.as_ref().is_some_and(|c| c.is_cancelled());
+    let mut connection_lost = false;
+    let mut loss_reason = String::new();
     if user_cancelled {
         // 用户主动取消不算失败
         outcome_error = None;
@@ -901,9 +1435,32 @@ pub async fn run_session_ext(
                 "Cancelled（用户取消）".to_string()
             };
         }
+    } else if let Some(reason) = manual_lost {
+        connection_lost = true;
+        loss_reason = reason.clone();
+        outcome_error = Some(reason);
+    } else if let Some(err) = &outcome_error {
+        if fatal.is_some() {
+            // 握手 / 恢复会话失败：只有错误文本指向连接中断时才走自动重连
+            if is_connection_loss_text(err) {
+                connection_lost = true;
+                loss_reason = err.clone();
+            }
+        } else if transport_err && (session_established || is_connection_loss_text(err)) {
+            // 会话已建立后的传输中断 / ACP 请求出错，一律按连接中断尝试重连
+            connection_lost = true;
+            loss_reason = err.clone();
+        } else if is_connection_loss_text(err) {
+            connection_lost = true;
+            loss_reason = err.clone();
+        }
     }
     outcome.error = outcome_error;
-    outcome
+    AttemptResult {
+        outcome,
+        connection_lost,
+        loss_reason,
+    }
 }
 
 #[cfg(test)]
@@ -926,5 +1483,69 @@ mod tests {
         tok.cancel();
         tok.interject("取消后的插话应忽略".into());
         assert!(!tok.has_interject());
+    }
+
+    #[test]
+    fn detects_agent_platform_disconnect_errors() {
+        assert!(is_connection_loss_text("Agent 平台失去本地电脑连接"));
+        assert!(is_connection_loss_text(
+            "Error: connection reset by peer (os error 10054)"
+        ));
+        assert!(is_connection_loss_text("Process exited with code 1: 网络连接已断开"));
+        assert!(!is_connection_loss_text("模型额度不足"));
+        assert!(!is_connection_loss_text("工具调用被策略拒绝"));
+    }
+
+    #[test]
+    fn connection_handle_tracks_reconnect_lifecycle() {
+        let h = ConnectionHandle::new();
+        assert_eq!(h.snapshot().status, "connecting");
+        h.set_agent("doubao");
+        h.mark_connected("sess-1", 0);
+        let s = h.snapshot();
+        assert_eq!(s.status, "connected");
+        assert_eq!(s.agent, "doubao");
+        assert_eq!(s.session_id, "sess-1");
+        assert!(s.last_error.is_none());
+
+        h.mark_lost("Agent 平台失去本地电脑连接");
+        assert_eq!(h.snapshot().status, "lost");
+        h.mark_reconnecting(1, "Agent 平台失去本地电脑连接");
+        let s = h.snapshot();
+        assert_eq!(s.status, "reconnecting");
+        assert_eq!(s.attempt, 1);
+
+        h.mark_connected("sess-1", 1);
+        let s = h.snapshot();
+        assert_eq!(s.status, "connected");
+        assert_eq!(s.attempt, 1);
+        assert!(s.message.contains("已重新连接"));
+        assert!(s.last_error.is_none());
+
+        h.mark_failed("still offline");
+        assert_eq!(h.snapshot().status, "failed");
+
+        h.begin_wait_input();
+        assert_eq!(h.snapshot().waiting_input, 1);
+        h.end_wait_input();
+        assert_eq!(h.snapshot().waiting_input, 0);
+        // 多余的 end 调用不应下溢
+        h.end_wait_input();
+        assert_eq!(h.snapshot().waiting_input, 0);
+    }
+
+    #[tokio::test]
+    async fn recheck_request_wakes_waiter_once() {
+        let h = ConnectionHandle::new();
+        let mut seen = h.recheck_seq();
+        h.request_reconnect("刷新检测：会话长时间无响应");
+        tokio::time::timeout(Duration::from_secs(1), h.recheck_after(&mut seen))
+            .await
+            .expect("request_reconnect 应唤醒等待方");
+        assert_eq!(
+            h.take_recheck().as_deref(),
+            Some("刷新检测：会话长时间无响应")
+        );
+        assert!(h.take_recheck().is_none());
     }
 }
