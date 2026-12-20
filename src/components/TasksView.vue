@@ -284,8 +284,8 @@ const SORT_OPTIONS = [
   { value: "category", label: "按分类", icon: "category" },
 ];
 const STATUS_GROUPS = [
-  { label: "未结束", items: ["all", "draft", "awaiting_approval", "running", "review"] },
-  { label: "已结束", items: ["merged", "completed", "terminated", "failed", "archived"] },
+  { label: "", items: ["all", "draft", "awaiting_approval", "running", "review"] },
+  { label: "", items: ["merged", "completed", "terminated", "failed", "archived"] },
 ];
 function filterIcon(f) {
   if (f === "archived") return "archive";
@@ -2210,7 +2210,6 @@ onUnmounted(() => {
 
           <div class="filter-rows">
             <div v-for="g in STATUS_GROUPS" :key="g.label" class="chip-row">
-              <span class="chip-row-label">{{ g.label }}</span>
               <m3e-filter-chip-set
                 class="chips"
                 :aria-label="`按状态筛选任务（${g.label}）`"
@@ -2228,7 +2227,6 @@ onUnmounted(() => {
               </m3e-filter-chip-set>
             </div>
             <div class="chip-row">
-              <span class="chip-row-label">排序</span>
               <m3e-filter-chip-set
                 class="chips"
                 aria-label="任务排序"
