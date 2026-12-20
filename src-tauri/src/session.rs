@@ -603,6 +603,7 @@ pub async fn run_session_ext(
     resume: Option<String>,
     cancel: Option<CancelToken>,
     conn: Option<ConnectionHandle>,
+    on_session: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 ) -> RunOutcome {
     let started_at = chrono::Utc::now().to_rfc3339();
     let conn = conn.unwrap_or_default();
@@ -629,6 +630,7 @@ pub async fn run_session_ext(
             cancel.clone(),
             conn.clone(),
             attempt,
+            on_session.clone(),
         )
         .await;
         // 事件挂在会话 id 下：优先本次尝试拿到的，其次此前累计的
@@ -715,8 +717,7 @@ pub async fn run_session_ext(
                 // 已建立过会话：用 session/load 续聊，让 Agent 从中断处接着做
                 resume_now = Some(acc_session.clone());
                 prompt_now = format!(
-                    "与 Agent 平台的连接中途断开（{short}）。请沿用原会话上下文继续完成尚未完成的任务，不要重复已经完成的修改与操作。\n\n原任务说明与约束（供参考）：\n{}",
-                    req.prompt
+                    "与 Agent 平台的连接中途断开（{short}）。请沿用原会话上下文继续完成尚未完成的任务，不要重复已经完成的修改与操作。"
                 );
             } else {
                 resume_now = resume.clone();
@@ -787,6 +788,7 @@ async fn run_once(
     cancel: Option<CancelToken>,
     conn: ConnectionHandle,
     attempt: u32,
+    on_session: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 ) -> AttemptResult {
     let started_at = chrono::Utc::now().to_rfc3339();
     let state = Arc::new(Mutex::new(State {
@@ -1134,6 +1136,9 @@ async fn run_once(
                 }
             };
             let sid_str = session_id.0.to_string();
+            if let Some(hook) = &on_session {
+                hook(&sid_str);
+            }
             {
                 let mut s = state_conn.lock().unwrap();
                 s.session_id = sid_str.clone();

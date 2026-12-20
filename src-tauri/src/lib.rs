@@ -36,9 +36,10 @@ use coloop_core::task::{self, SectorProposal, Task};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tokio::sync::oneshot;
 
 struct PendingPerm {
@@ -80,6 +81,24 @@ struct AppState {
     /// 正在本进程执行的任务连接状态：任务 id → 连接句柄（刷新检测 / 活动页查看是否重连）
     connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
 }
+
+/// 任务执行槽位守卫：任务收尾（含提前失败返回）时自动从运行表 / 连接表移除，
+/// 避免提前写入 running 状态后残留「本进程执行中」标记
+struct RunningGuard {
+    running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    id: String,
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        self.running.lock().unwrap().remove(&self.id);
+        self.connections.lock().unwrap().remove(&self.id);
+    }
+}
+
+/// 应用关闭中标记：避免重复拦截窗口关闭事件
+static CLOSING: AtomicBool = AtomicBool::new(false);
 
 /// 无人值守状态文件（.project-os/unattended.json）读写锁
 static UNATTENDED_LOCK: Mutex<()> = Mutex::new(());
@@ -396,7 +415,7 @@ async fn dispatch_to_agent(
     };
 
     // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
-    let on_event: Option<EventHandler> = task_id.map(|tid| {
+    let on_event: Option<EventHandler> = task_id.clone().map(|tid| {
         let app_ev = app.clone();
         Arc::new(move |sid: &str, kind: &str, payload: &str| {
             let _ = app_ev.emit(
@@ -410,6 +429,28 @@ async fn dispatch_to_agent(
                 }),
             );
         }) as EventHandler
+    });
+
+    let on_session: Option<Arc<dyn Fn(&str) + Send + Sync>> = task_id.as_ref().map(|tid| {
+        let root_p = policy_root.to_path_buf();
+        let tid = tid.clone();
+        let saved = Arc::new(Mutex::new(Option::<String>::None));
+        Arc::new(move |sid: &str| {
+            let sid = sid.trim();
+            if sid.is_empty() {
+                return;
+            }
+            let mut last = saved.lock().unwrap();
+            if last.as_deref() == Some(sid) {
+                return;
+            }
+            *last = Some(sid.to_string());
+            let _ = task::update_task(&root_p, &tid, |cur| {
+                if cur.session_id.as_deref() != Some(sid) {
+                    cur.session_id = Some(sid.to_string());
+                }
+            });
+        }) as Arc<dyn Fn(&str) + Send + Sync>
     });
 
     let outcome = session::run_session_ext(
@@ -434,6 +475,7 @@ async fn dispatch_to_agent(
         resume,
         cancel,
         conn,
+        on_session,
     )
     .await;
     // 会话结束：清掉本会话的无限制标记，下次派发重新按正常流程确认
@@ -838,18 +880,25 @@ fn projects_list() -> Vec<ProjectEntry> {
     load_projects()
 }
 
-/// 打开项目：扫描目录生成板块地图，并记入注册表
+/// 打开项目：扫描目录生成板块地图，并记入注册表；
+/// 顺带回收上次进程退出后遗留的 running 任务，保证重启后任务可继续会话 / 关闭
 #[tauri::command]
-async fn project_open(root: String) -> Result<ProjectInfo, String> {
+async fn project_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+) -> Result<ProjectInfo, String> {
     let root = root.trim().to_string();
     if root.is_empty() {
         return Err("请输入项目目录".to_string());
     }
+    let root_p = clean_dir(&root);
+    if !root_p.is_dir() {
+        return Err(format!("目录不存在：{root}"));
+    }
+    let _ = recover_orphans(&app, state.inner(), &root_p);
     tokio::task::spawn_blocking(move || {
-        let p = PathBuf::from(&root);
-        if !p.is_dir() {
-            return Err(format!("目录不存在：{root}"));
-        }
+        let p = root_p;
         let mut info = scan_project(&p);
         let info_root = std::path::PathBuf::from(&info.root);
         let tasks = task::load_tasks(&info_root);
@@ -1058,6 +1107,75 @@ fn task_delete_many(
     Ok(taskmeta::enrich_tasks(&root_p, &list))
 }
 
+/// 回收孤立任务：不在本进程执行却仍停在 running 的任务标为失败；
+/// 若该任务已有会话 id，把断开信息写入原会话事件流（活动页仍能检测到这次会话）。
+/// 本进程正在执行的任务不受影响。
+fn recover_orphans(
+    app: &AppHandle,
+    state: &AppState,
+    root_p: &Path,
+) -> Vec<serde_json::Value> {
+    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let now = chrono::Utc::now().timestamp();
+    let tasks = task::load_tasks(root_p);
+    let store = AuditStore::open_default().ok();
+    for t in tasks.iter().filter(|t| t.status == "running") {
+        if active.contains(&t.id) {
+            continue;
+        }
+        let changed = task::update_task(root_p, &t.id, |cur| {
+            cur.status = "failed".to_string();
+            cur.last_error =
+                Some("应用退出或重启，执行被中断（可重新派发或继续会话）".to_string());
+        })
+        .ok()
+        .flatten();
+        if changed.is_none() {
+            continue;
+        }
+        let _ = taskmeta::update(root_p, &t.id, |m| m.ended_at = now);
+        clear_unattended(root_p, &t.id);
+        let Some(sid) = t
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let payload = serde_json::json!({
+            "kind": "connection",
+            "phase": "failed",
+            "status": "failed",
+            "message": "连接检测：应用退出或重启，原会话连接已断开（任务已标记失败，可继续会话）",
+            "attempt": 0,
+            "maxAttempts": session::RECONNECT_MAX_ATTEMPTS,
+            "reason": "应用退出或重启",
+            "sessionId": sid,
+        })
+        .to_string();
+        if let Some(store) = &store {
+            let agent = if t.agent.trim().is_empty() {
+                "coloop"
+            } else {
+                t.agent.as_str()
+            };
+            store.record_event(sid, agent, "connection", &payload);
+        }
+        let _ = app.emit(
+            "task-event",
+            serde_json::json!({
+                "taskId": t.id,
+                "sessionId": sid,
+                "kind": "connection",
+                "payload": payload,
+                "ts": chrono::Utc::now().to_rfc3339(),
+            }),
+        );
+    }
+    taskmeta::enrich_tasks(root_p, &task::load_tasks(root_p))
+}
+
 /// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败；
 /// 同时做一次运行中任务的连接检测（刷新任务页即可在活动 / 对话里看到是否已重新连接）
 #[tauri::command]
@@ -1071,23 +1189,7 @@ fn task_recover_orphans(
         return Ok(vec![]);
     }
     let _ = check_running_connections(&app, state.inner(), true);
-    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
-    let now = chrono::Utc::now().timestamp();
-    let tasks = task::load_tasks(&root_p);
-    for t in tasks.iter().filter(|t| t.status == "running") {
-        if active.contains(&t.id) {
-            continue;
-        }
-        let changed = task::update_task(&root_p, &t.id, |cur| {
-            cur.status = "failed".to_string();
-            cur.last_error =
-                Some("应用退出或重启，执行被中断（可重新派发或继续会话）".to_string());
-        })?;
-        if changed.is_some() {
-            let _ = taskmeta::update(&root_p, &t.id, |m| m.ended_at = now);
-        }
-    }
-    Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+    Ok(recover_orphans(&app, state.inner(), &root_p))
 }
 
 /// 取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理），
@@ -1393,6 +1495,9 @@ async fn task_dispatch_impl(
     if !root_p.is_dir() {
         return Err(format!("项目目录不存在：{}", root_p.display()));
     }
+    if CLOSING.load(Ordering::SeqCst) {
+        return Err("应用正在关闭，无法派发任务".to_string());
+    }
     let resume_mode = resume_note.is_some();
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     if !pre_reserved && state.running.lock().unwrap().contains_key(&id) {
@@ -1508,6 +1613,25 @@ async fn task_dispatch_impl(
         };
         knowledge::write_prompt_file_for(&root_p, &run_ws, kb_scope, &sector_names)
             .map_err(|e| format!("准备项目知识库失败：{e}"))?
+    };
+
+    // 先占住执行槽位再落盘 running 状态：避免应用重启回收孤立任务时误伤刚派发的任务
+    let cancel = session::CancelToken::new();
+    let conn = session::ConnectionHandle::new();
+    state
+        .running
+        .lock()
+        .unwrap()
+        .insert(id.clone(), cancel.clone());
+    state
+        .connections
+        .lock()
+        .unwrap()
+        .insert(id.clone(), conn.clone());
+    let _running_guard = RunningGuard {
+        running: state.running.clone(),
+        connections: state.connections.clone(),
+        id: id.clone(),
     };
 
     let prev_error = t.last_error.clone();
@@ -1638,7 +1762,7 @@ async fn task_dispatch_impl(
             .unwrap_or_default()
             .trim()
             .to_string();
-        let head = if !extra.is_empty() {
+        if !extra.is_empty() {
             extra
         } else {
             let why = prev_error
@@ -1648,8 +1772,7 @@ async fn task_dispatch_impl(
             format!(
                 "上一次执行没有正常完成（{why}）。请沿用原会话的上下文继续完成剩余工作，不要重复已经完成的修改。"
             )
-        };
-        format!("{head}\n\n以下是原任务说明与约束（供参考）：\n{prompt}")
+        }
     } else {
         prompt
     };
@@ -1665,18 +1788,6 @@ async fn task_dispatch_impl(
         _ => None,
     };
     let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
-    let cancel = session::CancelToken::new();
-    let conn = session::ConnectionHandle::new();
-    state
-        .running
-        .lock()
-        .unwrap()
-        .insert(id.clone(), cancel.clone());
-    state
-        .connections
-        .lock()
-        .unwrap()
-        .insert(id.clone(), conn.clone());
     let resume_session = if resume_mode { t.session_id.clone() } else { None };
     let outcome = dispatch_to_agent(
         app.clone(),
@@ -1698,8 +1809,7 @@ async fn task_dispatch_impl(
         inquiry,
     )
     .await;
-    state.running.lock().unwrap().remove(&id);
-    state.connections.lock().unwrap().remove(&id);
+    // 执行槽位由 _running_guard 在返回时统一移除
 
     // 冲突解决会话的硬校验：未解决 / 未提交都不能按正常收尾处理
     let mut resolve_error: Option<String> = None;
@@ -2517,7 +2627,19 @@ async fn task_resolve_conflict(
         ResolvePrep::Ready { conflicts } => conflicts,
     };
 
-    let prompt = resolve_conflict_prompt(&conflicts);
+    let mut prompt = resolve_conflict_prompt(&conflicts);
+    // 没有历史会话可续时，新会话要带上任务目标，避免 Agent 不知道要保留什么改动
+    if t.session_id.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        let goal = t.goal.trim();
+        if !goal.is_empty() {
+            prompt = format!(
+                "任务「{}」的原任务说明：\n{}\n\n{}",
+                t.title.trim(),
+                goal,
+                prompt
+            );
+        }
+    }
     let res = task_dispatch_impl(
         app,
         state.inner(),
@@ -2940,6 +3062,51 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .on_window_event(|window, event| {
+            let WindowEvent::CloseRequested { api, .. } = event else {
+                return;
+            };
+            let state = window.state::<AppState>();
+            let running: Vec<(String, session::CancelToken)> = state
+                .running
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if running.is_empty() {
+                return;
+            }
+            // 已经在关闭等待中（或等待超时后的再次关闭）：直接放行，避免窗口关不掉
+            if CLOSING.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            // 关闭应用时先取消执行中的任务并等它们落盘最终状态（含 session_id），
+            // 下次打开可以继续原会话，不会留下卡在执行中的任务
+            api.prevent_close();
+            let gate = state.gate.clone();
+            for (id, tok) in &running {
+                gate.lock()
+                    .unwrap()
+                    .deny_key(&format!("task:{id}"), "应用正在关闭");
+                tok.cancel();
+            }
+            let running_map = state.running.clone();
+            let win = window.clone();
+            tauri::async_runtime::spawn(async move {
+                let deadline = tokio::time::Instant::now()
+                    + Duration::from_secs(session::CANCEL_GRACE_SECS + 5);
+                loop {
+                    if running_map.lock().unwrap().is_empty()
+                        || tokio::time::Instant::now() >= deadline
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                let _ = win.close();
+            });
+        })
         .invoke_handler(tauri::generate_handler![
             list_agents,
             agent_models,
