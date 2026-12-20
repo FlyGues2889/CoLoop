@@ -13,14 +13,14 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "running",
+    "status": "review",
     "created_at": 1797765045,
-    "updated_at": 1797769331,
+    "updated_at": 1797769464,
     "session_id": "95f019b2-3b03-40f7-ba5a-087dea640441",
     "branch": "task/general/t-93252ccc",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-93252ccc",
-    "note": null,
-    "last_reply": "结论：这项要求**尚未真正落地**。t-92880acc 的改动只留在旧 worktree 里，没有提交，也没有合并到主线。\n\n我已经接替完成，并把改动接入当前分支：\n\n- 系统通知：Windows 下改用应用自己的 AUMID 发送 WinRT Toast，并登记 AUMID，避免待审批等后台通知静默丢失\n- 活动页：左侧会话列表撑满剩余高度，列表和详情各自内部滚动\n- 角标：任务统计所有未完成、未合并的任务；分支统计主分支之外的所有未闭合本地分支\n- 新建任务弹窗：分类新增「询问」，选中后不修改文件、不涉及板块；移除引用任务的额外选中展示区；板块记忆只保留 chip 模式；文本框固定高度、禁止拖拽调整并保持 M3E 样式\n\n验证通过：前端 `vite build`、Rust `cargo check`、`coloop-core` 记忆单元测试均通过。",
+    "note": "本次执行没有产生文件改动；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93252ccc",
+    "last_reply": "结论：这项要求**尚未真正落地**。t-92880acc 的改动只留在旧 worktree 里，没有提交，也没有合并到主线。\n\n我已经接替完成，并把改动接入当前分支：\n\n- 系统通知：Windows 下改用应用自己的 AUMID 发送 WinRT Toast，并登记 AUMID，避免待审批等后台通知静默丢失\n- 活动页：左侧会话列表撑满剩余高度，列表和详情各自内部滚动\n- 角标：任务统计所有未完成、未合并的任务；分支统计主分支之外的所有未闭合本地分支\n- 新建任务弹窗：分类新增「询问」，选中后不修改文件、不涉及板块；移除引用任务的额外选中展示区；板块记忆只保留 chip 模式；文本框固定高度、禁止拖拽调整并保持 M3E 样式\n\n验证通过：前端 `vite build`、Rust `cargo check`、`coloop-core` 记忆单元测试均通过。代码改动已经全部合并进 `main`，没有还需要继续改的内容。\n\n- `b652d34` 已包含全部 10 个源码改动文件，`src-tauri/src/sysnotify.rs` 已在 `main`\n- 当前分支 `task/general/t-93252ccc` 相对 `main` 领先 0 个提交\n- 工作区没有未提交的源码改动，只剩主仓库 `.project-os/tasks.json`、`task-meta.json` 两处状态文件差异\n\n剩下的是上次合并被应用重启打断后没来得及做的收尾：任务状态和已合并的分支、worktree 还没清理。本轮结束后在任务页再合并一次这条任务就会走完清理流程（分支已无新提交，会自动删掉分支和 worktree 并标记为已合并）。",
     "last_error": null,
     "changed_files": [
       ".project-os/policy.json",
@@ -39,7 +39,11 @@
       "t-92880acc"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「检查引用项是否落地，如果没有就接替工作」完成：检查引用项是否落地，如果没有就接替工作",
+      "kind": "norm",
+      "at": 1797769464
+    }
   },
   {
     "id": "t-92880acc",
@@ -55,13 +59,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "completed",
+    "status": "merged",
     "created_at": 1797755041,
-    "updated_at": 1797765001,
+    "updated_at": 1797769346,
     "session_id": null,
     "branch": "task/general/t-92880acc",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-92880acc",
-    "note": "已手动标记完成",
+    "worktree": null,
+    "note": "task/general/t-92880acc 已包含在 main 中，没有新提交可合并（c2a2294）；已删除分支 task/general/t-92880acc",
     "last_reply": null,
     "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
     "changed_files": [],
