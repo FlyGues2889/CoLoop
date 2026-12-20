@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 /* 项目记忆：`.project-os/memory.json`，跟着项目走（随 Git 版本化）。
    记住上次的选择——默认 Agent、各 Agent 的模型与思考强度、权限确认超时、
-   板块决定方式与板块、分支页筛选——新建任务和打开页面时直接回填，不必重选。
+   板块决定方式与板块、无人值守开关、分支页筛选——新建任务和打开页面时直接回填，不必重选。
    后端字段是 snake_case，这里按原样读写，不做驼峰转换。 */
 
 export const DEFAULT_ASK_TIMEOUT_SECS = 120;
@@ -16,6 +16,7 @@ export function emptyMemory() {
     ask_timeout_secs: null,
     sector_mode: null,
     sectors: [],
+    unattended: null,
     branch_filter: null,
     updated_at: 0,
   };

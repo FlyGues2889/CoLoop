@@ -1,7 +1,7 @@
 //! 项目记忆：`.project-os/memory.json`（随 Git 版本化）。
 //!
 //! 记住每个项目上次的选择：默认 Agent、各 Agent 的模型与思考强度、权限确认超时、
-//! 板块决定方式与板块、分支页筛选。新建任务时直接回填，不必每次重选。
+//! 板块决定方式与板块、无人值守开关、分支页筛选。新建任务时直接回填，不必每次重选。
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -41,6 +41,9 @@ pub struct ProjectMemory {
     /// 上次选的板块 id
     #[serde(default)]
     pub sectors: Vec<String>,
+    /// 新建任务时「无人值守模式」是否打开
+    #[serde(default)]
+    pub unattended: Option<bool>,
     /// 分支页上次停留的筛选
     #[serde(default)]
     pub branch_filter: Option<String>,
@@ -65,6 +68,8 @@ pub struct MemoryPatch {
     pub sector_mode: Option<String>,
     #[serde(default)]
     pub sectors: Option<Vec<String>>,
+    #[serde(default)]
+    pub unattended: Option<bool>,
     #[serde(default)]
     pub branch_filter: Option<String>,
 }
@@ -149,6 +154,9 @@ pub fn apply_patch(root: &Path, patch: &MemoryPatch) -> Result<ProjectMemory, St
         }
         mem.sectors = out;
     }
+    if let Some(v) = patch.unattended {
+        mem.unattended = Some(v);
+    }
     if let Some(f) = &patch.branch_filter {
         mem.branch_filter = clean_opt(f);
     }
@@ -187,6 +195,7 @@ mod tests {
                 ask_timeout_secs: Some(5),
                 sector_mode: Some("agent".into()),
                 sectors: Some(vec!["src".into(), " ".into(), "src".into()]),
+                unattended: Some(true),
                 ..Default::default()
             },
         )
@@ -195,6 +204,7 @@ mod tests {
         assert_eq!(mem.ask_timeout_secs, Some(MIN_ASK_TIMEOUT_SECS));
         assert_eq!(mem.sector_mode.as_deref(), Some("agent"));
         assert_eq!(mem.sectors, vec!["src".to_string()]);
+        assert_eq!(mem.unattended, Some(true));
         assert_eq!(resolve_ask_timeout(&root, None), MIN_ASK_TIMEOUT_SECS);
         assert_eq!(resolve_ask_timeout(&root, Some(300)), 300);
 
@@ -217,6 +227,7 @@ mod tests {
         .unwrap();
         assert_eq!(mem.default_agent, None);
         assert_eq!(mem.sector_mode.as_deref(), Some("agent"));
+        assert_eq!(mem.unattended, Some(true));
         assert_eq!(mem.agents["dsh"].model.as_deref(), Some("deepseek"));
         assert_eq!(mem.agents["dsh"].thought_level.as_deref(), Some("high"));
 

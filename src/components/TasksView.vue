@@ -160,6 +160,7 @@ async function syncUnattended(root, id, on) {
 function toggleUnattended(on) {
   if (!editing.value) return;
   editing.value.unattended = !!on;
+  void saveMemory({ unattended: !!on });
   if (editing.value.id) void setTaskUnattended(editing.value.id, !!on);
 }
 function canEditTask(t) {
@@ -191,14 +192,27 @@ let timer = null;
 function resetLive(taskId) {
   lives.value = {
     ...lives.value,
-    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", last: "" },
+    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "" },
   };
 }
 
 function pushLive(ev) {
   if (!ev || !ev.taskId) return;
-  const l = lives.value[ev.taskId];
-  if (!l) return;
+  let l = lives.value[ev.taskId];
+  if (!l) {
+    /* 页面重新挂载 / 切页回来：任务仍在执行时重新接上实时面板 */
+    const running = tasks.value.some((t) => t.id === ev.taskId && t.status === "running");
+    if (!running) return;
+    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "" };
+  }
+  if (ev.kind === "user_interject") {
+    const item = { text: textOf(ev.payload), ts: ev.ts };
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: { ...l, interjects: [...(l.interjects || []), item] },
+    };
+    return;
+  }
   if (ev.kind === "agent_message") {
     lives.value = { ...lives.value, [ev.taskId]: { ...l, reply: l.reply + textOf(ev.payload), last: "agent_message" } };
     return;
@@ -472,7 +486,7 @@ const selAgentMeta = computed(() => {
   if (taskCategory(t)) rows.push({ k: "分类", v: taskCategory(t) });
   rows.push({ k: "Agent", v: agentName(t.agent) });
   if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
-  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守（全部操作自动允许）" });
+  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守" });
   if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
   if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
   if (t.note) rows.push({ k: "备注", v: t.note });
@@ -694,6 +708,7 @@ function rememberChoices() {
     agents,
     sector_mode: e.sectorMode || "fixed",
     sectors: e.sectorMode === "fixed" ? [...(e.sectors || [])] : [],
+    unattended: !!e.unattended,
   });
 }
 
@@ -704,6 +719,7 @@ function rememberTask(t) {
     default_agent: t.agent || "",
     sector_mode: t.sector_mode || "fixed",
     sectors: taskSectors(t),
+    unattended: isUnattended(t.id),
   });
 }
 
@@ -766,7 +782,7 @@ async function startNew() {
     sectorMode: memory.value.sector_mode === "agent" ? "agent" : "fixed",
     sectors,
     refs: [],
-    unattended: false,
+    unattended: memory.value.unattended === true,
   };
   armEditDd();
   ensureModels(editing.value.agent);
@@ -1251,6 +1267,28 @@ async function purgeArchived() {
   }
 }
 
+/* ---- 执行中插话：补充指令立即注入当前会话，打断当前回合并在同一上下文里继续 ---- */
+const interjectText = ref("");
+const sendingInterject = ref(false);
+function onInterjectEnter(e, t) {
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  void sendInterject(t);
+}
+async function sendInterject(t) {
+  const text = interjectText.value.trim();
+  if (!t || !text || sendingInterject.value) return;
+  sendingInterject.value = true;
+  try {
+    await invoke("task_interject", { root: proj.root, id: t.id, text });
+    interjectText.value = "";
+  } catch (e) {
+    showError(e);
+  } finally {
+    sendingInterject.value = false;
+  }
+}
+
 /* ---- 取消执行 / 继续会话 ---- */
 async function cancelTask(t) {
   if (!t || cancelling.value[t.id]) return;
@@ -1530,6 +1568,7 @@ function copyReply(t) {
 
 watch(selectedId, () => {
   detailTab.value = "overview";
+  interjectText.value = "";
 });
 
 /* 从其他页面「去任务」跳过来：等任务列表可用后选中目标任务，并清掉挡住它的筛选 */
@@ -1658,7 +1697,7 @@ onUnmounted(() => {
     <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" />
 
     <template v-else>
-      <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" sub="先在项目选择器里选择一个本机文件夹" fill>
+      <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" fill>
         <m3e-button variant="filled" @click="go('map')">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
           去地图
@@ -1672,15 +1711,6 @@ onUnmounted(() => {
           <template #header>
             <div class="dlg-title">
               {{ editing && editing._mode === "edit" ? "编辑任务" : "新建任务" }}
-            </div>
-            <div class="dlg-sub">
-              {{
-                editing && editing._mode === "edit"
-                  ? "修改任务信息，保存后回到任务详情"
-                  : editing && editing.sectorMode === "agent"
-                    ? "先让 Agent 评估涉及板块，确认建议后再派发"
-                    : "填写后可暂存为草稿，派发在任务详情里进行"
-              }}
             </div>
           </template>
 
@@ -1710,7 +1740,8 @@ onUnmounted(() => {
                         </m3e-filter-chip>
                       </m3e-filter-chip-set>
                       <m3e-text-field v-if="!editing.category || editCustomCategory" label="自定义分类" hide-label
-                        variant="filled" :value="editCustomCategory ? editing.category : ''" placeholder="例如：性能优化"
+                        variant="filled" autocomplete="off" spellcheck="false"
+                        :value="editCustomCategory ? editing.category : ''" placeholder="例如：性能优化"
                         @input="editing.category = $event.target.value"></m3e-text-field>
                     </span>
                   </m3e-list-item>
@@ -1723,8 +1754,9 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">标题</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-text-field label="任务标题" hide-label variant="filled" :value="editing.title"
-                        placeholder="一句话说清要改什么（可留空）" @input="editing.title = $event.target.value"></m3e-text-field>
+                      <m3e-text-field label="任务标题" hide-label variant="filled" autocomplete="off" spellcheck="false"
+                        :value="editing.title" placeholder="一句话说清要改什么"
+                        @input="editing.title = $event.target.value"></m3e-text-field>
                       <span v-if="!(editing.title || '').trim()" class="fl-hint">留空取任务说明首行</span>
                     </span>
                   </m3e-list-item>
@@ -1748,7 +1780,7 @@ onUnmounted(() => {
                         </m3e-filter-chip>
                       </m3e-filter-chip-set>
                       <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                        还没有通过自检的 Agent，先到 Agent 页完成自检才能保存任务。
+                        还没有通过自检的 Agent，先到 Agent 页自检。
                       </p>
                     </span>
                   </m3e-list-item>
@@ -1845,9 +1877,6 @@ onUnmounted(() => {
                           </template>
                         </div>
                       </div>
-                      <p v-else class="agent-hint">
-                        派发前会先让 Agent 评估涉及板块，生成建议后由你确认再开工。
-                      </p>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1862,7 +1891,8 @@ onUnmounted(() => {
                     <span id="task-goal-label" class="fl-title">任务说明</span>
                   </div>
                   <div class="form-card-body">
-                    <textarea class="native-ta" rows="7" aria-label="任务说明" placeholder="目标、范围与约束" :value="editing.goal"
+                    <textarea class="native-ta" rows="7" aria-label="任务说明" autocomplete="off" autocorrect="off"
+                      autocapitalize="off" spellcheck="false" placeholder="目标、范围与约束" :value="editing.goal"
                       @input="editing.goal = $event.target.value"></textarea>
                   </div>
                 </section>
@@ -1875,8 +1905,9 @@ onUnmounted(() => {
                     <span id="task-accept-label" class="fl-title">验收标准</span>
                   </div>
                   <div class="form-card-body">
-                    <textarea class="native-ta" rows="4" aria-label="验收标准" placeholder="每行一条"
-                      :value="editing.acceptanceText" @input="editing.acceptanceText = $event.target.value"></textarea>
+                    <textarea class="native-ta" rows="4" aria-label="验收标准" autocomplete="off" autocorrect="off"
+                      autocapitalize="off" spellcheck="false" placeholder="每行一条" :value="editing.acceptanceText"
+                      @input="editing.acceptanceText = $event.target.value"></textarea>
                   </div>
                 </section>
 
@@ -1934,11 +1965,12 @@ onUnmounted(() => {
                   @change="toggleUnattended($event.target.checked)"></m3e-switch>
                 <span class="unattended-copy">
                   <span class="unattended-title">无人值守模式</span>
-                  <span class="unattended-sub">默认允许所有操作，不询问，直到任务完成</span>
+                  <span class="unattended-info material-symbols-rounded" role="img"
+                    aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
+                    title="执行中默认允许所有操作，不再询问，直到任务完成">info</span>
                 </span>
               </label>
               <span v-if="autosaveNote" class="tiny">{{ autosaveNote }}</span>
-              <span v-else-if="editing && editing._mode !== 'edit'" class="tiny">内容会自动暂存为草稿</span>
             </div>
             <m3e-button variant="text" @click="cancelEdit">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
@@ -2008,20 +2040,6 @@ onUnmounted(() => {
                 <span class="dv">{{ taskRefs(dispatchTask).length }} 个前置任务</span>
               </div>
             </div>
-            <p class="disp-note">
-              <template v-if="dispatchActionOf(dispatchTask).kind === 'propose'">
-                将先由 Agent 评估涉及板块，生成建议后在任务详情里确认，再批准开工。
-              </template>
-              <template v-else-if="dispatchActionOf(dispatchTask).kind === 'approve'">
-                确认板块建议后批准开工，任务会立即开始执行。
-              </template>
-              <template v-else-if="isUnattended(dispatchTask.id)">
-                无人值守模式：执行中所有操作自动允许，不再询问，直到任务完成。
-              </template>
-              <template v-else>
-                派发后 Agent 会在独立工作区执行，执行中可能弹出权限确认。
-              </template>
-            </p>
             <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block">
               <span class="material-symbols-rounded" aria-hidden="true">info</span>
               {{ dispatchBlockReason(dispatchTask) }}
@@ -2052,7 +2070,7 @@ onUnmounted(() => {
             <div class="dlg-title">删除任务</div>
             <div class="dlg-sub">{{ confirmDelete ? confirmDelete.title : "" }}</div>
           </template>
-          <p class="dlg-text">删除后任务记录会从列表移除，无法恢复。</p>
+          <p class="dlg-text">删除后无法恢复。</p>
           <template #actions>
             <m3e-button variant="text" @click="confirmDelete = null">
               <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
@@ -2071,10 +2089,8 @@ onUnmounted(() => {
             <div class="dlg-sub">{{ resumeTarget ? taskTitle(resumeTarget) : "" }}</div>
           </template>
           <div v-if="resumeTarget" class="resume-body">
-            <p class="dlg-text">
-              沿用上次会话 <span class="mono">{{ resumeTarget.session_id }}</span> 继续执行，保留原上下文，不新建会话。
-            </p>
-            <m3e-text-field label="补充说明（可选）" variant="filled" :value="resumeNote" placeholder="留空则让 Agent 接着上次中断的地方继续"
+            <m3e-text-field label="补充说明（可选）" variant="filled" autocomplete="off" spellcheck="false"
+              :value="resumeNote" placeholder="例如：先修复失败的测试"
               @input="resumeNote = $event.target.value"></m3e-text-field>
             <p v-if="resumeTarget.last_error" class="disp-block">
               <span class="material-symbols-rounded" aria-hidden="true">info</span>
@@ -2116,8 +2132,8 @@ onUnmounted(() => {
             <m3e-search-bar class="tk-search" clearable clear-label="清空搜索" @input="setSearch($event.target.value)"
               @clear="setSearch('')">
               <span slot="leading" class="material-symbols-rounded tk-search-ic" aria-hidden="true">search</span>
-              <input slot="input" aria-label="搜索任务" placeholder="搜索分类、标题、说明、Agent、分支" :value="search"
-                @input="setSearch($event.target.value)" />
+              <input slot="input" aria-label="搜索任务" placeholder="搜索任务" autocomplete="off" autocorrect="off"
+                autocapitalize="off" spellcheck="false" :value="search" @input="setSearch($event.target.value)" />
             </m3e-search-bar>
             <m3e-button v-if="finishedCount" variant="tonal" size="small" :disabled="archiveBusy"
               :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`" @click="archiveFinished">
@@ -2484,7 +2500,7 @@ onUnmounted(() => {
                     <MetaList :items="selWorkMeta" label-width="72px" />
 
                     <Transition name="expand">
-                      <div v-if="isDispatching(sel.id) && selLive" class="live">
+                      <div v-if="(isDispatching(sel.id) || sel.status === 'running') && selLive" class="live">
                         <div class="row live-head">
                           <span class="dot pulse" aria-hidden="true"></span>
                           <span class="grow">{{ selLiveStatus }}</span>
@@ -2493,6 +2509,13 @@ onUnmounted(() => {
                         </div>
                         <div v-if="selLive.thought" class="live-thought">{{ selLive.thought }}</div>
                         <div v-if="selLive.reply" class="live-reply">{{ selLive.reply }}</div>
+                        <div v-if="selLive.interjects?.length" class="live-list">
+                          <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
+                            <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
+                            <span class="live-text">{{ x.text }}</span>
+                            <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
+                          </div>
+                        </div>
                         <div v-if="selLive.events.length" class="live-list">
                           <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
                             <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
@@ -2501,9 +2524,20 @@ onUnmounted(() => {
                             <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                           </div>
                         </div>
-                        <p v-else-if="!selLive.reply && !selLive.thought" class="quiet">暂无事件</p>
+                        <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length" class="quiet">暂无事件</p>
                       </div>
                     </Transition>
+                    <div v-if="sel.status === 'running'" class="interject">
+                      <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
+                        spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
+                        @input="interjectText = $event.target.value"
+                        @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
+                      <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
+                        :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
+                        <span class="material-symbols-rounded" :class="{ spin: sendingInterject }"
+                          aria-hidden="true">{{ sendingInterject ? "progress_activity" : "send" }}</span>
+                      </m3e-icon-button>
+                    </div>
                   </div>
                 </m3e-tab-panel>
 
@@ -2719,6 +2753,14 @@ onUnmounted(() => {
   .tasks-page.fixed-layout .detail-panel {
     overflow: visible;
   }
+}
+
+/* 执行中插话输入行 */
+.interject {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 /* 派发中的实时面板 */
@@ -3564,10 +3606,9 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .unattended-copy {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  flex-wrap: wrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -3582,10 +3623,10 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   color: var(--primary);
 }
 
-.unattended-sub {
-  font-size: 12px;
-  line-height: 16px;
+.unattended-info {
+  font-size: 18px;
   color: var(--on-surface-variant);
+  cursor: help;
 }
 
 /* 右列：与左列 segmented 列表项同款的卡片，任务说明卡片随列高伸缩，保证左右底部对齐 */
@@ -3789,13 +3830,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   max-height: 132px;
   overflow-y: auto;
   white-space: pre-wrap;
-}
-
-.disp-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
 }
 
 .disp-block {
@@ -4006,9 +4040,6 @@ h3 .tk-cat .material-symbols-rounded {
   min-width: 0;
 }
 
-.resume-body .mono {
-  word-break: break-all;
-}
 
 /* 任务详情：解决合并冲突进度与放弃入口 */
 .resolve-banner {

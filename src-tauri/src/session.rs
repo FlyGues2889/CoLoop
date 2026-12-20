@@ -21,8 +21,9 @@ use coloop_core::runner::{
     AskAnswer, AskPrompt, EventHandler, PermRecord, PermissionMode, RunOutcome, RunRequest,
 };
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,9 +34,14 @@ pub const CANCEL_GRACE_SECS: u64 = 10;
 struct CancelInner {
     flag: AtomicBool,
     notify: tokio::sync::Notify,
+    /// 执行中插话：等待注入当前会话的补充指令（按发送顺序）
+    interjects: Mutex<VecDeque<String>>,
+    interject_seq: AtomicU64,
+    interject_notify: tokio::sync::Notify,
 }
 
-/// 取消令牌：同一任务在运行期间持有，`cancel()` 可重复调用
+/// 取消令牌：同一任务在运行期间持有，`cancel()` 可重复调用；
+/// `interject()` 用于执行中插话——取消当前回合，并让会话在同一上下文里继续处理补充指令
 #[derive(Clone, Default)]
 pub struct CancelToken {
     inner: Arc<CancelInner>,
@@ -67,6 +73,48 @@ impl CancelToken {
             return;
         }
         notified.await;
+    }
+
+    /// 任务执行中插话：排队补充指令并唤醒会话执行器（已取消的任务不再接收插话）
+    pub fn interject(&self, text: String) {
+        if self.is_cancelled() {
+            return;
+        }
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        self.inner.interjects.lock().unwrap().push_back(text);
+        self.inner.interject_seq.fetch_add(1, Ordering::SeqCst);
+        self.inner.interject_notify.notify_waiters();
+    }
+
+    fn take_interjects(&self) -> Vec<String> {
+        let mut q = self.inner.interjects.lock().unwrap();
+        q.drain(..).collect()
+    }
+
+    fn has_interject(&self) -> bool {
+        !self.inner.interjects.lock().unwrap().is_empty()
+    }
+
+    fn interject_seq(&self) -> u64 {
+        self.inner.interject_seq.load(Ordering::SeqCst)
+    }
+
+    /// 等待下一次插话入队（`seen` 为已处理过的序号，避免漏掉登记 waiter 之前的通知）
+    async fn interject_after(&self, seen: &mut u64) {
+        loop {
+            let notified = self.inner.interject_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let cur = self.inner.interject_seq.load(Ordering::SeqCst);
+            if cur != *seen {
+                *seen = cur;
+                return;
+            }
+            notified.await;
+        }
     }
 }
 
@@ -603,37 +651,95 @@ pub async fn run_session_ext(
                 }
             }
 
-            // 取消监听：收到取消令牌后向 Agent 发送 session/cancel，prompt 结束后自动退出
+            // 取消 / 插话监听：收到取消令牌或插话时向 Agent 发送 session/cancel，
+            // 当前回合结束（或仍被保留）后由下面的循环决定退出还是带着插话继续
             let mut cancel_guard: Option<tokio::sync::oneshot::Sender<()>> = None;
             if let Some(tok) = cancel_conn.clone() {
                 let cx_cancel = cx.clone();
                 let sid_cancel = session_id.clone();
-                let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+                let (tx, mut rx) = tokio::sync::oneshot::channel::<()>();
                 cancel_guard = Some(tx);
                 tokio::spawn(async move {
-                    tokio::select! {
-                        _ = tok.cancelled() => {
-                            let _ = cx_cancel.send_notification(CancelNotification::new(sid_cancel));
+                    let mut seen = tok.interject_seq();
+                    loop {
+                        tokio::select! {
+                            _ = tok.cancelled() => {
+                                let _ = cx_cancel.send_notification(CancelNotification::new(sid_cancel.clone()));
+                                break;
+                            }
+                            _ = tok.interject_after(&mut seen) => {
+                                // 插话：打断当前回合；prompt 返回后主循环会把插话作为新指令在同一会话里续跑
+                                if tok.is_cancelled() {
+                                    let _ = cx_cancel.send_notification(CancelNotification::new(sid_cancel.clone()));
+                                    break;
+                                }
+                                if tok.has_interject() {
+                                    let _ = cx_cancel.send_notification(CancelNotification::new(sid_cancel.clone()));
+                                }
+                            }
+                            _ = &mut rx => break,
                         }
-                        _ = rx => {}
                     }
                 });
             }
 
-            let resp = cx
-                .send_request(PromptRequest::new(
-                    session_id.clone(),
-                    vec![ContentBlock::Text(TextContent::new(prompt.clone()))],
-                ))
-                .block_task()
-                .await;
+            let mut current_prompt = prompt.clone();
+            let stop_reason = loop {
+                let resp = cx
+                    .send_request(PromptRequest::new(
+                        session_id.clone(),
+                        vec![ContentBlock::Text(TextContent::new(current_prompt))],
+                    ))
+                    .block_task()
+                    .await?;
+                let reason = format!("{:?}", resp.stop_reason);
+                if cancel_conn.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    break reason;
+                }
+                let queued = cancel_conn
+                    .as_ref()
+                    .map(|t| t.take_interjects())
+                    .unwrap_or_default();
+                if queued.is_empty() {
+                    break reason;
+                }
+                // 把排队的插话记入审计并推到实时流，然后在同一会话里继续
+                let payloads: Vec<String> = queued
+                    .iter()
+                    .map(|text| json!({ "text": text }).to_string())
+                    .collect();
+                {
+                    let mut s = state_conn.lock().unwrap();
+                    if !s.assistant_text.is_empty() && !s.assistant_text.ends_with('\n') {
+                        s.assistant_text.push_str("\n\n");
+                    }
+                    let audit = s.audit.clone();
+                    let handler = s.on_event.clone();
+                    let agent_id = s.agent_id.clone();
+                    let sid = session_id.0.to_string();
+                    for payload in &payloads {
+                        if let Some(a) = &audit {
+                            a.record_event(&sid, &agent_id, "user_interject", payload);
+                        }
+                        if let Some(h) = &handler {
+                            h(&sid, "user_interject", payload);
+                        }
+                    }
+                }
+                if cancel_conn.as_ref().is_some_and(|t| t.is_cancelled()) {
+                    break reason;
+                }
+                current_prompt = format!(
+                    "用户在任务执行过程中插话，补充要求如下（请优先照此调整，并继续完成原任务）：\n{}",
+                    queued.join("\n")
+                );
+            };
             if let Some(tx) = cancel_guard.take() {
                 let _ = tx.send(());
             }
-            let resp = resp?;
             {
                 let mut s = state_conn.lock().unwrap();
-                s.stop_reason = format!("{:?}", resp.stop_reason);
+                s.stop_reason = stop_reason;
             }
             Ok(())
         });
@@ -648,6 +754,7 @@ pub async fn run_session_ext(
         None
     };
     let mut cancel_deadline: Option<std::time::Instant> = None;
+    let mut interject_deadline: Option<std::time::Instant> = None;
     let mut next_report = std::time::Instant::now() + Duration::from_secs(60);
     {
         let mut fut = Box::pin(fut);
@@ -679,6 +786,27 @@ pub async fn run_session_ext(
                             forced_cancel = true;
                             break;
                         }
+                    }
+                    // 插话后等待 Agent 停止当前回合的宽限期；插话被取走续跑后重置
+                    let interjecting = cancel
+                        .as_ref()
+                        .is_some_and(|c| !c.is_cancelled() && c.has_interject());
+                    if interjecting {
+                        match interject_deadline {
+                            None => {
+                                interject_deadline =
+                                    Some(now + Duration::from_secs(CANCEL_GRACE_SECS));
+                            }
+                            Some(dl) if now >= dl => {
+                                outcome_error = Some(format!(
+                                    "插话未生效：Agent 未在 {CANCEL_GRACE_SECS} 秒内停止当前回合"
+                                ));
+                                break;
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        interject_deadline = None;
                     }
                     if now >= next_report {
                         next_report = now + Duration::from_secs(60);
@@ -741,4 +869,27 @@ pub async fn run_session_ext(
     }
     outcome.error = outcome_error;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interject_queues_in_order_and_cancel_wins() {
+        let tok = CancelToken::new();
+        tok.interject(" 先补测试 ".into());
+        tok.interject("再跑 lint".into());
+        assert!(tok.has_interject());
+        assert_eq!(
+            tok.take_interjects(),
+            vec!["先补测试".to_string(), "再跑 lint".to_string()]
+        );
+        assert!(!tok.has_interject());
+        assert!(tok.take_interjects().is_empty());
+
+        tok.cancel();
+        tok.interject("取消后的插话应忽略".into());
+        assert!(!tok.has_interject());
+    }
 }

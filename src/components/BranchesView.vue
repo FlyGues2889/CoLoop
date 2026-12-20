@@ -922,7 +922,6 @@ function pathSegs(p) {
       v-if="!proj.root"
       icon="folder_open"
       title="还没有项目"
-      sub="先在项目选择器里选择一个本机文件夹"
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
@@ -955,7 +954,11 @@ function pathSegs(p) {
               <input
                 slot="input"
                 aria-label="搜索分支"
-                placeholder="搜索分支、任务或提交说明"
+                placeholder="搜索分支"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
                 :value="search"
                 @input="search = $event.target.value"
               />
@@ -1432,13 +1435,15 @@ function pathSegs(p) {
     >
       <template #header>
         <div class="dlg-title">测试门禁命令</div>
-        <div class="dlg-sub">合并前必须通过：在任务工作区执行，单条命令超时 5 分钟</div>
+        <div class="dlg-sub">单条命令超时 5 分钟</div>
       </template>
 
       <div class="gate-form">
         <m3e-text-field
           label="检查命令（lint，可选）"
           variant="filled"
+          autocomplete="off"
+          spellcheck="false"
           :value="gateForm.lint_command"
           placeholder="例如：npm run lint"
           @input="gateForm.lint_command = $event.target.value"
@@ -1446,13 +1451,13 @@ function pathSegs(p) {
         <m3e-text-field
           label="测试命令（test，可选）"
           variant="filled"
+          autocomplete="off"
+          spellcheck="false"
           :value="gateForm.test_command"
           placeholder="例如：cargo test 或 npm test"
           @input="gateForm.test_command = $event.target.value"
         ></m3e-text-field>
-        <p class="tiny gate-form-hint">
-          两项都留空表示不启用测试门禁。执行顺序为先检查、后测试，全部通过才放行合并；测试之后任务分支有新提交时需要重新运行。
-        </p>
+        <p class="tiny gate-form-hint">两项都留空即不启用</p>
       </div>
 
       <template #actions>

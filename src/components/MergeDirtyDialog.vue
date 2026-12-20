@@ -99,6 +99,8 @@ function confirm() {
           v-if="action === 'commit'"
           label="提交说明"
           variant="filled"
+          autocomplete="off"
+          spellcheck="false"
           :value="commitMessage"
           placeholder="填写提交说明"
           @input="commitMessage = $event.target.value"

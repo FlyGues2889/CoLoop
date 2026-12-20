@@ -92,11 +92,7 @@ const emptyState = computed(() => {
     return { icon: "search_off", title: "没有匹配的条目", sub: "" };
   }
   if (!items.value.length) {
-    return {
-      icon: "library_books",
-      title: "知识库还是空的",
-      sub: "点右下角「+」添加项目规范或共识，派发任务时会随任务书交给 Agent 遵守",
-    };
+    return { icon: "library_books", title: "知识库还是空的", sub: "" };
   }
   if (filter.value !== "all") {
     return { icon: "filter_alt_off", title: `还没有${KINDS[filter.value].label}`, sub: "" };
@@ -283,7 +279,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       v-if="!proj.root"
       icon="folder_open"
       title="还没有项目"
-      sub="先在项目选择器里选择一个本机文件夹"
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
@@ -307,7 +302,11 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             <input
               slot="input"
               aria-label="搜索知识库"
-              placeholder="搜索规范、共识或来源"
+              placeholder="搜索知识库"
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="off"
+              spellcheck="false"
               :value="search"
               @input="search = $event.target.value"
             />
@@ -461,7 +460,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     <AppDialog :open="!!editor" dismissible min-width="480px" max-width="560px" @close="editor = null">
       <template #header>
         <div class="dlg-title">{{ editor?.base ? "编辑知识条目" : "添加知识条目" }}</div>
-        <div class="dlg-sub">派发任务时随任务书交给 Agent 遵守</div>
       </template>
       <div v-if="editor" class="kb-form">
         <m3e-filter-chip-set
@@ -483,9 +481,11 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           label="条目内容"
           hide-label
           variant="filled"
+          autocomplete="off"
+          spellcheck="false"
           :rows="5"
           :value="editor.text"
-          placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
+          placeholder="例如：提交前先跑一遍测试"
           @input="editor.text = $event.target.value"
         ></m3e-textarea>
         <p v-if="editor.base" class="tiny kb-form-meta">
