@@ -10,9 +10,13 @@ use coloop_core::check::{
     check_agent, data_dir, load_check_record, save_check_record, setup_env, AgentCheck, CheckRecord,
 };
 use coloop_core::gitops::{
-    branch_ahead, branch_merge, branch_precheck, cleanup_merged_branch, commit_paths,
-    commit_task_worktree, delete_branch, dirty_paths, ensure_task_worktree, is_git_repo,
-    isolation_dir, isolation_root, CommitOutcome, MergeResult, PrecheckResult,
+    abort_worktree_merge, branch_ahead, branch_exists, branch_merge, branch_precheck,
+    cleanup_merged_branch, commit_paths, commit_paths_as_user, commit_task_worktree,
+    current_branch, delete_branch, dirty_paths, ensure_task_worktree,
+    finalize_worktree_merge, has_unmerged_conflicts, is_git_repo, isolation_dir, isolation_root,
+    merge_head_exists, merge_plan, path_key, resolve_worktree_path, restore_stash, rev_parse,
+    stash_dirty, unmerged_paths, worktree_add, worktree_merge_main, worktree_of,
+    worktree_remove_force, CommitOutcome, MergePlan, MergeResult, PrecheckResult, StashOutcome,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
 use coloop_core::memory::{self, MemoryPatch, ProjectMemory};
@@ -1025,6 +1029,7 @@ async fn task_dispatch_impl(
     id: String,
     ask_timeout: Option<u64>,
     resume_note: Option<Option<String>>,
+    pre_reserved: bool,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
@@ -1032,17 +1037,21 @@ async fn task_dispatch_impl(
     }
     let resume_mode = resume_note.is_some();
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
-    if state.running.lock().unwrap().contains_key(&id) {
+    if !pre_reserved && state.running.lock().unwrap().contains_key(&id) {
         return Err("任务正在执行中".to_string());
+    }
+    if !resume_mode && taskmeta::get(&root_p, &id).merge_state.is_some() {
+        return Err("任务正在解决合并冲突，请先放弃解决冲突或使用「继续会话」让 Agent 继续".to_string());
     }
     if resume_mode {
         if !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
             return Err("只有失败、已终止或待审查的任务可以继续会话".to_string());
         }
-        if t.session_id
-            .as_deref()
-            .map(|s| s.trim().is_empty())
-            .unwrap_or(true)
+        if !pre_reserved
+            && t.session_id
+                .as_deref()
+                .map(|s| s.trim().is_empty())
+                .unwrap_or(true)
         {
             return Err("该任务没有可续聊的会话（缺少 session_id），请用「重新派发」".to_string());
         }
@@ -1075,6 +1084,24 @@ async fn task_dispatch_impl(
             .find(|s| s.id == *sid)
             .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
         scope_dirs.push(sec.dir.clone());
+    }
+    // 冲突解决会话：把冲突文件所在目录临时追加进沙箱范围（取父目录，根目录文件用 "."）
+    let merge_state = if resume_mode {
+        taskmeta::get(&root_p, &id).merge_state
+    } else {
+        None
+    };
+    let in_resolve = merge_state.is_some();
+    if let Some(ms) = &merge_state {
+        for f in &ms.conflicts {
+            let dir = match f.rsplit_once('/') {
+                Some((d, _)) if !d.is_empty() => d.to_string(),
+                _ => ".".to_string(),
+            };
+            if !scope_dirs.contains(&dir) {
+                scope_dirs.push(dir);
+            }
+        }
     }
     t.sectors = chosen_ids.clone();
     t.sector = chosen_ids.first().cloned();
@@ -1266,28 +1293,57 @@ async fn task_dispatch_impl(
     .await;
     state.running.lock().unwrap().remove(&id);
 
+    // 冲突解决会话的硬校验：未解决 / 未提交都不能按正常收尾处理
+    let mut resolve_error: Option<String> = None;
+    if in_resolve {
+        if let (Some(_), Some(wt)) = (&branch, &worktree) {
+            let un = unmerged_paths(wt);
+            if !un.is_empty() || has_unmerged_conflicts(wt) {
+                resolve_error = Some(if un.is_empty() {
+                    "仍有未解决冲突，请先解决冲突并提交".to_string()
+                } else {
+                    format!("仍有未解决冲突：{}", un.join("、"))
+                });
+            } else if merge_head_exists(wt) {
+                // Agent 改了但没提交：补一个合并提交
+                match finalize_worktree_merge(wt) {
+                    Ok(_) => {
+                        let _ = taskmeta::update(&root_p, &id, |m| m.merge_state = None);
+                    }
+                    Err(e) => {
+                        resolve_error = Some(format!("生成合并提交失败：{e}"));
+                    }
+                }
+            } else {
+                let _ = taskmeta::update(&root_p, &id, |m| m.merge_state = None);
+            }
+        }
+    }
+
     // 收尾：提交改动、判定状态；知识候选留在任务里（由任务页确认或忽略），不直接写入知识库
     let mut note_parts: Vec<String> = Vec::new();
     let mut changed_files: Vec<String> = Vec::new();
     if !git {
         note_parts.push("非 Git 仓库：未建任务分支".to_string());
     }
-    if let (Some(b), Some(wt)) = (&branch, &worktree) {
-        match commit_task_worktree(&root_p, wt, b, &format!("task({}): {}", t.id, t.title)) {
-            Ok(CommitOutcome {
-                note, files, ..
-            }) => {
-                changed_files = files;
-                note_parts.push(note);
-                if let Some(w) = &t.worktree {
-                    note_parts.push(format!("worktree {}", w));
+    if resolve_error.is_none() {
+        if let (Some(b), Some(wt)) = (&branch, &worktree) {
+            match commit_task_worktree(&root_p, wt, b, &format!("task({}): {}", t.id, t.title)) {
+                Ok(CommitOutcome {
+                    note, files, ..
+                }) => {
+                    changed_files = files;
+                    note_parts.push(note);
+                    if let Some(w) = &t.worktree {
+                        note_parts.push(format!("worktree {}", w));
+                    }
                 }
+                Err(e) => note_parts.push(format!("提交改动失败：{e}")),
             }
-            Err(e) => note_parts.push(format!("提交改动失败：{e}")),
         }
     }
 
-    let next_status = if outcome.error.is_some() {
+    let next_status = if outcome.error.is_some() || resolve_error.is_some() {
         "failed"
     } else if outcome.stop_reason.starts_with("Cancelled") {
         note_parts.push("已取消执行".to_string());
@@ -1307,7 +1363,7 @@ async fn task_dispatch_impl(
         None
     };
     let reply = outcome.assistant_text.trim().to_string();
-    let outcome_error = outcome.error.clone();
+    let outcome_error = resolve_error.clone().or_else(|| outcome.error.clone());
     let outcome_session = outcome.session_id.clone();
     let saved = task::update_task(&root_p, &id, |cur| {
         // 续聊载入失败等情况下没有拿到新会话 id，保留原来的 session_id
@@ -1384,7 +1440,7 @@ async fn task_dispatch(
     id: String,
     ask_timeout: Option<u64>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None).await
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, false).await
 }
 
 /// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查任务可用，可带补充说明）
@@ -1397,7 +1453,7 @@ async fn task_resume(
     ask_timeout: Option<u64>,
     note: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note)).await
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note), false).await
 }
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
@@ -1508,6 +1564,120 @@ async fn task_commit(root: String, id: String) -> Result<serde_json::Value, Stri
     .map_err(|e| format!("提交失败：{e}"))?
 }
 
+#[derive(Debug, Clone, serde::Deserialize, Default)]
+struct MergeOpt {
+    /// "commit" | "stash" | "abort"（默认 abort）
+    #[serde(default)]
+    dirty_action: Option<String>,
+    #[serde(default)]
+    commit_message: Option<String>,
+}
+
+/// 主工作区脏改动与分支改动重叠时的结构化阻断信息
+#[derive(Debug, Clone, Serialize, serde::Deserialize, Default)]
+struct DirtyBlock {
+    overlap: Vec<String>,
+    other_dirty: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum MergeErr {
+    Text(String),
+    Dirty(DirtyBlock),
+}
+
+impl From<String> for MergeErr {
+    fn from(s: String) -> Self {
+        MergeErr::Text(s)
+    }
+}
+
+fn dirty_block_of(plan: &MergePlan) -> DirtyBlock {
+    let overlap_keys: Vec<String> = plan.overlap.iter().map(|p| path_key(p)).collect();
+    let mut other: Vec<String> = Vec::new();
+    for e in &plan.dirty {
+        let k = path_key(&e.path);
+        if !overlap_keys.contains(&k) && !other.iter().any(|p| path_key(p) == k) {
+            other.push(e.path.clone());
+        }
+    }
+    DirtyBlock {
+        overlap: plan.overlap.clone(),
+        other_dirty: other,
+    }
+}
+
+/// 按合并计划执行合并：不重叠的脏改动直接放行；重叠时按 opt 提交 / 暂存 / 阻断（默认）
+fn apply_merge_opt(
+    root: &Path,
+    branch: &str,
+    message: &str,
+    opt: &MergeOpt,
+) -> Result<MergeResult, MergeErr> {
+    let plan = merge_plan(root, branch);
+    let action = opt.dirty_action.as_deref().unwrap_or("abort").trim();
+    let mut stash_oid: Option<String> = None;
+    if !plan.overlap.is_empty() {
+        match action {
+            "commit" => {
+                let msg = opt.commit_message.as_deref().unwrap_or("").trim();
+                if msg.is_empty() {
+                    return Err(MergeErr::Dirty(dirty_block_of(&plan)));
+                }
+                commit_paths_as_user(root, &plan.overlap, msg)?;
+            }
+            "stash" => {
+                stash_oid = Some(stash_dirty(root, &format!("coloop pre-merge {branch}"))?);
+            }
+            _ => return Err(MergeErr::Dirty(dirty_block_of(&plan))),
+        }
+    }
+    match branch_merge(root, branch, message) {
+        Ok(mut m) => {
+            if let Some(oid) = stash_oid {
+                match restore_stash(root, &oid) {
+                    Ok(out) if out.conflict => {
+                        m.message = format!(
+                            "{}；已合并，本地改动保留在 stash@{{0}}，请在主工作区解决",
+                            m.message
+                        );
+                        m.stash = Some(out);
+                    }
+                    Ok(out) => {
+                        m.message = format!("{}；已恢复暂存的本地改动", m.message);
+                        m.stash = Some(out);
+                    }
+                    Err(e) => {
+                        m.message = format!("{}；合并成功但恢复本地改动失败：{}", m.message, e);
+                        m.stash = Some(StashOutcome {
+                            oid,
+                            restored: false,
+                            conflict: false,
+                        });
+                    }
+                }
+            }
+            Ok(m)
+        }
+        Err(e) => {
+            if let Some(oid) = stash_oid {
+                match restore_stash(root, &oid) {
+                    Ok(out) if out.conflict => Err(MergeErr::Text(format!(
+                        "合并失败，已回滚：{e}；恢复暂存改动发生冲突，本地改动保留在 stash（oid {oid}）"
+                    ))),
+                    Ok(_) => Err(MergeErr::Text(format!("合并失败，已回滚：{e}"))),
+                    Err(re) => Err(MergeErr::Text(format!(
+                        "合并失败，已回滚：{e}；恢复暂存改动失败：{re}；暂存 oid {oid}"
+                    ))),
+                }
+            } else {
+                Err(MergeErr::Text(e))
+            }
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct TaskMergeResult {
     task: Task,
@@ -1516,16 +1686,18 @@ struct TaskMergeResult {
     cascaded: Vec<Task>,
 }
 
-/// 合并任务分支到主分支（要求主分支工作区干净、预检无冲突、测试门禁通过）；成功后清理 worktree 与分支
+/// 合并任务分支到主分支（要求测试门禁通过；本地脏改动按重叠情况处理）；成功后清理 worktree 与分支
 #[tauri::command]
 async fn task_merge(
     app: AppHandle,
     root: String,
     id: String,
-) -> Result<serde_json::Value, String> {
+    opt: Option<MergeOpt>,
+) -> Result<serde_json::Value, MergeErr> {
     let root_out = clean_dir(&root);
+    let opt = opt.unwrap_or_default();
     let _git_guard = MAIN_GIT_LOCK.lock().await;
-    let res = tokio::task::spawn_blocking(move || {
+    let res = tokio::task::spawn_blocking(move || -> Result<TaskMergeResult, MergeErr> {
         let root_p = clean_dir(&root);
         let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
         let branch = t
@@ -1533,22 +1705,27 @@ async fn task_merge(
             .clone()
             .ok_or_else(|| "这个任务没有任务分支（未在 Git 仓库中执行）".to_string())?;
         if t.status != "review" {
-            return Err(format!("只有「待审查」的任务可以合并（当前：{}）", t.status));
+            return Err(format!("只有「待审查」的任务可以合并（当前：{}）", t.status).into());
+        }
+        if taskmeta::get(&root_p, &id).merge_state.is_some() {
+            return Err("任务正在解决合并冲突，请先完成或放弃冲突解决".to_string().into());
         }
         // 没有领先主分支的提交（已包含/无改动）时直接清理，不再跑测试门禁
         if branch_ahead(&root_p, &branch) > 0 {
             if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
-                return Err(reason);
+                return Err(reason.into());
             }
         }
 
-        // 合并前先把 CoLoop 自己的状态文件提交掉，否则主工作区永远是脏的
-        let left = commit_state_files(&root_p, &t.id)?;
-        if !left.is_empty() {
-            return Err(dirty_hint(&left));
-        }
+        // 合并前先把 CoLoop 自己的状态文件提交掉
+        let _left = commit_state_files(&root_p, &t.id)?;
 
-        let mut m = branch_merge(&root_p, &branch, &format!("merge task({}): {}", t.id, t.title))?;
+        let mut m = apply_merge_opt(
+            &root_p,
+            &branch,
+            &format!("merge task({}): {}", t.id, t.title),
+            &opt,
+        )?;
         let cleanup_note = cleanup_merged_branch(&root_p, &branch);
         if (m.already_merged || cleanup_note.contains("未能")) && !cleanup_note.is_empty() {
             m.message = format!("{}；{}", m.message, cleanup_note);
@@ -1557,6 +1734,7 @@ async fn task_merge(
         t.note = Some(m.message.clone());
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
+        let _ = taskmeta::update(&root_p, &t.id, |meta| meta.merge_state = None);
         clear_unattended(&root_p, &t.id);
         let cascaded = task::cascade_referenced(&root_p, &t.id).unwrap_or_default();
         for c in &cascaded {
@@ -1569,7 +1747,7 @@ async fn task_merge(
         })
     })
     .await
-    .map_err(|e| format!("合并任务失败：{e}"))??;
+    .map_err(|e| MergeErr::Text(format!("合并任务失败：{e}")))??;
     notify_cascaded(&app, &res.cascaded);
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
@@ -1605,14 +1783,6 @@ fn commit_state_files(root: &Path, label: &str) -> Result<Vec<String>, String> {
     Ok(dirty_paths(root))
 }
 
-fn dirty_hint(left: &[String]) -> String {
-    format!(
-        "主工作区还有 {} 个未提交改动，先提交再合并：{}",
-        left.len(),
-        left.iter().take(5).cloned().collect::<Vec<_>>().join("、")
-    )
-}
-
 fn task_of_branch(root: &Path, branch: &str) -> Option<Task> {
     task::load_tasks(root)
         .into_iter()
@@ -1628,37 +1798,65 @@ fn branch_op_json(root: &Path, res: BranchOpResult) -> serde_json::Value {
     })
 }
 
-/// 合并任意分支到主分支：冲突预检是必要前置流程（`branch_merge` 内部先预检，冲突直接拒绝）
+/// 合并前计划：提交状态文件后计算分支改动、脏文件、重叠与冲突（只读，不改主工作区文件）
 #[tauri::command]
-async fn branch_merge_run(
-    app: AppHandle,
-    root: String,
-    branch: String,
-) -> Result<serde_json::Value, String> {
-    let root_out = clean_dir(&root);
+async fn branch_merge_plan(root: String, branch: String) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
-    let res = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let root_p = clean_dir(&root);
         if !is_git_repo(&root_p) {
             return Err("当前项目不是 Git 仓库".to_string());
         }
-        let is_task_branch = task_of_branch(&root_p, &branch).is_some();
-        // 不领先主分支（已包含/无改动）的分支合并即清理，不再要求重跑测试门禁
-        if is_task_branch && branch_ahead(&root_p, &branch) > 0 {
-            if let Some(task) = task_of_branch(&root_p, &branch) {
-                if let Some(reason) = taskmeta::gate_block_reason(&root_p, &task, &branch) {
-                    return Err(reason);
+        if !branch_exists(&root_p, &branch) {
+            return Err(format!("分支不存在：{branch}"));
+        }
+        if current_branch(&root_p) == branch {
+            return Err("不能合并当前所在分支".to_string());
+        }
+        let _ = commit_state_files(&root_p, &branch)?;
+        let plan = merge_plan(&root_p, &branch);
+        Ok(serde_json::json!(plan))
+    })
+    .await
+    .map_err(|e| format!("读取合并计划失败：{e}"))?
+}
+
+/// 合并任意分支到主分支：按合并计划处理脏改动，冲突预检不通过则拒绝
+#[tauri::command]
+async fn branch_merge_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    branch: String,
+    opt: Option<MergeOpt>,
+) -> Result<serde_json::Value, MergeErr> {
+    let root_out = clean_dir(&root);
+    let opt = opt.unwrap_or_default();
+    let running = state.running.clone();
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
+    let res = tokio::task::spawn_blocking(move || -> Result<BranchOpResult, MergeErr> {
+        let root_p = clean_dir(&root);
+        if !is_git_repo(&root_p) {
+            return Err("当前项目不是 Git 仓库".to_string().into());
+        }
+        let branch_task = task_of_branch(&root_p, &branch);
+        if let Some(task) = &branch_task {
+            // 任务执行中（含解决冲突）不允许合并半成品
+            if task.status == "running" || running.lock().unwrap().contains_key(&task.id) {
+                return Err("任务正在执行中，等执行结束再合并".to_string().into());
+            }
+            // 不领先主分支（已包含/无改动）的分支合并即清理，不再要求重跑测试门禁
+            if branch_ahead(&root_p, &branch) > 0 {
+                if let Some(reason) = taskmeta::gate_block_reason(&root_p, task, &branch) {
+                    return Err(reason.into());
                 }
             }
         }
-        let left = commit_state_files(&root_p, &branch)?;
-        if !left.is_empty() {
-            return Err(dirty_hint(&left));
-        }
-        // 预检 → 合并；冲突时 branch_merge 直接返回错误，主工作区保持干净
-        let mut m = branch_merge(&root_p, &branch, &format!("merge {branch}"))?;
+        let _left = commit_state_files(&root_p, &branch)?;
+        let mut m = apply_merge_opt(&root_p, &branch, &format!("merge {branch}"), &opt)?;
 
         // 任务分支合并后清理 worktree 与分支；普通分支只在不领先（没有新提交可合并）时顺手清理
+        let is_task_branch = branch_task.is_some();
         let cleanup_note = if is_task_branch || m.already_merged {
             cleanup_merged_branch(&root_p, &branch)
         } else {
@@ -1668,7 +1866,7 @@ async fn branch_merge_run(
             m.message = format!("{}；{}", m.message, cleanup_note);
         }
 
-        let mut t = task_of_branch(&root_p, &branch);
+        let mut t = branch_task;
         let mut cascaded = Vec::new();
         if let Some(task) = t.as_mut() {
             task.status = "merged".to_string();
@@ -1676,6 +1874,7 @@ async fn branch_merge_run(
             task.note = Some(m.message.clone());
             task.updated_at = chrono::Utc::now().timestamp();
             let _ = task::upsert_task(&root_p, task);
+            let _ = taskmeta::update(&root_p, &task.id, |meta| meta.merge_state = None);
             clear_unattended(&root_p, &task.id);
             cascaded = task::cascade_referenced(&root_p, &task.id).unwrap_or_default();
             for c in &cascaded {
@@ -1690,9 +1889,384 @@ async fn branch_merge_run(
         })
     })
     .await
-    .map_err(|e| format!("合并失败：{e}"))??;
+    .map_err(|e| MergeErr::Text(format!("合并失败：{e}")))??;
     notify_cascaded(&app, &res.cascaded);
     Ok(branch_op_json(&root_out, res))
+}
+
+enum ResolvePrep {
+    Ready { conflicts: Vec<String> },
+    Done { message: String },
+}
+
+fn task_worktree_path(root: &Path, t: &Task) -> Option<PathBuf> {
+    if let Some(w) = t
+        .worktree
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+    {
+        return Some(w);
+    }
+    if let Some(b) = t.branch.as_deref() {
+        if let Some(w) = worktree_of(root, b) {
+            return Some(w);
+        }
+    }
+    let fallback = isolation_root(root).join(&t.id);
+    if fallback.is_dir() {
+        Some(fallback)
+    } else {
+        None
+    }
+}
+
+fn resolve_conflict_prompt(conflicts: &[String]) -> String {
+    let list: Vec<String> = conflicts.iter().map(|c| format!("- {c}")).collect();
+    format!(
+        "主分支已更新，当前任务分支与主分支存在冲突。冲突文件：\n{}\n\n请先读冲突文件（含 <<<<<<< / ======= / >>>>>>> 标记），结合原任务目标保留双方有效改动并解决冲突；\n不要执行 git merge --abort，不要修改主工作区；完成后运行相关验证并把结果提交到当前任务分支。",
+        list.join("\n")
+    )
+}
+
+/// 让任务原来的 Agent 在任务 worktree 里解决与主分支的合并冲突（沿用原会话续聊）
+#[tauri::command]
+async fn task_resolve_conflict(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+    ask_timeout: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    if !is_git_repo(&root_p) {
+        return Err("当前项目不是 Git 仓库".to_string());
+    }
+    let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let branch = t
+        .branch
+        .clone()
+        .filter(|b| !b.trim().is_empty())
+        .ok_or_else(|| "这个任务没有任务分支（未在 Git 仓库中执行）".to_string())?;
+    if !matches!(t.status.as_str(), "review" | "failed" | "terminated") {
+        return Err(format!(
+            "只有待审查、失败或已终止的任务可以让 Agent 解决冲突（当前：{}）",
+            task::status_label(&t.status)
+        ));
+    }
+    let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
+    ensure_agent_ready(agent)?;
+    workbuddy_guard(agent, &root_p)?;
+
+    // 先占位，避免重复点击并发进入准备流程
+    let placeholder = session::CancelToken::new();
+    {
+        let mut running = state.running.lock().unwrap();
+        if running.contains_key(&id) {
+            return Err("任务正在执行中".to_string());
+        }
+        running.insert(id.clone(), placeholder);
+    }
+
+    let prep_res = async {
+        let _git_guard = MAIN_GIT_LOCK.lock().await;
+        let root_c = root_p.clone();
+        let id_c = id.clone();
+        let branch_c = branch.clone();
+        let t_c = t.clone();
+        tokio::task::spawn_blocking(move || -> Result<ResolvePrep, String> {
+            if !branch_exists(&root_c, &branch_c) {
+                return Err(format!("任务分支不存在：{branch_c}"));
+            }
+            let wt_root = isolation_root(&root_c);
+            let (b, wt) = ensure_task_worktree(&root_c, t_c.sector.as_deref(), &t_c.id, &wt_root)?;
+            if b != branch_c {
+                return Err(format!("任务 worktree 分支不一致：期望 {branch_c}，实际 {b}"));
+            }
+            let msg = format!("task({}): {}", t_c.id, t_c.title);
+            if merge_head_exists(&wt) {
+                // 上次解决被中断：不重新 merge，直接读当前冲突继续
+                let unresolved = unmerged_paths(&wt);
+                if !unresolved.is_empty() {
+                    let existing = taskmeta::get(&root_c, &id_c).merge_state;
+                    let main_head = existing
+                        .as_ref()
+                        .map(|m| m.main_head.clone())
+                        .filter(|h| !h.is_empty())
+                        .unwrap_or_default();
+                    let started_at = existing.map(|m| m.started_at).unwrap_or(0);
+                    taskmeta::update(&root_c, &id_c, |m| {
+                        m.merge_state = Some(taskmeta::MergeState {
+                            main_head: main_head.clone(),
+                            conflicts: unresolved.clone(),
+                            started_at: if started_at > 0 {
+                                started_at
+                            } else {
+                                chrono::Utc::now().timestamp()
+                            },
+                        });
+                    })?;
+                    return Ok(ResolvePrep::Ready {
+                        conflicts: unresolved,
+                    });
+                }
+                // 冲突已解决但没提交：补合并提交
+                commit_task_worktree(&root_c, &wt, &branch_c, &msg)?;
+                if merge_head_exists(&wt) {
+                    finalize_worktree_merge(&wt)?;
+                }
+                taskmeta::update(&root_c, &id_c, |m| m.merge_state = None)?;
+                return Ok(ResolvePrep::Done {
+                    message: "主分支已并入，无冲突，重新预检即可".to_string(),
+                });
+            }
+
+            // 工作区还有未提交改动：先落到任务分支
+            commit_task_worktree(&root_c, &wt, &branch_c, &msg)?;
+            let pre = branch_precheck(&root_c, &branch_c);
+            if pre.clean {
+                taskmeta::update(&root_c, &id_c, |m| m.merge_state = None)?;
+                return Ok(ResolvePrep::Done {
+                    message: "无冲突，可直接合并".to_string(),
+                });
+            }
+            let target = pre.target.clone();
+            let main_head = rev_parse(&root_c, &target).unwrap_or_default();
+            let attempt = worktree_merge_main(&wt, &target);
+            if attempt.merged {
+                taskmeta::update(&root_c, &id_c, |m| m.merge_state = None)?;
+                return Ok(ResolvePrep::Done {
+                    message: "主分支已并入，无冲突，重新预检即可".to_string(),
+                });
+            }
+            if attempt.conflicts.is_empty() {
+                let _ = abort_worktree_merge(&wt);
+                return Err(format!("合并主分支失败：{}", attempt.error));
+            }
+            let now = chrono::Utc::now().timestamp();
+            taskmeta::update(&root_c, &id_c, |m| {
+                m.merge_state = Some(taskmeta::MergeState {
+                    main_head,
+                    conflicts: attempt.conflicts.clone(),
+                    started_at: now,
+                });
+            })?;
+            Ok(ResolvePrep::Ready {
+                conflicts: attempt.conflicts,
+            })
+        })
+        .await
+        .map_err(|e| format!("准备解决冲突失败：{e}"))?
+    }
+    .await;
+
+    let prep = match prep_res {
+        Ok(p) => p,
+        Err(e) => {
+            state.running.lock().unwrap().remove(&id);
+            return Err(e);
+        }
+    };
+    let conflicts = match prep {
+        ResolvePrep::Done { message } => {
+            state.running.lock().unwrap().remove(&id);
+            return Ok(serde_json::json!({ "dispatched": false, "message": message }));
+        }
+        ResolvePrep::Ready { conflicts } => conflicts,
+    };
+
+    let prompt = resolve_conflict_prompt(&conflicts);
+    let res = task_dispatch_impl(
+        app,
+        state.inner(),
+        root.clone(),
+        id.clone(),
+        ask_timeout,
+        Some(Some(prompt)),
+        true,
+    )
+    .await;
+    // 派发在插入新取消令牌前就失败时，清掉占位令牌
+    state.running.lock().unwrap().remove(&id);
+    res
+}
+
+/// 任务冲突解决进度：已解决 x / y 与剩余未解决文件
+#[tauri::command]
+async fn task_resolve_state(root: String, id: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let root_p = clean_dir(&root);
+        let meta = taskmeta::get(&root_p, &id);
+        let Some(ms) = meta.merge_state else {
+            return Ok(serde_json::json!({
+                "in_progress": false,
+                "conflicts": [],
+                "unresolved": [],
+                "main_head": "",
+            }));
+        };
+        let unresolved = task::get_task(&root_p, &id)
+            .and_then(|t| task_worktree_path(&root_p, &t))
+            .map(|wt| unmerged_paths(&wt))
+            .unwrap_or_else(|| ms.conflicts.clone());
+        Ok(serde_json::json!({
+            "in_progress": true,
+            "conflicts": ms.conflicts,
+            "unresolved": unresolved,
+            "main_head": ms.main_head,
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取冲突解决进度失败：{e}"))?
+}
+
+/// 放弃解决冲突：停止仍在运行的 Agent，执行 merge --abort 并清空 merge_state
+#[tauri::command]
+async fn task_abort_resolve(
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let token = state.running.lock().unwrap().get(&id).cloned();
+    if let Some(tok) = token {
+        tok.cancel();
+        state
+            .gate
+            .lock()
+            .unwrap()
+            .deny_key(&format!("task:{id}"), "已放弃解决冲突");
+        for _ in 0..40 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if !state.running.lock().unwrap().contains_key(&id) {
+                break;
+            }
+        }
+        if state.running.lock().unwrap().contains_key(&id) {
+            return Err("Agent 仍在停止中，请稍后重试".to_string());
+        }
+    }
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        if let Some(wt) = task_worktree_path(&root_p, &t) {
+            if merge_head_exists(&wt) {
+                abort_worktree_merge(&wt).map_err(|e| format!("放弃解决冲突失败：{e}"))?;
+            }
+        }
+        taskmeta::update(&root_p, &id, |m| m.merge_state = None)?;
+        Ok(serde_json::json!({ "message": "已放弃解决冲突，任务分支已恢复原状" }))
+    })
+    .await
+    .map_err(|e| format!("放弃解决冲突失败：{e}"))?
+}
+
+/// 普通分支：在临时 worktree 里合并主分支留下冲突，供手动解决（不碰主工作区）
+#[tauri::command]
+async fn branch_resolve_open(root: String, branch: String) -> Result<serde_json::Value, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let root_p = clean_dir(&root);
+        if !is_git_repo(&root_p) {
+            return Err("当前项目不是 Git 仓库".to_string());
+        }
+        if !branch_exists(&root_p, &branch) {
+            return Err(format!("分支不存在：{branch}"));
+        }
+        if current_branch(&root_p) == branch {
+            return Err("不能对当前所在分支打开临时解决 worktree".to_string());
+        }
+        if let Some(wt) = worktree_of(&root_p, &branch) {
+            return Err(format!("分支 {branch} 已有 worktree：{}", wt.display()));
+        }
+        let pre = branch_precheck(&root_p, &branch);
+        if pre.clean {
+            return Err("与主分支无冲突，可直接合并".to_string());
+        }
+        let target = pre.target.clone();
+        let dir = resolve_worktree_path(&root_p, &branch);
+        if dir.exists() {
+            return Err(format!("临时解决目录已存在：{}", dir.display()));
+        }
+        if let Some(p) = dir.parent() {
+            std::fs::create_dir_all(p).map_err(|e| format!("创建临时解决目录失败：{e}"))?;
+        }
+        let dir_s = dir.to_string_lossy().to_string();
+        worktree_add(&root_p, &dir, &branch)?;
+        let attempt = worktree_merge_main(&dir, &target);
+        if attempt.merged {
+            return Ok(serde_json::json!({ "path": dir_s, "conflicts": [] }));
+        }
+        if attempt.conflicts.is_empty() {
+            let _ = abort_worktree_merge(&dir);
+            let _ = worktree_remove_force(&root_p, &dir);
+            return Err(format!("合并主分支失败：{}", attempt.error));
+        }
+        Ok(serde_json::json!({
+            "path": dir_s,
+            "conflicts": attempt.conflicts,
+        }))
+    })
+    .await
+    .map_err(|e| format!("打开临时解决 worktree 失败：{e}"))?
+}
+
+/// 分支的冲突解决进度（实时读 worktree 的未解决路径）
+#[tauri::command]
+async fn branch_resolve_state(root: String, branch: String) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let root_p = clean_dir(&root);
+        let Some(wt) = worktree_of(&root_p, &branch) else {
+            return Ok(serde_json::json!({
+                "in_progress": false,
+                "path": "",
+                "conflicts": [],
+                "unresolved": [],
+                "main_head": "",
+            }));
+        };
+        let in_progress = merge_head_exists(&wt) || has_unmerged_conflicts(&wt);
+        let unresolved = unmerged_paths(&wt);
+        Ok(serde_json::json!({
+            "in_progress": in_progress,
+            "path": wt.to_string_lossy().to_string(),
+            "conflicts": unresolved,
+            "unresolved": unresolved,
+            "main_head": "",
+        }))
+    })
+    .await
+    .map_err(|e| format!("读取冲突解决进度失败：{e}"))?
+}
+
+/// 关闭普通分支的临时解决 worktree：先放弃合并，再移除临时 worktree（不碰任务 worktree）
+#[tauri::command]
+async fn branch_resolve_close(root: String, branch: String) -> Result<serde_json::Value, String> {
+    let _git_guard = MAIN_GIT_LOCK.lock().await;
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let root_p = clean_dir(&root);
+        let wt = worktree_of(&root_p, &branch).ok_or_else(|| "该分支没有 worktree".to_string())?;
+        let resolve_root = isolation_root(&root_p).join("_resolve");
+        let wt_cmp = wt.canonicalize().unwrap_or_else(|_| wt.clone());
+        let res_cmp = resolve_root
+            .canonicalize()
+            .unwrap_or_else(|_| resolve_root.clone());
+        if !wt_cmp.starts_with(&res_cmp) {
+            return Err(format!(
+                "分支 {branch} 的 worktree 不是临时解决目录，拒绝关闭：{}",
+                wt.display()
+            ));
+        }
+        if merge_head_exists(&wt) {
+            abort_worktree_merge(&wt).map_err(|e| format!("放弃解决冲突失败：{e}"))?;
+        }
+        worktree_remove_force(&root_p, &wt)?;
+        Ok(serde_json::json!({
+            "message": format!("已关闭临时解决 worktree：{}", wt.display()),
+        }))
+    })
+    .await
+    .map_err(|e| format!("关闭临时解决 worktree 失败：{e}"))?
 }
 
 /// 删除分支（先移除它的 worktree）；关联任务置为已终止
@@ -1718,6 +2292,7 @@ async fn branch_delete_run(
             task.note = Some(msg.clone());
             task.updated_at = chrono::Utc::now().timestamp();
             let _ = task::upsert_task(&root_p, task);
+            let _ = taskmeta::update(&root_p, &task.id, |meta| meta.merge_state = None);
             clear_unattended(&root_p, &task.id);
         }
         Ok(BranchOpResult {
@@ -1954,6 +2529,13 @@ pub fn run() {
             branch_check,
             branch_log,
             branch_merge_run,
+            branch_merge_plan,
+            task_resolve_conflict,
+            task_resolve_state,
+            task_abort_resolve,
+            branch_resolve_open,
+            branch_resolve_state,
+            branch_resolve_close,
             branch_delete_run,
             branch_mark_complete,
             knowledge_list,

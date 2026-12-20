@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import AppDialog from "./AppDialog.vue";
+import MergeDirtyDialog from "./MergeDirtyDialog.vue";
 import FieldRow from "./FieldRow.vue";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
@@ -72,6 +73,10 @@ const resuming = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
+const mergeDlg = ref(null);
+const resolveInfo = ref(null);
+const abortingResolve = ref({});
+let resolvePoll = null;
 const committing = ref({});
 const completing = ref({});
 const dresults = ref({});
@@ -1327,19 +1332,143 @@ async function confirmResume() {
   }
 }
 
-async function mergeTask(t) {
-  if (!t || isMerging(t.id) || taskBusy(t.id)) return;
-  setFlag(merging, t.id, true);
+function dirtyBlockOf(e) {
+  return e && typeof e === "object" && Array.isArray(e.overlap) ? e : null;
+}
+
+function otherDirtyOfPlan(plan) {
+  const keys = new Set((plan.overlap || []).map((p) => String(p).toLowerCase()));
+  return (plan.dirty || [])
+    .map((e) => e.path)
+    .filter((p) => !keys.has(String(p).toLowerCase()));
+}
+
+/* 冲突解决进度：选中任务有 merge_state 时轮询，结束后自动停 */
+const selResolveConflicts = computed(() =>
+  resolveInfo.value ? resolveInfo.value.conflicts || [] : sel.value?.merge_state?.conflicts || []
+);
+const selResolveUnresolved = computed(() =>
+  resolveInfo.value ? resolveInfo.value.unresolved || [] : sel.value?.merge_state?.conflicts || []
+);
+
+function stopResolvePoll() {
+  if (resolvePoll) {
+    clearInterval(resolvePoll);
+    resolvePoll = null;
+  }
+}
+
+async function loadResolveInfo(id) {
+  if (!id || !proj.root) return;
   try {
-    const res = await invoke("task_merge", { root: proj.root, id: t.id });
-    showSnackbar(res.merge.message);
+    resolveInfo.value = await invoke("task_resolve_state", { root: proj.root, id });
+  } catch (_) { }
+}
+
+function startResolvePoll(id) {
+  stopResolvePoll();
+  resolvePoll = setInterval(async () => {
+    if (selectedId.value !== id) {
+      stopResolvePoll();
+      return;
+    }
+    const cur = tasks.value.find((t) => t.id === id);
+    if (!cur || !cur.merge_state) {
+      stopResolvePoll();
+      resolveInfo.value = null;
+      return;
+    }
+    try {
+      setTasks(await syncTasks(proj.root));
+    } catch (_) { }
+    await loadResolveInfo(id);
+  }, 2000);
+}
+
+watch(
+  () => `${sel.value?.id || ""}|${sel.value?.merge_state ? "1" : ""}`,
+  async (sig) => {
+    stopResolvePoll();
+    resolveInfo.value = null;
+    const [id, has] = sig.split("|");
+    if (!id || has !== "1") return;
+    await loadResolveInfo(id);
+    if (sel.value?.id === id && sel.value?.merge_state) startResolvePoll(id);
+  }
+);
+
+async function abortResolve(t) {
+  if (!t || abortingResolve.value[t.id]) return;
+  abortingResolve.value = { ...abortingResolve.value, [t.id]: true };
+  try {
+    const res = await invoke("task_abort_resolve", { root: proj.root, id: t.id });
+    showSnackbar(res.message || "已放弃解决冲突");
+    resolveInfo.value = null;
+    stopResolvePoll();
     setTasks(await syncTasks(proj.root));
     await rescan();
   } catch (e) {
     showError(e);
   } finally {
+    const next = { ...abortingResolve.value };
+    delete next[t.id];
+    abortingResolve.value = next;
+  }
+}
+
+/* 合并：先取合并计划；重叠的本地改动弹窗三选一，冲突则中止 */
+async function mergeTask(t, opt = null) {
+  if (!t || isMerging(t.id) || taskBusy(t.id)) return;
+  setFlag(merging, t.id, true);
+  try {
+    const plan = await invoke("branch_merge_plan", { root: proj.root, branch: t.branch });
+    if ((plan.conflicts || []).length || plan.conflict_message) {
+      const conflicts = (plan.conflicts || []).join("、");
+      showError(`已中止合并：${plan.conflict_message || "冲突预检未通过"}${conflicts ? `（${conflicts}）` : ""}`);
+      return;
+    }
+    if ((plan.overlap || []).length && !opt) {
+      mergeDlg.value = {
+        taskId: t.id,
+        branch: t.branch,
+        overlap: plan.overlap,
+        other_dirty: otherDirtyOfPlan(plan),
+      };
+      return;
+    }
+    const res = await invoke("task_merge", {
+      root: proj.root,
+      id: t.id,
+      opt: opt || undefined,
+    });
+    showSnackbar(res.merge.message);
+    mergeDlg.value = null;
+    setTasks(await syncTasks(proj.root));
+    await rescan();
+  } catch (e) {
+    const block = dirtyBlockOf(e);
+    if (block) {
+      mergeDlg.value = {
+        taskId: t.id,
+        branch: t.branch,
+        overlap: block.overlap,
+        other_dirty: block.other_dirty || [],
+      };
+      if (opt) showError("主工作区改动有变化，请重新选择处理方式");
+    } else {
+      showError(e);
+    }
+  } finally {
     setFlag(merging, t.id, false);
   }
+}
+
+function confirmMergeDirty(payload) {
+  const dlg = mergeDlg.value;
+  if (!dlg) return;
+  const t = tasks.value.find((x) => x.id === dlg.taskId);
+  mergeDlg.value = null;
+  if (t) mergeTask(t, payload);
 }
 
 /* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
@@ -1489,6 +1618,7 @@ onUnmounted(() => {
   }
   if (unlisten) unlisten();
   if (timer) clearInterval(timer);
+  stopResolvePoll();
 });
 
 </script>
@@ -2174,6 +2304,22 @@ onUnmounted(() => {
                   </m3e-icon-button>
                 </div>
 
+                <div v-if="sel.merge_state" class="resolve-banner">
+                  <span class="material-symbols-rounded" :class="{ spin: sel.status === 'running' }" aria-hidden="true">call_merge</span>
+                  <div class="grow resolve-banner-text">
+                    <b>解决冲突中</b>
+                    <span class="tiny">已解决 {{ Math.max(0, selResolveConflicts.length - selResolveUnresolved.length) }} / {{ selResolveConflicts.length }}</span>
+                    <div v-if="selResolveUnresolved.length" class="tiny mono resolve-banner-files">
+                      未解决：{{ selResolveUnresolved.join("、") }}
+                    </div>
+                  </div>
+                  <m3e-button variant="tonal" size="small" :disabled="!!abortingResolve[sel.id]" @click="abortResolve(sel)">
+                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!abortingResolve[sel.id] }" aria-hidden="true">{{
+                      abortingResolve[sel.id] ? "progress_activity" : "undo" }}</span>
+                    {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
+                  </m3e-button>
+                </div>
+
               </div>
 
               <m3e-tabs class="detail-tabs" variant="primary" aria-label="任务详情分区">
@@ -2466,6 +2612,15 @@ onUnmounted(() => {
         </div>
       </template>
     </template>
+
+    <MergeDirtyDialog
+      :open="!!mergeDlg"
+      :branch="mergeDlg?.branch || ''"
+      :overlap="mergeDlg?.overlap || []"
+      :other-dirty="mergeDlg?.other_dirty || []"
+      @cancel="mergeDlg = null"
+      @confirm="confirmMergeDirty"
+    />
   </div>
 </template>
 
@@ -3853,6 +4008,47 @@ h3 .tk-cat .material-symbols-rounded {
 
 .resume-body .mono {
   word-break: break-all;
+}
+
+/* 任务详情：解决合并冲突进度与放弃入口 */
+.resolve-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  min-width: 0;
+}
+
+.resolve-banner > .material-symbols-rounded {
+  flex: none;
+  font-size: 20px;
+  line-height: 24px;
+  color: var(--error);
+}
+
+.resolve-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.resolve-banner-text b {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.resolve-banner-text .tiny {
+  color: var(--on-surface-variant);
+}
+
+.resolve-banner-files {
+  word-break: break-all;
+  user-select: text;
 }
 
 .spin {

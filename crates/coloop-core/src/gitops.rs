@@ -51,9 +51,66 @@ pub fn current_branch(root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// 统一成 `/` 分隔、去掉开头的 `./`
+pub fn norm_path(p: &str) -> String {
+    p.trim().trim_start_matches("./").replace('\\', "/")
+}
+
+/// 路径比较用的 key：Windows 不区分大小写
+pub fn path_key(p: &str) -> String {
+    let n = norm_path(p);
+    if cfg!(windows) {
+        n.to_lowercase()
+    } else {
+        n
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct DirtyEntry {
+    /// porcelain v1 的两位状态码，例如 `" M"`、`"??"`、`"R "`
+    pub status: String,
+    pub path: String,
+}
+
+/// 解析 `git status --porcelain=v1 -z -uall` 的 NUL 分隔输出
+fn parse_status_z(out: &str) -> Vec<DirtyEntry> {
+    let mut entries: Vec<DirtyEntry> = Vec::new();
+    let records: Vec<&str> = out.split('\0').collect();
+    let mut i = 0;
+    while i < records.len() {
+        let rec = records[i];
+        i += 1;
+        if rec.len() < 4 {
+            continue;
+        }
+        let status = rec[..2].to_string();
+        let path = norm_path(&rec[3..]);
+        // 改名 / 复制：下一条记录是没有状态前缀的旧路径
+        if status.contains('R') || status.contains('C') {
+            i += 1;
+        }
+        if path.is_empty() || is_ephemeral(&path) {
+            continue;
+        }
+        if entries.iter().any(|e| e.path == path) {
+            continue;
+        }
+        entries.push(DirtyEntry { status, path });
+    }
+    entries
+}
+
+/// 工作区未提交改动（统一的脏文件清单，排除 CoLoop 临时文件）
+pub fn dirty_entries(root: &Path) -> Vec<DirtyEntry> {
+    git_run(root, &["status", "--porcelain=v1", "-z", "-uall"])
+        .map(|s| parse_status_z(&s))
+        .unwrap_or_default()
+}
+
 pub fn is_clean(root: &Path) -> bool {
-    git_run(root, &["status", "--porcelain"])
-        .map(|s| s.trim().is_empty())
+    git_run(root, &["status", "--porcelain=v1", "-z", "-uall"])
+        .map(|s| parse_status_z(&s).is_empty())
         .unwrap_or(false)
 }
 
@@ -138,50 +195,17 @@ pub struct CommitOutcome {
     pub files: Vec<String>,
 }
 
-/// 解析 `git status --porcelain` 的行，得到相对路径
-fn status_line_path(line: &str) -> Option<String> {
-    if line.len() < 4 {
-        return None;
-    }
-    let raw = &line[3..];
-    let raw = raw.rsplit(" -> ").next().unwrap_or(raw);
-    let p = raw.trim().trim_matches('"').replace('\\', "/");
-    if p.is_empty() {
-        None
-    } else {
-        Some(p)
-    }
-}
-
 /// CoLoop 自己生成的临时文件：只给 Agent 阅读，不进版本库，也不算改动
 pub const EPHEMERAL_PATHS: &[&str] = &[".project-os/knowledge.md"];
 
 pub fn is_ephemeral(path: &str) -> bool {
-    let n = path
-        .trim()
-        .trim_start_matches("./")
-        .replace('\\', "/")
-        .to_lowercase();
+    let n = norm_path(path).to_lowercase();
     EPHEMERAL_PATHS.iter().any(|e| n == *e)
-}
-
-fn status_paths(status: &str) -> Vec<String> {
-    let mut out: Vec<String> = vec![];
-    for line in status.lines() {
-        let Some(p) = status_line_path(line) else {
-            continue;
-        };
-        if is_ephemeral(&p) || out.contains(&p) {
-            continue;
-        }
-        out.push(p);
-    }
-    out
 }
 
 /// 工作区未提交改动（相对路径）
 pub fn dirty_paths(root: &Path) -> Vec<String> {
-    status_paths(&git_run(root, &["status", "--porcelain"]).unwrap_or_default())
+    dirty_entries(root).into_iter().map(|e| e.path).collect()
 }
 
 /// 只提交指定的相对路径（其余暂存/未暂存改动保持不变）
@@ -212,7 +236,132 @@ pub fn commit_paths(root: &Path, paths: &[String], message: &str) -> Result<Vec<
     Ok(paths.to_vec())
 }
 
-pub fn commit_task_worktree(
+/// 用用户仓库配置的 git 身份提交指定路径（不混入合并提交，也不改动其他暂存内容）
+pub fn commit_paths_as_user(
+    root: &Path,
+    paths: &[String],
+    message: &str,
+) -> Result<Vec<String>, String> {
+    let root = clean_root(root);
+    let msg = message.trim();
+    if paths.is_empty() {
+        return Ok(vec![]);
+    }
+    if msg.is_empty() {
+        return Err("请填写提交说明".to_string());
+    }
+    let mut args: Vec<String> = vec!["add".into(), "-A".into(), "--".into()];
+    args.extend(paths.iter().cloned());
+    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+    git_run(&root, &refs)?;
+
+    let mut cargs: Vec<String> = vec![
+        "commit".into(),
+        "-m".into(),
+        msg.to_string(),
+        "--quiet".into(),
+        "--".into(),
+    ];
+    cargs.extend(paths.iter().cloned());
+    let crefs: Vec<&str> = cargs.iter().map(|s| s.as_str()).collect();
+    git_run(&root, &crefs).map_err(|e| format!("提交失败：{e}"))?;
+    Ok(paths.to_vec())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct StashOutcome {
+    pub oid: String,
+    pub restored: bool,
+    pub conflict: bool,
+}
+
+/// 暂存主工作区的全部脏改动（含未跟踪文件，不含 ignored），返回 `refs/stash` 的 oid
+pub fn stash_dirty(root: &Path, message: &str) -> Result<String, String> {
+    let root = clean_root(root);
+    let before = rev_parse(&root, "refs/stash");
+    let _ = git_run(&root, &["stash", "push", "-u", "-m", message])?;
+    // 用 stash 引用的变化判断是否真的生成了新条目（不依赖本地化的提示文案）
+    let after = rev_parse(&root, "refs/stash");
+    match after {
+        Some(oid) if Some(&oid) != before.as_ref() => Ok(oid),
+        _ => Err("主工作区没有可暂存的改动".to_string()),
+    }
+}
+
+/// 在 `git stash list` 中按 oid 定位序号（stash@{n} 的 n）
+pub fn locate_stash(root: &Path, oid: &str) -> Option<usize> {
+    let root = clean_root(root);
+    let out = git_run(&root, &["stash", "list", "--format=%gd%x1f%H"]).ok()?;
+    for line in out.lines() {
+        let (gd, hash) = line.split_once('\u{1f}')?;
+        if hash.trim() != oid {
+            continue;
+        }
+        let n = gd
+            .trim()
+            .strip_prefix("stash@{")
+            .and_then(|s| s.strip_suffix('}'))
+            .and_then(|s| s.parse::<usize>().ok());
+        if n.is_some() {
+            return n;
+        }
+    }
+    None
+}
+
+/// 按 oid 恢复 stash：冲突时 stash 条目保留，返回 `conflict: true`
+pub fn restore_stash(root: &Path, oid: &str) -> Result<StashOutcome, String> {
+    let root = clean_root(root);
+    let n = locate_stash(&root, oid)
+        .ok_or_else(|| format!("找不到暂存记录（oid {oid}）"))?;
+    let spec = format!("stash@{{{n}}}");
+    match git_run(&root, &["stash", "pop", &spec]) {
+        Ok(_) => Ok(StashOutcome {
+            oid: oid.to_string(),
+            restored: true,
+            conflict: false,
+        }),
+        Err(e) => {
+            if has_unmerged_conflicts(&root) {
+                Ok(StashOutcome {
+                    oid: oid.to_string(),
+                    restored: false,
+                    conflict: true,
+                })
+            } else {
+                Err(format!("恢复暂存改动失败（{spec}，oid {oid}）：{e}"))
+            }
+        }
+    }
+}
+
+/// 仓库里仍有未解决的冲突条目（`git ls-files -u`）
+pub fn has_unmerged_conflicts(root: &Path) -> bool {
+    git_run(root, &["ls-files", "-u"])
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
+}
+
+/// 当前未解决的冲突文件（`git diff --name-only --diff-filter=U`）
+pub fn unmerged_paths(root: &Path) -> Vec<String> {
+    let out = git_run(root, &["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    let mut v: Vec<String> = out
+        .lines()
+        .map(norm_path)
+        .filter(|p| !p.is_empty())
+        .collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+pub fn rev_parse(root: &Path, rev: &str) -> Option<String> {
+    git_run(root, &["rev-parse", "--verify", "--quiet", rev])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+    pub fn commit_task_worktree(
     root: &Path,
     wt: &Path,
     branch: &str,
@@ -220,12 +369,18 @@ pub fn commit_task_worktree(
 ) -> Result<CommitOutcome, String> {
     let wt = clean_root(wt);
     let root = clean_root(root);
-    let status = git_run(&wt, &["status", "--porcelain", "-uall"]).unwrap_or_default();
-    let mut files = status_paths(&status);
-    let changed = status
-        .lines()
-        .filter(|l| status_line_path(l).is_some_and(|p| !is_ephemeral(&p)))
-        .count() as u32;
+    // 未解决的冲突不能靠 add -A 当作已解决提交
+    if has_unmerged_conflicts(&wt) {
+        let un = unmerged_paths(&wt);
+        return Err(if un.is_empty() {
+            "仍有未解决冲突，请先解决后再提交".to_string()
+        } else {
+            format!("仍有未解决冲突：{}", un.join("、"))
+        });
+    }
+    let entries = dirty_entries(&wt);
+    let mut files: Vec<String> = entries.iter().map(|e| e.path.clone()).collect();
+    let changed = files.len() as u32;
     if changed > 0 {
         // 临时文件留在工作区给 Agent 读，不提交进任务分支
         let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
@@ -259,12 +414,11 @@ pub fn commit_task_worktree(
             &root,
             &["diff", "--name-only", &format!("{main}...{branch}")],
         ) {
-            files = status_paths(
-                &out.lines()
-                    .map(|l| format!("?? {}", l.trim()))
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            );
+            files = out
+                .lines()
+                .map(norm_path)
+                .filter(|p| !p.is_empty() && !is_ephemeral(p))
+                .collect();
         }
     }
     files.retain(|f| !f.is_empty());
@@ -283,6 +437,187 @@ pub fn commit_task_worktree(
         note,
         files,
     })
+}
+
+/// 普通分支的临时解决 worktree 路径：`<仓库名>.worktrees/_resolve/<分支名转义>`
+pub fn resolve_worktree_path(root: &Path, branch: &str) -> PathBuf {
+    isolation_root(root)
+        .join("_resolve")
+        .join(escape_branch_name(branch))
+}
+
+pub fn escape_branch_name(branch: &str) -> String {
+    branch
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>| ".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
+
+/// 为已有分支新建一个 worktree
+pub fn worktree_add(root: &Path, wt: &Path, branch: &str) -> Result<(), String> {
+    let root = clean_root(root);
+    let wt_s = path_string(wt);
+    git_run(&root, &["worktree", "add", &wt_s, branch])?;
+    Ok(())
+}
+
+/// 强制移除 worktree（先解锁）并清理登记
+pub fn worktree_remove_force(root: &Path, wt: &Path) -> Result<(), String> {
+    let root = clean_root(root);
+    let wt_s = path_string(wt);
+    let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
+    git_run(&root, &["worktree", "remove", "--force", &wt_s])?;
+    let _ = git_run(&root, &["worktree", "prune"]);
+    Ok(())
+}
+
+/// worktree 里是否处于合并中（存在 MERGE_HEAD）
+pub fn merge_head_exists(wt: &Path) -> bool {
+    rev_parse(wt, "MERGE_HEAD").is_some()
+}
+
+/// 在 worktree 里合并 target，保留冲突标记供解决
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct WorktreeMergeOutcome {
+    pub merged: bool,
+    pub conflicts: Vec<String>,
+    pub error: String,
+}
+
+pub fn worktree_merge_main(wt: &Path, target: &str) -> WorktreeMergeOutcome {
+    let wt = clean_root(wt);
+    match git_raw(&wt, &["merge", target, "--no-edit"]) {
+        Ok(_) => WorktreeMergeOutcome {
+            merged: true,
+            ..Default::default()
+        },
+        Err(error) => WorktreeMergeOutcome {
+            merged: false,
+            conflicts: unmerged_paths(&wt),
+            error,
+        },
+    }
+}
+
+/// 放弃 worktree 里进行中的合并（没有 MERGE_HEAD 时什么也不做）
+pub fn abort_worktree_merge(wt: &Path) -> Result<(), String> {
+    let wt = clean_root(wt);
+    if merge_head_exists(&wt) {
+        git_run(&wt, &["merge", "--abort"])?;
+    }
+    Ok(())
+}
+
+/// Agent 解决冲突后没有提交：补一个合并提交（`MERGE_HEAD` 仍在时）
+pub fn finalize_worktree_merge(wt: &Path) -> Result<(), String> {
+    let wt = clean_root(wt);
+    let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
+    for e in EPHEMERAL_PATHS {
+        add.push(format!(":(exclude){e}"));
+    }
+    let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
+    git_run(&wt, &add_refs)?;
+    git_run(
+        &wt,
+        &[
+            "-c",
+            "user.name=CoLoop",
+            "-c",
+            "user.email=coloop@local",
+            "commit",
+            "--no-edit",
+            "--quiet",
+        ],
+    )?;
+    Ok(())
+}
+
+/// 合并计划（只读预计算）：分支改动、脏文件、重叠与冲突
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct MergePlan {
+    pub branch: String,
+    pub target: String,
+    pub ahead: u64,
+    #[serde(default)]
+    pub changed: Vec<String>,
+    #[serde(default)]
+    pub dirty: Vec<DirtyEntry>,
+    #[serde(default)]
+    pub overlap: Vec<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    #[serde(default)]
+    pub conflict_message: String,
+}
+
+/// 分支改动（merge-base 到分支末端）与当前脏文件里重叠的路径
+pub fn merge_overlap(root: &Path, target: &str, branch: &str) -> Vec<String> {
+    let root = clean_root(root);
+    let changed: Vec<String> = git_run(
+        &root,
+        &["diff", "--name-only", &format!("{target}...{branch}")],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(norm_path)
+    .filter(|p| !p.is_empty())
+    .collect();
+    let changed_keys: Vec<String> = changed.iter().map(|p| path_key(p)).collect();
+    let mut seen: Vec<String> = Vec::new();
+    let mut overlap: Vec<String> = Vec::new();
+    for e in dirty_entries(&root) {
+        let key = path_key(&e.path);
+        if changed_keys.contains(&key) && !seen.contains(&key) {
+            seen.push(key);
+            let disp = changed
+                .iter()
+                .find(|c| path_key(c) == path_key(&e.path))
+                .cloned()
+                .unwrap_or(e.path);
+            overlap.push(disp);
+        }
+    }
+    overlap
+}
+
+pub fn merge_plan(root: &Path, branch: &str) -> MergePlan {
+    let root = clean_root(root);
+    let target = detect_main(&root, &current_branch(&root));
+    let ahead = branch_ahead(&root, branch);
+    let changed: Vec<String> = git_run(
+        &root,
+        &["diff", "--name-only", &format!("{target}...{branch}")],
+    )
+    .unwrap_or_default()
+    .lines()
+    .map(norm_path)
+    .filter(|p| !p.is_empty())
+    .collect();
+    let dirty = dirty_entries(&root);
+    let overlap = merge_overlap(&root, &target, branch);
+    let pre = branch_precheck(&root, branch);
+    let conflicts = pre.conflicts.clone();
+    let conflict_message = if pre.clean {
+        String::new()
+    } else {
+        pre.message.clone()
+    };
+    MergePlan {
+        branch: branch.to_string(),
+        target,
+        ahead,
+        changed,
+        dirty,
+        overlap,
+        conflicts,
+        conflict_message,
+    }
 }
 
 /// 合并前冲突预检（`git merge-tree --write-tree --name-only`）
@@ -374,6 +709,9 @@ pub struct MergeResult {
     /// 分支没有任何领先主分支的提交（已包含在主分支里），合并即清理
     #[serde(default)]
     pub already_merged: bool,
+    /// 合并时暂存本地改动的恢复结果
+    #[serde(default)]
+    pub stash: Option<StashOutcome>,
 }
 
 /// 分支领先主分支的提交数（0 表示已包含在主分支中）
@@ -396,7 +734,8 @@ pub fn branch_exists(root: &Path, branch: &str) -> bool {
     .is_ok()
 }
 
-/// 把任务分支合并进主分支：要求当前在主分支且工作区干净；有冲突则拒绝，不产生半合并状态
+/// 把分支合并进主分支：要求当前在主分支；本地脏改动与分支改动重叠时拒绝；
+/// 有冲突则拒绝，不产生半合并状态。与分支改动不重叠的本地改动保留不动。
 pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeResult, String> {
     let root = clean_root(root);
     let cur = current_branch(&root);
@@ -406,8 +745,12 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             "当前在 {cur}，请先切回主分支 {main} 再合并"
         ));
     }
-    if !is_clean(&root) {
-        return Err("主工作区有未提交改动，先提交或处理后再合并".to_string());
+    let overlap = merge_overlap(&root, &main, branch);
+    if !overlap.is_empty() {
+        return Err(format!(
+            "主工作区有未提交改动与分支改动重叠，未合并：{}",
+            overlap.join("、")
+        ));
     }
     let pre = branch_precheck(&root, branch);
     if !pre.clean {
@@ -431,6 +774,7 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             commit: hash.clone(),
             message: format!("{branch} 已包含在 {main} 中，没有新提交可合并（{hash}）"),
             already_merged: true,
+            stash: None,
         });
     }
     let msg = if message.trim().is_empty() {
@@ -463,6 +807,7 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
                 commit: hash.clone(),
                 message: format!("已合并 {branch} 到 {main}（{hash}）"),
                 already_merged: false,
+                stash: None,
             })
         }
         Err(e) => {
@@ -724,5 +1069,242 @@ mod tests {
         assert!(delete_branch(&repo, "main", true).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // ---------- 脏文件 / 合并计划 / 冲突解决 辅助 ----------
+
+    fn init_repo(name: &str) -> PathBuf {
+        let base = std::env::temp_dir().join(format!("coloop-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("docs")).unwrap();
+        std::fs::write(repo.join("README.md"), "init\n").unwrap();
+        std::fs::write(repo.join("docs/a.md"), "a1\n").unwrap();
+        std::fs::write(repo.join("docs/b.md"), "l1\nl2\nl3\nl4\nl5\n").unwrap();
+        std::fs::write(repo.join("notes.txt"), "n1\n").unwrap();
+        g(&repo, &["init", "-q", "-b", "main"]);
+        g(&repo, &["config", "user.email", "t@local"]);
+        g(&repo, &["config", "user.name", "t"]);
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "init"]);
+        repo
+    }
+
+    fn branch_commit(repo: &Path, branch: &str, edits: &[(&str, &str)], msg: &str) {
+        g(repo, &["checkout", "-q", "-b", branch]);
+        for (p, c) in edits {
+            if let Some(parent) = repo.join(p).parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(repo.join(p), c).unwrap();
+        }
+        g(repo, &["add", "-A"]);
+        g(repo, &["commit", "-q", "-m", msg]);
+        g(repo, &["checkout", "-q", "main"]);
+    }
+
+    fn head_of(dir: &Path, rev: &str) -> String {
+        rev_parse(dir, rev).unwrap_or_default()
+    }
+
+    fn read_text(p: impl AsRef<Path>) -> String {
+        std::fs::read_to_string(p)
+            .unwrap()
+            .replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn dirty_entries_parse_and_ephemeral() {
+        let repo = init_repo("gitops-dirty");
+        // 改名（暂存区）+ 未跟踪目录里的文件 + CoLoop 临时文件
+        g(&repo, &["mv", "docs/b.md", "docs/c.md"]);
+        std::fs::create_dir_all(repo.join("newdir/sub")).unwrap();
+        std::fs::write(repo.join("newdir/sub/x.txt"), "x").unwrap();
+        std::fs::create_dir_all(repo.join(".project-os")).unwrap();
+        std::fs::write(repo.join(".project-os/knowledge.md"), "# 知识库").unwrap();
+
+        let mut entries = dirty_entries(&repo);
+        entries.sort_by(|a, b| a.path.cmp(&b.path));
+        assert_eq!(
+            entries,
+            vec![
+                DirtyEntry { status: "R ".into(), path: "docs/c.md".into() },
+                DirtyEntry { status: "??".into(), path: "newdir/sub/x.txt".into() },
+            ]
+        );
+        assert_eq!(
+            dirty_paths(&repo),
+            vec!["docs/c.md".to_string(), "newdir/sub/x.txt".to_string()]
+        );
+        assert!(!is_clean(&repo));
+
+        // 只有临时文件时视为干净
+        g(&repo, &["reset", "--hard", "-q", "HEAD"]);
+        let _ = std::fs::remove_dir_all(repo.join("newdir"));
+        assert!(dirty_entries(&repo).is_empty(), "entries: {:?}", dirty_entries(&repo));
+        assert!(dirty_paths(&repo).is_empty());
+        assert!(is_clean(&repo));
+
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn dirty_non_overlap_merge_and_overlap_commit() {
+        let repo = init_repo("gitops-overlap");
+        branch_commit(&repo, "feat", &[("docs/a.md", "a2\n")], "feat a");
+
+        // 不重叠的本地改动：直接放行且保留
+        std::fs::write(repo.join("notes.txt"), "n2 local\n").unwrap();
+        let plan = merge_plan(&repo, "feat");
+        assert_eq!(plan.branch, "feat");
+        assert_eq!(plan.target, "main");
+        assert_eq!(plan.ahead, 1);
+        assert_eq!(plan.changed, vec!["docs/a.md".to_string()]);
+        assert!(plan.dirty.iter().any(|e| e.path == "notes.txt"));
+        assert!(plan.overlap.is_empty(), "overlap: {:?}", plan.overlap);
+        assert!(plan.conflicts.is_empty());
+        assert!(plan.conflict_message.is_empty());
+        let m = branch_merge(&repo, "feat", "merge feat").unwrap();
+        assert!(m.merged);
+        assert_eq!(read_text(repo.join("docs/a.md")), "a2\n");
+        assert_eq!(read_text(repo.join("notes.txt")), "n2 local\n");
+        assert!(dirty_paths(&repo).contains(&"notes.txt".to_string()));
+
+        // 重叠的本地改动：默认拒绝；提交重叠文件后放行，其他脏文件保持未提交
+        let repo2 = init_repo("gitops-overlap2");
+        branch_commit(&repo2, "feat", &[("docs/b.md", "l1\nl2\nl3\nl4\nl5-branch\n")], "feat b");
+        std::fs::write(repo2.join("docs/b.md"), "l1-local\nl2\nl3\nl4\nl5\n").unwrap();
+        std::fs::write(repo2.join("notes.txt"), "n2 local\n").unwrap();
+        let before = head_of(&repo2, "main");
+        let plan = merge_plan(&repo2, "feat");
+        assert_eq!(plan.overlap, vec!["docs/b.md".to_string()]);
+        assert!(plan.conflicts.is_empty());
+        let err = branch_merge(&repo2, "feat", "merge feat").unwrap_err();
+        assert!(err.contains("重叠") || err.contains("未提交改动"), "err: {err}");
+        assert_eq!(head_of(&repo2, "main"), before, "被拒绝时不应改动主分支");
+        assert!(!merge_head_exists(&repo2));
+        assert!(!has_unmerged_conflicts(&repo2));
+
+        let committed = commit_paths_as_user(&repo2, &plan.overlap, "保存本地改动").unwrap();
+        assert_eq!(committed, vec!["docs/b.md".to_string()]);
+        let last_files = git_run(&repo2, &["show", "--name-only", "--format=", "HEAD"]).unwrap();
+        assert!(last_files.contains("docs/b.md"));
+        assert!(!last_files.contains("notes.txt"));
+        assert_eq!(dirty_paths(&repo2), vec!["notes.txt".to_string()]);
+        assert_eq!(read_text(repo2.join("notes.txt")), "n2 local\n");
+
+        let m = branch_merge(&repo2, "feat", "merge feat").unwrap();
+        assert!(m.merged);
+        assert_eq!(read_text(repo2.join("docs/b.md")), "l1-local\nl2\nl3\nl4\nl5-branch\n");
+        assert_eq!(read_text(repo2.join("notes.txt")), "n2 local\n");
+        assert_eq!(dirty_paths(&repo2), vec!["notes.txt".to_string()]);
+
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+        let _ = std::fs::remove_dir_all(repo2.parent().unwrap());
+    }
+
+    #[test]
+    fn stash_merge_restore_and_conflict_keeps_entry() {
+        // 恢复成功
+        let repo = init_repo("gitops-stash-ok");
+        branch_commit(&repo, "feat", &[("docs/a.md", "a2\n")], "feat a");
+        std::fs::write(repo.join("notes.txt"), "n2 local\n").unwrap();
+        std::fs::create_dir_all(repo.join("scratch")).unwrap();
+        std::fs::write(repo.join("scratch/new.txt"), "new\n").unwrap();
+        std::fs::create_dir_all(repo.join(".project-os")).unwrap();
+        std::fs::write(repo.join(".project-os/knowledge.md"), "# kb\n").unwrap();
+
+        let oid = stash_dirty(&repo, "coloop pre-merge feat").unwrap();
+        assert!(locate_stash(&repo, &oid).is_some());
+        assert!(dirty_entries(&repo).is_empty(), "entry: {:?}", dirty_entries(&repo));
+        assert!(branch_merge(&repo, "feat", "merge feat").unwrap().merged);
+        let out = restore_stash(&repo, &oid).unwrap();
+        assert!(out.restored && !out.conflict);
+        assert_eq!(read_text(repo.join("notes.txt")), "n2 local\n");
+        assert!(repo.join("scratch/new.txt").exists());
+        assert!(repo.join(".project-os/knowledge.md").exists());
+        assert!(locate_stash(&repo, &oid).is_none());
+
+        // 恢复冲突：stash 条目保留，工作区出现未解决路径
+        let repo2 = init_repo("gitops-stash-conflict");
+        branch_commit(&repo2, "feat", &[("docs/b.md", "b2 by branch\n")], "feat b");
+        std::fs::write(repo2.join("docs/b.md"), "b1 local\n").unwrap();
+        let oid2 = stash_dirty(&repo2, "coloop pre-merge feat").unwrap();
+        let m = branch_merge(&repo2, "feat", "merge feat").unwrap();
+        assert!(m.merged);
+        assert_eq!(read_text(repo2.join("docs/b.md")), "b2 by branch\n");
+        let out2 = restore_stash(&repo2, &oid2).unwrap();
+        assert!(!out2.restored && out2.conflict);
+        assert!(locate_stash(&repo2, &oid2).is_some(), "冲突时 stash 条目必须保留");
+        assert!(has_unmerged_conflicts(&repo2));
+        assert_eq!(unmerged_paths(&repo2), vec!["docs/b.md".to_string()]);
+
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+        let _ = std::fs::remove_dir_all(repo2.parent().unwrap());
+    }
+
+    #[test]
+    fn worktree_conflict_resolve_and_abort() {
+        let repo = init_repo("gitops-resolve");
+        let branch = "task/docs/t-cccc";
+        g(&repo, &["checkout", "-q", "-b", branch]);
+        std::fs::write(repo.join("docs/a.md"), "a by task\n").unwrap();
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "task change"]);
+        g(&repo, &["checkout", "-q", "main"]);
+        std::fs::write(repo.join("docs/a.md"), "a by main\n").unwrap();
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "main change"]);
+
+        let plan = merge_plan(&repo, branch);
+        assert!(plan.conflicts.iter().any(|f| f.contains("docs/a.md")), "{:?}", plan.conflicts);
+        assert!(!plan.conflict_message.is_empty());
+
+        let wt_root = repo.parent().unwrap().join("wt");
+        let (b, wt) = ensure_task_worktree(&repo, Some("docs"), "t-cccc", &wt_root).unwrap();
+        assert_eq!(b, branch);
+        let tip_before = head_of(&repo, branch);
+
+        // 合并留下冲突
+        let out = worktree_merge_main(&wt, "main");
+        assert!(!out.merged);
+        assert!(out.conflicts.iter().any(|f| f.contains("docs/a.md")), "{:?}", out.conflicts);
+        assert!(merge_head_exists(&wt));
+        // 未解决冲突时不能盲提交
+        let err = commit_task_worktree(&repo, &wt, &b, "task c").unwrap_err();
+        assert!(err.contains("未解决冲突"), "err: {err}");
+        assert!(merge_head_exists(&wt));
+        assert_eq!(head_of(&repo, branch), tip_before);
+
+        // 放弃：回到合并前
+        abort_worktree_merge(&wt).unwrap();
+        assert!(!merge_head_exists(&wt));
+        assert!(unmerged_paths(&wt).is_empty());
+        assert!(is_clean(&wt));
+        assert_eq!(head_of(&repo, branch), tip_before);
+
+        // 再合并并解决：手动 add 后不提交，finalize 生成合并提交
+        let out2 = worktree_merge_main(&wt, "main");
+        assert!(!out2.merged && !out2.conflicts.is_empty());
+        std::fs::write(wt.join("docs/a.md"), "a resolved\n").unwrap();
+        g(&wt, &["add", "docs/a.md"]);
+        assert!(unmerged_paths(&wt).is_empty());
+        assert!(merge_head_exists(&wt));
+        finalize_worktree_merge(&wt).unwrap();
+        assert!(!merge_head_exists(&wt));
+        assert!(is_clean(&wt));
+        assert_ne!(head_of(&repo, branch), tip_before);
+        assert!(branch_precheck(&repo, branch).clean);
+        assert!(branch_merge(&repo, branch, "merge task c").unwrap().merged);
+        assert_eq!(read_text(repo.join("docs/a.md")), "a resolved\n");
+
+        // 临时解决 worktree 路径转义
+        assert_eq!(escape_branch_name("feature/x:y"), "feature-x-y");
+        assert!(resolve_worktree_path(&repo, "feature/x")
+            .to_string_lossy()
+            .replace('\\', "/")
+            .ends_with("_resolve/feature-x"));
+
+        let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
 }
