@@ -113,36 +113,33 @@ static MAIN_GIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(())
 /// 被引用并随本任务一并完成的任务：发系统通知
 fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
     for t in tasks {
-        let body = format!("「{}」已随关联任务一并完成", taskmeta::display_title(t));
+        let body = format!("「{}」已随关联任务完成", taskmeta::display_title(t));
         let short: String = body.chars().take(180).collect();
         let _ = app
             .notification()
             .builder()
-            .title("CoLoop · 一并完成")
+            .title("CoLoop · 关联任务完成")
             .body(short)
             .show();
     }
 }
 
-/// 状态 → 系统通知文案（所有任务状态统一在此登记）
+/// 状态 → 系统通知文案。
+/// 只通知「后台需要用户回来处理」的状态（待审批 / 待审查 / 执行失败）；
+/// 草稿、开始执行、已合并、已完成、已终止都由用户当场操作触发，界面已有即时反馈，不再重复发系统通知。
 fn status_notice(status: &str, title: &str, last_error: Option<&str>) -> Option<(String, String)> {
     let (label, body) = match status {
-        "draft" => ("已建草稿", format!("「{title}」等待派发")),
         "awaiting_approval" => (
             "待审批",
-            format!("「{title}」已由 Agent 给出板块建议，等待你审批"),
+            format!("「{title}」的板块建议已生成，等待你审批"),
         ),
-        "running" => ("开始执行", format!("「{title}」已派发给 Agent")),
-        "review" => ("待审查", format!("「{title}」已完成，等待审查")),
-        "merged" => ("已合并", format!("「{title}」已合并到主分支")),
-        "completed" => ("已完成", format!("「{title}」已手动标记完成")),
-        "terminated" => ("已终止", format!("「{title}」被取消或中止")),
+        "review" => ("待审查", format!("「{title}」执行结束，等待审查")),
         "failed" => (
             "执行失败",
-            format!(
-                "「{title}」执行失败：{}",
-                last_error.unwrap_or("原因未知")
-            ),
+            match last_error.map(str::trim).filter(|s| !s.is_empty()) {
+                Some(err) => format!("「{title}」{err}"),
+                None => format!("「{title}」未知原因，请到任务详情查看"),
+            },
         ),
         _ => return None,
     };
@@ -284,16 +281,23 @@ fn make_ask_handler(
                 .unwrap()
                 .pending
                 .insert(req_id.clone(), PendingPerm { tx, key: key.clone() });
-            let tool_label = p.tool.clone().unwrap_or_else(|| p.kind.clone());
+            let kind_label = match p.kind.as_str() {
+                "read" => "读取",
+                "edit" => "写入",
+                "execute" => "命令",
+                "fetch" => "网络",
+                _ => "操作",
+            };
+            let tool_label = p.tool.clone().unwrap_or_else(|| kind_label.to_string());
             let detail = if !p.title.trim().is_empty() {
                 p.title.clone()
             } else {
                 p.command.clone().unwrap_or_default()
             };
             let body = if detail.trim().is_empty() {
-                format!("{tool_label} 请求{}权限", p.kind)
+                format!("{tool_label} 请求{kind_label}权限")
             } else {
-                format!("{tool_label}：{detail}")
+                format!("{tool_label} 请求{kind_label}权限：{detail}")
             };
             let short: String = body.chars().take(180).collect();
             let _ = app
@@ -620,7 +624,6 @@ fn tasks_list(root: String) -> Vec<serde_json::Value> {
 
 #[tauri::command]
 fn task_upsert(
-    app: AppHandle,
     root: String,
     task: serde_json::Value,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -655,11 +658,6 @@ fn task_upsert(
     };
     if let Some(sid) = &saved_id {
         taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
-    }
-    if is_new {
-        if let Some(t) = list.first() {
-            notify_status(&app, t);
-        }
     }
     Ok(taskmeta::enrich_tasks(&root_p, &list))
 }
@@ -1127,7 +1125,6 @@ async fn task_dispatch_impl(
         m.archived = false;
         m.archived_at = 0;
     })?;
-    notify_status(&app, &t);
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
@@ -1426,7 +1423,6 @@ fn task_mark_complete(
     for c in &cascaded {
         clear_unattended(&root_p, &c.id);
     }
-    notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
@@ -1574,7 +1570,6 @@ async fn task_merge(
     })
     .await
     .map_err(|e| format!("合并任务失败：{e}"))??;
-    notify_status(&app, &res.task);
     notify_cascaded(&app, &res.cascaded);
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
@@ -1696,9 +1691,6 @@ async fn branch_merge_run(
     })
     .await
     .map_err(|e| format!("合并失败：{e}"))??;
-    if let Some(t) = &res.task {
-        notify_status(&app, t);
-    }
     notify_cascaded(&app, &res.cascaded);
     Ok(branch_op_json(&root_out, res))
 }
@@ -1706,7 +1698,6 @@ async fn branch_merge_run(
 /// 删除分支（先移除它的 worktree）；关联任务置为已终止
 #[tauri::command]
 async fn branch_delete_run(
-    app: AppHandle,
     root: String,
     branch: String,
     force: Option<bool>,
@@ -1738,9 +1729,6 @@ async fn branch_delete_run(
     })
     .await
     .map_err(|e| format!("删除分支失败：{e}"))??;
-    if let Some(t) = &res.task {
-        notify_status(&app, t);
-    }
     Ok(branch_op_json(&root_out, res))
 }
 
@@ -1768,7 +1756,6 @@ fn branch_mark_complete(
     for c in &cascaded {
         clear_unattended(&root_p, &c.id);
     }
-    notify_status(&app, &saved);
     notify_cascaded(&app, &cascaded);
     Ok(branch_op_json(
         &root_p,

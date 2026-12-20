@@ -1066,7 +1066,7 @@ async function propose(t) {
   try {
     await invoke("task_propose", { root: proj.root, id: t.id });
     setTasks(await syncTasks(proj.root));
-    showSnackbar("已生成板块建议，请在右侧确认");
+    showSnackbar("已生成板块建议，请确认是否批准开工");
   } catch (e) {
     showError(e);
     try {

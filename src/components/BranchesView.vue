@@ -36,6 +36,7 @@ const loading = ref(false); // 只有第一次加载（没有缓存）才盖全�
 const refreshing = ref(false); // 手动刷新：按钮转圈
 const selectedKey = ref("");
 const filter = ref("all");
+const search = ref("");
 
 const STATUS = {
   draft: { label: "草稿", cls: "neutral", icon: "draft" },
@@ -81,7 +82,6 @@ function pickFilter(id) {
 
 const taskBranches = computed(() => (info.value?.branches || []).filter((b) => b.name.startsWith("task/")));
 const otherBranches = computed(() => (info.value?.branches || []).filter((b) => !b.name.startsWith("task/")));
-const worktreeCount = computed(() => (info.value?.branches || []).filter((b) => b.worktree).length);
 const historyTasks = computed(() =>
   tasks.value
     .filter((t) => t.branch && ["merged", "completed", "terminated", "failed"].includes(t.status))
@@ -91,6 +91,12 @@ const historyTasks = computed(() =>
 
 function taskFor(branch) {
   return tasks.value.find((t) => t.branch === branch) || null;
+}
+
+function branchPill(b) {
+  if (b.name === info.value?.branch) return { cls: "ok", text: "当前分支", icon: "check_circle" };
+  if (b.name.startsWith("task/")) return { cls: "accent", text: "任务分支", icon: "call_split" };
+  return { cls: "neutral", text: "分支", icon: "alt_route" };
 }
 
 const sections = computed(() => {
@@ -106,8 +112,8 @@ const sections = computed(() => {
           kind: "branch",
           branch: b,
           task: t,
-          pill: { cls: "accent", text: "任务分支", icon: "call_split" },
-          sub: t ? t.title : "未关联任务",
+          goal: t ? t.title : b.subject || "无提交",
+          pill: branchPill(b),
           time: b.time,
         };
       }),
@@ -115,18 +121,18 @@ const sections = computed(() => {
     {
       id: "other",
       label: "其他分支",
-      items: otherBranches.value.map((b) => ({
-        key: `b:${b.name}`,
-        kind: "branch",
-        branch: b,
-        task: taskFor(b.name),
-        pill:
-          b.name === info.value.branch
-            ? { cls: "ok", text: "当前", icon: "check_circle" }
-            : { cls: "neutral", text: "分支", icon: "alt_route" },
-        sub: b.subject || "无提交",
-        time: b.time,
-      })),
+      items: otherBranches.value.map((b) => {
+        const t = taskFor(b.name);
+        return {
+          key: `b:${b.name}`,
+          kind: "branch",
+          branch: b,
+          task: t,
+          goal: t ? t.title : b.subject || "无提交",
+          pill: branchPill(b),
+          time: b.time,
+        };
+      }),
     },
     {
       id: "history",
@@ -136,21 +142,38 @@ const sections = computed(() => {
         kind: "history",
         task: t,
         branchName: t.branch,
+        goal: (t.goal || "").trim() || t.branch || "无说明",
         pill: {
           cls: statusOf(t.status).cls,
           text: statusOf(t.status).label,
           icon: statusOf(t.status).icon,
         },
-        sub: t.title,
         time: t.updated_at,
       })),
     },
   ];
 });
 
-const visibleSections = computed(() =>
-  sections.value.filter((sec) => filter.value === "all" || filter.value === sec.id)
-);
+/* 搜索匹配：分支名、关联任务标题 / 说明、最近提交说明；历史记录再匹配任务说明与分支名 */
+function searchTextOf(it) {
+  if (it.kind === "branch") {
+    return [it.branch.name, it.task?.title || "", it.branch.subject || "", it.task?.goal || ""]
+      .join("\n")
+      .toLowerCase();
+  }
+  return [it.task.title || "", it.task.goal || "", it.branchName || ""].join("\n").toLowerCase();
+}
+
+const visibleSections = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  return sections.value
+    .filter((sec) => filter.value === "all" || filter.value === sec.id)
+    .map((sec) => ({
+      ...sec,
+      items: q ? sec.items.filter((it) => searchTextOf(it).includes(q)) : sec.items,
+    }))
+    .filter((sec) => sec.items.length > 0);
+});
 
 function filterCount(id) {
   if (id === "all") return sections.value.reduce((n, s) => n + s.items.length, 0);
@@ -185,7 +208,7 @@ function selectItem(key) {
 
 function ensureSelection() {
   const keys = [];
-  for (const sec of sections.value) for (const it of sec.items) keys.push(it.key);
+  for (const sec of visibleSections.value) for (const it of sec.items) keys.push(it.key);
   if (!keys.includes(selectedKey.value)) selectedKey.value = keys[0] || "";
 }
 
@@ -305,7 +328,7 @@ async function runGates(t) {
     const updated = await invoke("task_run_gates", { root: proj.root, id: t.id });
     setTaskLocal(updated);
     const r = updated.gate_result;
-    if (r?.passed) showSnackbar(`测试门禁通过：${r.note || ""}`);
+    if (r?.passed) showSnackbar(r.note || "测试门禁已通过");
     else showError(`测试门禁未通过：${r?.note || "请查看输出"}`);
   } catch (e) {
     showError(e);
@@ -459,7 +482,8 @@ async function mergeBranch(branch) {
     const p = pre.value[branch];
     if (!p || p.loading || !p.clean) {
       const conflicts = (p?.conflicts || []).join("、");
-      showError(`冲突预检未通过，已中止合并：${conflicts || p?.error || p?.message || "未知原因"}`);
+      const detail = p?.message || p?.error || "冲突预检未通过";
+      showError(`已中止合并：${detail}${conflicts ? `（${conflicts}）` : ""}`);
       return;
     }
     const res = await invoke("branch_merge_run", { root: proj.root, branch });
@@ -543,12 +567,10 @@ watch(
   }
 );
 
-watch(filter, () => {
-  const first = visibleSections.value.find((s) => s.items.length)?.items[0];
-  if (first) selectedKey.value = first.key;
-  else if (filter.value !== "all" && !visibleSections.value.some((s) => s.items.length)) {
-    selectedKey.value = "";
-  }
+/* 切换筛选 / 搜索：选中第一条可见项，没有可见项时清空选中 */
+watch([filter, () => search.value.trim()], () => {
+  const first = visibleSections.value[0]?.items[0];
+  selectedKey.value = first ? first.key : "";
 });
 
 /* 项目记忆里的筛选回来后恢复（只认还存在的筛选项） */
@@ -646,44 +668,59 @@ function pathSegs(p) {
       />
 
       <template v-else>
-        <div class="stats">
-          <div class="stat"><span class="num">{{ info.branches.length }}</span><span class="lab">分支</span></div>
-          <div class="stat"><span class="num">{{ taskBranches.length }}</span><span class="lab">任务分支</span></div>
-          <div class="stat"><span class="num">{{ worktreeCount }}</span><span class="lab">Worktree</span></div>
-          <div class="stat"><span class="num">{{ historyTasks.length }}</span><span class="lab">历史记录</span></div>
+        <!-- 搜索 / 筛选：与任务页一致 -->
+        <div class="br-tools">
+          <div class="list-tools">
+            <m3e-search-bar
+              class="br-search"
+              clearable
+              clear-label="清空搜索"
+              @input="search = $event.target.value"
+              @clear="search = ''"
+            >
+              <span slot="leading" class="material-symbols-rounded br-search-ic" aria-hidden="true">search</span>
+              <input
+                slot="input"
+                aria-label="搜索分支"
+                placeholder="搜索分支、任务或提交说明"
+                :value="search"
+                @input="search = $event.target.value"
+              />
+            </m3e-search-bar>
+          </div>
+
+          <div class="filter-rows">
+            <div class="chip-row">
+              <m3e-filter-chip-set
+                class="chips"
+                aria-label="按类别筛选分支"
+                @change="pickFilter($event.target.value || filter)"
+              >
+                <m3e-filter-chip
+                  v-for="f in FILTERS"
+                  :key="f.id"
+                  :value="f.id"
+                  :selected="filter === f.id"
+                >
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+                  {{ f.label }} · {{ filterCount(f.id) }}
+                </m3e-filter-chip>
+              </m3e-filter-chip-set>
+            </div>
+          </div>
         </div>
 
-        <m3e-filter-chip-set
-          class="chips filter-row"
-          aria-label="按类别筛选分支"
-          @change="pickFilter($event.target.value || filter)"
-        >
-          <m3e-filter-chip
-            v-for="f in FILTERS"
-            :key="f.id"
-            :value="f.id"
-            :selected="filter === f.id"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
-            {{ f.label }} · {{ filterCount(f.id) }}
-          </m3e-filter-chip>
-        </m3e-filter-chip-set>
-
-        <div class="br-split">
+        <div class="split">
           <!-- 左侧：按分支分类的列表 -->
-          <div class="br-list">
-            <template v-if="visibleSections.some((s) => s.items.length)">
+          <div class="list br-list">
+            <template v-if="visibleSections.length">
               <div v-for="sec in visibleSections" :key="sec.id" class="br-section">
-                <SectionLabel :title="sec.label">
-                  <template #trailing>
-                    <StatusChip tone="neutral">{{ sec.items.length }}</StatusChip>
-                  </template>
-                </SectionLabel>
+                <span class="br-group">{{ sec.label }} · {{ sec.items.length }}</span>
                 <m3e-selection-list
                   variant="segmented"
                   hide-selection-indicator
                   class="branch-list"
-                  aria-label="分支列表"
+                  :aria-label="`${sec.label}列表`"
                   @change="selectItem($event.target.value)"
                 >
                   <m3e-list-option
@@ -707,12 +744,15 @@ function pathSegs(p) {
                         />
                       </span>
                     </span>
-                    <span slot="supporting-text" class="tmeta">
-                      <span v-if="it.kind === 'branch' && it.task">{{ it.task.title }}</span>
-                      <span v-else-if="it.kind === 'branch'">{{ it.branch.subject || "无提交" }}</span>
-                      <span v-else>{{ it.task.title }}</span>
-                      <span class="grow"></span>
-                      <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
+                    <span slot="supporting-text" class="tmeta br-meta">
+                      <span class="br-goal">{{ it.goal }}</span>
+                      <span class="br-sub">
+                        <span :title="fullTime(it.time)">{{ ago(it.time) }}</span>
+                        <template v-if="it.kind === 'branch' && it.branch.ahead">
+                          <span>·</span>
+                          <span>领先 {{ it.branch.ahead }} 提交</span>
+                        </template>
+                      </span>
                     </span>
                   </m3e-list-option>
                 </m3e-selection-list>
@@ -720,8 +760,8 @@ function pathSegs(p) {
             </template>
             <EmptyState
               v-else
-              :icon="filter === 'history' ? 'history' : 'call_split'"
-              :title="filter === 'history' ? '还没有历史记录' : '没有该类分支'"
+              :icon="search.trim() ? 'search_off' : filter === 'history' ? 'history' : 'call_split'"
+              :title="search.trim() ? '没有匹配的分支' : filter === 'history' ? '还没有历史记录' : filter === 'all' ? '还没有分支' : '没有该类分支'"
             />
           </div>
 
@@ -801,7 +841,7 @@ function pathSegs(p) {
                 </p>
               </div>
 
-              <div class="detail-scroll scroll-y">
+              <div class="detail-panel scroll-y">
                 <div class="meta-grid">
                   <div v-if="sel.branch.ahead">
                     <span class="mk">领先主分支</span><span class="mv">{{ sel.branch.ahead }} 提交</span>
@@ -948,7 +988,7 @@ function pathSegs(p) {
                   </m3e-icon-button>
                 </div>
               </div>
-              <div class="detail-scroll scroll-y">
+              <div class="detail-panel scroll-y">
                 <p class="goal">{{ sel.task.goal }}</p>
                 <div class="meta-grid">
                   <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
@@ -1063,7 +1103,7 @@ function pathSegs(p) {
   max-width: 1020px;
 }
 
-/* 固定布局：页头、统计、筛选与左侧列表不动，右侧详情像弹窗一样固定头部与操作，只滚动正文 */
+/* 固定布局：页头、搜索、筛选与左侧列表不动，右侧详情像弹窗一样固定头部与操作，只滚动正文（与任务页一致） */
 .br-page.fixed-layout {
   height: 100%;
   min-height: 0;
@@ -1077,7 +1117,7 @@ function pathSegs(p) {
   flex: none;
 }
 
-.br-page.fixed-layout > .br-split {
+.br-page.fixed-layout > .split {
   flex: 1 1 0;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
@@ -1085,7 +1125,7 @@ function pathSegs(p) {
   overflow: hidden;
 }
 
-.br-page.fixed-layout .br-list {
+.br-page.fixed-layout .list {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1107,20 +1147,17 @@ function pathSegs(p) {
   min-height: 0;
   height: auto;
   max-height: 100%;
+  margin-bottom: 1rem;
 }
 
-.br-page.fixed-layout .detail-fixed {
-  border-bottom: 1px solid var(--outline-variant);
-}
-
-.br-page.fixed-layout .detail-scroll {
+.br-page.fixed-layout .detail-panel {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 820px) {
   .br-page.fixed-layout {
     height: auto;
     display: block;
@@ -1128,12 +1165,12 @@ function pathSegs(p) {
     padding-bottom: 64px;
   }
 
-  .br-page.fixed-layout > .br-split {
+  .br-page.fixed-layout > .split {
     grid-template-rows: none;
     overflow: visible;
   }
 
-  .br-page.fixed-layout .br-list,
+  .br-page.fixed-layout .list,
   .br-page.fixed-layout .detail-col {
     height: auto;
     max-height: none;
@@ -1146,7 +1183,7 @@ function pathSegs(p) {
     height: auto;
   }
 
-  .br-page.fixed-layout .detail-scroll {
+  .br-page.fixed-layout .detail-panel {
     overflow: visible;
   }
 }
@@ -1160,28 +1197,55 @@ function pathSegs(p) {
   margin: 0;
 }
 
-.filter-row {
-  margin: 14px 0 12px;
+/* 列表工具区：搜索行 + 筛选一行（与任务页一致） */
+.br-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
 }
 
-.br-split {
-  display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: 14px;
-  align-items: start;
-  min-height: 0;
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-@media (max-width: 860px) {
-  .br-split {
-    grid-template-columns: 1fr;
-  }
+.br-search {
+  flex: 1;
+  min-width: 0;
+  --m3e-search-bar-container-color: var(--surface-container-high);
+  --m3e-search-bar-container-height: 48px;
+}
+
+.br-search-ic {
+  font-size: 22px;
+  color: var(--on-surface-variant);
+}
+
+.filter-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chip-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chip-row .chips {
+  flex: 1;
+  min-width: 0;
 }
 
 .br-list {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .br-section {
@@ -1189,6 +1253,15 @@ function pathSegs(p) {
   display: flex;
   flex-direction: column;
   gap: 6px;
+}
+
+.br-group {
+  padding-left: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--on-surface-variant);
 }
 
 .ttl {
@@ -1201,25 +1274,47 @@ function pathSegs(p) {
   min-width: 0;
 }
 
-.br-split .m3-list-item .ttl.mono {
+.ttl.mono {
   display: inline-block;
   vertical-align: bottom;
   max-width: 150px;
 }
 
-.tmeta {
+/* 列表项支持文本：任务标题（或提交说明）+ 时间 / 领先提交数，对齐任务页的两行结构 */
+.br-meta {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
   min-width: 0;
+  margin-top: 4px;
+  white-space: normal;
+  overflow: visible;
 }
 
-.tmeta > span:not(.grow) {
+.br-goal {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.br-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
   min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
 }
 
 .detail {
@@ -1246,13 +1341,14 @@ function pathSegs(p) {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 18px 20px 14px;
+  padding: 18px 20px 8px;
 }
 
-.detail-scroll {
+.detail-panel {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  align-self: stretch;
+  gap: 14px;
   padding: 16px 20px 96px;
 }
 
@@ -1556,12 +1652,6 @@ function pathSegs(p) {
   gap: 2px;
   flex: none;
   margin-left: auto;
-}
-
-.br-split .ttl.mono {
-  display: inline-block;
-  vertical-align: bottom;
-  max-width: 150px;
 }
 
 .spin {
