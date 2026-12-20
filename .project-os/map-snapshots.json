@@ -462,5 +462,120 @@
         ]
       }
     ]
+  },
+  {
+    "at": 1797769269,
+    "head": "b652d34",
+    "sectors": [
+      {
+        "id": "root",
+        "name": ".\\",
+        "dir": ".",
+        "files": 7,
+        "bytes": 39584,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "crates-coloop-cli",
+        "name": "coloop-cli",
+        "dir": "crates/coloop-cli",
+        "files": 3,
+        "bytes": 55389,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "crates-coloop-core",
+        "name": "coloop-core",
+        "dir": "crates/coloop-core",
+        "files": 14,
+        "bytes": 274752,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "docs",
+        "name": "docs",
+        "dir": "docs",
+        "files": 4,
+        "bytes": 21647,
+        "agents": [
+          "doubao",
+          "opencode"
+        ]
+      },
+      {
+        "id": "probe",
+        "name": "probe",
+        "dir": "probe",
+        "files": 427,
+        "bytes": 31170553,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "public",
+        "name": "public",
+        "dir": "public",
+        "files": 3,
+        "bytes": 158844,
+        "agents": []
+      },
+      {
+        "id": "src",
+        "name": ".\\",
+        "dir": "src",
+        "files": 7,
+        "bytes": 60533,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "src-tauri",
+        "name": "src-tauri",
+        "dir": "src-tauri",
+        "files": 67,
+        "bytes": 1224623,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "src-assets",
+        "name": "assets",
+        "dir": "src/assets",
+        "files": 6,
+        "bytes": 28262,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "src-components",
+        "name": "components",
+        "dir": "src/components",
+        "files": 23,
+        "bytes": 406982,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "src-composables",
+        "name": "composables",
+        "dir": "src/composables",
+        "files": 4,
+        "bytes": 10710,
+        "agents": [
+          "doubao"
+        ]
+      }
+    ]
   }
 ]

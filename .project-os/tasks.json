@@ -13,13 +13,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "review",
+    "status": "running",
     "created_at": 1797765045,
-    "updated_at": 1797766044,
+    "updated_at": 1797769331,
     "session_id": "95f019b2-3b03-40f7-ba5a-087dea640441",
     "branch": "task/general/t-93252ccc",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-93252ccc",
-    "note": "已提交 11 个改动文件到 task/general/t-93252ccc；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93252ccc",
+    "note": null,
     "last_reply": "结论：这项要求**尚未真正落地**。t-92880acc 的改动只留在旧 worktree 里，没有提交，也没有合并到主线。\n\n我已经接替完成，并把改动接入当前分支：\n\n- 系统通知：Windows 下改用应用自己的 AUMID 发送 WinRT Toast，并登记 AUMID，避免待审批等后台通知静默丢失\n- 活动页：左侧会话列表撑满剩余高度，列表和详情各自内部滚动\n- 角标：任务统计所有未完成、未合并的任务；分支统计主分支之外的所有未闭合本地分支\n- 新建任务弹窗：分类新增「询问」，选中后不修改文件、不涉及板块；移除引用任务的额外选中展示区；板块记忆只保留 chip 模式；文本框固定高度、禁止拖拽调整并保持 M3E 样式\n\n验证通过：前端 `vite build`、Rust `cargo check`、`coloop-core` 记忆单元测试均通过。",
     "last_error": null,
     "changed_files": [
@@ -39,11 +39,7 @@
       "t-92880acc"
     ],
     "resolved_by": null,
-    "knowledge_candidate": {
-      "text": "任务「检查引用项是否落地，如果没有就接替工作」完成：检查引用项是否落地，如果没有就接替工作",
-      "kind": "norm",
-      "at": 1797766044
-    }
+    "knowledge_candidate": null
   },
   {
     "id": "t-92880acc",
@@ -196,13 +192,13 @@
       "raw": "[\"src-components\",\"src-composables\",\"src\",\"src-tauri\",\"crates-coloop-core\"]",
       "at": 1797751250
     },
-    "status": "failed",
+    "status": "completed",
     "created_at": 1797751240,
-    "updated_at": 1797765022,
+    "updated_at": 1797769310,
     "session_id": "a524fc28-bbd9-420d-813b-9b21e05e2eb3",
     "branch": "task/src-components/t-9252b497",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9252b497",
-    "note": "已提交 2 个改动文件到 task/src-components/t-9252b497；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9252b497",
+    "note": "已提交 2 个改动文件到 task/src-components/t-9252b497；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9252b497；已手动标记完成",
     "last_reply": null,
     "last_error": "Error { code: -32603: Internal error, message: \"Internal error\", data: Some(String(\"Process exited with exit code: 3: service_unavailable: 连接共享服务超时，请稍后重试\\n\")) }",
     "changed_files": [
@@ -211,7 +207,11 @@
     ],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「板块地图的新想法」完成：关注模式（最值得先做）​：地图顶部加筛选层——执行中 / 待审查 / 有未提交 / 有冲突 / 门禁失败 / 久未触碰；非关注板块降噪变淡。让地图从“浏览图”变成“今天该看哪”的入口。 从地图直接派活 + 沙箱边界可视化：在地图上点选板块（",
+      "kind": "norm",
+      "at": 1797769310
+    }
   },
   {
     "id": "t-92501b96",
