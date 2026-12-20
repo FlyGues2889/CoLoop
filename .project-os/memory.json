@@ -14,11 +14,8 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "agent",
-  "sectors": [
-    "src-components",
-    "crates-coloop-core"
-  ],
+  "sector_mode": "fixed",
+  "sectors": [],
   "branch_filter": null,
-  "updated_at": 1797738357
+  "updated_at": 1797738935
 }
