@@ -232,6 +232,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
     <AppDialog
       :open="!!confirmDel"
+      alert
       dismissible
       max-width="460px"
       @close="confirmDel = null"
@@ -241,10 +242,12 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       </template>
       <p class="del-text">{{ confirmDel ? confirmDel.text : "" }}</p>
       <template #actions>
-        <m3e-button variant="text" @click="confirmDel = null">取消</m3e-button>
+        <m3e-button variant="text" @click="confirmDel = null">
+          <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+        </m3e-button>
         <m3e-button variant="filled" @click="doRemove">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete</span>
-          删除
+          <m3e-dialog-action return-value="delete">删除</m3e-dialog-action>
         </m3e-button>
       </template>
     </AppDialog>

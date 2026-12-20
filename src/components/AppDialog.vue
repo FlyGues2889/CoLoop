@@ -86,6 +86,7 @@ function onClosed() {
 }
 
 .dlg-actions {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: flex-end;
