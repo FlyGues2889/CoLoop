@@ -13,6 +13,26 @@ function cmpName(a, b) {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 }
 
+/* 板块显示名：根目录、以及容器里「和子文件夹同级」的文件都显示为 .\，
+   不再叫「直属」；旧缓存里这类板块的 name 还是容器名，也能正确显示 */
+export function sectorLabel(sector, sectors) {
+  if (!sector) return "";
+  if (sector.dir === "." || sector.name === ".\\") return ".\\";
+  const dir = sector.dir || "";
+  if (!dir.includes("/")) {
+    const members = (sectors || []).filter(
+      (x) => x.dir === dir || (x.dir || "").startsWith(dir + "/")
+    );
+    if (members.length > 1 && members.some((x) => x.dir !== dir)) return ".\\";
+  }
+  return sector.name;
+}
+
+export function sectorDisplayName(sectors, id) {
+  const list = sectors || [];
+  return sectorLabel(list.find((s) => s.id === id), list) || id;
+}
+
 export function buildSectorBlocks(sectors) {
   const gmap = new Map();
   for (const s of sectors || []) {
@@ -35,12 +55,7 @@ export function buildSectorBlocks(sectors) {
       })
       .map((s) => ({
         s,
-        label:
-          s.dir === "."
-            ? ".\\"
-            : s.name === g.name && g.sectors.length > 1
-            ? "直属"
-            : s.name,
+        label: sectorLabel(s, sectors),
       }));
     return { ...g, kids, single: g.sectors.length === 1 };
   });
