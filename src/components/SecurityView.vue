@@ -188,7 +188,7 @@ onMounted(load);
         <span class="mono ppath grow">{{ pinfo.path }}</span>
         <m3e-button
           v-if="!pinfo.exists"
-          variant="tonal"
+          variant="filled"
           size="extra-small"
           @click="initPolicy"
         >

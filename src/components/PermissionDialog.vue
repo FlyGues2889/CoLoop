@@ -1,5 +1,6 @@
 <script setup>
-/* 权限请求：单次允许 / 本会话无限制 / 拒绝；本会话无限制后所有操作自动放行，不再询问 */
+/* 权限请求：单次允许 / 本会话无限制 / 拒绝；本会话无限制后所有操作自动放行，不再询问。
+   也承载「跨出板块申请」：sectorOutside 为真时展示板块范围说明与对应提示。 */
 import AppDialog from "./AppDialog.vue";
 
 const props = defineProps({
@@ -19,14 +20,18 @@ const kindLabels = {
 <template>
   <AppDialog open alert min-width="460px" @close="emit('answer', false, false)">
     <template #header>
-      <span class="dlg-title">权限请求</span>
+      <span class="dlg-title">{{ req.sectorOutside ? "跨出板块申请" : "权限请求" }}</span>
       <span class="dlg-sub">
         {{ `${req.tool || req.kind} · ${kindLabels[req.kind] || req.kind} · ${req.timeoutSecs} 秒后自动拒绝` }}
       </span>
     </template>
 
     <div class="detail">
-      <div v-if="req.dangerous" class="warn">
+      <div v-if="req.sectorOutside" class="warn">
+        <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
+        <span>{{ req.sectorReason || "该操作超出当前任务的板块限制" }}。选“本会话无限制”后，本会话内跨板块访问也会自动放行。</span>
+      </div>
+      <div v-else-if="req.dangerous" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
         <span>{{ req.dangerReason || "高危操作" }}：选“本会话无限制”也会自动放行。</span>
       </div>

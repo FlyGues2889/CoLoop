@@ -1087,8 +1087,9 @@ function pathSegs(p) {
                     >{{ isCompleting(sel.branch.name) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button
-                    variant="tonal"
+                    variant="outlined"
                     aria-label="删除分支"
+                    title="删除分支"
                     :disabled="sel.branch.name === info.branch || !!merging || !!deleting"
                     @click="askDelete(sel.branch.name)"
                   >
@@ -1179,7 +1180,7 @@ function pathSegs(p) {
                       >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
                       {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
                     </m3e-button>
-                    <m3e-button variant="text" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
+                    <m3e-button variant="outlined" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
                       配置命令
                     </m3e-button>
@@ -1245,7 +1246,7 @@ function pathSegs(p) {
                       </li>
                     </ul>
                     <div v-if="sel.task" class="resolve-ops">
-                      <m3e-button variant="tonal" size="small" :disabled="resolveBusy" @click="abortResolve(sel.task)">
+                      <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="abortResolve(sel.task)">
                         <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
                           resolveBusy ? "progress_activity" : "undo" }}</span>
                         {{ resolveBusy ? "放弃中…" : "放弃解决" }}
@@ -1284,7 +1285,7 @@ function pathSegs(p) {
 
                     <div v-else-if="selConflictFiles.length" class="resolve-ops">
                       <m3e-button
-                        variant="tonal"
+                        variant="filled"
                         size="small"
                         :disabled="resolveBusy || !!merging || !!deleting"
                         @click="openTempResolve(sel.branch.name)"
@@ -1304,7 +1305,7 @@ function pathSegs(p) {
                         未解决：{{ (selResolve.unresolved || []).join("、") || "无（解决并提交后即可合并）" }}
                       </p>
                       <div class="resolve-ops">
-                        <m3e-button variant="text" size="small" :disabled="resolveBusy" @click="closeTempResolve(sel.branch.name)">
+                        <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="closeTempResolve(sel.branch.name)">
                           关闭临时 worktree
                         </m3e-button>
                       </div>
@@ -1341,7 +1342,7 @@ function pathSegs(p) {
                   />
                 </div>
                 <div class="row ops">
-                  <m3e-button variant="tonal" @click="openTask(sel.task.id)">
+                  <m3e-button variant="filled" @click="openTask(sel.task.id)">
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
                     去任务
                   </m3e-button>
@@ -1417,10 +1418,10 @@ function pathSegs(p) {
         <m3e-button variant="text" @click="confirmDel = null">
           <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
         </m3e-button>
-        <m3e-button variant="tonal" @click="removeBranch(false)">
+        <m3e-button variant="filled" @click="removeBranch(false)">
           <m3e-dialog-action return-value="safe">安全删除</m3e-dialog-action>
         </m3e-button>
-        <m3e-button variant="filled" @click="removeBranch(true)">
+        <m3e-button variant="outlined" @click="removeBranch(true)">
           <m3e-dialog-action return-value="force">强制删除</m3e-dialog-action>
         </m3e-button>
       </template>
@@ -1462,7 +1463,7 @@ function pathSegs(p) {
 
       <template #actions>
         <m3e-button variant="text" @click="gateDlg = false">取消</m3e-button>
-        <m3e-button variant="tonal" :disabled="gateSaving" @click="saveGateCfg(false)">保存</m3e-button>
+        <m3e-button :variant="gateRunAfter ? 'tonal' : 'filled'" :disabled="gateSaving" @click="saveGateCfg(false)">保存</m3e-button>
         <m3e-button v-if="gateRunAfter" variant="filled" :disabled="gateSaving" @click="saveGateCfg(true)">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">play_arrow</span>
           保存并运行

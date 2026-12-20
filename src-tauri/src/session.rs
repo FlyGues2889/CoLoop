@@ -29,6 +29,9 @@ use std::time::Duration;
 
 /// 发出 `session/cancel` 后等待 Agent 自行收尾的宽限期（秒），超时则强制终止
 pub const CANCEL_GRACE_SECS: u64 = 10;
+/// 跨出板块限制的请求在 `AskPrompt.danger_reason` 里带此前缀，
+/// 由 Tauri 外壳识别后让前端弹出跨板块权限确认。
+pub const SECTOR_REQUEST_PREFIX: &str = "跨出板块限制：";
 
 #[derive(Default)]
 struct CancelInner {
@@ -411,7 +414,7 @@ pub async fn run_session_ext(
                 let danger = dangerous_reason(&info);
 
                 // 1) 取裁决（锁内）
-                let (mut decision, mut reason, mode, audit, sid, ag) = {
+                let (mut decision, mut reason, mode, audit, sid, ag, sector_scopes) = {
                     let s = st_perm.lock().unwrap();
                     let v = evaluate(&s.policy, &info);
                     let mode = s.mode;
@@ -425,17 +428,32 @@ pub async fn run_session_ext(
                         decision = "allow".to_string();
                         reason = "批量放行（本会话内全部允许）".to_string();
                     }
-                    if !s.sector_scopes.is_empty() && !info.rel_paths.is_empty() {
+                    // 板块沙箱：路径超出所选板块范围时不再直接拒绝，改为弹窗让用户确认是否允许跨出；
+                    // 策略本身拒绝（如 .project-os 禁止写入）或自检模式保持拒绝。
+                    let mut sector_scopes: Vec<String> = Vec::new();
+                    if !s.sector_scopes.is_empty()
+                        && !info.rel_paths.is_empty()
+                        && decision != "deny"
+                    {
                         let outside = info.rel_paths.iter().any(|rp| {
                             !is_prompt_file(rp)
                                 && !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp))
                         });
                         if outside {
-                            decision = "deny".to_string();
-                            reason = format!(
-                                "超出板块范围（沙箱收窄到 {}）",
-                                s.sector_scopes.join("、")
-                            );
+                            sector_scopes = s.sector_scopes.clone();
+                            if s.allow_all && danger.is_none() {
+                                decision = "allow".to_string();
+                                reason = format!(
+                                    "本会话无限制：允许跨出板块限制（{}）",
+                                    sector_scopes.join("、")
+                                );
+                            } else {
+                                decision = "ask".to_string();
+                                reason = format!(
+                                    "{SECTOR_REQUEST_PREFIX}当前仅允许 {}",
+                                    sector_scopes.join("、")
+                                );
+                            }
                         }
                     }
                     (
@@ -445,6 +463,7 @@ pub async fn run_session_ext(
                         s.audit.clone(),
                         s.session_id.clone(),
                         s.agent_id.clone(),
+                        sector_scopes,
                     )
                 };
 
@@ -471,6 +490,18 @@ pub async fn run_session_ext(
                             s.last_activity = std::time::Instant::now();
                         }
                         let ans = if let Some(handler) = &ask_handler {
+                            let sector_reason = if sector_scopes.is_empty() {
+                                None
+                            } else {
+                                let mut msg = format!(
+                                    "当前仅允许 {}，该请求涉及板块外路径",
+                                    sector_scopes.join("、")
+                                );
+                                if let Some(d) = &danger {
+                                    msg.push_str(&format!("；同时命中{}", d));
+                                }
+                                Some(format!("{SECTOR_REQUEST_PREFIX}{msg}"))
+                            };
                             let p = AskPrompt {
                                 tool: rec.tool.clone(),
                                 kind: rec.kind.clone(),
@@ -478,8 +509,8 @@ pub async fn run_session_ext(
                                 paths: rec.paths.clone(),
                                 command: rec.command.clone(),
                                 timeout_secs,
-                                dangerous: danger.is_some(),
-                                danger_reason: danger.clone(),
+                                dangerous: danger.is_some() || !sector_scopes.is_empty(),
+                                danger_reason: sector_reason.or_else(|| danger.clone()),
                             };
                             handler(p).await
                         } else {
@@ -495,7 +526,11 @@ pub async fn run_session_ext(
                         } else {
                             "deny".to_string()
                         };
-                        reason = ans.reason;
+                        reason = if sector_scopes.is_empty() {
+                            ans.reason
+                        } else {
+                            format!("{SECTOR_REQUEST_PREFIX}{}", ans.reason)
+                        };
                         if ans.allow && ans.remember {
                             st_perm.lock().unwrap().allow_all = true;
                         }
