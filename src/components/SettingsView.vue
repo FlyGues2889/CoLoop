@@ -196,7 +196,7 @@ onMounted(load);
         </div>
         <m3e-button
           v-if="s.n === 4 && !s.done && proj.root"
-          variant="tonal"
+          variant="filled"
           size="extra-small"
           @click="initPolicy"
         >
@@ -230,7 +230,7 @@ onMounted(load);
           @input="askTimeout = $event.target.value"
         ></m3e-number-field>
         <span class="tiny">秒</span>
-        <m3e-button variant="tonal" size="extra-small" @click="saveTimeout">
+        <m3e-button variant="filled" size="extra-small" @click="saveTimeout">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
           保存
         </m3e-button>

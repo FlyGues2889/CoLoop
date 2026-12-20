@@ -292,13 +292,25 @@ fn make_ask_handler(
                 "fetch" => "网络",
                 _ => "操作",
             };
+            let sector_reason = p
+                .danger_reason
+                .as_deref()
+                .and_then(|r| r.strip_prefix(session::SECTOR_REQUEST_PREFIX))
+                .map(|s| s.to_string());
+            let sector_outside = sector_reason.is_some();
             let tool_label = p.tool.clone().unwrap_or_else(|| kind_label.to_string());
             let detail = if !p.title.trim().is_empty() {
                 p.title.clone()
             } else {
                 p.command.clone().unwrap_or_default()
             };
-            let body = if detail.trim().is_empty() {
+            let body = if sector_outside {
+                if detail.trim().is_empty() {
+                    format!("{tool_label} 申请跨出板块限制")
+                } else {
+                    format!("{tool_label} 申请跨出板块限制：{detail}")
+                }
+            } else if detail.trim().is_empty() {
                 format!("{tool_label} 请求{kind_label}权限")
             } else {
                 format!("{tool_label} 请求{kind_label}权限：{detail}")
@@ -307,7 +319,11 @@ fn make_ask_handler(
             let _ = app
                 .notification()
                 .builder()
-                .title("CoLoop · 权限请求")
+                .title(if sector_outside {
+                    "CoLoop · 跨出板块申请"
+                } else {
+                    "CoLoop · 权限请求"
+                })
                 .body(short)
                 .show();
             let payload = serde_json::json!({
@@ -321,6 +337,8 @@ fn make_ask_handler(
                 "timeoutSecs": p.timeout_secs,
                 "dangerous": p.dangerous,
                 "dangerReason": p.danger_reason,
+                "sectorOutside": sector_outside,
+                "sectorReason": sector_reason,
             });
             let _ = app.emit("permission-request", payload);
 

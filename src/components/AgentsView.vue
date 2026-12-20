@@ -178,7 +178,7 @@ onMounted(refresh);
           </StatusChip>
 
           <m3e-button
-            variant="tonal"
+            variant="filled"
             size="extra-small"
             :disabled="running[a.id] || !a.exists"
             @click="runOne(a)"
@@ -192,6 +192,7 @@ onMounted(refresh);
             {{ running[a.id] ? "自检中" : "自检" }}
           </m3e-button>
           <m3e-icon-button
+            variant="standard"
             :aria-label="openId === a.id ? `收起 ${a.display} 自检详情` : `展开 ${a.display} 自检详情`"
             @click="toggle(a.id)"
           >

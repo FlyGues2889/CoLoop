@@ -449,7 +449,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       <p v-if="detail" class="kb-detail-text">{{ detail.text }}</p>
       <template #actions>
         <m3e-button variant="text" @click="closeDetail">关闭</m3e-button>
-        <m3e-button variant="tonal" @click="editFromDetail">
+        <m3e-button variant="filled" @click="editFromDetail">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
           编辑
         </m3e-button>

@@ -2051,7 +2051,7 @@ onUnmounted(() => {
             </m3e-button>
             <m3e-button
               v-if="dispatchTask && dispatchActionOf(dispatchTask).kind === 'approve' && dispatchTask.proposal"
-              variant="text" :disabled="!canDispatchTask(dispatchTask)" @click="reproposeFromDialog">
+              variant="outlined" :disabled="!canDispatchTask(dispatchTask)" @click="reproposeFromDialog">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
               <m3e-dialog-action return-value="repropose">重新评估</m3e-dialog-action>
             </m3e-button>
@@ -2140,7 +2140,7 @@ onUnmounted(() => {
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
               归档已结束 · {{ finishedCount }}
             </m3e-button>
-            <m3e-button v-if="filter === 'archived' && archivedTasks.length" variant="text" size="small"
+            <m3e-button v-if="filter === 'archived' && archivedTasks.length" variant="outlined" size="small"
               :disabled="archiveBusy" @click="confirmPurge = true">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
               清空已归档
@@ -2280,42 +2280,42 @@ onUnmounted(() => {
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
                     继续会话
                   </m3e-button>
-                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="tonal" aria-label="提交"
+                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="standard" aria-label="提交"
                     :title="isCommitting(sel.id) ? '提交中' : '提交'"
                     :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
                     @click="commitTask(sel)">
                     <span class="material-symbols-rounded" :class="{ spin: isCommitting(sel.id) }" aria-hidden="true">{{
                       isCommitting(sel.id) ? "progress_activity" : "commit" }}</span>
                   </m3e-icon-button>
-                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="tonal" aria-label="合并到主分支"
+                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
                     :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
                     :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
                     @click="mergeTask(sel)">
                     <span class="material-symbols-rounded" :class="{ spin: isMerging(sel.id) }" aria-hidden="true">{{
                       isMerging(sel.id) ? "progress_activity" : "merge" }}</span>
                   </m3e-icon-button>
-                  <m3e-icon-button v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)" variant="tonal"
+                  <m3e-icon-button v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)" variant="standard"
                     aria-label="标记完成" title="标记完成" :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
                     @click="markCompleteTask(sel)">
                     <span class="material-symbols-rounded" :class="{ spin: isCompleting(sel.id) }" aria-hidden="true">{{
                       isCompleting(sel.id) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
-                  <m3e-icon-button variant="tonal" aria-label="查看事件流" title="查看事件流" @click="openActivity(sel)">
+                  <m3e-icon-button variant="standard" aria-label="查看事件流" title="查看事件流" @click="openActivity(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">timeline</span>
                   </m3e-icon-button>
                   <span class="grow"></span>
-                  <m3e-icon-button variant="tonal" :aria-label="sel.archived ? '取消归档' : '归档'"
+                  <m3e-icon-button variant="standard" :aria-label="sel.archived ? '取消归档' : '归档'"
                     :title="sel.status === 'running' ? '执行中的任务不能归档' : sel.archived ? '取消归档' : '归档'"
                     :disabled="archiveBusy || sel.status === 'running' || isDispatching(sel.id)"
                     @click="archiveTasks(sel.id, !sel.archived)">
                     <span class="material-symbols-rounded" aria-hidden="true">{{ sel.archived ? "unarchive" : "archive"
                       }}</span>
                   </m3e-icon-button>
-                  <m3e-icon-button v-if="sel.status !== 'draft'" aria-label="编辑" title="编辑"
+                  <m3e-icon-button v-if="sel.status !== 'draft'" variant="standard" aria-label="编辑" title="编辑"
                     :disabled="!canEditTask(sel)" @click="startEdit(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">edit</span>
                   </m3e-icon-button>
-                  <m3e-icon-button aria-label="删除" title="删除" :disabled="taskBusy(sel.id)" @click="removeTask(sel)">
+                  <m3e-icon-button variant="standard" aria-label="删除" title="删除" :disabled="taskBusy(sel.id)" @click="removeTask(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">delete</span>
                   </m3e-icon-button>
                 </div>
@@ -2329,7 +2329,7 @@ onUnmounted(() => {
                       未解决：{{ selResolveUnresolved.join("、") }}
                     </div>
                   </div>
-                  <m3e-button variant="tonal" size="small" :disabled="!!abortingResolve[sel.id]" @click="abortResolve(sel)">
+                  <m3e-button variant="outlined" size="small" :disabled="!!abortingResolve[sel.id]" @click="abortResolve(sel)">
                     <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!abortingResolve[sel.id] }" aria-hidden="true">{{
                       abortingResolve[sel.id] ? "progress_activity" : "undo" }}</span>
                     {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
@@ -2456,7 +2456,7 @@ onUnmounted(() => {
                           </div>
                         </template>
                         <div v-if="!sel.sector_approved" class="row proposal-actions">
-                          <m3e-button v-if="!sel.proposal" variant="tonal" size="extra-small"
+                          <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
                             :disabled="isDispatching(sel.id)" @click="propose(sel)">
                             <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
                               aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : "psychology" }}</span>
@@ -2470,7 +2470,7 @@ onUnmounted(() => {
                                 "progress_activity" : "play_arrow" }}</span>
                               {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
                             </m3e-button>
-                            <m3e-button variant="text" size="extra-small" :disabled="!canDispatchTask(sel)"
+                            <m3e-button variant="outlined" size="extra-small" :disabled="!canDispatchTask(sel)"
                               @click="propose(sel)">
                               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
                               重新评估
@@ -2547,7 +2547,7 @@ onUnmounted(() => {
                     <div class="result-card">
                       <div class="row">
                         <span class="flabel grow">最终回复</span>
-                        <m3e-icon-button v-if="sel.last_reply" size="extra-small" aria-label="复制"
+                        <m3e-icon-button v-if="sel.last_reply" variant="standard" size="extra-small" aria-label="复制"
                           @click="copyReply(sel)">
                           <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                         </m3e-icon-button>
@@ -2617,7 +2617,7 @@ onUnmounted(() => {
                       </div>
                       <p class="kb-cand-text">{{ sel.knowledge_candidate.text }}</p>
                       <div class="row kb-cand-actions">
-                        <m3e-button variant="tonal" size="extra-small" :disabled="!!confirmingKb[sel.id]"
+                        <m3e-button variant="filled" size="extra-small" :disabled="!!confirmingKb[sel.id]"
                           @click="confirmCandidate(sel, 'norm')">
                           <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!confirmingKb[sel.id] }"
                             aria-hidden="true">{{ confirmingKb[sel.id] ? "progress_activity" : "rule" }}</span>
