@@ -1,6 +1,6 @@
 {
   "version": 0,
-  "default_agent": "workbuddy",
+  "default_agent": "opencode",
   "agents": {
     "doubao": {
       "model": null,
@@ -13,7 +13,7 @@
       "thought_level": null
     },
     "opencode": {
-      "model": null,
+      "model": "deepseek/deepseek-flash",
       "thought_config_id": null,
       "thought_level": null
     },
@@ -24,8 +24,8 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "fixed",
+  "sector_mode": "agent",
   "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797774332
+  "updated_at": 1797775793
 }

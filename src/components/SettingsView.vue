@@ -7,6 +7,7 @@ import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
+import SetupGuideDialog from "./SetupGuideDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 
@@ -17,6 +18,8 @@ const go = inject("go", () => {});
 const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
 
 const agents = ref([]);
+const cliItems = ref([]);
+const guideOpen = ref(false);
 const paths = ref(null);
 const pinfo = ref(null);
 const tasks = ref([]);
@@ -24,15 +27,17 @@ const sessionCount = ref(0);
 const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
 const loading = ref(false);
 
-const installed = computed(() => agents.value.filter((a) => a.exists));
-const okAgents = computed(() => agents.value.filter((a) => a.ok === true));
+const installed = computed(() => cliItems.value.filter((a) => a.exists));
+const okAgents = computed(() =>
+  cliItems.value.filter((a) => a.exists && a.check_state === "ok" && a.auth_state !== "missing")
+);
 const executed = computed(() => tasks.value.some((t) => t.status !== "draft") || sessionCount.value > 0);
 
 const steps = computed(() => [
   {
     n: 1,
     title: "扫描本机 Agent",
-    desc: installed.value.length ? `${installed.value.length}/${agents.value.length} 已安装` : "未发现 Agent",
+    desc: installed.value.length ? `${installed.value.length}/${cliItems.value.length} 已找到` : "未发现 CLI",
     done: installed.value.length > 0,
     action: "去 Agent",
     tab: "agents",
@@ -96,6 +101,7 @@ async function load() {
   loading.value = true;
   try {
     agents.value = await invoke("list_agents");
+    cliItems.value = await invoke("cli_status");
     paths.value = await invoke("app_paths", { root: proj.root || null });
     if (!proj.root) {
       const v = Number(localStorage.getItem("coloop.askTimeout") || DEFAULT_ASK_TIMEOUT_SECS);
@@ -173,6 +179,10 @@ onMounted(load);
     <SectionLabel title="接入">
       <template #trailing>
         <span class="tiny">{{ doneCount }}/{{ steps.length }}</span>
+        <m3e-button variant="tonal" size="extra-small" @click="guideOpen = true">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
+          配置向导
+        </m3e-button>
       </template>
     </SectionLabel>
     <m3e-card>
@@ -273,7 +283,9 @@ onMounted(load);
       />
     </div></m3e-card>
 
-    <p class="about tiny">CoLoop v0.1.0</p>
+    <p class="about tiny">CoLoop v0.2.0</p>
+
+    <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
   </div>
 </template>
 

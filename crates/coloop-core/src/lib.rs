@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod audit;
 pub mod check;
+pub mod cli;
 pub mod gitops;
 pub mod knowledge;
 pub mod memory;

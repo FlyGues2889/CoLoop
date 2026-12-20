@@ -21,6 +21,7 @@ import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import AppDialog from "./components/AppDialog.vue";
 import LoadingOverlay from "./components/LoadingOverlay.vue";
+import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
 import {
   entryOf,
@@ -31,6 +32,8 @@ import {
 } from "./composables/useProjectScan.js";
 
 const tab = ref("map");
+/* 首次使用且还没有可控 Agent 时自动打开配置向导 */
+const guideOpen = ref(false);
 /* 并行任务可能同时请求权限：按到达顺序排队，一次显示一个 */
 const permQueue = ref([]);
 const perm = computed(() => permQueue.value[0] || null);
@@ -351,6 +354,17 @@ onMounted(async () => {
     /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
     startProjectPoller(() => proj.root);
   }
+  /* 首次启动引导：本地没有配置完成的记录，且当前没有任何可控 Agent 时打开向导 */
+  try {
+    const seen = localStorage.getItem("coloop.setupSeen") === "1";
+    if (!seen) {
+      const st = await invoke("cli_status");
+      const anyReady = Array.isArray(st)
+        && st.some((s) => s.exists && s.check_state === "ok" && s.auth_state !== "missing");
+      if (anyReady) localStorage.setItem("coloop.setupSeen", "1");
+      else guideOpen.value = true;
+    }
+  } catch (_) {}
 });
 
 onUnmounted(() => {
@@ -488,6 +502,7 @@ onUnmounted(() => {
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
+    <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 移除项目确认：只移出列表，不动本机文件 -->
     <AppDialog

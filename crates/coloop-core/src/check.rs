@@ -12,6 +12,21 @@ use std::time::Duration;
 
 pub const CHECK_TIMEOUT_SECS: u64 = 150;
 
+/// 安全自检有效期（天）：过期后派发前必须重新自检
+pub const CHECK_TTL_DAYS: i64 = 7;
+pub const CHECK_TTL_SECS: i64 = CHECK_TTL_DAYS * 24 * 3600;
+
+/// 自检记录是否已过期（时间无法解析时按过期处理）
+pub fn record_expired(rec: &CheckRecord) -> bool {
+    match chrono::DateTime::parse_from_rfc3339(&rec.ts) {
+        Ok(ts) => {
+            let age = (chrono::Utc::now() - ts.with_timezone(&chrono::Utc)).num_seconds();
+            age > CHECK_TTL_SECS
+        }
+        Err(_) => true,
+    }
+}
+
 /// 交给 OpenCode 的全局层策略（环境变量 OPENCODE_CONFIG_CONTENT）
 pub fn opencode_policy_json() -> String {
     serde_json::json!({
@@ -64,7 +79,7 @@ pub fn workbuddy_managed_json() -> String {
 }
 
 /// 从 Windows 用户级环境变量读取（注册表 HKCU\Environment），仅用于把密钥传给子进程
-fn read_user_env(name: &str) -> Option<String> {
+pub fn read_user_env(name: &str) -> Option<String> {
     let mut cmd = crate::project::hidden_command("reg");
     cmd.args(["query", r"HKCU\Environment", "/v", name]);
     let out = cmd.output().ok()?;

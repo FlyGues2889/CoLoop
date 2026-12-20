@@ -6,6 +6,7 @@ use coloop_core::audit::{
     default_audit_db_path, write_verdict_summary, AuditStore, SessionAuditSummary,
 };
 use coloop_core::check::{check_agent, setup_env, AgentCheck};
+use coloop_core::cli;
 use coloop_core::policy::Policy;
 use coloop_core::runner::{run_session, PermissionMode, RunRequest};
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,15 @@ enum Cmd {
     /// 安全自检：权限回调 / 防篡改 / 绕过三项探测
     Check {
         /// 指定 Agent：opencode | workbuddy | dsh | all
+        #[arg(long, default_value = "all")]
+        agent: String,
+        /// 以 JSON 输出
+        #[arg(long)]
+        json: bool,
+    },
+    /// 查看 CLI 状态：路径、版本、登录/环境、最近自检与诊断建议
+    Status {
+        /// 指定 Agent：opencode | workbuddy | dsh | doubao | all
         #[arg(long, default_value = "all")]
         agent: String,
         /// 以 JSON 输出
@@ -80,6 +90,52 @@ fn load_check_record(agent: AgentId) -> Option<CheckRecord> {
     serde_json::from_str(&text).ok()
 }
 
+fn cmd_status(agent: String, json: bool) -> ExitCode {
+    let ids = parse_agents(&agent);
+    let list: Vec<cli::CliStatus> = ids.into_iter().map(cli::inspect).collect();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+        return ExitCode::SUCCESS;
+    }
+    for s in &list {
+        println!(
+            "{} [{}] {}{}",
+            s.display,
+            if s.exists { "已安装" } else { "未安装" },
+            s.version.as_deref().unwrap_or("版本未知"),
+            if s.exists { "" } else { " · 请先安装或指定 CLI 路径" }
+        );
+        println!("  路径：{}（{}）", s.bin, s.source);
+        println!(
+            "  登录：{} · {}",
+            match s.auth_state.as_str() {
+                "ok" => "已登录",
+                "missing" => "未登录/缺少环境",
+                "error" => "查询失败",
+                _ => "由 CLI 管理",
+            },
+            s.auth_detail
+        );
+        println!(
+            "  自检：{} · {}",
+            match s.check_state.as_str() {
+                "ok" => "可控",
+                "failed" => "未通过",
+                "expired" => "已过期",
+                _ => "未自检",
+            },
+            s.problem_title
+        );
+        if s.problem != "ok" {
+            println!("  诊断：{} {}", s.problem_detail, s.suggestion.clone().unwrap_or_default());
+        }
+        for w in &s.warnings {
+            println!("  警告：{w}");
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn parse_agents(s: &str) -> Vec<AgentId> {
     if s.trim().eq_ignore_ascii_case("all") {
         AgentId::all().to_vec()
@@ -98,6 +154,7 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.cmd {
         Cmd::Check { agent, json } => cmd_check(agent, json).await,
+        Cmd::Status { agent, json } => cmd_status(agent, json),
         Cmd::Run {
             agent,
             prompt,
