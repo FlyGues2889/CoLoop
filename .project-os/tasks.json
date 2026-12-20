@@ -25,13 +25,13 @@
       "raw": "[\"src-tauri\",\"src-composables\",\"src\"]",
       "at": 1797752997
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797752989,
-    "updated_at": 1797754109,
+    "updated_at": 1797754270,
     "session_id": "41709d38-cfc0-49c5-a187-d39819e9c2b9",
     "branch": "task/src-tauri/t-926d56fb",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-926d56fb",
-    "note": "已提交 6 个改动文件到 task/src-tauri/t-926d56fb；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-926d56fb",
+    "note": "已合并 task/src-tauri/t-926d56fb 到 main（74bf715）",
     "last_reply": "接下来我会编辑 `session.rs`，在 `CancelToken` 后插入连接状态跟踪代码（`ConnectionHandle`、常量与事件辅助函数），为后续自动重连和刷新检测打基础。已处理：应用和 Agent 平台之间的连接一旦断开，现在会自动重连；刷新后也能在对话记录里直接看到连接状态。\n\n**自动重连**\n- 会话运行中遇到连接类错误，例如包含「本地电脑」、断线、连接重置、进程异常退出等，或者会话已建好后传输中断，就会按 `连接中断 → 正在重连 → 已重新连接 / 重连失败` 记录事件。\n- 最多重连 3 次，退避间隔依次为 2s、4s、8s。重连时通过 `session/load` 沿用原会话续聊，并把原任务说明一起带上，让 Agent 接着完成未做完的部分，不会从头重跑。\n\n**刷新即检测**\n- 点任务页刷新时，`task_recover_orphans` 会顺带检测运行中任务的连接状态；点活动页刷新时，`audit_sessions` 也会做同样的检测。检测结果会写成「连接」事件，进入活动页的对话时间线。\n- 如果连接处于中断或重连状态，或者已超过 120 秒没有任何活动，刷新会立刻触发重连，不用等退避计时。若当时正在等待用户点权限确认，则不会误判为掉线。\n- 原先活动页只读取最早 600 条事件，导致长会话刷新后看不到最新记录。现在改为读取最近 600 条事件，重连记录一定能显示出来。\n- 另外新增了 `task_check_connection` 和 `task_connection_status` 两个命令，方便后续前端直接调用。\n\n改动在 `src-tauri/src/session.rs`、`src-tauri/src/lib.rs`、`src-tauri/Cargo.toml`（新增 rusqlite 依赖）、`src/eventFormat.js`。后端 10 个单测全部通过，并用临时假 Agent 端到端验证了「断线自动续聊」和「刷新触发重连」两条路径，验证脚本已清理。",
     "last_error": null,
     "changed_files": [
@@ -80,19 +80,23 @@
       "raw": "[\"src-components\",\"src-composables\",\"src\",\"src-tauri\",\"crates-coloop-core\"]",
       "at": 1797751250
     },
-    "status": "failed",
+    "status": "completed",
     "created_at": 1797751240,
-    "updated_at": 1797752888,
+    "updated_at": 1797754342,
     "session_id": null,
     "branch": "task/src-components/t-9252b497",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9252b497",
-    "note": null,
+    "note": "已手动标记完成",
     "last_reply": null,
     "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
     "changed_files": [],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「板块地图的新想法」完成：关注模式（最值得先做）​：地图顶部加筛选层——执行中 / 待审查 / 有未提交 / 有冲突 / 门禁失败 / 久未触碰；非关注板块降噪变淡。让地图从“浏览图”变成“今天该看哪”的入口。 从地图直接派活 + 沙箱边界可视化：在地图上点选板块（",
+      "kind": "norm",
+      "at": 1797754342
+    }
   },
   {
     "id": "t-92501b96",
