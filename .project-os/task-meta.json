@@ -1,35 +1,12 @@
 {
-  "t-91c406ee": {
-    "category": "优化",
-    "archived": false,
-    "archived_at": 0,
-    "started_at": 1797742580,
-    "ended_at": 1797744099,
-    "gate_result": null
-  },
-  "t-917c3f54": {
-    "category": "修复",
-    "archived": false,
-    "archived_at": 0,
-    "started_at": 1797737898,
-    "ended_at": 1797740229,
-    "gate_result": null
-  },
   "t-918767fd": {
     "category": "修复",
     "archived": false,
     "archived_at": 0,
     "started_at": 1797738938,
     "ended_at": 1797740312,
-    "gate_result": null
-  },
-  "t-91bee88f": {
-    "category": "修复",
-    "archived": false,
-    "archived_at": 0,
-    "started_at": 1797741837,
-    "ended_at": 1797743140,
-    "gate_result": null
+    "gate_result": null,
+    "merge_state": null
   },
   "t-91dc17c0": {
     "category": "修复",
@@ -37,6 +14,34 @@
     "archived_at": 0,
     "started_at": 1797744390,
     "ended_at": 1797746481,
-    "gate_result": null
+    "gate_result": null,
+    "merge_state": null
+  },
+  "t-917c3f54": {
+    "category": "修复",
+    "archived": false,
+    "archived_at": 0,
+    "started_at": 1797737898,
+    "ended_at": 1797740229,
+    "gate_result": null,
+    "merge_state": null
+  },
+  "t-91c406ee": {
+    "category": "优化",
+    "archived": false,
+    "archived_at": 0,
+    "started_at": 1797742580,
+    "ended_at": 1797744099,
+    "gate_result": null,
+    "merge_state": null
+  },
+  "t-91bee88f": {
+    "category": "修复",
+    "archived": false,
+    "archived_at": 0,
+    "started_at": 1797741837,
+    "ended_at": 1797743140,
+    "gate_result": null,
+    "merge_state": null
   }
 }
