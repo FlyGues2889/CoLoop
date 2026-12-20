@@ -1,5 +1,74 @@
 [
   {
+    "id": "t-8f7eb753",
+    "title": "新增",
+    "goal": "迁移后新暴露、值得先补的点\n\n任务列表可辨识性：22 条任务里「优化」9 条、「修复」7 条、「重构」2 条，18 条标题相同；当前「分类」直接复用 title 字段，列表没有单独的标题或目标摘要，也没有关键词搜索。建议预设分类与标题分开存储，或在列表项展示一行 goal 摘要、改动文件数与耗时，并补上搜索、排序。\n@m3e/web 迁移后的验证与工程维护：m3e.js 一次性引入 30+ 个模块，需要补充在真实 WebView2 环境下的回归验证、打包体积与启动耗时检查；同时更新 README、版本说明（仍为 0.1.0），并重新核对无头截图脚本是否仍适配新组件。\n自动化测试缺口：目前只有 15 个 Rust 单元测试，没有前端、E2E 测试，也没有视觉回归；这次大规模 UI 重构完全靠人工验证。\n\n仍未补的能力缺口（按优先级）\nP0 · 任务控制与安全收尾\n\n无任务取消、停止、恢复：命令清单仍无 cancel 类接口，task_dispatch 也没有中止路径；应用中途退出后 running 会卡住，只能人工标记完成（且已完成任务也允许标记）。建议补取消（session/cancel + 超时终止）、启动时回收孤立任务、失败重试与原 session 续聊。\n探测会话隔离与自检 TTL 仍未修：models.rs 仍写 _probe、check.rs 仍写 _check，会继续污染 OpenCode 历史；ensure_agent_ready 仍只看 ok，不校验自检时间是否过期。\n合并门禁「测试通过」仍是 gateTest() 固定返回未配置，没有 test_command/lint_command 执行与结果保存。\n\nP1 · 审查与交付\n\n仍无内容级 diff，只有 changed_files 文件名列表；审查后合并前无法阅读改动。\n无 push、PR、回退到检查点或丢弃改动；没有终端与编辑器跳转。\n无用量、耗时、费用汇总（usage 事件已写入数据库，但没有汇总界面）。\n\nP2 · 规模、效率与配套\n\n无全局并发队列、同板块互斥、超时重试与定时任务。\n无系统通知（权限等待、完成、失败），窗口外容易错过审批；无快捷键、命令面板。\n22 条任务已全部结束并堆积在列表中，无归档、批量清理或按 Agent、分类、耗时排序。\n审计库无导出、保留策略；策略规则只能手写 policy.json。\n无 LICENSE、CHANGELOG 或版本更新说明；仍显示 0.1.0。\n\n建议顺序\n先做 任务可辨识性 + 搜索/排序/归档（投入最小，立刻改善 22 条同名任务的使用），再做 任务取消/孤立恢复，最后做 探测隔离 + 自检 TTL + 测试门禁 这三项安全收尾工作。",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "max",
+    "sector": "src",
+    "sectors": [
+      "src",
+      "src-components",
+      "src-composables",
+      "src-tauri",
+      "docs",
+      "probe",
+      "root"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src",
+        "src-components",
+        "src-composables",
+        "src-tauri",
+        "docs",
+        "probe",
+        "root"
+      ],
+      "raw": "[\"src\", \"src-components\", \"src-composables\", \"src-tauri\", \"docs\", \"probe\", \"root\"]",
+      "at": 1797703821
+    },
+    "status": "review",
+    "created_at": 1797703809,
+    "updated_at": 1797705354,
+    "session_id": "ef97dcbd-97e6-4f41-aa89-9b518016aada",
+    "branch": "task/src/t-8f7eb753",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8f7eb753",
+    "note": "已提交 16 个改动文件到 task/src/t-8f7eb753；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8f7eb753",
+    "last_reply": "三组都补完了：任务可辨识性、取消与恢复、探测隔离与合并门禁。Rust 侧 `cargo check` 通过，`cargo test --lib` 5 个新单测通过；前端 `vite build` 通过（产物 1.29 MB，gzip 281 KB）。\n\n**① 任务可辨识性**\n- 分类和标题分开存：接口数据里 `category` 和 `title` 是两个字段；分类可以从六个预设中选，也可以自定义。标题留空时用任务说明里前 30 个字。旧数据（title 就是「优化」「修复」这类）读出来会自动拆开，「增加功能」归到「新增」。\n- 任务列表每项显示分类标签、标题、目标摘要（与标题不重复时）、改动文件数、耗时。\n- 工具条加了搜索框（分类、标题、说明、Agent、分支、板块都能搜）、排序下拉（最近更新、最新创建、耗时最长、改动最多、分类）和筛选里的「已归档」。\n- 已结束的任务可以一键「归档已结束 · N」，单个任务也可以归档或取消归档；归档视图里能一次清空。执行中的任务不能归档，也不能删。\n\n**② 取消、孤立回收与续聊**\n- 执行中的任务多了一个「取消执行」按钮：后端发 `session/cancel` 通知，10 秒内没停就结束进程，最终状态是「已终止」；同时会拒绝该任务挂起的权限请求、清掉无人值守的批量放行。\n- 打开任务页时会调 `task_recover_orphans`：在跑的不管，其他`running`的改成失败，提示可以重新派发或继续会话。\n- 失败、已终止、待审查而且有 `session_id` 的任务会出现「继续会话」按钮：弹窗里可以写一句补充说明，确认后走 `session/load` 沿用原会话，原 session 保留。\n\n**③ 探测隔离、自检 TTL、测试门禁**\n- 自检和模型探测不再在项目目录里跑，改到应用数据目录的 `_probe`、`_check`，项目目录不会多文件，也不会进 Agent 的会话历史。\n- 自检有效期 7 天：过期后 Agent 页显示「已过期」并提示重新自检，任务页的 Agent chip 变灰并说明原因，后端派发也会拒绝。\n- 分支详情可打开「配置命令」填 lint 和 test 命令（存在 `.project-os/gates.json`），「运行测试」在任务 worktree 里先检查后测试，单条 300 秒超时，输出尾部保留 3000 字，结果存在任务元数据里。配置之后，没跑过、没通过、或者测试后分支又有新提交，合并都会被拒绝并说明原因。\n\n**文档与版本**\n- 桌面端版本升到 0.2.0，新增根目录 `CHANGELOG.md` 和 `docs/task-control-and-gates.md`；更新了根 `README.md` 和 `docs/README.md` 的目录索引。\n\n**没验证的部分**：只跑了构建和单测，桌面窗口里的实际交互没点过；真实 Agent 的取消和续聊也只有代码路径，没有拿真会话跑过。另外 `docs/README.md` 的引用和 `README.md` 里列的两个数据文件（`task-meta.json`、`gates.json`）建议加进 `.gitignore`，`.gitignore` 不在可改范围里，我没动。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "README.md",
+      "docs/README.md",
+      "package.json",
+      "src-tauri/Cargo.lock",
+      "src-tauri/Cargo.toml",
+      "src-tauri/src/lib.rs",
+      "src-tauri/tauri.conf.json",
+      "src/components/AgentsView.vue",
+      "src/components/BranchesView.vue",
+      "src/components/TasksView.vue",
+      "CHANGELOG.md",
+      "docs/task-control-and-gates.md",
+      "src-tauri/src/gate.rs",
+      "src-tauri/src/session.rs",
+      "src-tauri/src/taskmeta.rs"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「新增」完成：迁移后新暴露、值得先补的点  任务列表可辨识性：22 条任务里「优化」9 条、「修复」7 条、「重构」2 条，18 条标题相同；当前「分类」直接复用 title 字段，列表没有单独的标题或目标摘要，也没有关键词搜索。建议预设分类与标题分开存",
+      "kind": "norm",
+      "at": 1797705354
+    }
+  },
+  {
     "id": "t-8f6c0498",
     "title": "优化",
     "goal": "批量批准按钮改为本会话无限制按钮，允许所有操作不再询问。此外，添加无人值守模式放在新建任务窗口左下角。无人值守模式默认允许所有操作，不询问，直到任务完成",
@@ -25,13 +94,13 @@
       "raw": "[\"src-components\",\"src-composables\",\"src-tauri\"]",
       "at": 1797702696
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797702689,
-    "updated_at": 1797703396,
+    "updated_at": 1797703474,
     "session_id": "9934fba1-178b-44e3-a927-4447417e3ea6",
     "branch": "task/src-components/t-8f6c0498",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8f6c0498",
-    "note": "已提交 4 个改动文件到 task/src-components/t-8f6c0498；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8f6c0498",
+    "note": "已合并 task/src-components/t-8f6c0498 到 main（bb36f85）",
     "last_reply": "两处都改好了：\n\n- **权限弹窗**：原来的「全部允许」按钮已改为「本会话无限制」，非高危和高危请求都会显示。点击后，本次会话内后续所有操作（含高危操作）直接放行，不再弹窗或发通知；会话结束自动失效。后端在 `src-tauri/src/lib.rs` 里按会话记录自动放行状态，高危请求也会在 `ask_handler` 中直接返回允许。\n- **新建任务窗口**：左下角新增「无人值守模式」开关，附提示「默认允许所有操作，不询问，直到任务完成」。开启后任务 id 记入 `.project-os/unattended.json`，派发时 `task_dispatch` 自动放行该任务的全部权限请求且不询问；任务合并、完成或删除后清除标记。任务列表、详情和派发确认弹窗也会显示无人值守状态。\n\n验证已通过：`cargo check`、`vite build`。",
     "last_error": null,
     "changed_files": [

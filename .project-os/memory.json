@@ -16,10 +16,14 @@
   "ask_timeout_secs": null,
   "sector_mode": "agent",
   "sectors": [
+    "src",
     "src-components",
     "src-composables",
-    "src-tauri"
+    "src-tauri",
+    "docs",
+    "probe",
+    "root"
   ],
   "branch_filter": null,
-  "updated_at": 1797702702
+  "updated_at": 1797703834
 }
