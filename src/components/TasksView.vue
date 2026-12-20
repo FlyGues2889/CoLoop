@@ -45,11 +45,14 @@ const tasks = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const detailTab = ref("overview");
-const DETAIL_TABS = [
-  { value: "overview", label: "概览" },
-  { value: "work", label: "工作" },
-  { value: "reply", label: "回复" },
-];
+const hasReply = computed(() => !!String(sel.value?.last_reply || "").trim());
+const detailTabs = computed(() => {
+  const tabs = [
+    { value: "overview", label: "概览" },
+    { value: "work", label: "工作" },
+  ];
+  return hasReply.value ? [{ value: "reply", label: "回复" }, ...tabs] : tabs;
+});
 const editing = ref(null);
 /* 弹窗里的下拉：等宿主挂上再把选项塞进去，m3e-dropdown 才会回填选中项 */
 const editDdReady = ref(false);
@@ -1616,6 +1619,9 @@ watch(selectedId, () => {
   detailTab.value = "overview";
   interjectText.value = "";
 });
+watch(hasReply, (ready) => {
+  if (!ready && detailTab.value === "reply") detailTab.value = "overview";
+});
 
 /* 从其他页面「去任务」跳过来：等任务列表可用后选中目标任务，并清掉挡住它的筛选 */
 let lastFocusTs = 0;
@@ -2439,7 +2445,7 @@ onUnmounted(() => {
               </div>
 
               <m3e-tabs class="detail-tabs" variant="primary" aria-label="任务详情分区">
-                <m3e-tab v-for="t in DETAIL_TABS" :key="t.value" :for="`task-tab-${t.value}`"
+                <m3e-tab v-for="t in detailTabs" :key="t.value" :for="`task-tab-${t.value}`"
                   :selected="detailTab === t.value" @click="detailTab = t.value">
                   {{ t.label }}
                 </m3e-tab>
@@ -2645,7 +2651,7 @@ onUnmounted(() => {
                 </m3e-tab-panel>
 
                 <!-- 回复：最终回复 -->
-                <m3e-tab-panel id="task-tab-reply" class="detail-panel scroll-y">
+                <m3e-tab-panel v-if="hasReply" id="task-tab-reply" class="detail-panel scroll-y">
                   <m3e-card variant="outlined">
                     <div class="result-card">
                       <div class="row">
