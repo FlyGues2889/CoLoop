@@ -190,6 +190,10 @@ function toggleFocus(id) {
   if (focusSel.value.includes(id)) focusSel.value = focusSel.value.filter((x) => x !== id);
   else focusSel.value = [...focusSel.value, id];
 }
+function onFocusChange(e) {
+  const id = e.target?.dataset?.focus;
+  if (id) toggleFocus(id);
+}
 
 /* 焦点模式 / 实时施工 */
 const runningTasks = computed(() => tasks.value.filter((t) => t.status === "running"));
@@ -839,26 +843,6 @@ function staleHint() {
     </EmptyState>
 
     <template v-else-if="info">
-      <!-- 仓库 -->
-      <m3e-card>
-        <div class="repo">
-          <div class="repo-title">
-            <span class="repo-name">{{ info.name }}</span>
-            <StatusChip v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</StatusChip>
-            <StatusChip v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</StatusChip>
-            <StatusChip tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</StatusChip>
-          </div>
-          <div class="repo-path mono">{{ info.root }}</div>
-          <div v-if="info.head_subject" class="repo-head">
-            <span class="dot" aria-hidden="true"></span>
-            <span class="head-subject">{{ info.head_subject }}</span>
-            <span class="tiny" :title="fullTime(info.head_time)">
-              {{ info.head_author }} · {{ ago(info.head_time) }}
-            </span>
-          </div>
-        </div>
-      </m3e-card>
-
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
       <SectionLabel title="板块" />
@@ -866,23 +850,34 @@ function staleHint() {
       <!-- 顶部筛选 / 图层工具条 -->
       <div class="map-bar" role="toolbar" aria-label="地图筛选与图层">
         <div class="focus-row">
-          <button
-            v-for="f in FOCUS_FILTERS"
-            :key="f.id"
-            type="button"
-            class="fchip"
-            :class="{ on: focusSel.includes(f.id), none: !focusCounts[f.id] }"
-            :aria-pressed="focusSel.includes(f.id)"
-            :title="f.id === 'stale' ? staleHint() : `只看${f.label}的板块`"
-            @click="toggleFocus(f.id)"
+          <m3e-button-group
+            class="focus-group"
+            variant="connected"
+            size="extra-small"
+            multi
+            aria-label="按板块状态筛选"
+            @change="onFocusChange"
           >
-            <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
-            {{ f.label }}
-            <span class="fcnt">{{ focusCounts[f.id] }}</span>
-          </button>
-          <button v-if="focusSel.length" type="button" class="fclear" @click="focusSel = []">
-            <span class="material-symbols-rounded" aria-hidden="true">close</span>清除
-          </button>
+            <m3e-button
+              v-for="f in FOCUS_FILTERS"
+              :key="f.id"
+              class="focus-btn"
+              :class="{ none: !focusCounts[f.id] && !focusSel.includes(f.id) }"
+              variant="tonal"
+              size="extra-small"
+              toggle
+              :data-focus="f.id"
+              :selected="focusSel.includes(f.id)"
+              :title="f.id === 'stale' ? staleHint() : `只看${f.label}的板块`"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+              {{ f.label }}
+              <span class="fcnt">{{ focusCounts[f.id] }}</span>
+            </m3e-button>
+          </m3e-button-group>
+          <m3e-button v-if="focusSel.length" variant="text" size="extra-small" @click="focusSel = []">
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>清除
+          </m3e-button>
         </div>
         <div class="layer-row">
           <button
@@ -1080,9 +1075,9 @@ function staleHint() {
           </div>
           <div v-if="showHeat" class="legend-row">
             <span class="legend-items heat-legend">
-              <span class="lg"><i class="heat-dot cold"></i>冷（14 天无提交）</span>
-              <span class="lg"><i class="heat-dot warm"></i>温（近 30 天有提交）</span>
-              <span class="lg"><i class="heat-dot hot"></i>热（近 7 天活跃）</span>
+              <span class="lg"><i class="heat-dot" :style="{ background: heatColor(0) }"></i>冷（14 天无提交）</span>
+              <span class="lg"><i class="heat-dot" :style="{ background: heatColor(0.5) }"></i>温（近 30 天有提交）</span>
+              <span class="lg"><i class="heat-dot" :style="{ background: heatColor(1) }"></i>热（近 7 天活跃）</span>
             </span>
           </div>
           <div v-if="showCoupling" class="legend-row">
@@ -1190,61 +1185,6 @@ function staleHint() {
   max-width: 960px;
 }
 
-.repo {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.repo-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.repo-name {
-  font-size: 24px;
-  line-height: 32px;
-  font-weight: 500;
-  margin-right: 4px;
-}
-
-.repo-path {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  word-break: break-all;
-  user-select: text;
-}
-
-.repo-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 14px;
-  line-height: 20px;
-  min-width: 0;
-}
-
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--primary);
-  flex: none;
-}
-
-.head-subject {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repo-head .tiny {
-  flex: none;
-}
-
 .note {
   margin: 12px 0 0;
   padding: 12px 16px;
@@ -1274,9 +1214,7 @@ function staleHint() {
   gap: 6px;
 }
 
-.fchip,
-.tchip,
-.fclear {
+.tchip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1292,27 +1230,23 @@ function staleHint() {
     color var(--dur-effects) var(--ease-effects);
 }
 
-.fchip .material-symbols-rounded,
-.tchip .material-symbols-rounded,
-.fclear .material-symbols-rounded {
-  font-size: 15px;
+.focus-group {
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+  max-width: 100%;
 }
 
-.fchip:hover,
-.tchip:hover,
-.fclear:hover {
-  background: var(--surface-container-highest);
+.focus-btn {
+  transition: opacity var(--dur-effects) var(--ease-effects);
 }
 
-.fchip.none {
+.focus-btn.none {
   opacity: 0.45;
-}
-
-.fchip.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
-  opacity: 1;
 }
 
 .fcnt {
@@ -1321,28 +1255,27 @@ function staleHint() {
   justify-content: center;
   min-width: 16px;
   height: 16px;
+  margin-left: 5px;
   padding: 0 4px;
   border-radius: var(--r-full);
-  background: var(--surface-container-high);
-  color: var(--on-surface-variant);
+  background: color-mix(in srgb, currentColor 14%, transparent);
   font-size: 10px;
   font-weight: 600;
+  line-height: 1;
 }
 
-.fchip.on .fcnt {
-  background: color-mix(in srgb, var(--on-secondary-container) 16%, transparent);
-  color: var(--on-secondary-container);
+.tchip .material-symbols-rounded {
+  font-size: 15px;
+}
+
+.tchip:hover {
+  background: var(--surface-container-highest);
 }
 
 .tchip.on {
   background: var(--primary-container);
   color: var(--on-primary-container);
   font-weight: 600;
-}
-
-.fclear {
-  background: transparent;
-  color: var(--primary);
 }
 
 .seg {
@@ -1646,19 +1579,6 @@ function staleHint() {
   border-radius: 3px;
   display: inline-block;
   flex: none;
-}
-
-.heat-dot.cold {
-  background: var(--surface-container-highest);
-  border: 1px solid var(--outline-variant);
-}
-
-.heat-dot.warm {
-  background: rgb(187, 140, 110);
-}
-
-.heat-dot.hot {
-  background: rgb(217, 107, 30);
 }
 
 .line-legend {

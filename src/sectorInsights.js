@@ -123,12 +123,17 @@ export function heatOf(s, maxActive) {
   return Math.min(1, v / maxActive);
 }
 
+/* 热度色层：统一用 tertiary，只改透明度，越活跃越不透明 */
+export const HEAT_ALPHA_MIN = 0.1;
+export const HEAT_ALPHA_MAX = 0.35;
+
+export function heatOpacity(t) {
+  const k = Math.max(0, Math.min(1, Number(t) || 0));
+  return HEAT_ALPHA_MIN + (HEAT_ALPHA_MAX - HEAT_ALPHA_MIN) * k;
+}
+
 export function heatColor(t) {
-  if (t <= 0) return "var(--surface-container-highest)";
-  const lo = [0x9c, 0xad, 0xbd];
-  const hi = [0xd9, 0x6b, 0x1e];
-  const c = lo.map((v, i) => Math.round(v + (hi[i] - v) * t));
-  return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
+  return `color-mix(in srgb, var(--tertiary) ${Math.round(heatOpacity(t) * 100)}%, transparent)`;
 }
 
 export const WIDTH_MODES = [
