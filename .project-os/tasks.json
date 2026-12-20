@@ -1,5 +1,87 @@
 [
   {
+    "id": "t-918767fd",
+    "title": "1.侧面的导航栏的badge是原生样式和插槽用法吗？如果不是…",
+    "goal": "1.侧面的导航栏的badge是原生样式和插槽用法吗？如果不是，请改回\n2.删除侧边导航栏的展开/关闭按钮和分界线，将设置放在底部\n3.板块的对应文件夹的同级文件不应该显示为直属而应该显示.\\\n4.分支现在不领先的操作仍然无法合并",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "max",
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "crates-coloop-core"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "crates-coloop-core"
+      ],
+      "raw": "[\"src-components\",\"crates-coloop-core\"]",
+      "at": 1797738048
+    },
+    "status": "review",
+    "created_at": 1797738037,
+    "updated_at": 1797738864,
+    "session_id": "53bdb2ff-ac68-4a64-bbb6-d9eda425a02a",
+    "branch": "task/src-components/t-918767fd",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-918767fd",
+    "note": "已提交 3 个改动文件到 task/src-components/t-918767fd；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-918767fd",
+    "last_reply": "检查结果和改动如下：\n\n1. **角标与侧边栏都是原生用法**：侧边栏已经在使用 `m3e-nav-rail` 和 `m3e-nav-item`。导航栏的角标也确实是原生 `m3e-badge`：采用默认样式，数字通过默认插槽传入，并用 `for` 锚定到对应的 `nav-item`；`m3e-nav-item` 本身没有 `badge` 插槽。因此这部分不需要改，也没有更换。\n\n2. **删除展开/收起按钮、删除分界线、把设置移到底部**：这部分的代码位于 `src/App.vue`，不在本任务允许修改的板块 `src/components`、`crates/coloop-core` 内，写入请求会被系统直接拒绝。需要先把 `src` 加入任务板块，我才能修改这三处。\n\n3. **文件夹同级文件显示为 `.\\`**：已在 `crates/coloop-core/src/project.rs` 把容器目录中直接存放的文件的板块名从目录名改成 `.\\`。地图页、任务板块选择以及详情里的标题现在都显示 `.\\`，不再显示「直属」。\n\n4. **不领先的分支也能合并**：已移除 `BranchesView.vue` 中“没有领先主分支的提交，无需合并”的禁用条件；不领先的分支现在可以点合并，界面会提示将直接清理该分支。后端 `gitops.rs` 对已包含在主分支中的分支也会返回成功结果，并给出明确提示“已包含在 main 中”。\n\n验证结果：`cargo test -p coloop-core --lib` 的 15 个测试全部通过，`BranchesView.vue` 的 SFC 编译通过。",
+    "last_error": null,
+    "changed_files": [
+      "crates/coloop-core/src/gitops.rs",
+      "crates/coloop-core/src/project.rs",
+      "src/components/BranchesView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「1.侧面的导航栏的badge是原生样式和插槽用法吗？如果不是…」完成：1.侧面的导航栏的badge是原生样式和插槽用法吗？如果不是，请改回 2.删除侧边导航栏的展开/关闭按钮和分界线，将设置放在底部 3.板块的对应文件夹的同级文件不应该显示为直属而应该显示.\\ 4.分支现在不领先的操作仍然无法合并",
+      "kind": "norm",
+      "at": 1797738864
+    }
+  },
+  {
+    "id": "t-917c3f54",
+    "title": "1.新建任务弹窗： - 无人值守模式只有开关没有说明文字 -…",
+    "goal": "1.新建任务弹窗：\n- 无人值守模式只有开关没有说明文字\n- 错误地使用了trailing这个插槽，解释说明文字应该放在supporting-text，检查项目有没有其它地这样错误并改正\n- 引用之前的任务应该使用menu弹出多选菜单\n-双重滚动仍然存在，点击指定板块chip后可以复现这个bug；同时左右区域的长度不一，有些难看\n2.新建任务页面：\n- 菜单项的分类不用显示文字，只有图标即可\n3.搜索框应该改用m3e-search-bar，排序筛选的弹出菜单改为chip列举在搜索框下方，同时将上面的状态筛选也放下来一起，分成三行（因为状态太多了，也要分类）\n4.删除任务等确认框没有使用m3e组件",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "max",
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797737879
+    },
+    "status": "running",
+    "created_at": 1797737491,
+    "updated_at": 1797737898,
+    "session_id": null,
+    "branch": "task/src-components/t-917c3f54",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-917c3f54",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
     "id": "t-8f7eb753",
     "title": "新增",
     "goal": "迁移后新暴露、值得先补的点\n\n任务列表可辨识性：22 条任务里「优化」9 条、「修复」7 条、「重构」2 条，18 条标题相同；当前「分类」直接复用 title 字段，列表没有单独的标题或目标摘要，也没有关键词搜索。建议预设分类与标题分开存储，或在列表项展示一行 goal 摘要、改动文件数与耗时，并补上搜索、排序。\n@m3e/web 迁移后的验证与工程维护：m3e.js 一次性引入 30+ 个模块，需要补充在真实 WebView2 环境下的回归验证、打包体积与启动耗时检查；同时更新 README、版本说明（仍为 0.1.0），并重新核对无头截图脚本是否仍适配新组件。\n自动化测试缺口：目前只有 15 个 Rust 单元测试，没有前端、E2E 测试，也没有视觉回归；这次大规模 UI 重构完全靠人工验证。\n\n仍未补的能力缺口（按优先级）\nP0 · 任务控制与安全收尾\n\n无任务取消、停止、恢复：命令清单仍无 cancel 类接口，task_dispatch 也没有中止路径；应用中途退出后 running 会卡住，只能人工标记完成（且已完成任务也允许标记）。建议补取消（session/cancel + 超时终止）、启动时回收孤立任务、失败重试与原 session 续聊。\n探测会话隔离与自检 TTL 仍未修：models.rs 仍写 _probe、check.rs 仍写 _check，会继续污染 OpenCode 历史；ensure_agent_ready 仍只看 ok，不校验自检时间是否过期。\n合并门禁「测试通过」仍是 gateTest() 固定返回未配置，没有 test_command/lint_command 执行与结果保存。\n\nP1 · 审查与交付\n\n仍无内容级 diff，只有 changed_files 文件名列表；审查后合并前无法阅读改动。\n无 push、PR、回退到检查点或丢弃改动；没有终端与编辑器跳转。\n无用量、耗时、费用汇总（usage 事件已写入数据库，但没有汇总界面）。\n\nP2 · 规模、效率与配套\n\n无全局并发队列、同板块互斥、超时重试与定时任务。\n无系统通知（权限等待、完成、失败），窗口外容易错过审批；无快捷键、命令面板。\n22 条任务已全部结束并堆积在列表中，无归档、批量清理或按 Agent、分类、耗时排序。\n审计库无导出、保留策略；策略规则只能手写 policy.json。\n无 LICENSE、CHANGELOG 或版本更新说明；仍显示 0.1.0。\n\n建议顺序\n先做 任务可辨识性 + 搜索/排序/归档（投入最小，立刻改善 22 条同名任务的使用），再做 任务取消/孤立恢复，最后做 探测隔离 + 自检 TTL + 测试门禁 这三项安全收尾工作。",
@@ -33,13 +115,13 @@
       "raw": "[\"src\", \"src-components\", \"src-composables\", \"src-tauri\", \"docs\", \"probe\", \"root\"]",
       "at": 1797703821
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797703809,
-    "updated_at": 1797705354,
+    "updated_at": 1797736226,
     "session_id": "ef97dcbd-97e6-4f41-aa89-9b518016aada",
     "branch": "task/src/t-8f7eb753",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-8f7eb753",
-    "note": "已提交 16 个改动文件到 task/src/t-8f7eb753；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-8f7eb753",
+    "note": "已合并 task/src/t-8f7eb753 到 main（877bd81）",
     "last_reply": "三组都补完了：任务可辨识性、取消与恢复、探测隔离与合并门禁。Rust 侧 `cargo check` 通过，`cargo test --lib` 5 个新单测通过；前端 `vite build` 通过（产物 1.29 MB，gzip 281 KB）。\n\n**① 任务可辨识性**\n- 分类和标题分开存：接口数据里 `category` 和 `title` 是两个字段；分类可以从六个预设中选，也可以自定义。标题留空时用任务说明里前 30 个字。旧数据（title 就是「优化」「修复」这类）读出来会自动拆开，「增加功能」归到「新增」。\n- 任务列表每项显示分类标签、标题、目标摘要（与标题不重复时）、改动文件数、耗时。\n- 工具条加了搜索框（分类、标题、说明、Agent、分支、板块都能搜）、排序下拉（最近更新、最新创建、耗时最长、改动最多、分类）和筛选里的「已归档」。\n- 已结束的任务可以一键「归档已结束 · N」，单个任务也可以归档或取消归档；归档视图里能一次清空。执行中的任务不能归档，也不能删。\n\n**② 取消、孤立回收与续聊**\n- 执行中的任务多了一个「取消执行」按钮：后端发 `session/cancel` 通知，10 秒内没停就结束进程，最终状态是「已终止」；同时会拒绝该任务挂起的权限请求、清掉无人值守的批量放行。\n- 打开任务页时会调 `task_recover_orphans`：在跑的不管，其他`running`的改成失败，提示可以重新派发或继续会话。\n- 失败、已终止、待审查而且有 `session_id` 的任务会出现「继续会话」按钮：弹窗里可以写一句补充说明，确认后走 `session/load` 沿用原会话，原 session 保留。\n\n**③ 探测隔离、自检 TTL、测试门禁**\n- 自检和模型探测不再在项目目录里跑，改到应用数据目录的 `_probe`、`_check`，项目目录不会多文件，也不会进 Agent 的会话历史。\n- 自检有效期 7 天：过期后 Agent 页显示「已过期」并提示重新自检，任务页的 Agent chip 变灰并说明原因，后端派发也会拒绝。\n- 分支详情可打开「配置命令」填 lint 和 test 命令（存在 `.project-os/gates.json`），「运行测试」在任务 worktree 里先检查后测试，单条 300 秒超时，输出尾部保留 3000 字，结果存在任务元数据里。配置之后，没跑过、没通过、或者测试后分支又有新提交，合并都会被拒绝并说明原因。\n\n**文档与版本**\n- 桌面端版本升到 0.2.0，新增根目录 `CHANGELOG.md` 和 `docs/task-control-and-gates.md`；更新了根 `README.md` 和 `docs/README.md` 的目录索引。\n\n**没验证的部分**：只跑了构建和单测，桌面窗口里的实际交互没点过；真实 Agent 的取消和续聊也只有代码路径，没有拿真会话跑过。另外 `docs/README.md` 的引用和 `README.md` 里列的两个数据文件（`task-meta.json`、`gates.json`）建议加进 `.gitignore`，`.gitignore` 不在可改范围里，我没动。",
     "last_error": null,
     "changed_files": [
