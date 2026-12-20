@@ -14,13 +14,9 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "agent",
-  "sectors": [
-    "src-tauri",
-    "src-composables",
-    "src"
-  ],
+  "sector_mode": "fixed",
+  "sectors": [],
   "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797753004
+  "updated_at": 1797755041
 }
