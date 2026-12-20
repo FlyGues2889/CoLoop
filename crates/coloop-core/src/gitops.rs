@@ -397,6 +397,21 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             }
         ));
     }
+    let ahead = git_run(&root, &["rev-list", "--count", &format!("{main}..{branch}")])
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    if ahead == 0 {
+        let hash = git_run(&root, &["rev-parse", "--short", "HEAD"])
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default();
+        return Ok(MergeResult {
+            branch: branch.to_string(),
+            merged: true,
+            commit: hash.clone(),
+            message: format!("{branch} 已包含在 {main} 中，没有新提交可合并（{hash}）"),
+        });
+    }
     let msg = if message.trim().is_empty() {
         format!("merge {branch}")
     } else {
@@ -562,6 +577,10 @@ mod tests {
         // 合并 B（主分支已前进，但仍无冲突）
         let m2 = branch_merge(&repo, &branch_b, "merge task b").unwrap();
         assert!(m2.merged);
+        // 已合并的分支（不领先主分支）再次合并应直接成功，便于清理残留分支
+        let again = branch_merge(&repo, &branch_b, "").unwrap();
+        assert!(again.merged);
+        assert!(again.message.contains("已包含"), "msg: {}", again.message);
         cleanup_task_worktree(&repo, &branch_b, &wt_b);
 
         // 任务 C、D 改同一行 → 冲突

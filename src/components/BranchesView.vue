@@ -366,8 +366,7 @@ function mergeBlockReason(branch) {
   const b = (info.value?.branches || []).find((x) => x.name === branch);
   const base = blockReason(branch);
   if (base) return base;
-  if (!b.ahead) return "没有领先主分支的提交，无需合并";
-  if (gateConfigured.value) {
+  if (b.ahead && gateConfigured.value) {
     const t = taskFor(branch);
     if (t && !t.gate_result) return "测试门禁尚未运行：先在下方点「运行测试」";
     if (t && !t.gate_result.passed) return "测试门禁未通过：修复后重新运行测试";
@@ -796,6 +795,9 @@ function pathSegs(p) {
                 </div>
                 <p v-if="mergeBlockReason(sel.branch.name)" class="tiny op-hint">
                   {{ mergeBlockReason(sel.branch.name) }}
+                </p>
+                <p v-else-if="!sel.branch.ahead" class="tiny op-hint">
+                  没有领先主分支的新提交，合并将直接清理该分支
                 </p>
               </div>
 
