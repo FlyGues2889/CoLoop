@@ -15,7 +15,9 @@
   },
   "ask_timeout_secs": null,
   "sector_mode": "fixed",
-  "sectors": [],
+  "sectors": [
+    "docs"
+  ],
   "branch_filter": null,
-  "updated_at": 1797742577
+  "updated_at": 1797743690
 }
