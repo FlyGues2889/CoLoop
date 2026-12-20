@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, inject } from "vue";
+import { ref, computed, onMounted, onUnmounted, inject, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
@@ -9,12 +9,16 @@ import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
+import { entryOf } from "../composables/useProjectScan.js";
+import { taskSectorIds, fileInSector } from "../sectorInsights.js";
 
 const props = defineProps({
   embedded: { type: Boolean, default: false },
   focusSession: { type: String, default: "" },
+  sectorId: { type: String, default: "" },
 });
 const go = inject("go", () => {});
+const proj = inject("project", null);
 
 const sessions = ref([]);
 const selectedId = ref(null);
@@ -28,6 +32,41 @@ let unlisten = null;
 const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", doubao: "豆包" };
 
 const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
+
+/* 按板块过滤：会话 → 任务 → 显式板块 / 改动文件 / 任务分支命中的板块 */
+const sectorName = computed(() => {
+  if (!props.sectorId) return "";
+  const sec = entryOf(proj?.root)?.info?.sectors?.find((s) => s.id === props.sectorId);
+  return sec ? sec.name : props.sectorId;
+});
+const filteredSessions = computed(() => {
+  if (!props.sectorId) return sessions.value;
+  const snap = entryOf(proj?.root);
+  const sec = snap?.info?.sectors?.find((s) => s.id === props.sectorId);
+  if (!sec) return sessions.value;
+  const ids = new Set();
+  for (const t of snap?.tasks || []) {
+    if (!t.session_id) continue;
+    const hit =
+      taskSectorIds(t).includes(sec.id) ||
+      (t.changed_files || []).some((f) => fileInSector(f, sec)) ||
+      (t.branch && (sec.tasks || []).some((x) => x.branch === t.branch));
+    if (hit) ids.add(t.session_id);
+  }
+  return sessions.value.filter((s) => ids.has(s.session_id));
+});
+
+watch(filteredSessions, (list) => {
+  if (!props.sectorId) return;
+  if (!list.length) {
+    selectedId.value = "";
+    events.value = [];
+    return;
+  }
+  if (!list.some((s) => s.session_id === selectedId.value)) {
+    pick(list[0].session_id, true);
+  }
+});
 
 const visibleEvents = computed(() =>
   kindFilter.value === "all" ? events.value : events.value.filter((e) => e.kind === kindFilter.value)
@@ -148,6 +187,12 @@ onUnmounted(() => {
 
     <div v-else class="split act-split">
       <!-- 会话 -->
+      <div class="act-side">
+        <div v-if="sectorId" class="act-sector-chip">
+          <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+          板块：{{ sectorName }} · {{ filteredSessions.length }} 个会话
+        </div>
+        <p v-if="sectorId && !filteredSessions.length" class="act-sector-empty">这个板块还没有执行记录</p>
       <m3e-selection-list
         class="act-list"
         hide-selection-indicator
@@ -155,7 +200,7 @@ onUnmounted(() => {
         @change="pick($event.target.value)"
       >
         <m3e-list-option
-          v-for="s in sessions"
+          v-for="s in filteredSessions"
           :key="s.session_id"
           :value="s.session_id"
           :selected="selectedId === s.session_id"
@@ -167,6 +212,7 @@ onUnmounted(() => {
           </StatusChip>
         </m3e-list-option>
       </m3e-selection-list>
+      </div>
 
       <!-- 详情 -->
       <div v-if="sel" :key="sel.session_id" class="act-detail">
@@ -250,6 +296,39 @@ onUnmounted(() => {
   position: relative;
   /* 加载中内部还没有内容，给遮罩留出高度 */
   min-height: 360px;
+}
+
+.act-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.act-sector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border-radius: var(--r-full);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.act-sector-chip .material-symbols-rounded {
+  font-size: 14px;
+}
+
+.act-sector-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
 }
 
 .act-detail {

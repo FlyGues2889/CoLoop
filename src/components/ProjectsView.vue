@@ -1,71 +1,76 @@
 <script setup>
-import { ref, computed, watch, inject, onMounted, onUnmounted } from "vue";
+import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import AgentLogo from "./AgentLogo.vue";
-import AppDialog from "./AppDialog.vue";
+import { listen } from "@tauri-apps/api/event";
 import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
-import { showError } from "../composables/useSnackbar.js";
+import SectorCard from "./SectorCard.vue";
+import SectorDetailDialog from "./SectorDetailDialog.vue";
+import MapSnapshotDialog from "./MapSnapshotDialog.vue";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
 import { sectorLabel } from "../sectorLayout.js";
-
-
+import { summarize } from "../eventFormat.js";
+import {
+  FOCUS_FILTERS,
+  WIDTH_MODES,
+  STALE_SECS,
+  taskSectorIds,
+  relInDir,
+  fileInSector,
+  sectorFlags,
+  matchesFocus,
+  buildRelations,
+  refPairsOf,
+  heatOf,
+  heatColor,
+  cardWidth,
+  exportMarkdown,
+  exportSvg,
+} from "../sectorInsights.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
 const openTask = inject("openTask", () => go("tasks"));
+const openNewTask = inject("openNewTask", (sid) => go("tasks"));
+const openTasksForSector = inject("openTasksForSector", () => go("tasks"));
+const openActivity = inject("openActivity", () => go("tasks"));
 
 useNow();
+const tick = ref(Date.now());
+const nowMs = computed(() => Math.max(tick.value, Date.now()));
 
 const info = ref(null);
 const tasks = ref([]);
-const busy = ref(false); // 只有第一次扫描（没有缓存）才盖全屏遮罩
-const refreshing = ref(false); // 手动扫描：按钮转圈，页面不打断
+const knowledge = ref([]);
+const sectorCfg = ref(null);
+const busy = ref(false);
+const refreshing = ref(false);
 const adding = ref(false);
-const detail = ref(null); // 弹窗中展示的板块
+const detailId = ref(null);
+const snapOpen = ref(false);
 
-/* 布局块：先排文件夹（多板块分组），再排文件（独立板块），同类按字母顺序 */
-const blocks = computed(() => {
-  const out = [];
-  const singles = [];
-  for (const g of tree.value) {
-    if (g.single) {
-      singles.push(g.kids[0]);
-    } else {
-      out.push({ type: "group", key: g.key, name: g.name, tint: g.tint, kids: g.kids });
-    }
-  }
-  singles.sort((a, b) => cmpName(a.label, b.label));
-  if (singles.length) out.push({ type: "singles", kids: singles });
-  return out;
-});
+/* ---- 交互层状态 ---- */
+const focusSel = ref([]);
+const showCoupling = ref(false);
+const showHeat = ref(false);
+const widthMode = ref("files");
+const zoom = ref([]);
+const hoverId = ref("");
+const lineData = ref([]);
+const atlasRef = ref(null);
 
-/* 颜色全部取自主题角色：Agent 身份色 / 语言构成色阶（各自独立图例） */
-const GROUP_TINTS = [
-  "var(--grp-1)",
-  "var(--grp-2)",
-  "var(--grp-3)",
-  "var(--grp-4)",
-  "var(--grp-5)",
-  "var(--grp-6)",
-  "var(--grp-7)",
-];
 const AGENTS = {
   opencode: { name: "OpenCode" },
   workbuddy: { name: "WorkBuddy" },
   dsh: { name: "DSH" },
   doubao: { name: "豆包" },
 };
-
-function agentOf(id) {
-  return AGENTS[id] || { name: id || "未知" };
-}
-
 const STATUS_LABELS = {
   draft: "草稿",
   awaiting_approval: "待审批",
@@ -76,15 +81,18 @@ const STATUS_LABELS = {
   terminated: "已终止",
   failed: "失败",
 };
+const statusLabel = (s) => STATUS_LABELS[s] || s || "未知";
 
-function statusLabel(s) {
-  return STATUS_LABELS[s] || s || "未知";
-}
+const sectors = computed(() => info.value?.sectors || []);
+const rootSector = computed(() => sectors.value.find((s) => s.dir === ".") || null);
+const mainSectors = computed(() => sectors.value.filter((s) => s.dir !== "."));
+const detail = computed(() => sectors.value.find((s) => s.id === detailId.value) || null);
+const detailLabel = computed(() => sectorLabel(detail.value, sectors.value));
 
-/* 语言构成：按全项目字节数汇总取前 6，颜色按排名映射到主题色阶，图例与卡片色条同源 */
+/* 语言构成 */
 const langRank = computed(() => {
   const agg = {};
-  for (const s of info.value?.sectors || []) {
+  for (const s of sectors.value) {
     for (const l of s.langs || []) agg[l.name] = (agg[l.name] || 0) + (l.bytes || 0);
   }
   return Object.entries(agg)
@@ -93,29 +101,9 @@ const langRank = computed(() => {
     .map(([name]) => name);
 });
 
-function colorFor(name) {
-  const i = langRank.value.indexOf(name);
-  return `var(--lang-${i < 0 ? 6 : i + 1})`;
-}
-
-/* 任务 → 板块：一个任务可能同时属于多个板块（多选），此前只认单个 sector 导致地图不同步 */
-function taskSectorIds(t) {
-  if (t.sectors && t.sectors.length) return t.sectors;
-  return t.sector ? [t.sector] : [];
-}
-
-function relInDir(file, dir) {
-  const f = String(file || "").replace(/\\/g, "/").replace(/^\.\//, "");
-  if (!f) return false;
-  if (dir === ".") return !f.includes("/");
-  return f === dir || f.startsWith(dir + "/");
-}
-
-/* 任务实际经手的板块集合：显式板块 + 待审批提案板块 + 分支/改动文件命中的板块；
-   不限定板块的整项目任务在活跃状态下覆盖所有板块，保证任何状态的板块都能看到经手 AI。 */
+/* ---- 任务 → 板块 ---- */
 const ACTIVE_SECTOR_STATUS = new Set(["running", "awaiting_approval", "review", "failed"]);
 const sectorIdsByTask = computed(() => {
-  const sectors = info.value?.sectors || [];
   const map = {};
   for (const t of tasks.value) {
     if (!t.agent) continue;
@@ -126,19 +114,18 @@ const sectorIdsByTask = computed(() => {
     if (t.status === "awaiting_approval" && t.proposal?.sectors?.length) {
       for (const sid of t.proposal.sectors) set.add(sid);
     }
-    for (const s of sectors) {
+    for (const s of sectors.value) {
       if (t.branch && (s.tasks || []).some((x) => x.branch === t.branch)) set.add(s.id);
-      if ((t.changed_files || []).some((f) => relInDir(f, s.dir))) set.add(s.id);
+      if ((t.changed_files || []).some((f) => fileInSector(f, s))) set.add(s.id);
     }
     if (!explicit.length && !set.size && ACTIVE_SECTOR_STATUS.has(t.status)) {
-      for (const s of sectors) set.add(s.id);
+      for (const s of sectors.value) set.add(s.id);
     }
     if (set.size) map[t.id] = set;
   }
   return map;
 });
 
-/* 每个板块上的任务（草稿之外），用于推断板块状态 */
 const sectorTasks = computed(() => {
   const m = {};
   for (const t of tasks.value) {
@@ -153,8 +140,6 @@ const sectorTasks = computed(() => {
   return m;
 });
 
-/* 哪些 AI 经手过哪些板块：任何状态（执行中 / 待审批 / 待审查 / 失败 / 已合并 / 已完成…）都显示。
-   active = 当前有执行中的任务（地图上实色显示）；past = 经手过但当前未运行（低透明度显示）。 */
 const sectorAgents = computed(() => {
   const m = {};
   for (const t of tasks.value) {
@@ -183,117 +168,544 @@ const sectorAgents = computed(() => {
   return m;
 });
 
-/* 板块状态优先级：执行中 > 待审批 > 待审查 > 失败 > 未提交改动 > 任务分支 */
-function sectorState(s) {
-  const list = sectorTasks.value[s.id] || [];
-  const has = (st) => list.some((t) => t.status === st);
-  if (has("running")) {
-    return { cls: "busy", icon: "progress_activity", fill: true, spin: true, label: "执行中" };
+/* ---- 关注 / 健康标记 ---- */
+const flagsBySector = computed(() => {
+  const m = {};
+  const now = nowMs.value;
+  for (const s of sectors.value) m[s.id] = sectorFlags(s, sectorTasks.value[s.id], now);
+  return m;
+});
+
+const focusCounts = computed(() => {
+  const c = {};
+  for (const f of FOCUS_FILTERS) c[f.id] = 0;
+  for (const s of sectors.value) {
+    const fl = flagsBySector.value[s.id];
+    for (const f of FOCUS_FILTERS) if (fl[f.id]) c[f.id] += 1;
   }
-  if (has("awaiting_approval")) {
-    return { cls: "wait", icon: "fact_check", label: "待审批" };
+  return c;
+});
+
+function toggleFocus(id) {
+  if (focusSel.value.includes(id)) focusSel.value = focusSel.value.filter((x) => x !== id);
+  else focusSel.value = [...focusSel.value, id];
+}
+
+/* 焦点模式 / 实时施工 */
+const runningTasks = computed(() => tasks.value.filter((t) => t.status === "running"));
+const wholeProjectWritable = computed(() => runningTasks.value.some((t) => taskSectorIds(t).length === 0));
+const writableIds = computed(() => {
+  const set = new Set();
+  for (const t of runningTasks.value) for (const sid of taskSectorIds(t)) set.add(sid);
+  return set;
+});
+
+const lives = ref({});
+let unlistenLive = null;
+function pushLive(ev) {
+  if (!ev || !ev.taskId) return;
+  const cur = lives.value[ev.taskId] || {
+    startedAt: Date.now(),
+    stage: "执行中",
+    lastKind: "",
+    sessionId: ev.sessionId || "",
+  };
+  const next = { ...cur, sessionId: ev.sessionId || cur.sessionId };
+  const kind = ev.kind || "";
+  if (kind === "tool_call" || kind === "tool_call_update") {
+    const text = summarize(kind, ev.payload) || "";
+    const first = text.split(" · ")[0] || "工具";
+    next.stage = `工具 · ${first}`.slice(0, 26);
+    next.lastKind = kind;
+  } else if (kind === "permission_request") {
+    next.stage = "等待权限确认";
+    next.lastKind = kind;
+  } else if (kind === "agent_message") {
+    next.stage = "正在回复";
+    next.lastKind = kind;
+  } else if (kind === "agent_thought") {
+    next.stage = "思考中";
+    next.lastKind = kind;
+  } else if (kind === "usage") {
+    next.lastKind = kind;
   }
-  if (has("review")) {
-    return { cls: "review", icon: "rate_review", label: "待审查" };
-  }
-  if (has("failed")) {
-    return { cls: "failed", icon: "error", label: "有任务失败" };
-  }
-  if (s.dirty.length) {
-    return { cls: "dirty", icon: "edit_note", label: "未提交改动" };
-  }
-  if (s.tasks.length) {
-    return { cls: "busy", icon: "call_split", label: "任务分支进行中" };
+  lives.value = { ...lives.value, [ev.taskId]: next };
+}
+
+function runningTaskOf(sid) {
+  for (const t of runningTasks.value) {
+    if (sectorIdsByTask.value[t.id]?.has(sid)) return t;
   }
   return null;
 }
 
-function cmpName(a, b) {
-  return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+function fmtElapsed(ms) {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-/* 包含关系树：项目 ⊃ 分组（如 src、crates）⊃ 板块；单板块目录直接是板块。
-   先文件夹（分组）后文件（独立板块），同类按字母顺序；根目录用 .\ 表示。 */
-const tree = computed(() => {
-  if (!info.value) return [];
-  const gmap = new Map();
-  for (const s of info.value.sectors) {
-    const dir = s.dir === "." ? "root" : s.dir;
-    const parts = dir === "root" ? [] : dir.split("/");
-    const key = parts.length > 1 ? parts[0] : dir;
-    const gname = dir === "root" ? ".\\" : parts.length > 1 ? parts[0] : s.name;
-    if (!gmap.has(key)) gmap.set(key, { key, name: gname, sectors: [] });
-    gmap.get(key).sectors.push(s);
+function liveOf(s) {
+  const t = runningTaskOf(s.id);
+  if (!t) return null;
+  const l = lives.value[t.id];
+  const startMs = l?.startedAt || (t.started_at ? t.started_at * 1000 : t.created_at * 1000 || Date.now());
+  return { stage: l?.stage || "执行中", elapsed: fmtElapsed(nowMs.value - startMs), task: t };
+}
+
+/* ---- 知识绑定 ---- */
+const knowledgeBySector = computed(() => {
+  const m = {};
+  for (const k of knowledge.value) {
+    if (!k.sector_id) continue;
+    if (!m[k.sector_id]) m[k.sector_id] = [];
+    m[k.sector_id].push(k);
   }
-  const groups = [...gmap.values()].map((g) => {
-    const kids = g.sectors
-      .slice()
-      .sort((a, b) => {
-        const al = a.dir === g.key ? 1 : 0; // 容器直属文件排在组内最后
-        const bl = b.dir === g.key ? 1 : 0;
-        return al - bl || cmpName(a.dir, b.dir);
-      })
-      .map((s) => ({
-        s,
-        label: sectorLabel(s, info.value.sectors),
-        agents: sectorAgents.value[s.id] || [],
-      }));
-    return { ...g, kids, single: g.sectors.length === 1 };
-  });
-  groups.sort((a, b) => {
-    const af = a.single ? 1 : 0;
-    const bf = b.single ? 1 : 0;
-    if (af !== bf) return af - bf;
-    const an = a.single ? a.kids[0].label : a.name;
-    const bn = b.single ? b.kids[0].label : b.name;
-    return cmpName(an, bn);
-  });
-  return groups.map((g, gi) => ({
-    ...g,
-    tint: GROUP_TINTS[gi % GROUP_TINTS.length],
+  return m;
+});
+const knowledgeCount = computed(() => {
+  const m = {};
+  for (const [sid, list] of Object.entries(knowledgeBySector.value)) m[sid] = list.length;
+  return m;
+});
+const reviewCount = computed(() => {
+  const m = {};
+  for (const [sid, list] of Object.entries(knowledgeBySector.value)) {
+    const n = list.filter((k) => k.needs_review).length;
+    if (n) m[sid] = n;
+  }
+  return m;
+});
+
+/* ---- 关联层（共变 + 任务 refs） ---- */
+const relations = computed(() => {
+  const pairs = refPairsOf(tasks.value, sectors.value);
+  return buildRelations(info.value?.couplings || [], pairs);
+});
+
+function relatedCount(sid) {
+  if (!showCoupling.value) return 0;
+  return (relations.value[sid] || []).length;
+}
+
+const detailRelated = computed(() => {
+  if (!detail.value) return [];
+  return (relations.value[detail.value.id] || []).map((r) => ({
+    ...r,
+    otherName: sectorLabel(sectors.value.find((s) => s.id === r.other), sectors.value) || r.other,
   }));
 });
 
-const detailAgents = computed(() => (detail.value ? sectorAgents.value[detail.value.id] || [] : []));
-const detailLabel = computed(() => sectorLabel(detail.value, info.value?.sectors));
-
-function pct(l) {
-  return Math.max(3, Math.round((l.share || 0) * 100)) + "%";
+async function refreshLines() {
+  await nextTick();
+  const el = atlasRef.value;
+  const hid = hoverId.value;
+  if (!el || !showCoupling.value || !hid) {
+    lineData.value = [];
+    return;
+  }
+  const esc = (v) => (window.CSS?.escape ? window.CSS.escape(v) : String(v).replace(/"/g, '\\"'));
+  const fromEl = el.querySelector(`[data-sid="${esc(hid)}"]`);
+  if (!fromEl) {
+    lineData.value = [];
+    return;
+  }
+  const rect = el.getBoundingClientRect();
+  const a = fromEl.getBoundingClientRect();
+  const lines = [];
+  for (const r of relations.value[hid] || []) {
+    const toEl = el.querySelector(`[data-sid="${esc(r.other)}"]`);
+    if (!toEl) continue;
+    const b = toEl.getBoundingClientRect();
+    lines.push({
+      to: r.other,
+      x1: a.left + a.width / 2 - rect.left,
+      y1: a.top + a.height / 2 - rect.top,
+      x2: b.left + b.width / 2 - rect.left,
+      y2: b.top + b.height / 2 - rect.top,
+      w: Math.min(6, 1.5 + (r.count || 0) * 0.7 + (r.refs || 0) * 1.4),
+      count: r.count || 0,
+      refs: r.refs || 0,
+    });
+  }
+  lineData.value = lines;
 }
 
-function secStyle(s) {
-  const w = 128 + Math.min(56, Math.sqrt(s.files || 0) * 7);
-  return { width: Math.round(w) + "px" };
+function onHover(sid) {
+  hoverId.value = sid;
+  refreshLines();
+}
+function onLeave() {
+  hoverId.value = "";
+  lineData.value = [];
 }
 
-function size(b) {
-  if (!b) return "0 B";
-  if (b < 1024) return `${b} B`;
-  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
-  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+/* 悬停/关联时是否变淡 */
+function isDimmed(s) {
+  const fl = flagsBySector.value[s.id];
+  if (!matchesFocus(fl, focusSel.value)) return true;
+  if (showCoupling.value && hoverId.value && hoverId.value !== s.id) {
+    const rel = relations.value[hoverId.value] || [];
+    if (!rel.some((r) => r.other === s.id)) return true;
+  }
+  return false;
+}
+function isHighlight(s) {
+  if (hoverId.value === s.id) return true;
+  if (showCoupling.value && hoverId.value) {
+    return (relations.value[hoverId.value] || []).some((r) => r.other === s.id);
+  }
+  return false;
 }
 
-/* 扫描结果落到页面：数据回来就替换，弹窗里的板块跟着换成新对象 */
+/* ---- 卡片尺寸 / 热度 ---- */
+const maxima = computed(() => {
+  let files = 0;
+  let bytes = 0;
+  let activity = 0;
+  for (const s of mainSectors.value) {
+    files = Math.max(files, s.files || 0);
+    bytes = Math.max(bytes, s.bytes || 0);
+    activity = Math.max(activity, (s.commits7 || 0) * 2 + (s.commits30 || 0));
+  }
+  return { files, bytes, activity };
+});
+const maxActive = computed(() => maxima.value.activity);
+
+function cardWidthOf(s) {
+  return cardWidth(s, widthMode.value, maxima.value);
+}
+function cardHeat(s) {
+  if (!showHeat.value) return "";
+  const t = heatOf(s, maxActive.value);
+  return heatColor(t);
+}
+
+function badgesOf(s, fl) {
+  const out = [];
+  const list = sectorTasks.value[s.id] || [];
+  const recent = (t) => (t.ended_at || t.updated_at || 0) * 1000 > nowMs.value - 20 * 60 * 1000;
+  if (list.some((t) => t.status === "merged" && recent(t))) out.push({ text: "新合并", tone: "ok", icon: "merge" });
+  else if (list.some((t) => t.status === "completed" && recent(t))) out.push({ text: "新完成", tone: "ok", icon: "task_alt" });
+  if (fl.conflict) out.push({ text: "冲突", tone: "bad", icon: "merge_type" });
+  if (fl.gate_failed) out.push({ text: "门禁失败", tone: "bad", icon: "gpp_bad" });
+  const kc = knowledgeCount.value[s.id] || 0;
+  if (reviewCount.value[s.id]) out.push({ text: "待复核", tone: "warn", icon: "rule" });
+  if (kc) out.push({ text: `约定 ${kc}`, tone: "neutral", icon: "menu_book" });
+  if (fl.stale) out.push({ text: "冷", tone: "cool", icon: "ac_unit" });
+  return out;
+}
+
+/* 板块状态优先级：执行中 > 待审批 > 待审查 > 失败 > 未提交改动 > 任务分支 */
+function sectorState(s) {
+  const list = sectorTasks.value[s.id] || [];
+  const has = (st) => list.some((t) => t.status === st);
+  if (has("running")) return { cls: "busy", icon: "progress_activity", fill: true, spin: true, label: "执行中" };
+  if (has("awaiting_approval")) return { cls: "wait", icon: "fact_check", label: "待审批" };
+  if (has("review")) return { cls: "review", icon: "rate_review", label: "待审查" };
+  if (has("failed")) return { cls: "failed", icon: "error", label: "有任务失败" };
+  if ((s.dirty || []).length) return { cls: "dirty", icon: "edit_note", label: "未提交改动" };
+  if ((s.tasks || []).length) return { cls: "busy", icon: "call_split", label: "任务分支进行中" };
+  return null;
+}
+
+function cmpName(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
+}
+
+const GROUP_TINTS = [
+  "var(--grp-1)",
+  "var(--grp-2)",
+  "var(--grp-3)",
+  "var(--grp-4)",
+  "var(--grp-5)",
+  "var(--grp-6)",
+  "var(--grp-7)",
+];
+
+/* ---- 下钻视图：按 zoom 前缀生成当前层级的分组 / 卡片 / 子目录 ---- */
+const view = computed(() => {
+  const parts = zoom.value;
+  const prefix = parts.join("/");
+  const list = mainSectors.value;
+  const groups = new Map();
+  const singles = [];
+  let dirCards = [];
+  let sectorAt = null;
+
+  if (!prefix) {
+    const dirKeys = new Set(
+      list.filter((s) => (s.dir || "").includes("/")).map((s) => s.dir.split("/")[0])
+    );
+    for (const s of list) {
+      const seg = (s.dir || "").split("/");
+      if (seg.length > 1) {
+        const key = seg[0];
+        if (!groups.has(key)) groups.set(key, { key, path: key, name: key, items: [] });
+        groups.get(key).items.push({ s, label: sectorLabel(s, sectors.value) });
+      } else if (dirKeys.has(s.dir)) {
+        // 容器目录的「直属文件」板块归入同名分组，显示为 .\
+        if (!groups.has(s.dir)) groups.set(s.dir, { key: s.dir, path: s.dir, name: s.dir, items: [] });
+        groups.get(s.dir).items.push({ s, label: ".\\" });
+      } else {
+        singles.push({ s, label: sectorLabel(s, sectors.value) });
+      }
+    }
+  } else {
+    sectorAt = list.find((s) => s.dir === prefix) || null;
+    for (const s of list) {
+      if (!s.dir.startsWith(prefix + "/")) continue;
+      const rel = s.dir.slice(prefix.length + 1);
+      const segs = rel.split("/");
+      if (segs.length > 1) {
+        const key = prefix + "/" + segs[0];
+        if (!groups.has(key)) groups.set(key, { key, path: key, name: segs[0], items: [] });
+        groups.get(key).items.push({ s, label: sectorLabel(s, sectors.value) });
+      } else if ((s.children || []).length) {
+        // 带子目录的板块：作为可继续下钻的分组（面包屑：项目 › src › components）
+        const key = prefix + "/" + rel;
+        if (!groups.has(key)) groups.set(key, { key, path: key, name: rel, items: [] });
+        groups.get(key).items.push({ s, label: sectorLabel(s, sectors.value) });
+      } else {
+        singles.push({ s, label: sectorLabel(s, sectors.value) });
+      }
+    }
+    if (sectorAt && !groups.size && !singles.length) {
+      dirCards = (sectorAt.children || []).map((c) => ({ ...c, label: c.name }));
+    }
+  }
+
+  const groupBlocks = [...groups.values()]
+    .map((g) => ({
+      type: "group",
+      key: g.key,
+      path: g.path,
+      name: g.name,
+      items: g.items.slice().sort((a, b) => cmpName(a.s.dir, b.s.dir)),
+    }))
+    .sort((a, b) => cmpName(a.name, b.name));
+  const singleItems = singles.sort((a, b) => cmpName(a.label, b.label));
+  const blocks = [...groupBlocks];
+  if (singleItems.length) blocks.push({ type: "singles", key: "__singles", items: singleItems });
+
+  const crumbs = [{ label: info.value?.name || "项目", parts: [] }];
+  parts.forEach((seg, i) => crumbs.push({ label: seg, parts: parts.slice(0, i + 1) }));
+
+  const title = parts.length ? prefix.replace(/\//g, " › ") : info.value?.name || "";
+  return {
+    blocks,
+    dirCards,
+    crumbs,
+    title,
+    sectorAt,
+    totalCards: groupBlocks.reduce((n, g) => n + g.items.length, 0) + singleItems.length,
+  };
+});
+
+/* 颜色：分组色按当前层级索引 */
+const tintOf = (gi) => GROUP_TINTS[gi % GROUP_TINTS.length];
+
+function zoomInto(path) {
+  zoom.value = String(path || "").split("/").filter(Boolean);
+  hoverId.value = "";
+  lineData.value = [];
+  nextTick(refreshLines);
+}
+function crumbTo(parts) {
+  zoom.value = [...parts];
+  hoverId.value = "";
+  lineData.value = [];
+  nextTick(refreshLines);
+}
+
+/* 进入子目录卡片：有子目录就继续下钻，否则不改层级 */
+function pickDirCard(c) {
+  if (c.children && c.children.length) zoomInto(c.path);
+  else showSnackbar(`${c.path} 下没有更多子目录（${c.files} 个文件）`);
+}
+
+/* 卡片事件：执行中的板块 → 直达实时事件面板；其余打开详情 */
+function pickSector(s) {
+  const t = runningTaskOf(s.id);
+  if (t) {
+    const sid = lives.value[t.id]?.sessionId || t.session_id || "";
+    openActivity({ sessionId: sid, sectorId: s.id });
+    return;
+  }
+  detailId.value = s.id;
+}
+function openActivityOfDetail() {
+  if (!detail.value) return;
+  const sid = detail.value.id;
+  detailId.value = null;
+  openActivity({ sectorId: sid });
+}
+
+function openNewTaskIn(sid) {
+  detailId.value = null;
+  openNewTask(sid);
+}
+function openTaskFrom(sid) {
+  detailId.value = null;
+  openTask(sid);
+}
+function openTasksOfDetail() {
+  if (!detail.value) return;
+  const sid = detail.value.id;
+  detailId.value = null;
+  openTasksForSector(sid);
+}
+function openKnowledgeFromDetail() {
+  detailId.value = null;
+  go("knowledge");
+}
+
+/* ---- 自定义板块配置 ---- */
+function baseCfg() {
+  const c = sectorCfg.value || {};
+  return JSON.parse(
+    JSON.stringify({
+      version: 1,
+      ignore: c.ignore || [],
+      overrides: c.overrides || {},
+      custom: c.custom || [],
+    })
+  );
+}
+function ensureOverride(cfg, id) {
+  if (!cfg.overrides[id]) cfg.overrides[id] = {};
+  return cfg.overrides[id];
+}
+async function persistConfig(cfg) {
+  try {
+    const next = await invoke("sector_config_save", { root: proj.root, config: cfg });
+    sectorCfg.value = cfg;
+    if (next) {
+      applySnap({ info: next, tasks: tasks.value });
+      await loadKnowledge();
+    }
+    showSnackbar("板块配置已保存");
+  } catch (e) {
+    showError(e);
+  }
+}
+function saveCharter(payload) {
+  const s = detail.value;
+  if (!s) return;
+  const cfg = baseCfg();
+  if (s.custom) {
+    const c = cfg.custom.find((x) => x.id === s.id);
+    if (c) {
+      c.desc = payload.desc;
+      c.boundary = payload.boundary;
+      c.forbidden = payload.forbidden;
+    }
+  } else {
+    const ov = ensureOverride(cfg, s.id);
+    ov.desc = payload.desc;
+    ov.boundary = payload.boundary;
+    ov.forbidden = payload.forbidden;
+  }
+  persistConfig(cfg);
+}
+function saveMeta(payload) {
+  const s = detail.value;
+  if (!s) return;
+  const cfg = baseCfg();
+  if (s.custom) {
+    const c = cfg.custom.find((x) => x.id === s.id);
+    if (c) {
+      c.name = payload.name || c.name;
+      c.icon = payload.icon || "";
+      c.color = payload.color || "";
+      c.pinned = !!payload.pinned;
+    }
+  } else {
+    const ov = ensureOverride(cfg, s.id);
+    ov.name = payload.name || "";
+    ov.icon = payload.icon || "";
+    ov.color = payload.color || "";
+    ov.pinned = !!payload.pinned;
+  }
+  persistConfig(cfg);
+}
+function ignoreSector() {
+  const s = detail.value;
+  if (!s) return;
+  const cfg = baseCfg();
+  if (!cfg.ignore.includes(s.id)) cfg.ignore.push(s.id);
+  detailId.value = null;
+  persistConfig(cfg);
+}
+function restoreSector() {
+  const s = detail.value;
+  if (!s) return;
+  const cfg = baseCfg();
+  if (s.custom) cfg.custom = cfg.custom.filter((x) => x.id !== s.id);
+  else delete cfg.overrides[s.id];
+  detailId.value = null;
+  persistConfig(cfg);
+}
+
+/* ---- 快照 / 导出 ---- */
+const snapshots = computed(() => info.value?.snapshots || []);
+
+async function exportMap(kind) {
+  if (!info.value) return;
+  const content = kind === "svg" ? exportSvg(info.value) : exportMarkdown(info.value, { knowledge: knowledgeCount.value });
+  try {
+    const path = await invoke("map_export", { root: proj.root, kind, content });
+    showSnackbar(`已导出 ${kind === "svg" ? "SVG" : "Markdown"}：${path}`, { duration: 5000 });
+  } catch (e) {
+    showError(e);
+  }
+}
+
+/* ---- 扫描 / 数据流 ---- */
 function applySnap(snap) {
   if (!snap) return;
   if (snap.info) info.value = snap.info;
   if (snap.tasks) tasks.value = snap.tasks;
-  if (detail.value) {
-    const fresh = info.value?.sectors?.find((s) => s.id === detail.value.id);
-    if (fresh) detail.value = fresh;
-  }
   syncNow();
+  tick.value = Date.now();
+}
+
+async function loadKnowledge() {
+  if (!proj.root) {
+    knowledge.value = [];
+    return;
+  }
+  try {
+    knowledge.value = (await invoke("knowledge_list", { root: proj.root })) || [];
+  } catch {
+    knowledge.value = [];
+  }
+}
+
+async function loadConfig() {
+  if (!proj.root) {
+    sectorCfg.value = null;
+    return;
+  }
+  try {
+    sectorCfg.value = await invoke("sector_config_get", { root: proj.root });
+  } catch {
+    sectorCfg.value = null;
+  }
 }
 
 async function scan({ manual = false } = {}) {
   const r = proj.root;
   if (!r) return;
   const cached = entryOf(r);
-  if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
+  if (cached) applySnap(cached);
   if (manual) refreshing.value = true;
   else if (!info.value) busy.value = true;
   try {
     applySnap(await scanProject(r));
+    await loadKnowledge();
+    await loadConfig();
   } catch (e) {
     showError(e);
   } finally {
@@ -317,31 +729,38 @@ async function addFirst() {
 }
 
 function onKey(e) {
-  if (e.key === "Escape") detail.value = null;
+  if (e.key === "Escape" && !detail.value && !snapOpen.value) {
+    if (zoom.value.length) crumbTo(zoom.value.slice(0, -1));
+  }
 }
 
-/* 地图与任务状态同步：后台轮询由 App 统一驱动（useProjectScan），
-   这里只负责在缓存更新时把新数据落到页面上 */
-const detailTasks = computed(() =>
-  detail.value ? sectorTasks.value[detail.value.id] || [] : []
-);
+let resizeObs = null;
+function onResize() {
+  refreshLines();
+}
 
 watch(
   () => proj.root,
   (r) => {
-    detail.value = null;
+    detailId.value = null;
+    zoom.value = [];
+    hoverId.value = "";
+    focusSel.value = [];
     const cached = entryOf(r);
     if (cached) applySnap(cached);
     else {
       info.value = null;
       tasks.value = [];
     }
-    if (r) scan();
+    if (r) {
+      loadKnowledge();
+      loadConfig();
+      scan();
+    } else knowledge.value = [];
   },
   { immediate: true }
 );
 
-/* 后台静默扫描 / 其他页面的改动写回缓存时，页面跟着更新 */
 watch(
   () => entryOf(proj.root),
   (snap) => {
@@ -349,13 +768,43 @@ watch(
   }
 );
 
-onMounted(() => {
-  window.addEventListener("keydown", onKey);
+watch([showCoupling, zoom, () => info.value?.sectors?.length, () => tasks.value.length], () => {
+  nextTick(refreshLines);
 });
-onUnmounted(() => {
-  window.removeEventListener("keydown", onKey);
+watch(showCoupling, (v) => {
+  if (!v) hoverId.value = "";
+  nextTick(refreshLines);
 });
 
+let secTimer = null;
+
+onMounted(async () => {
+  window.addEventListener("keydown", onKey);
+  window.addEventListener("resize", onResize);
+  secTimer = setInterval(() => {
+    tick.value = Date.now();
+  }, 1000);
+  unlistenLive = await listen("task-event", (e) => pushLive(e.payload));
+});
+
+onUnmounted(() => {
+  window.removeEventListener("keydown", onKey);
+  window.removeEventListener("resize", onResize);
+  if (secTimer) clearInterval(secTimer);
+  if (unlistenLive) unlistenLive();
+  if (resizeObs) resizeObs.disconnect();
+});
+
+function size(b) {
+  if (!b) return "0 B";
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function staleHint() {
+  return `超过 ${Math.round(STALE_SECS / 86400)} 天没有提交，也没有进行中的任务`;
+}
 </script>
 
 <template>
@@ -382,12 +831,7 @@ onUnmounted(() => {
     </PageFab>
 
     <!-- 无项目 -->
-    <EmptyState
-      v-if="!proj.root"
-      icon="folder_open"
-      title="添加项目"
-      fill
-    >
+    <EmptyState v-if="!proj.root" icon="folder_open" title="添加项目" fill>
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}
@@ -397,160 +841,265 @@ onUnmounted(() => {
     <template v-else-if="info">
       <!-- 仓库 -->
       <m3e-card>
-<div class="repo">
-        <div class="repo-title">
-          <span class="repo-name">{{ info.name }}</span>
-          <StatusChip v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</StatusChip>
-          <StatusChip v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</StatusChip>
-          <StatusChip tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</StatusChip>
+        <div class="repo">
+          <div class="repo-title">
+            <span class="repo-name">{{ info.name }}</span>
+            <StatusChip v-if="info.is_git" tone="accent" mono>{{ info.branch || "无分支" }}</StatusChip>
+            <StatusChip v-if="info.dirty_total" tone="warn">{{ info.dirty_total }} 处未提交</StatusChip>
+            <StatusChip tone="neutral">{{ info.total_files }} 文件 · {{ size(info.total_bytes) }}</StatusChip>
+          </div>
+          <div class="repo-path mono">{{ info.root }}</div>
+          <div v-if="info.head_subject" class="repo-head">
+            <span class="dot" aria-hidden="true"></span>
+            <span class="head-subject">{{ info.head_subject }}</span>
+            <span class="tiny" :title="fullTime(info.head_time)">
+              {{ info.head_author }} · {{ ago(info.head_time) }}
+            </span>
+          </div>
         </div>
-        <div class="repo-path mono">{{ info.root }}</div>
-        <div v-if="info.head_subject" class="repo-head">
-          <span class="dot" aria-hidden="true"></span>
-          <span class="head-subject">{{ info.head_subject }}</span>
-          <span class="tiny" :title="fullTime(info.head_time)">
-            {{ info.head_author }} · {{ ago(info.head_time) }}
-          </span>
-        </div>
-      </div></m3e-card>
+      </m3e-card>
 
       <p v-if="info.note" class="note">{{ info.note }}</p>
 
-      <!-- 嵌套圆角矩形项目地图 -->
       <SectionLabel title="板块" />
 
+      <!-- 顶部筛选 / 图层工具条 -->
+      <div class="map-bar" role="toolbar" aria-label="地图筛选与图层">
+        <div class="focus-row">
+          <button
+            v-for="f in FOCUS_FILTERS"
+            :key="f.id"
+            type="button"
+            class="fchip"
+            :class="{ on: focusSel.includes(f.id), none: !focusCounts[f.id] }"
+            :aria-pressed="focusSel.includes(f.id)"
+            :title="f.id === 'stale' ? staleHint() : `只看${f.label}的板块`"
+            @click="toggleFocus(f.id)"
+          >
+            <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
+            {{ f.label }}
+            <span class="fcnt">{{ focusCounts[f.id] }}</span>
+          </button>
+          <button v-if="focusSel.length" type="button" class="fclear" @click="focusSel = []">
+            <span class="material-symbols-rounded" aria-hidden="true">close</span>清除
+          </button>
+        </div>
+        <div class="layer-row">
+          <button
+            type="button"
+            class="tchip"
+            :class="{ on: showCoupling }"
+            :aria-pressed="showCoupling"
+            title="悬停板块时高亮常一起改的板块并连线（git 共变提交 + 任务 refs）"
+            @click="showCoupling = !showCoupling"
+          >
+            <span class="material-symbols-rounded" aria-hidden="true">hub</span>关联
+          </button>
+          <button
+            type="button"
+            class="tchip"
+            :class="{ on: showHeat }"
+            :aria-pressed="showHeat"
+            title="按近 7 / 30 天提交给卡片加热度色层"
+            @click="showHeat = !showHeat"
+          >
+            <span class="material-symbols-rounded" aria-hidden="true">local_fire_department</span>活跃度
+          </button>
+          <span class="seg" role="group" aria-label="卡片宽度编码">
+            <button
+              v-for="m in WIDTH_MODES"
+              :key="m.id"
+              type="button"
+              class="seg-btn"
+              :class="{ on: widthMode === m.id }"
+              :title="`卡片宽度按${m.label}编码`"
+              @click="widthMode = m.id"
+            >
+              {{ m.label }}
+            </button>
+          </span>
+          <span class="grow"></span>
+          <button type="button" class="tchip" title="地图快照对比与导出" @click="snapOpen = true">
+            <span class="material-symbols-rounded" aria-hidden="true">compare</span>快照
+            <span v-if="snapshots.length" class="fcnt">{{ snapshots.length }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 实时施工：Agent 可写范围 -->
+      <div v-if="runningTasks.length" class="writable-bar">
+        <span class="material-symbols-rounded" aria-hidden="true">shield</span>
+        <b>Agent 可写范围</b>
+        <template v-if="wholeProjectWritable">
+          <span class="wb-tag">整个项目</span>
+        </template>
+        <template v-else>
+          <span v-for="sid in [...writableIds]" :key="sid" class="wb-tag">
+            {{ sectorLabel(sectors.find((s) => s.id === sid), sectors) || sid }}
+          </span>
+        </template>
+        <span class="wb-note">其余板块已置灰 · 点击执行中的板块直达实时事件</span>
+      </div>
+
+      <!-- 嵌套圆角矩形项目地图 -->
       <section
+        ref="atlasRef"
         class="atlas"
         :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`"
       >
-        <div class="atlas-title">
-          <b>{{ info.name }}</b>
-          <span class="tiny">{{ info.sectors.length }} 板块</span>
+        <div class="atlas-head">
+          <nav v-if="view.crumbs.length > 1" class="crumbs" aria-label="当前位置">
+            <template v-for="(c, i) in view.crumbs" :key="i">
+              <span v-if="i" class="crumb-sep material-symbols-rounded" aria-hidden="true">chevron_right</span>
+              <button
+                v-if="i < view.crumbs.length - 1"
+                type="button"
+                class="crumb"
+                @click="crumbTo(c.parts)"
+              >{{ c.label }}</button>
+              <span v-else class="crumb cur" aria-current="page">{{ c.label }}</span>
+            </template>
+          </nav>
+          <div v-else class="atlas-title">
+            <b>{{ info.name }}</b>
+            <span class="tiny">{{ mainSectors.length }} 板块</span>
+          </div>
+          <span v-if="view.crumbs.length > 1" class="grow"></span>
+          <span v-if="view.crumbs.length > 1" class="tiny atlas-count">{{ view.totalCards }} 板块</span>
         </div>
 
+        <!-- 关联层连线 -->
+        <svg v-if="showCoupling && lineData.length" class="edges" aria-hidden="true">
+          <line
+            v-for="ln in lineData"
+            :key="ln.to"
+            :x1="ln.x1"
+            :y1="ln.y1"
+            :x2="ln.x2"
+            :y2="ln.y2"
+            :stroke-width="ln.w"
+            class="edge"
+          />
+        </svg>
+
         <div class="atlas-blocks">
-          <template v-for="(blk, bi) in blocks" :key="bi">
+          <template v-for="(blk, bi) in view.blocks" :key="blk.key">
             <div
               v-if="blk.type === 'group'"
               class="grp"
-              :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)`, '--bi': bi }"
+              :style="{ '--grp': tintOf(bi) }"
             >
-              <span class="grp-name">{{ blk.name }}</span>
+              <button type="button" class="grp-head" :title="`放大进入 ${blk.path}`" @click="zoomInto(blk.path)">
+                <span class="grp-name">{{ blk.name }}</span>
+                <span class="tiny">{{ blk.items.length }}</span>
+                <span class="material-symbols-rounded grp-zoom" aria-hidden="true">zoom_in</span>
+              </button>
               <div class="grp-kids">
-                <button
-                  v-for="k in blk.kids"
+                <SectorCard
+                  v-for="k in blk.items"
                   :key="k.s.id"
-                  class="sec"
-                  :class="sectorState(k.s)?.cls || ''"
-                  :style="secStyle(k.s)"
-                  :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
-                  @click="detail = k.s"
-                >
-                  <span class="sec-top">
-                    <span class="sec-name">{{ k.label }}</span>
-                    <span
-                      v-if="sectorState(k.s)"
-                      class="sec-state"
-                      :class="sectorState(k.s).cls"
-                      role="img"
-                      :title="sectorState(k.s).label"
-                      :aria-label="sectorState(k.s).label"
-                    >
-                      <span
-                        :class="[
-                          sectorState(k.s).fill ? 'material-symbols-rounded-fill' : 'material-symbols-rounded',
-                          { spin: sectorState(k.s).spin },
-                        ]"
-                        aria-hidden="true"
-                      >{{ sectorState(k.s).icon }}</span>
-                    </span>
-                  </span>
-                  <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
-                  <span class="sec-bar" aria-hidden="true">
-                    <span
-                      v-for="l in k.s.langs"
-                      :key="l.name"
-                      :style="{ width: pct(l), background: colorFor(l.name) }"
-                    ></span>
-                    <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
-                  </span>
-                  <span class="sec-agents" :class="{ empty: !k.agents.length }">
-                    <template v-if="k.agents.length">
-                      <AgentLogo
-                        v-for="a in k.agents.slice(0, 4)"
-                        :key="a.agent"
-                        :agent="a.agent"
-                        :size="18"
-                        class="sec-agent"
-                        :class="a.active ? 'active' : 'past'"
-                        :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
-                      />
-                    </template>
-                  </span>
-                </button>
+                  :sector="k.s"
+                  :label="k.label"
+                  :state="sectorState(k.s)"
+                  :agents="sectorAgents[k.s.id] || []"
+                  :width="cardWidthOf(k.s)"
+                  :dimmed="isDimmed(k.s)"
+                  :locked="runningTasks.length > 0 && !wholeProjectWritable && !writableIds.has(k.s.id)"
+                  :writable="runningTasks.length > 0 && (wholeProjectWritable || writableIds.has(k.s.id))"
+                  :live="liveOf(k.s)"
+                  :badges="badgesOf(k.s, flagsBySector[k.s.id])"
+                  :heat="cardHeat(k.s)"
+                  :accent="k.s.color || ''"
+                  :related="relatedCount(k.s.id)"
+                  :highlight="isHighlight(k.s)"
+                  :lang-rank="langRank"
+                  @pick="pickSector"
+                  @hover="onHover"
+                  @leave="onLeave"
+                />
               </div>
             </div>
-            <div v-else class="solo-row" :style="{ '--bi': bi }">
-              <button
-                v-for="k in blk.kids"
+            <div v-else class="solo-row">
+              <SectorCard
+                v-for="k in blk.items"
                 :key="k.s.id"
-                class="sec"
-                :class="sectorState(k.s)?.cls || ''"
-                :style="secStyle(k.s)"
-                :aria-label="`${k.label} 板块，${k.s.files} 个文件`"
-                @click="detail = k.s"
-              >
-                <span class="sec-top">
-                  <span class="sec-name">{{ k.label }}</span>
-                  <span
-                    v-if="sectorState(k.s)"
-                    class="sec-state"
-                    :class="sectorState(k.s).cls"
-                    role="img"
-                    :title="sectorState(k.s).label"
-                    :aria-label="sectorState(k.s).label"
-                  >
-                    <span
-                      :class="[
-                        sectorState(k.s).fill ? 'material-symbols-rounded-fill' : 'material-symbols-rounded',
-                        { spin: sectorState(k.s).spin },
-                      ]"
-                      aria-hidden="true"
-                    >{{ sectorState(k.s).icon }}</span>
-                  </span>
-                </span>
-                <span class="sec-meta">{{ k.s.files }} 文件 · {{ size(k.s.bytes) }}</span>
-                <span class="sec-bar" aria-hidden="true">
-                  <span
-                    v-for="l in k.s.langs"
-                    :key="l.name"
-                    :style="{ width: pct(l), background: colorFor(l.name) }"
-                  ></span>
-                  <span v-if="!k.s.langs.length" class="sec-bar-empty"></span>
-                </span>
-                <span class="sec-agents" :class="{ empty: !k.agents.length }">
-                  <template v-if="k.agents.length">
-                    <AgentLogo
-                      v-for="a in k.agents.slice(0, 4)"
-                      :key="a.agent"
-                      :agent="a.agent"
-                      :size="18"
-                      class="sec-agent"
-                      :class="a.active ? 'active' : 'past'"
-                      :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
-                    />
-                  </template>
-                </span>
-              </button>
+                :sector="k.s"
+                :label="k.label"
+                :state="sectorState(k.s)"
+                :agents="sectorAgents[k.s.id] || []"
+                :width="cardWidthOf(k.s)"
+                :dimmed="isDimmed(k.s)"
+                :locked="runningTasks.length > 0 && !wholeProjectWritable && !writableIds.has(k.s.id)"
+                :writable="runningTasks.length > 0 && (wholeProjectWritable || writableIds.has(k.s.id))"
+                :live="liveOf(k.s)"
+                :badges="badgesOf(k.s, flagsBySector[k.s.id])"
+                :heat="cardHeat(k.s)"
+                :accent="k.s.color || ''"
+                :related="relatedCount(k.s.id)"
+                :highlight="isHighlight(k.s)"
+                :lang-rank="langRank"
+                @pick="pickSector"
+                @hover="onHover"
+                @leave="onLeave"
+              />
             </div>
           </template>
-          <div v-if="langRank.length" class="legend-row">
+
+          <!-- 子目录卡片（只读目录信息，可继续下钻） -->
+          <div v-if="view.dirCards.length" class="dir-grid">
+            <button
+              v-for="c in view.dirCards"
+              :key="c.path"
+              type="button"
+              class="dir-card"
+              :class="{ leaf: !(c.children || []).length }"
+              :title="(c.children || []).length ? `放大进入 ${c.path}` : `${c.path} 下没有更多子目录`"
+              @click="pickDirCard(c)"
+            >
+              <span class="material-symbols-rounded dir-icon" aria-hidden="true">
+                {{ (c.children || []).length ? "folder" : "folder_open" }}
+              </span>
+              <span class="dir-main">
+                <span class="dir-name">{{ c.name }}</span>
+                <span class="dir-meta">{{ c.files }} 文件 · {{ size(c.bytes) }}</span>
+              </span>
+              <span v-if="(c.children || []).length" class="dir-sub">{{ c.children.length }} 项</span>
+            </button>
+          </div>
+
+          <p v-if="!view.blocks.length && !view.dirCards.length" class="quiet atlas-empty">
+            这个目录下没有更多板块
+          </p>
+
+          <div v-if="!zoom.length && langRank.length" class="legend-row">
             <span class="legend-items">
               <span v-for="ln in langRank" :key="ln" class="lg">
-                <i :style="{ background: colorFor(ln) }"></i>{{ ln }}
+                <i :style="{ background: `var(--lang-${Math.min(langRank.indexOf(ln), 5) + 1})` }"></i>{{ ln }}
               </span>
             </span>
           </div>
+          <div v-if="showHeat" class="legend-row">
+            <span class="legend-items heat-legend">
+              <span class="lg"><i class="heat-dot cold"></i>冷（14 天无提交）</span>
+              <span class="lg"><i class="heat-dot warm"></i>温（近 30 天有提交）</span>
+              <span class="lg"><i class="heat-dot hot"></i>热（近 7 天活跃）</span>
+            </span>
+          </div>
+          <div v-if="showCoupling" class="legend-row">
+            <span class="legend-items">
+              <span class="lg"><span class="line-legend"></span>线越粗 = 越常在同一次提交里一起改；悬停板块查看</span>
+            </span>
+          </div>
+        </div>
+
+        <!-- 根目录直属文件入口 -->
+        <div v-if="!zoom.length && rootSector" class="root-entry">
+          <button type="button" class="root-btn" title="根目录直属文件，点击查看详情" @click="detailId = rootSector.id">
+            <span class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+            <span>直属文件</span>
+            <span class="tiny">{{ rootSector.files }} 文件 · {{ size(rootSector.bytes) }}</span>
+            <span v-if="(rootSector.dirty || []).length" class="root-dirty">{{ rootSector.dirty.length }} 处未提交</span>
+          </button>
         </div>
       </section>
 
@@ -562,153 +1111,76 @@ onUnmounted(() => {
           </template>
         </SectionLabel>
         <m3e-card>
-<div class="branches">
-          <button v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
-            <StatusChip
-              :tone="
-                b.name === info.branch
-                  ? 'accent'
-                  : b.name.startsWith('task/')
-                  ? 'ok'
-                  : 'neutral'
-              "
-            >
-              {{
-                b.name === info.branch
-                  ? "当前"
-                  : b.name.startsWith("task/")
-                  ? "任务"
-                  : "分支"
-              }}
-            </StatusChip>
-            <span class="mono bname">{{ b.name }}</span>
-            <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
-            <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
-            <span class="bsub grow">{{ b.subject || "无提交" }}</span>
-            <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
-          </button>
-        </div></m3e-card>
+          <div class="branches">
+            <button v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
+              <StatusChip
+                :tone="b.name === info.branch ? 'accent' : b.name.startsWith('task/') ? 'ok' : 'neutral'"
+              >
+                {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
+              </StatusChip>
+              <span class="mono bname">{{ b.name }}</span>
+              <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
+              <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
+              <span class="bsub grow">{{ b.subject || "无提交" }}</span>
+              <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
+            </button>
+          </div>
+        </m3e-card>
       </template>
     </template>
 
     <EmptyState v-else title="正在扫描…" icon="manage_search" fill />
 
     <!-- 板块详情弹窗 -->
-    <AppDialog
+    <SectorDetailDialog
       :open="!!detail"
-      dismissible
-      max-width="540px"
-      :aria-label="detail ? `${detailLabel} 板块详情` : ''"
-      @close="detail = null"
-    >
-      <template #header>
-        <div class="dlg-title">{{ detail ? detailLabel : "" }}</div>
-        <div class="dlg-sub">
-          {{
-            detail
-              ? `${detail.dir === "." ? ".\\" : detail.dir + "/"} · ${detail.files} 文件 · ${size(detail.bytes)}`
-              : ""
-          }}
-        </div>
-      </template>
+      :sector="detail"
+      :label="detailLabel"
+      :agents="detail ? sectorAgents[detail.id] || [] : []"
+      :tasks="detail ? sectorTasks[detail.id] || [] : []"
+      :knowledge="detail ? knowledgeBySector[detail.id] || [] : []"
+      :lang-rank="langRank"
+      :status-label="statusLabel"
+      :related="detailRelated"
+      @close="detailId = null"
+      @new-task="openNewTaskIn(detail ? detail.id : '')"
+      @open-task="openTaskFrom"
+      @open-tasks="openTasksOfDetail"
+      @open-activity="openActivityOfDetail"
+      @open-knowledge="openKnowledgeFromDetail"
+      @save-charter="saveCharter"
+      @save-meta="saveMeta"
+      @ignore="ignoreSector"
+      @restore="restoreSector"
+    />
 
-      <div v-if="detail" class="dlg-body">
-        <div class="kv">
-          <span class="k">绑定路径</span>
-          <span class="v">
-            <code v-for="p in detail.paths" :key="p" class="path-chip">{{ p }}</code>
-          </span>
-        </div>
+    <!-- 快照对比弹窗 -->
+    <MapSnapshotDialog
+      :open="snapOpen"
+      :snapshots="snapshots"
+      @close="snapOpen = false"
+      @export="exportMap"
+    />
 
-        <div v-if="detailAgents.length" class="kv">
-          <span class="k">经手 AI</span>
-          <span class="v agents-row">
-            <span
-              v-for="a in detailAgents"
-              :key="a.agent"
-              class="ag-chip"
-              :class="a.active ? 'active' : 'past'"
-              :title="`${agentOf(a.agent).name} · ${a.active ? '执行中' : '经手过'}`"
-            >
-              <AgentLogo :agent="a.agent" :size="18" />
-              {{ agentOf(a.agent).name }}
-            </span>
-          </span>
-        </div>
-
-        <div v-if="detailTasks.length" class="kv">
-          <span class="k">任务</span>
-          <span class="v agents-row">
-            <button
-              v-for="t in detailTasks"
-              :key="t.id"
-              type="button"
-              class="ag-chip task-chip"
-              :title="`在任务页打开：${t.title}`"
-              @click="detail = null; openTask(t.id)"
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
-              {{ t.title }}
-              <span class="muted">{{ statusLabel(t.status) }}</span>
-            </button>
-          </span>
-        </div>
-
-        <div v-if="detail.langs.length" class="kv">
-          <span class="k">构成</span>
-          <span class="v langs">
-            <span v-for="l in detail.langs" :key="l.name" class="lang">
-              <i :style="{ background: colorFor(l.name) }"></i>
-              {{ l.name }}
-              <span class="muted">{{ Math.round(l.share * 100) }}%</span>
-            </span>
-          </span>
-        </div>
-
-        <div v-if="detail.dirty.length" class="kv">
-          <span class="k">未提交</span>
-          <ul class="files">
-            <li v-for="f in detail.dirty" :key="f" class="mono">
-              <span class="wdot" aria-hidden="true"></span>{{ f }}
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="detail.tasks.length" class="kv">
-          <span class="k">任务分支</span>
-          <div class="tasks">
-            <div v-for="t in detail.tasks" :key="t.branch" class="task">
-              <div class="row">
-                <span class="mono branch">{{ t.branch }}</span>
-                <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
-              </div>
-              <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
-              <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
-            </div>
-          </div>
-        </div>
-
-        <p v-if="!detail.dirty.length && !detail.tasks.length && !detailAgents.length" class="quiet">
-          无改动，无任务分支
-        </p>
-      </div>
-
-      <template #actions>
-        <m3e-button variant="tonal" @click="detail = null; go('tasks')">
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
-          去任务
-        </m3e-button>
-        <m3e-button variant="filled" @click="detail = null">
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>
-          关闭
-        </m3e-button>
-      </template>
-    </AppDialog>
+    <!-- 实时施工：点击任意执行中板块直达该任务的实时事件 -->
+    <div v-if="runningTasks.length" class="live-jump">
+      <button
+        v-for="t in runningTasks"
+        :key="t.id"
+        type="button"
+        class="live-jump-btn"
+        :title="`查看 ${t.title} 的实时事件`"
+        @click="openActivity({ sessionId: lives[t.id]?.sessionId || t.session_id || '' })"
+      >
+        <span class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
+        <span class="lj-title">{{ t.title }}</span>
+        <span class="mono lj-time">{{ fmtElapsed(nowMs - ((lives[t.id]?.startedAt) || (t.started_at ? t.started_at * 1000 : t.created_at * 1000) || Date.now())) }}</span>
+      </button>
+    </div>
   </div>
 </template>
 
 <style scoped>
-/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
 .quiet {
   font-size: 14px;
   line-height: 20px;
@@ -783,22 +1255,370 @@ onUnmounted(() => {
   line-height: 20px;
 }
 
-/* ---- 图例：置于地图底部，分类换行显示 ---- */
-.map-legend {
+/* ---- 顶部筛选 / 图层工具条 ---- */
+.map-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container);
+}
+
+.focus-row,
+.layer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fchip,
+.tchip,
+.fclear {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+  transition: background var(--dur-effects) var(--ease-effects),
+    color var(--dur-effects) var(--ease-effects);
+}
+
+.fchip .material-symbols-rounded,
+.tchip .material-symbols-rounded,
+.fclear .material-symbols-rounded {
+  font-size: 15px;
+}
+
+.fchip:hover,
+.tchip:hover,
+.fclear:hover {
+  background: var(--surface-container-highest);
+}
+
+.fchip.none {
+  opacity: 0.45;
+}
+
+.fchip.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+  opacity: 1;
+}
+
+.fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fchip.on .fcnt {
+  background: color-mix(in srgb, var(--on-secondary-container) 16%, transparent);
+  color: var(--on-secondary-container);
+}
+
+.tchip.on {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-weight: 600;
+}
+
+.fclear {
+  background: transparent;
+  color: var(--primary);
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-lowest);
+}
+
+.seg-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.seg-btn.on {
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.grow {
+  flex: 1;
+}
+
+/* ---- Agent 可写范围横幅 ---- */
+.writable-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: var(--r-lg);
+  background: color-mix(in srgb, var(--ok-container) 60%, var(--surface-container));
+  color: var(--on-ok-container, var(--on-surface));
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.writable-bar .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.wb-tag {
+  padding: 1px 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  font-weight: 600;
+}
+
+.wb-note {
+  margin-left: auto;
+  opacity: 0.8;
+}
+
+/* ---- 地图 ---- */
+.atlas {
+  position: relative;
+  background: var(--surface-container);
+  border-radius: var(--r-2xl);
+  padding: 18px 20px 18px;
+}
+
+.atlas-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 0 4px;
+  min-height: 24px;
+}
+
+.atlas-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.atlas-title b {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.atlas-count {
+  flex: none;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.crumb {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--primary);
+}
+
+.crumb:hover {
+  background: var(--surface-container-high);
+}
+
+.crumb.cur {
+  color: var(--on-surface);
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.crumb-sep {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+}
+
+.edges {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+  overflow: visible;
+}
+
+.edge {
+  stroke: var(--primary);
+  stroke-opacity: 0.55;
+  stroke-linecap: round;
+}
+
+.atlas-blocks {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  margin-top: 12px;
-  padding: 14px 18px;
-  border-radius: var(--r-xl);
 }
 
-/* 图例不在文件夹分组内，左边距与文件夹内卡片一致 */
+.grp {
+  background: color-mix(in srgb, var(--grp) 10%, transparent);
+  border-radius: var(--r-xl);
+  padding: 0 14px 14px;
+}
+
+.grp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--on-surface-variant);
+  max-width: 100%;
+}
+
+.grp-name {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.grp-zoom {
+  font-size: 16px;
+  opacity: 0;
+  transition: opacity var(--dur-effects) var(--ease-effects);
+}
+
+.grp-head:hover .grp-zoom,
+.grp-head:focus-visible .grp-zoom {
+  opacity: 0.9;
+}
+
+.grp-head:hover .grp-name {
+  color: var(--on-surface);
+}
+
+.grp-kids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.solo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 0 2px;
+}
+
+.dir-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.dir-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 170px;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  text-align: left;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.dir-card:hover {
+  background: var(--surface-container-high);
+}
+
+.dir-card.leaf {
+  opacity: 0.72;
+}
+
+.dir-icon {
+  font-size: 20px;
+  color: var(--on-surface-variant);
+  flex: none;
+}
+
+.dir-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dir-name {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dir-meta {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--on-surface-variant);
+}
+
+.dir-sub {
+  font-size: 10px;
+  color: var(--on-surface-variant);
+  flex: none;
+}
+
+.atlas-empty {
+  padding: 12px 4px;
+}
+
 .legend-row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding-left: 12px;
+  padding: 6px 12px 0;
 }
 
 .legend-items {
@@ -811,19 +1631,6 @@ onUnmounted(() => {
   padding-top: 1px;
 }
 
-.legend-title {
-  flex: none;
-  font-size: 11px;
-  line-height: 16px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--on-surface-variant);
-  padding: 0 8px;
-  border-radius: var(--r-full);
-  background: var(--surface-container-high);
-}
-
-.ag,
 .lg {
   display: inline-flex;
   align-items: center;
@@ -841,401 +1648,63 @@ onUnmounted(() => {
   flex: none;
 }
 
-/* ---- 嵌套圆角矩形地图：项目 ⊃ 分组 ⊃ 板块 ---- */
-.atlas {
-  background: var(--surface-container);
-  border-radius: var(--r-2xl);
-  padding: 18px 20px 20px;
+.heat-dot.cold {
+  background: var(--surface-container-highest);
+  border: 1px solid var(--outline-variant);
 }
 
-.atlas-title {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  margin-bottom: 12px;
-  padding: 0 4px;
+.heat-dot.warm {
+  background: rgb(187, 140, 110);
 }
 
-.atlas-title b {
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
+.heat-dot.hot {
+  background: rgb(217, 107, 30);
 }
 
-.atlas-blocks {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-
-  margin-left: 4px;
-}
-
-.atlas-blocks > * {
-  animation: block-in 280ms var(--ease-spatial) both;
-  animation-delay: calc(var(--bi, 0) * 26ms);
-}
-
-@keyframes block-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* 未被包裹的独立板块：同一行内顶部对齐；左边距补齐到与文件夹内卡片一致 */
-.solo-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 12px;
-  padding-left: 12px;
-}
-
-.grp {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  padding: 12px;
-  border-radius: 22px;
-  min-width: 0;
-}
-
-.grp-name {
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-  color: var(--on-surface-variant);
-  padding: 0 4px;
-}
-
-.grp-kids {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: stretch;
-}
-
-.sec {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  height: 112px;
-  padding: 10px 12px 9px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  text-align: left;
-  overflow: hidden;
-  transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
-}
-
-.sec:hover {
-  background: var(--surface-container-high);
-  transform: translateY(-1px);
-}
-
-.sec:active {
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface-container-high));
-  transform: scale(0.98);
-}
-
-.sec.busy {
-  box-shadow: inset 0 0 0 2px var(--tertiary);
-}
-
-.sec.dirty {
-  box-shadow: inset 0 0 0 2px var(--warn);
-}
-
-.sec-top {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 22px;
-}
-
-.sec-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 板块状态指示灯：放大为带图标的色块徽标，悬停有说明 */
-.sec-state {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-sm);
-}
-
-.sec-state .material-symbols-rounded,
-.sec-state .material-symbols-rounded-fill {
-  font-size: 18px;
-}
-
-.sec-state.busy {
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-}
-
-.sec-state.dirty {
-  background: var(--warn-container);
-  color: var(--on-warn-container);
-}
-
-.sec-state.wait {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-}
-
-.sec-state.review {
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-}
-
-.sec-state.failed {
-  background: var(--error-container);
-  color: var(--on-error-container);
-}
-
-.sec-meta {
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  white-space: nowrap;
-}
-
-.sec-bar {
-  display: flex;
-  gap: 2px;
+.line-legend {
+  display: inline-block;
+  width: 24px;
   height: 3px;
-  border-radius: var(--r-full);
-  overflow: hidden;
+  border-radius: 2px;
+  background: var(--primary);
+  opacity: 0.6;
 }
 
-.sec-bar > span {
-  display: block;
-  height: 100%;
-  flex: none;
-  border-radius: var(--r-full);
-}
-
-.sec-bar-empty {
-  flex: 1;
-  background: var(--outline-variant);
-  opacity: 0.5;
-}
-
-/* 底部 AI 徽标区固定高度：0 个、1 个、3 个平台徽标都不改变卡片高度与内容位置 */
-.sec-agents {
+.root-entry {
   display: flex;
+  justify-content: flex-start;
+  margin-top: 12px;
+  padding: 0 2px;
+}
+
+.root-btn {
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
-  height: 20px;
-  margin-top: auto;
-  flex: none;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
 }
 
-.sec-agents.empty {
-  visibility: hidden;
-}
-
-.sec-agents .sec-agent {
-  border-radius: 5px;
-  transition: opacity var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects);
-}
-
-/* 经手过但当前未运行：低透明度，退到背景 */
-.sec-agents .sec-agent.past {
-  opacity: 0.42;
-}
-
-.sec-agents .sec-agent.past:hover {
-  opacity: 0.72;
-}
-
-/* 运行中的任务：实色 + 主题色描边，与经手过的区分开 */
-.sec-agents .sec-agent.active {
-  opacity: 1;
-  box-shadow: 0 0 0 2px var(--surface-container-lowest), 0 0 0 3.5px var(--tertiary);
-}
-
-.sec-agent-names .ag-past {
-  opacity: 0.55;
-}
-
-.sec-agent-names .ag-active {
+.root-btn:hover {
+  background: var(--surface-container-high);
   color: var(--on-surface);
-  font-weight: 600;
 }
 
-.legend-note {
-  opacity: 0.7;
+.root-btn .material-symbols-rounded {
+  font-size: 16px;
 }
 
-.sec-agents .tiny {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-left: 2px;
+.root-dirty {
+  color: var(--warn);
 }
 
-/* ---- 板块详情弹窗 ---- */
-.kv {
-  display: grid;
-  grid-template-columns: 72px 1fr;
-  gap: 10px;
-  align-items: start;
-}
-
-.kv .k {
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-}
-
-.agents-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  align-items: center;
-}
-
-.ag-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.ag-chip.past {
-  opacity: 0.55;
-}
-
-.ag-chip.active {
-  font-weight: 600;
-}
-
-.path-chip {
-  display: inline-block;
-  padding: 3px 10px;
-  margin: 0 6px 4px 0;
-  border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 16px;
-  user-select: text;
-}
-
-.langs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.lang {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.lang i {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  display: inline-block;
-}
-
-.files {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.files li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
-  font-size: 12px;
-  line-height: 16px;
-  user-select: text;
-}
-
-.wdot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warn);
-  flex: none;
-}
-
-.tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.task {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
-}
-
-.branch {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-  user-select: text;
-}
-
-.task-sub {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.task-file {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
+/* ---- 分支 ---- */
 .branches {
   display: flex;
   flex-direction: column;
@@ -1245,17 +1714,15 @@ onUnmounted(() => {
 .brow {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 8px;
+  width: 100%;
+  height: 40px;
+  padding: 0 8px;
   border: none;
-  border-radius: var(--r-lg);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--on-surface);
-  font-size: 14px;
-  line-height: 20px;
   text-align: left;
-  min-width: 0;
-  transition: background var(--dur-effects) var(--ease-effects);
 }
 
 .brow:hover {
@@ -1263,66 +1730,57 @@ onUnmounted(() => {
 }
 
 .bname {
-  font-size: 14px;
+  font-size: 13px;
   line-height: 20px;
-  font-weight: 600;
   flex: none;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
 }
 
 .bsub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
   color: var(--on-surface-variant);
+}
+
+/* ---- 实时跳转条 ---- */
+.live-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.live-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 34px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.live-jump-btn .material-symbols-rounded {
+  font-size: 15px;
+  flex: none;
+}
+
+.lj-title {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-</style>
-
-<style scoped>
-/* m3e 元素接入后的补充样式 */
-.repo {
-  padding: 20px 22px;
-}
-
-.branches {
-  padding: 10px;
-}
-
-.ag-chip .material-symbols-rounded {
-  font-size: 16px;
-}
-
-.dlg-body {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-width: 0;
-  padding: 2px 2px 4px;
-}
-
-.task-chip {
-  padding: 4px 10px;
-  margin: -4px 0;
-  border: none;
-  border-radius: var(--r-md);
-  background: var(--surface-container-high);
-  color: var(--on-surface);
-  text-align: left;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.task-chip:hover {
-  background: var(--surface-container-highest);
-}
-
-.task-chip .material-symbols-rounded {
-  font-size: 16px;
-  color: var(--on-surface-variant);
+.lj-time {
+  flex: none;
+  font-size: 11px;
 }
 
 .spin {

@@ -15,6 +15,7 @@ import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
+import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
@@ -26,6 +27,9 @@ const proj = inject("project");
 const go = inject("go", () => { });
 const perm = inject("perm", null);
 const taskFocus = inject("taskFocus", null);
+const newTaskFocus = inject("newTaskFocus", null);
+const sectorTaskFocus = inject("sectorTaskFocus", null);
+const activityFocus = inject("activityFocus", null);
 
 /* 项目记忆：上次的 Agent / 模型 / 思考强度 / 板块 / 权限超时，新建任务时直接回填 */
 const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentPref } =
@@ -57,6 +61,18 @@ function armEditDd() {
 const savingNew = ref(false);
 const unattendedIds = ref([]);
 const activitySession = ref("");
+const activitySector = ref("");
+const sectorFilter = ref("");
+const sectorFilterSector = computed(() => (info.value?.sectors || []).find((s) => s.id === sectorFilter.value) || null);
+function taskInSectorFilter(t) {
+  const sec = sectorFilterSector.value;
+  if (!sec) return true;
+  if (taskSectors(t).includes(sec.id)) return true;
+  const dirs = Array.isArray(sec.dirs) && sec.dirs.length ? sec.dirs : [sec.dir];
+  if ((t.changed_files || []).some((f) => dirs.some((d) => relInDir(f, d)))) return true;
+  if (t.branch && (sec.tasks || []).some((x) => x.branch === t.branch)) return true;
+  return false;
+}
 /* 派发确认弹窗：记录目标任务 id，随任务列表更新保持同步 */
 const dispatchFor = ref("");
 const confirmDelete = ref(null);
@@ -455,7 +471,7 @@ const visible = computed(() => {
     filter.value === "archived"
       ? archivedTasks.value
       : activeTasks.value.filter((t) => filter.value === "all" || t.status === filter.value);
-  const matched = q ? base.filter((t) => taskHaystack(t).includes(q)) : base;
+  const matched = (q ? base.filter((t) => taskHaystack(t).includes(q)) : base).filter(taskInSectorFilter);
   const sorted = matched.slice();
   sorted.sort(SORTERS[sortBy.value] || SORTERS.updated);
   return sorted;
@@ -1591,6 +1607,54 @@ function applyTaskFocus() {
 }
 watch([() => taskFocus?.value?.ts, tasks], applyTaskFocus, { immediate: true });
 
+/* 地图卡片「该板块任务」→ 按板块筛选任务列表 */
+watch(
+  () => sectorTaskFocus?.value?.ts,
+  (ts, old) => {
+    const f = sectorTaskFocus?.value;
+    if (!f?.sectorId || !ts || ts === old) return;
+    sectorFilter.value = f.sectorId;
+    filter.value = "all";
+    search.value = "";
+    mode.value = "tasks";
+    sectorTaskFocus.value = { sectorId: "", ts: 0 };
+  },
+  { immediate: true }
+);
+
+/* 地图实时施工态 / 活动页按板块 → 打开活动面板 */
+watch(
+  () => activityFocus?.value?.ts,
+  (ts, old) => {
+    const f = activityFocus?.value;
+    if (!ts || ts === old) return;
+    activitySector.value = f.sectorId || "";
+    activitySession.value = f.sessionId || "";
+    mode.value = "activity";
+    activityFocus.value = { sessionId: "", sectorId: "", ts: 0 };
+  },
+  { immediate: true }
+);
+
+/* 地图「在此板块新建任务」→ 打开新建弹窗并预选板块 */
+watch(
+  () => newTaskFocus?.value?.ts,
+  async (ts, old) => {
+    const f = newTaskFocus?.value;
+    if (!f?.sectorId || !ts || ts === old) return;
+    mode.value = "tasks";
+    if (!editing.value) await startNew();
+    if (editing.value) {
+      const sid = f.sectorId;
+      const cur = editing.value.sectors || [];
+      if (!cur.includes(sid)) editing.value.sectors = [...cur, sid];
+      editing.value.sectorMode = "fixed";
+    }
+    newTaskFocus.value = { sectorId: "", ts: 0 };
+  },
+  { immediate: true }
+);
+
 watch(
   () => proj.root,
   (r) => {
@@ -1694,7 +1758,7 @@ onUnmounted(() => {
       </m3e-fab>
     </PageFab>
 
-    <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" />
+    <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
 
     <template v-else>
       <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" fill>
@@ -2148,6 +2212,14 @@ onUnmounted(() => {
           </div>
 
           <div class="filter-rows">
+            <div v-if="sectorFilter" class="chip-row">
+              <button type="button" class="sector-filter-chip" title="清除板块筛选"
+                @click="sectorFilter = ''; ensureSelectedVisible()">
+                <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
+                板块：{{ sectorName(sectorFilter) }}
+                <span class="material-symbols-rounded" aria-hidden="true">close</span>
+              </button>
+            </div>
             <div v-for="g in STATUS_GROUPS" :key="g.label" class="chip-row">
               <m3e-filter-chip-set class="chips" :aria-label="`按状态筛选任务（${g.label}）`"
                 @change="setFilter($event.target.value || filter)">
@@ -3901,6 +3973,29 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.sector-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--r-full);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.sector-filter-chip .material-symbols-rounded {
+  font-size: 15px;
+}
+
+.sector-filter-chip:hover {
+  background: color-mix(in srgb, var(--primary) 22%, var(--primary-container));
 }
 
 .chip-row-label {

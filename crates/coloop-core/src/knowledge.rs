@@ -24,6 +24,19 @@ pub struct KnowledgeItem {
     /// 来源，如任务 id 或 "manual"
     #[serde(default)]
     pub source: Option<String>,
+    /// 绑定的板块 id；空 = 全项目通用
+    #[serde(default)]
+    pub sector_id: Option<String>,
+    /// 所属板块大改后标为待复核
+    #[serde(default)]
+    pub needs_review: bool,
+    /// 待复核原因
+    #[serde(default)]
+    pub review_note: Option<String>,
+}
+
+fn clean_id(v: &Option<String>) -> Option<String> {
+    v.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
 }
 
 pub fn normalize_kind(kind: &str) -> String {
@@ -78,11 +91,20 @@ pub fn upsert_item(root: &Path, item: &KnowledgeItem) -> Result<Vec<KnowledgeIte
     }
     it.kind = normalize_kind(&it.kind);
     it.status = "confirmed".to_string();
+    it.sector_id = clean_id(&it.sector_id);
+    if !it.needs_review {
+        it.review_note = None;
+    }
     if it.id.trim().is_empty() {
         it.id = new_item_id();
         it.created_at = now;
         items.insert(0, it);
     } else if let Some(slot) = items.iter_mut().find(|x| x.id == it.id) {
+        // 内容改过就视为已人工复核
+        if slot.text != it.text {
+            it.needs_review = false;
+            it.review_note = None;
+        }
         *slot = it;
     } else {
         items.insert(0, it);
@@ -100,6 +122,17 @@ pub fn delete_item(root: &Path, id: &str) -> Result<Vec<KnowledgeItem>, String> 
 
 /// 任务完成时的知识候选：由任务页确认或忽略，确认后写入知识库（规范 / 共识）
 pub fn confirm_from_task(root: &Path, source: &str, text: &str, kind: &str) -> Result<Vec<KnowledgeItem>, String> {
+    confirm_from_task_sector(root, source, text, kind, None)
+}
+
+/// 同上，并把条目绑定到任务经手的板块
+pub fn confirm_from_task_sector(
+    root: &Path,
+    source: &str,
+    text: &str,
+    kind: &str,
+    sector_id: Option<String>,
+) -> Result<Vec<KnowledgeItem>, String> {
     let item = KnowledgeItem {
         id: String::new(),
         text: text.chars().take(200).collect(),
@@ -107,8 +140,29 @@ pub fn confirm_from_task(root: &Path, source: &str, text: &str, kind: &str) -> R
         status: "confirmed".to_string(),
         created_at: 0,
         source: Some(source.to_string()),
+        sector_id,
+        needs_review: false,
+        review_note: None,
     };
     upsert_item(root, &item)
+}
+
+/// 板块大改后，把绑定在这些板块上的旧知识标为待复核
+pub fn mark_sector_for_review(root: &Path, sector_ids: &[String], note: &str) -> Result<Vec<KnowledgeItem>, String> {
+    let mut items = load_knowledge(root);
+    let mut changed = false;
+    for it in &mut items {
+        let Some(sid) = it.sector_id.as_deref() else { continue };
+        if sector_ids.iter().any(|x| x == sid) && !it.needs_review {
+            it.needs_review = true;
+            it.review_note = Some(note.chars().take(160).collect());
+            changed = true;
+        }
+    }
+    if changed {
+        save_knowledge(root, &items)?;
+    }
+    Ok(items)
 }
 
 /// 任务书里的一句话：知识库正文在文件里，Agent 只需读它
@@ -118,40 +172,110 @@ pub fn prompt_instruction() -> String {
     )
 }
 
-/// 知识库 Markdown 全文（保留条目原有换行）；没有条目时返回 None
-pub fn render_markdown(root: &Path) -> Option<String> {
+/// 知识库 Markdown 全文（保留条目原有换行）；没有条目时返回 None。
+/// `scope = Some(ids)` 时只注入全项目通用条目 + 这些板块的约定；`names` 为板块 id → 显示名。
+pub fn render_markdown_scoped(
+    root: &Path,
+    scope: Option<&[String]>,
+    names: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
     let items = load_knowledge(root);
-    let collect = |kind: &str| -> Vec<String> {
-        items
-            .iter()
-            .filter(|x| normalize_kind(&x.kind) == kind && !x.text.trim().is_empty())
-            .map(|x| x.text.trim().to_string())
-            .collect()
+    let in_scope = |it: &KnowledgeItem| -> bool {
+        match (it.sector_id.as_deref(), scope) {
+            (Some(_), None) => true,
+            (None, _) => true,
+            (Some(sid), Some(ids)) => ids.iter().any(|x| x == sid),
+        }
     };
-    let norms = collect("norm");
-    let cons = collect("consensus");
-    if norms.is_empty() && cons.is_empty() {
+    let line = |it: &KnowledgeItem| -> String {
+        let mut t = it.text.trim().to_string();
+        if it.needs_review {
+            t.push_str("\n（待复核）");
+        }
+        t
+    };
+    let mut out = String::from("# 项目知识库\n\n本项目的共同规范和共识，执行时必须遵守。\n");
+    let mut any = false;
+    let mut scoped_ids: Vec<String> = vec![];
+    if let Some(ids) = scope {
+        for it in &items {
+            if let Some(sid) = &it.sector_id {
+                if ids.iter().any(|x| x == sid) && !scoped_ids.contains(sid) {
+                    scoped_ids.push(sid.clone());
+                }
+            }
+        }
+    } else {
+        for it in &items {
+            if let Some(sid) = &it.sector_id {
+                if !scoped_ids.contains(sid) {
+                    scoped_ids.push(sid.clone());
+                }
+            }
+        }
+    }
+    let mut body = String::new();
+    for (title, kind) in [("规范", "norm"), ("共识", "consensus")] {
+        let global: Vec<&KnowledgeItem> = items
+            .iter()
+            .filter(|x| normalize_kind(&x.kind) == kind && x.sector_id.is_none() && !x.text.trim().is_empty())
+            .collect();
+        if !global.is_empty() {
+            any = true;
+            body.push_str(&format!("\n## {title}\n\n"));
+            for it in global {
+                body.push_str(&line(it));
+                body.push_str("\n\n");
+            }
+        }
+        for sid in &scoped_ids {
+            let list: Vec<&KnowledgeItem> = items
+                .iter()
+                .filter(|x| {
+                    normalize_kind(&x.kind) == kind
+                        && x.sector_id.as_deref() == Some(sid.as_str())
+                        && in_scope(x)
+                        && !x.text.trim().is_empty()
+                })
+                .collect();
+            if list.is_empty() {
+                continue;
+            }
+            any = true;
+            let nm = names.get(sid).cloned().unwrap_or_else(|| sid.clone());
+            body.push_str(&format!("\n## {title} · 板块「{nm}」\n\n"));
+            for it in list {
+                body.push_str(&line(it));
+                body.push_str("\n\n");
+            }
+        }
+    }
+    if !any {
         return None;
     }
-    let mut out = String::from("# 项目知识库\n\n本项目的共同规范和共识，执行时必须遵守。\n");
-    for (title, list) in [("规范", &norms), ("共识", &cons)] {
-        if list.is_empty() {
-            continue;
-        }
-        out.push_str(&format!("\n## {title}\n\n"));
-        for text in list {
-            out.push_str(text);
-            out.push_str("\n\n");
-        }
-    }
+    out.push_str(&body);
     Some(out.trim_end().to_string() + "\n")
+}
+
+pub fn render_markdown(root: &Path) -> Option<String> {
+    render_markdown_scoped(root, None, &std::collections::BTreeMap::new())
 }
 
 /// 把知识库写进 Agent 的工作区：正文取自 `source`（主仓库），文件落在 `workspace`。
 /// 没有条目时不写文件，并清掉工作区里的旧文件；返回写入的路径。
 pub fn write_prompt_file(source: &Path, workspace: &Path) -> Result<Option<PathBuf>, String> {
+    write_prompt_file_for(source, workspace, None, &std::collections::BTreeMap::new())
+}
+
+/// 按板块过滤注入：scope = None 注入全部；Some(ids) 只注入通用 + 相关板块的约定
+pub fn write_prompt_file_for(
+    source: &Path,
+    workspace: &Path,
+    scope: Option<&[String]>,
+    names: &std::collections::BTreeMap<String, String>,
+) -> Result<Option<PathBuf>, String> {
     let path = workspace.join(PROMPT_FILE);
-    let Some(md) = render_markdown(source) else {
+    let Some(md) = render_markdown_scoped(source, scope, names) else {
         let _ = std::fs::remove_file(&path);
         return Ok(None);
     };
@@ -208,6 +332,75 @@ mod tests {
         assert!(is_prompt_file(".project-os/knowledge.md"));
         assert!(!is_prompt_file(".project-os/knowledge.json"));
         let _ = std::fs::remove_dir_all(&ws);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sector_scoped_injection_and_review_flag() {
+        let root = std::env::temp_dir().join(format!("coloop-kb-scope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        upsert_item(
+            &root,
+            &KnowledgeItem {
+                id: "".into(),
+                text: "所有提交前跑测试".into(),
+                kind: "norm".into(),
+                source: Some("manual".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        upsert_item(
+            &root,
+            &KnowledgeItem {
+                id: "".into(),
+                text: "组件用 Composition API".into(),
+                kind: "norm".into(),
+                source: Some("manual".into()),
+                sector_id: Some("src-components".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        upsert_item(
+            &root,
+            &KnowledgeItem {
+                id: "".into(),
+                text: "Rust 侧用 Result 报错".into(),
+                kind: "norm".into(),
+                source: Some("manual".into()),
+                sector_id: Some("src-tauri".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let mut names = std::collections::BTreeMap::new();
+        names.insert("src-components".to_string(), "components".to_string());
+        let md = render_markdown_scoped(&root, Some(&["src-components".to_string()]), &names).unwrap();
+        assert!(md.contains("所有提交前跑测试"));
+        assert!(md.contains("组件用 Composition API"));
+        assert!(!md.contains("Rust 侧用 Result 报错"), "无关板块约定不应注入：{md}");
+        assert!(md.contains("板块「components」"));
+        // scope = None 时全部注入
+        assert!(render_markdown(&root).unwrap().contains("Rust 侧用 Result 报错"));
+
+        // 板块大改：只标记绑定该板块的条目待复核；编辑后自动清除
+        let list = mark_sector_for_review(&root, &["src-components".to_string()], "大改").unwrap();
+        let comp = list.iter().find(|x| x.sector_id.as_deref() == Some("src-components")).unwrap();
+        assert!(comp.needs_review);
+        assert!(render_markdown_scoped(&root, Some(&["src-components".to_string()]), &names).unwrap().contains("（待复核）"));
+        let global = list.iter().find(|x| x.sector_id.is_none()).unwrap();
+        assert!(!global.needs_review);
+        let mut edited = comp.clone();
+        edited.text = "组件统一用 Composition API 与 <script setup>".into();
+        let after = upsert_item(&root, &edited).unwrap();
+        assert!(!after.iter().find(|x| x.id == comp.id).unwrap().needs_review);
+
+        // 任务确认自动关联板块
+        let list2 = confirm_from_task_sector(&root, "t-9", "新约定", "consensus", Some("src-tauri".into())).unwrap();
+        assert_eq!(list2[0].sector_id.as_deref(), Some("src-tauri"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

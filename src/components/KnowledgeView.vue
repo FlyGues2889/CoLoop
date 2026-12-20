@@ -7,9 +7,20 @@ import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import { sectorDisplayName } from "../sectorLayout.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
+
+const sectors = computed(() => entryOf(proj.root)?.info?.sectors || []);
+function sectorName(id) {
+  return sectorDisplayName(sectors.value, id) || id;
+}
+function ensureSectors(r) {
+  if (!r || entryOf(r)?.info) return;
+  scanProject(r).catch(() => {});
+}
 
 /* 知识库：存放项目共同规范和共识，派发任务时随任务书交给 Agent 遵守 */
 const KINDS = {
@@ -20,6 +31,7 @@ const FILTERS = [
   { id: "all", label: "全部", icon: "apps" },
   { id: "norm", label: "规范", icon: "rule" },
   { id: "consensus", label: "共识", icon: "handshake" },
+  { id: "review", label: "待复核", icon: "pending_actions" },
 ];
 const SORTS = [
   { id: "new", label: "最近添加", icon: "schedule" },
@@ -68,8 +80,11 @@ function sourceLabel(it) {
 }
 
 const counts = computed(() => {
-  const c = { all: items.value.length, norm: 0, consensus: 0 };
-  for (const it of items.value) c[normKind(it.kind)] += 1;
+  const c = { all: items.value.length, norm: 0, consensus: 0, review: 0 };
+  for (const it of items.value) {
+    c[normKind(it.kind)] += 1;
+    if (it.needs_review) c.review += 1;
+  }
   return c;
 });
 
@@ -77,9 +92,11 @@ const shown = computed(() => {
   const q = search.value.trim().toLowerCase();
   const list = items.value.filter((it) => {
     const k = normKind(it.kind);
-    if (filter.value !== "all" && k !== filter.value) return false;
+    if (filter.value === "review") {
+      if (!it.needs_review) return false;
+    } else if (filter.value !== "all" && k !== filter.value) return false;
     if (!q) return true;
-    return `${it.text}\n${KINDS[k].label}\n${sourceLabel(it)}`.toLowerCase().includes(q);
+    return `${it.text}\n${KINDS[k].label}\n${sourceLabel(it)}\n${it.sector_id ? sectorName(it.sector_id) : ""}`.toLowerCase().includes(q);
   });
   return list.slice().sort((a, b) => {
     const d = (a.created_at || 0) - (b.created_at || 0);
@@ -94,6 +111,9 @@ const emptyState = computed(() => {
   if (!items.value.length) {
     return { icon: "library_books", title: "知识库还是空的", sub: "" };
   }
+  if (filter.value === "review") {
+    return { icon: "task_alt", title: "没有待复核的条目", sub: "" };
+  }
   if (filter.value !== "all") {
     return { icon: "filter_alt_off", title: `还没有${KINDS[filter.value].label}`, sub: "" };
   }
@@ -107,6 +127,7 @@ async function load(r, { manual = false } = {}) {
   }
   if (manual) refreshing.value = true;
   else loading.value = true;
+  ensureSectors(r);
   try {
     items.value = await invoke("knowledge_list", { root: r });
   } catch (e) {
@@ -136,6 +157,7 @@ function openAdd() {
     base: null,
     text: "",
     kind: filter.value === "consensus" ? "consensus" : "norm",
+    sectorId: "",
   };
 }
 
@@ -143,7 +165,7 @@ function openEdit(it) {
   hideMenus();
   if (!it) return;
   if (detail.value) closeDetail();
-  editor.value = { base: it, text: it.text, kind: normKind(it.kind) };
+  editor.value = { base: it, text: it.text, kind: normKind(it.kind), sectorId: it.sector_id || "" };
 }
 
 function editFromDetail() {
@@ -166,9 +188,10 @@ async function saveEditor() {
   if (!text) return;
   saving.value = true;
   try {
+    const sectorId = e.sectorId || "";
     const item = e.base
-      ? { ...e.base, text, kind: e.kind }
-      : { id: "", text, kind: e.kind, source: "manual" };
+      ? { ...e.base, text, kind: e.kind, sector_id: sectorId || null }
+      : { id: "", text, kind: e.kind, source: "manual", sector_id: sectorId || null, needs_review: false };
     items.value = await invoke("knowledge_upsert", { root: proj.root, item });
     const wasEdit = !!e.base;
     editor.value = null;
@@ -205,6 +228,23 @@ async function toggleKind(it) {
   }
 }
 
+async function markReviewed(it) {
+  hideMenus();
+  if (!it || !it.needs_review) return;
+  try {
+    items.value = await invoke("knowledge_upsert", {
+      root: proj.root,
+      item: { ...it, needs_review: false, review_note: null },
+    });
+    if (detail.value?.id === it.id) {
+      detail.value = items.value.find((x) => x.id === it.id) || null;
+    }
+    showSnackbar("已标为已复核");
+  } catch (e) {
+    showError(e);
+  }
+}
+
 async function duplicate(it) {
   hideMenus();
   if (!it) return;
@@ -212,7 +252,7 @@ async function duplicate(it) {
   try {
     items.value = await invoke("knowledge_upsert", {
       root: proj.root,
-      item: { id: "", text: it.text, kind, source: "manual" },
+      item: { id: "", text: it.text, kind, source: "manual", sector_id: it.sector_id || null, needs_review: false },
     });
     revealAfterSave(it.text, kind);
     showSnackbar("已复制为新条目");
@@ -398,6 +438,9 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             </span>
             <span slot="supporting-text" class="kb-meta">
               <span>{{ KINDS[normKind(it.kind)].label }}</span>
+              <span v-if="it.sector_id" class="kb-meta-sector">· 板块：{{ sectorName(it.sector_id) }}</span>
+              <span v-else>· 全项目通用</span>
+              <span v-if="it.needs_review" class="kb-review-badge">待复核</span>
               <span>· {{ sourceLabel(it) }}</span>
               <span v-if="it.created_at">· {{ when(it.created_at) }}</span>
             </span>
@@ -426,6 +469,10 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           <span slot="icon" class="material-symbols-rounded" aria-hidden="true">swap_horiz</span>
           {{ normKind(it.kind) === "norm" ? "转为共识" : "转为规范" }}
         </m3e-menu-item>
+        <m3e-menu-item v-if="it.needs_review" @click="markReviewed(it)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">task_alt</span>
+          标为已复核
+        </m3e-menu-item>
         <m3e-menu-item @click="duplicate(it)">
           <span slot="icon" class="material-symbols-rounded" aria-hidden="true">content_copy</span>
           复制为新条目
@@ -446,8 +493,20 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           {{ sourceLabel(detail) }}<template v-if="detail.created_at"> · {{ when(detail.created_at) }}</template>
         </div>
       </template>
+      <div v-if="detail" class="kb-detail-meta">
+        <span v-if="detail.sector_id">板块：{{ sectorName(detail.sector_id) }}</span>
+        <span v-else>全项目通用</span>
+        <span v-if="detail.needs_review" class="kb-review-badge">待复核</span>
+      </div>
+      <p v-if="detail?.needs_review && detail.review_note" class="kb-review-note">
+        <span class="material-symbols-rounded" aria-hidden="true">info</span>{{ detail.review_note }}
+      </p>
       <p v-if="detail" class="kb-detail-text">{{ detail.text }}</p>
       <template #actions>
+        <m3e-button v-if="detail?.needs_review" variant="tonal" @click="markReviewed(detail)">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">task_alt</span>
+          标为已复核
+        </m3e-button>
         <m3e-button variant="text" @click="closeDetail">关闭</m3e-button>
         <m3e-button variant="filled" @click="editFromDetail">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
@@ -488,6 +547,15 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           placeholder="例如：提交前先跑一遍测试"
           @input="editor.text = $event.target.value"
         ></m3e-textarea>
+        <label class="kb-sector-field">
+          <span class="kb-sector-label">所属板块（派发时只注入通用约定 + 所选板块的约定）</span>
+          <select v-model="editor.sectorId" class="kb-select">
+            <option value="">全项目通用</option>
+            <option v-for="s in sectors" :key="s.id" :value="s.id">
+              {{ s.name }}（{{ s.dir === "." ? ".\\" : s.dir }}）
+            </option>
+          </select>
+        </label>
         <p v-if="editor.base" class="tiny kb-form-meta">
           来源：{{ sourceLabel(editor.base) }}<template v-if="editor.base.created_at"> · 添加于 {{ when(editor.base.created_at) }}</template>
         </p>
@@ -749,6 +817,68 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 .kb-form-meta {
   margin: 0;
+}
+
+.kb-sector-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kb-sector-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.kb-select {
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 14px;
+}
+
+.kb-review-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.kb-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.kb-review-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.kb-review-note .material-symbols-rounded {
+  font-size: 15px;
+  margin-top: 1px;
 }
 
 .del-text {

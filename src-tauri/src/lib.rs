@@ -24,7 +24,7 @@ use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
 use coloop_core::project::{
     self, forget_project, load_projects, remember_project, scan_project, CommitInfo, ProjectEntry,
-    ProjectInfo,
+    ProjectInfo, SectorConfig,
 };
 use coloop_core::runner::{
     run_session, AskAnswer, AskHandler, AskPrompt, EventHandler, PermissionMode, RunOutcome,
@@ -784,8 +784,11 @@ async fn project_open(root: String) -> Result<ProjectInfo, String> {
         if !p.is_dir() {
             return Err(format!("目录不存在：{root}"));
         }
-        let info = scan_project(&p);
-        let _ = remember_project(Path::new(&info.root));
+        let mut info = scan_project(&p);
+        let info_root = std::path::PathBuf::from(&info.root);
+        let tasks = task::load_tasks(&info_root);
+        project::record_snapshot(&info_root, &mut info, &tasks);
+        let _ = remember_project(&info_root);
         Ok(info)
     })
     .await
@@ -795,6 +798,40 @@ async fn project_open(root: String) -> Result<ProjectInfo, String> {
 #[tauri::command]
 fn project_forget(root: String) -> Vec<ProjectEntry> {
     forget_project(&root)
+}
+
+/// 读取自定义板块配置（.project-os/sectors.json）
+#[tauri::command]
+fn sector_config_get(root: String) -> SectorConfig {
+    project::load_sector_config(&clean_dir(&root))
+}
+
+/// 保存自定义板块配置，返回最新项目地图
+#[tauri::command]
+async fn sector_config_save(root: String, config: SectorConfig) -> Result<ProjectInfo, String> {
+    let root_p = clean_dir(&root);
+    project::save_sector_config(&root_p, &config)?;
+    tokio::task::spawn_blocking(move || {
+        let mut info = scan_project(&root_p);
+        let tasks = task::load_tasks(&root_p);
+        project::record_snapshot(&root_p, &mut info, &tasks);
+        Ok(info)
+    })
+    .await
+    .map_err(|e| format!("扫描任务失败：{e}"))?
+}
+
+/// 导出一份项目地图文本（markdown / svg）到 .project-os/exports/，返回写入路径
+#[tauri::command]
+fn map_export(root: String, kind: String, content: String) -> Result<String, String> {
+    let root_p = clean_dir(&root);
+    let ext = if kind == "svg" { "svg" } else { "md" };
+    let dir = root_p.join(".project-os").join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败：{e}"))?;
+    let name = format!("map-{}.{}", chrono::Utc::now().format("%Y%m%d-%H%M%S"), ext);
+    let path = dir.join(&name);
+    std::fs::write(&path, content).map_err(|e| format!("写入导出文件失败：{e}"))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 /// 弹出系统文件夹选择框，返回选中的本机文件夹路径；取消返回 None
@@ -1133,12 +1170,14 @@ async fn task_propose(
     let info = scan_project(&root_p);
     let mut table = String::new();
     for s in &info.sectors {
+        let dirs: Vec<String> = s
+            .scope_dirs()
+            .iter()
+            .map(|d| if d == "." { ".\\（根目录文件）".to_string() } else { d.clone() })
+            .collect();
         table.push_str(&format!(
             "- id: {} | 名称: {} | 路径: {} | 文件数: {}\n",
-            s.id,
-            s.name,
-            if s.dir == "." { ".\\（根目录文件）" } else { s.dir.as_str() },
-            s.files
+            s.id, s.name, dirs.join("、"), s.files
         ));
     }
     let prompt = format!(
@@ -1308,7 +1347,11 @@ async fn task_dispatch_impl(
             .iter()
             .find(|s| s.id == *sid)
             .ok_or_else(|| format!("板块不存在：{sid}（请重新选择板块）"))?;
-        scope_dirs.push(sec.dir.clone());
+        for d in sec.scope_dirs() {
+            if !scope_dirs.contains(&d) {
+                scope_dirs.push(d);
+            }
+        }
     }
     // 冲突解决会话：把冲突文件所在目录临时追加进沙箱范围（取父目录，根目录文件用 "."）
     let merge_state = if resume_mode {
@@ -1343,8 +1386,17 @@ async fn task_dispatch_impl(
         (None, None, root_p.clone())
     };
 
-    // 项目知识库：正文写进 Agent 工作区的 `.project-os/knowledge.md`，任务书只让 Agent 去读它
-    let kb_file = knowledge::write_prompt_file(&root_p, &run_ws)
+    // 项目知识库：只注入通用约定 + 本任务所选板块的约定；正文写进 Agent 工作区
+    let mut sector_names: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for s in &info.sectors {
+        sector_names.insert(s.id.clone(), s.name.clone());
+    }
+    let kb_scope: Option<&[String]> = if chosen_ids.is_empty() {
+        None
+    } else {
+        Some(chosen_ids.as_slice())
+    };
+    let kb_file = knowledge::write_prompt_file_for(&root_p, &run_ws, kb_scope, &sector_names)
         .map_err(|e| format!("准备项目知识库失败：{e}"))?;
 
     let prev_error = t.last_error.clone();
@@ -1647,6 +1699,37 @@ async fn task_dispatch_impl(
     let _ = taskmeta::update(&root_p, &id, |m| {
         m.ended_at = chrono::Utc::now().timestamp();
     });
+    // 板块大改：改动文件数 ≥ 5 或占板块文件数 30% 以上，旧约定标为待复核
+    if !changed_files.is_empty() {
+        let mut big: Vec<String> = vec![];
+        for s in &info.sectors {
+            let scopes = s.scope_dirs();
+            let hits = changed_files
+                .iter()
+                .filter(|f| {
+                    let f = f.replace('\\', "/");
+                    scopes.iter().any(|d| {
+                        if d == "." {
+                            !f.contains('/')
+                        } else {
+                            f == *d || f.starts_with(&format!("{d}/"))
+                        }
+                    })
+                })
+                .count() as u64;
+            if hits >= 5 || (hits > 0 && s.files > 0 && hits * 10 >= s.files * 3) {
+                big.push(s.id.clone());
+            }
+        }
+        if !big.is_empty() {
+            let note = format!(
+                "所属板块近期大改（任务 {} 改了 {} 个文件），请复核是否仍适用",
+                id,
+                changed_files.len()
+            );
+            let _ = knowledge::mark_sector_for_review(&root_p, &big, &note);
+        }
+    }
     // 如果任务在执行期间被手动标记完成，结束后补做引用级联
     if task::is_done_status(&saved.status) {
         if let Ok(cascaded) = task::cascade_referenced(&root_p, &id) {
@@ -2641,7 +2724,13 @@ fn task_knowledge_confirm(
                 cand.kind.clone()
             }
         });
-    knowledge::confirm_from_task(&root_p, &t.id, &cand.text, &kind)?;
+    let sector_id = t
+        .sectors
+        .first()
+        .cloned()
+        .or_else(|| t.sector.clone())
+        .filter(|s| !s.trim().is_empty());
+    knowledge::confirm_from_task_sector(&root_p, &t.id, &cand.text, &kind, sector_id)?;
     let saved = task::update_task(&root_p, &id, |cur| {
         cur.knowledge_candidate = None;
     })?
@@ -2738,6 +2827,9 @@ pub fn run() {
             projects_list,
             project_open,
             project_forget,
+            sector_config_get,
+            sector_config_save,
+            map_export,
             pick_project_folder,
             tasks_list,
             task_upsert,

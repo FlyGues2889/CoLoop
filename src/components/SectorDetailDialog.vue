@@ -1,0 +1,843 @@
+<script setup>
+import { ref, computed, watch } from "vue";
+import AgentLogo from "./AgentLogo.vue";
+import AppDialog from "./AppDialog.vue";
+import StatusChip from "./StatusChip.vue";
+import { ago, fullTime } from "../composables/useClock.js";
+import { sectorDirs, sectorTimeline } from "../sectorInsights.js";
+
+const props = defineProps({
+  open: { type: Boolean, default: false },
+  sector: { type: Object, default: null },
+  label: { type: String, default: "" },
+  agents: { type: Array, default: () => [] },
+  tasks: { type: Array, default: () => [] },
+  knowledge: { type: Array, default: () => [] },
+  langRank: { type: Array, default: () => [] },
+  statusLabel: { type: Function, default: (s) => s || "" },
+  related: { type: Array, default: () => [] },
+});
+
+const emit = defineEmits([
+  "close",
+  "new-task",
+  "open-task",
+  "open-tasks",
+  "open-activity",
+  "open-knowledge",
+  "zoom",
+  "save-charter",
+  "save-meta",
+  "ignore",
+  "restore",
+]);
+
+const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", doubao: "豆包" };
+const agentName = (id) => AGENTS[id]?.name || AGENTS[id] || id || "未知";
+
+const tab = ref("overview");
+watch(
+  () => props.sector?.id,
+  () => {
+    tab.value = "overview";
+    resetCharter();
+  }
+);
+watch(
+  () => props.open,
+  (v) => {
+    if (v) {
+      tab.value = "overview";
+      resetCharter();
+      resetMeta();
+    }
+  }
+);
+
+/* ---- 职责卡编辑 ---- */
+const charter = ref({ desc: "", boundary: "", forbidden: "" });
+function resetCharter() {
+  charter.value = {
+    desc: props.sector?.desc || "",
+    boundary: props.sector?.boundary || "",
+    forbidden: props.sector?.forbidden || "",
+  };
+}
+function saveCharter() {
+  emit("save-charter", { ...charter.value });
+}
+
+/* ---- 名称 / 图标 / 颜色 / 置顶 ---- */
+const meta = ref({ name: "", icon: "", color: "", pinned: false });
+function resetMeta() {
+  meta.value = {
+    name: props.sector?.name || "",
+    icon: props.sector?.icon || "",
+    color: props.sector?.color || "",
+    pinned: !!props.sector?.pinned,
+  };
+}
+function saveMeta() {
+  emit("save-meta", { ...meta.value });
+}
+
+const dirText = computed(() => {
+  const s = props.sector;
+  if (!s) return "";
+  return sectorDirs(s)
+    .map((d) => (d === "." ? ".\\" : d + "/"))
+    .join("  ");
+});
+
+const knowledgeCount = computed(() => (props.knowledge || []).length);
+const pendingReview = computed(() => (props.knowledge || []).filter((k) => k.needs_review).length);
+
+const timeline = computed(() =>
+  sectorTimeline({
+    tasks: props.tasks || [],
+    sector: props.sector,
+    knowledge: props.knowledge || [],
+  })
+);
+
+function colorFor(name) {
+  const i = (props.langRank || []).indexOf(name);
+  return `var(--lang-${i < 0 ? 6 : i + 1})`;
+}
+function size(b) {
+  if (!b) return "0 B";
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / 1024 / 1024).toFixed(1)} MB`;
+}
+</script>
+
+<template>
+  <AppDialog
+    :open="open && !!sector"
+    dismissible
+    max-width="600px"
+    :aria-label="sector ? `${label} 板块详情` : ''"
+    @close="$emit('close')"
+  >
+    <template #header>
+      <div class="dlg-title">
+        <span v-if="sector?.icon" class="material-symbols-rounded title-icon" aria-hidden="true">{{ sector.icon }}</span>
+        {{ sector ? label : "" }}
+      </div>
+      <div class="dlg-sub">
+        {{ sector ? `${dirText} · ${sector.files} 文件 · ${size(sector.bytes)}` : "" }}
+      </div>
+    </template>
+
+    <div v-if="sector" class="dlg-body">
+      <div class="tabs" role="tablist">
+        <button
+          v-for="t in [
+            { id: 'overview', label: '概览', icon: 'info' },
+            { id: 'charter', label: '职责', icon: 'assignment_ind' },
+            { id: 'history', label: `历史${timeline.length ? ' · ' + timeline.length : ''}`, icon: 'history' },
+          ]"
+          :key="t.id"
+          type="button"
+          role="tab"
+          class="tab"
+          :class="{ on: tab === t.id }"
+          :aria-selected="tab === t.id"
+          @click="tab = t.id"
+        >
+          <span class="material-symbols-rounded" aria-hidden="true">{{ t.icon }}</span>{{ t.label }}
+        </button>
+      </div>
+
+      <!-- 概览 -->
+      <template v-if="tab === 'overview'">
+        <div v-if="sector.desc" class="charter-line">
+          <span class="material-symbols-rounded" aria-hidden="true">flag</span>{{ sector.desc }}
+        </div>
+
+        <div class="kv">
+          <span class="k">绑定路径</span>
+          <span class="v">
+            <code v-for="p in sector.paths" :key="p" class="path-chip">{{ p }}</code>
+          </span>
+        </div>
+
+        <div v-if="related.length" class="kv">
+          <span class="k">常一起改</span>
+          <span class="v agents-row">
+            <span v-for="r in related" :key="r.other" class="ag-chip rel-chip">
+              {{ r.otherName || r.other }}
+              <span class="muted">
+                <template v-if="r.count">同改 {{ r.count }} 次</template>
+                <template v-if="r.count && r.refs"> · </template>
+                <template v-if="r.refs">引用 {{ r.refs }}</template>
+              </span>
+            </span>
+          </span>
+        </div>
+
+        <div v-if="agents.length" class="kv">
+          <span class="k">经手 AI</span>
+          <span class="v agents-row">
+            <span
+              v-for="a in agents"
+              :key="a.agent"
+              class="ag-chip"
+              :class="a.active ? 'active' : 'past'"
+            >
+              <AgentLogo :agent="a.agent" :size="18" />
+              {{ agentName(a.agent) }}
+            </span>
+          </span>
+        </div>
+
+        <div v-if="tasks.length" class="kv">
+          <span class="k">任务</span>
+          <span class="v agents-row">
+            <button
+              v-for="t in tasks"
+              :key="t.id"
+              type="button"
+              class="ag-chip task-chip"
+              :title="`在任务页打开：${t.title}`"
+              @click="$emit('open-task', t.id)"
+            >
+              <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
+              {{ t.title }}
+              <span class="muted">{{ statusLabel(t.status) }}</span>
+            </button>
+          </span>
+        </div>
+
+        <div v-if="(sector.langs || []).length" class="kv">
+          <span class="k">构成</span>
+          <span class="v langs">
+            <span v-for="l in sector.langs" :key="l.name" class="lang">
+              <i :style="{ background: colorFor(l.name) }"></i>
+              {{ l.name }}
+              <span class="muted">{{ Math.round(l.share * 100) }}%</span>
+            </span>
+          </span>
+        </div>
+
+        <div v-if="(sector.dirty || []).length" class="kv">
+          <span class="k">未提交</span>
+          <ul class="files">
+            <li v-for="f in sector.dirty" :key="f" class="mono">
+              <span class="wdot" aria-hidden="true"></span>{{ f }}
+            </li>
+          </ul>
+        </div>
+
+        <div v-if="(sector.tasks || []).length" class="kv">
+          <span class="k">任务分支</span>
+          <div class="tasks">
+            <div v-for="t in sector.tasks" :key="t.branch" class="task">
+              <div class="row">
+                <span class="mono branch">{{ t.branch }}</span>
+                <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
+              </div>
+              <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
+              <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+            </div>
+          </div>
+        </div>
+
+        <p
+          v-if="!(sector.dirty || []).length && !(sector.tasks || []).length && !agents.length && !sector.desc"
+          class="quiet"
+        >
+          无改动，无任务分支
+        </p>
+      </template>
+
+      <!-- 职责卡 -->
+      <template v-else-if="tab === 'charter'">
+        <div class="charter-grid">
+          <label class="field">
+            <span class="field-label">职责（一句话）</span>
+            <textarea v-model="charter.desc" rows="2" class="ta" placeholder="这个板块负责什么？"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">边界</span>
+            <textarea v-model="charter.boundary" rows="2" class="ta" placeholder="允许改什么、和谁协作？"></textarea>
+          </label>
+          <label class="field">
+            <span class="field-label">禁区</span>
+            <textarea v-model="charter.forbidden" rows="2" class="ta" placeholder="哪些东西不能动？"></textarea>
+          </label>
+        </div>
+        <div class="row">
+          <m3e-button variant="tonal" size="small" @click="saveCharter">
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
+            保存职责卡
+          </m3e-button>
+          <span class="tiny">职责卡随 .project-os/sectors.json 版本化</span>
+        </div>
+
+        <div class="sect">
+          <div class="sect-head">
+            <b>约定 {{ knowledgeCount }} 条</b>
+            <span v-if="pendingReview" class="review-note">{{ pendingReview }} 条待复核</span>
+          </div>
+          <div v-if="knowledgeCount" class="kb-list">
+            <div v-for="k in knowledge" :key="k.id" class="kb-item" :class="{ review: k.needs_review }">
+              <span class="kchips">
+                <span class="kchip" :class="k.kind === 'consensus' ? 'consensus' : 'norm'">
+                  {{ k.kind === "consensus" ? "共识" : "规范" }}
+                </span>
+                <span v-if="k.needs_review" class="kchip warn">待复核</span>
+              </span>
+              <span class="ktxt">{{ k.text }}</span>
+              <span v-if="k.needs_review && k.review_note" class="ktiny">{{ k.review_note }}</span>
+            </div>
+          </div>
+          <p v-else class="quiet">这个板块还没有专属约定（全项目通用约定对所有板块生效）</p>
+          <m3e-button variant="text" size="small" @click="$emit('open-knowledge')">
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">library_books</span>
+            去知识库管理
+          </m3e-button>
+        </div>
+
+        <div class="sect">
+          <div class="sect-head"><b>自定义板块</b></div>
+          <div class="meta-grid">
+            <label class="field">
+              <span class="field-label">名称</span>
+              <input v-model="meta.name" class="inp" type="text" />
+            </label>
+            <label class="field short">
+              <span class="field-label">图标</span>
+              <input v-model="meta.icon" class="inp" type="text" placeholder="widgets" />
+            </label>
+            <label class="field short">
+              <span class="field-label">颜色</span>
+              <input v-model="meta.color" class="inp color-inp" type="color" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="pin-check">
+              <input v-model="meta.pinned" type="checkbox" />
+              置顶
+            </label>
+            <m3e-button variant="tonal" size="small" @click="saveMeta">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
+              保存外观
+            </m3e-button>
+            <m3e-button v-if="sector.inferred" variant="text" size="small" @click="$emit('ignore')">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">visibility_off</span>
+              忽略此板块
+            </m3e-button>
+            <m3e-button v-else variant="text" size="small" @click="$emit('restore')">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+              恢复默认
+            </m3e-button>
+          </div>
+          <p class="tiny">
+            合并多个目录或跨目录虚拟板块（如把测试、文档、配置归为「工程基建」）：在项目
+            <code>.project-os/sectors.json</code> 的 <code>custom</code> 中声明 id、name、dirs 即可。
+          </p>
+        </div>
+      </template>
+
+      <!-- 历史 -->
+      <template v-else>
+        <div v-if="!timeline.length" class="quiet">还没有历史记录</div>
+        <div v-else class="timeline">
+          <div v-for="(it, i) in timeline" :key="i" class="tl-item" :class="it.kind">
+            <span class="tl-dot material-symbols-rounded" aria-hidden="true">
+              {{ it.kind === "task" ? "checklist" : it.kind === "commit" ? "commit" : "menu_book" }}
+            </span>
+            <div class="tl-main">
+              <template v-if="it.kind === 'task'">
+                <button type="button" class="tl-title link" @click="$emit('open-task', it.task.id)">
+                  {{ it.task.title }}
+                </button>
+                <span class="tl-sub">
+                  {{ it.task.agent || "—" }} · {{ statusLabel(it.task.status) }}
+                  <template v-if="(it.task.changed_files || []).length"> · 改 {{ it.task.changed_files.length }} 文件</template>
+                </span>
+              </template>
+              <template v-else-if="it.kind === 'commit'">
+                <span class="tl-title">{{ it.commit.subject || "无提交说明" }}</span>
+                <span class="tl-sub">
+                  <span class="mono">{{ it.commit.hash }}</span> · {{ it.commit.author }}
+                  <template v-if="(it.commit.files || []).length"> · {{ it.commit.files.length }} 文件</template>
+                </span>
+                <span v-for="f in (it.commit.files || []).slice(0, 3)" :key="f" class="mono tl-file">{{ f }}</span>
+              </template>
+              <template v-else>
+                <span class="tl-title">{{ it.item.text }}</span>
+                <span class="tl-sub">
+                  {{ it.item.kind === "consensus" ? "共识" : "规范" }}
+                  <template v-if="it.item.needs_review"> · 待复核</template>
+                </span>
+              </template>
+              <span class="tl-time" :title="fullTime(it.ts)">{{ ago(it.ts) }}</span>
+            </div>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <template #actions>
+      <m3e-button v-if="sector" variant="text" size="small" @click="$emit('open-activity')">
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
+        该板块活动
+      </m3e-button>
+      <m3e-button v-if="sector && sector.dir !== '.'" variant="text" size="small" @click="$emit('open-tasks')">
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_list</span>
+        该板块任务
+      </m3e-button>
+      <m3e-button variant="tonal" @click="$emit('new-task')">
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add_task</span>
+        在此板块新建任务
+      </m3e-button>
+      <m3e-button variant="filled" @click="$emit('close')">关闭</m3e-button>
+    </template>
+  </AppDialog>
+</template>
+
+<style scoped>
+.dlg-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 2px 2px 4px;
+  max-height: 62vh;
+  overflow-y: auto;
+}
+
+.dlg-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.title-icon {
+  font-size: 20px;
+  color: var(--on-surface-variant);
+}
+
+.tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--r-full);
+  background: var(--surface-container);
+  flex: none;
+}
+
+.tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 34px;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--on-surface-variant);
+  font-size: 13px;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.tab .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.tab.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  font-weight: 600;
+}
+
+.charter-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.charter-line .material-symbols-rounded {
+  font-size: 16px;
+  color: var(--primary);
+  margin-top: 2px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 10px;
+  align-items: start;
+}
+
+.kv .k {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+}
+
+.agents-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+}
+
+.ag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.ag-chip.past {
+  opacity: 0.55;
+}
+
+.ag-chip.active {
+  font-weight: 600;
+}
+
+.rel-chip {
+  padding: 2px 0;
+}
+
+.path-chip {
+  display: inline-block;
+  padding: 3px 10px;
+  margin: 0 6px 4px 0;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-lowest);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 16px;
+  user-select: text;
+}
+
+.langs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.lang {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lang i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-lowest);
+  font-size: 12px;
+  line-height: 16px;
+  user-select: text;
+}
+
+.wdot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warn);
+  flex: none;
+}
+
+.tasks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+}
+
+.branch {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  user-select: text;
+}
+
+.task-sub {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.task-file {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.task-chip {
+  padding: 4px 10px;
+  margin: -4px 0;
+  border: none;
+  border-radius: var(--r-md);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  text-align: left;
+}
+
+.task-chip:hover {
+  background: var(--surface-container-highest);
+}
+
+.task-chip .material-symbols-rounded {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+}
+
+.charter-grid,
+.meta-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.meta-grid {
+  grid-template-columns: 1fr 110px 90px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.field-label {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.ta,
+.inp {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  font: inherit;
+  font-size: 13px;
+  line-height: 18px;
+  resize: vertical;
+}
+
+.ta:focus,
+.inp:focus {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+}
+
+.color-inp {
+  height: 36px;
+  padding: 3px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pin-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  margin-right: auto;
+}
+
+.sect {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.sect-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.review-note {
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.kb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.kb-item.review {
+  background: color-mix(in srgb, var(--warn-container) 45%, var(--surface-container-lowest));
+}
+
+.kchips {
+  display: flex;
+  gap: 4px;
+}
+
+.kchip {
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  font-size: 10px;
+  line-height: 16px;
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+}
+
+.kchip.consensus {
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.kchip.warn {
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+}
+
+.ktxt {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ktiny {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tl-item {
+  display: flex;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+}
+
+.tl-dot {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+  flex: none;
+  margin-top: 1px;
+}
+
+.tl-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.tl-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  word-break: break-word;
+  text-align: left;
+  border: none;
+  background: none;
+  color: var(--on-surface);
+  padding: 0;
+}
+
+.tl-title.link:hover {
+  color: var(--primary);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tl-sub {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.tl-file {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--on-surface-variant);
+  user-select: text;
+}
+
+.tl-time {
+  font-size: 11px;
+  color: var(--on-surface-variant);
+}
+
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+</style>

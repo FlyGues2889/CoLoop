@@ -94,6 +94,37 @@ function openTask(id) {
 provide("openTask", openTask);
 provide("taskFocus", taskFocus);
 
+/* 从地图直接派活：指定板块后跳到任务页打开新建弹窗 */
+const newTaskFocus = ref({ sectorId: "", ts: 0 });
+function openNewTask(sectorId) {
+  newTaskFocus.value = { sectorId: sectorId || "", ts: Date.now() };
+  tab.value = "tasks";
+}
+provide("newTaskFocus", newTaskFocus);
+provide("openNewTask", openNewTask);
+
+/* 从地图跳到任务页并按板块筛选任务 */
+const sectorTaskFocus = ref({ sectorId: "", ts: 0 });
+function openTasksForSector(sectorId) {
+  sectorTaskFocus.value = { sectorId: sectorId || "", ts: Date.now() };
+  tab.value = "tasks";
+}
+provide("sectorTaskFocus", sectorTaskFocus);
+provide("openTasksForSector", openTasksForSector);
+
+/* 跳到任务页的活动面板：可指定会话或板块（实时施工态点击直达） */
+const activityFocus = ref({ sessionId: "", sectorId: "", ts: 0 });
+function openActivity(opts = {}) {
+  activityFocus.value = {
+    sessionId: opts.sessionId || "",
+    sectorId: opts.sectorId || "",
+    ts: Date.now(),
+  };
+  tab.value = "tasks";
+}
+provide("activityFocus", activityFocus);
+provide("openActivity", openActivity);
+
 /* ---- 项目状态：应用以项目为主导，标题栏即项目选择器 ---- */
 function metaOf(info) {
   return info ? { name: info.name, branch: info.branch, is_git: info.is_git } : null;
