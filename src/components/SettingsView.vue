@@ -120,14 +120,14 @@ async function saveTimeout() {
   try {
     localStorage.setItem("coloop.askTimeout", String(v));
   } catch (_) {}
-  showSnackbar(`已保存 · ${v} 秒（未选项目，仅本机默认）`);
+  showSnackbar(`已保存 · ${v} 秒（本机默认）`);
 }
 
 async function initPolicy() {
   if (!proj.root) return;
   try {
     const p = await invoke("policy_init", { root: proj.root });
-    showSnackbar(`已生成 ${p}`);
+    showSnackbar(`已生成策略模板：${p}`);
     pinfo.value = await invoke("policy_info", { root: proj.root });
   } catch (e) {
     showError(e);

@@ -120,7 +120,7 @@ async function initPolicy() {
   if (!proj.root) return;
   try {
     const p = await invoke("policy_init", { root: proj.root });
-    showSnackbar(`已生成 ${p}`);
+    showSnackbar(`已生成策略模板：${p}`);
     await loadPolicy(proj.root);
   } catch (e) {
     showError(e);

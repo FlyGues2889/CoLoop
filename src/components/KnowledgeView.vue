@@ -2,12 +2,11 @@
 import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import PageHeader from "./PageHeader.vue";
-import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
-import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
+import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -22,30 +21,37 @@ const FILTERS = [
   { id: "norm", label: "规范", icon: "rule" },
   { id: "consensus", label: "共识", icon: "handshake" },
 ];
+const SORTS = [
+  { id: "new", label: "最近添加", icon: "schedule" },
+  { id: "old", label: "最早添加", icon: "history" },
+];
 
 const items = ref([]);
-const text = ref("");
-const kind = ref("norm");
+const search = ref("");
 const filter = ref("all");
-const busy = ref(false);
+const sortBy = ref("new");
+const selectedId = ref("");
 const loading = ref(false);
+const refreshing = ref(false);
+const saving = ref(false);
+
+const detail = ref(null); // 详情弹窗中的条目
+const editor = ref(null); // { base: 原条目 | null, text, kind }
 const confirmDel = ref(null);
+
+/* 每个条目的「更多」菜单：点菜单项后先关掉菜单，再执行对应操作 */
+const menuEls = new Map();
+function setMenu(id, el) {
+  if (el) menuEls.set(id, el);
+  else menuEls.delete(id);
+}
+function hideMenus() {
+  for (const el of menuEls.values()) el.hide?.();
+}
 
 function normKind(k) {
   return k === "consensus" ? "consensus" : "norm";
 }
-
-const counts = computed(() => {
-  const c = { all: items.value.length, norm: 0, consensus: 0 };
-  for (const it of items.value) c[normKind(it.kind)] += 1;
-  return c;
-});
-
-const shown = computed(() =>
-  filter.value === "all"
-    ? items.value
-    : items.value.filter((x) => normKind(x.kind) === filter.value)
-);
 
 function when(ts) {
   if (!ts) return "";
@@ -61,41 +67,166 @@ function sourceLabel(it) {
   return it.source === "manual" ? "手动添加" : `来自任务 ${it.source || "—"}`;
 }
 
-async function load(r) {
+const counts = computed(() => {
+  const c = { all: items.value.length, norm: 0, consensus: 0 };
+  for (const it of items.value) c[normKind(it.kind)] += 1;
+  return c;
+});
+
+const shown = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  const list = items.value.filter((it) => {
+    const k = normKind(it.kind);
+    if (filter.value !== "all" && k !== filter.value) return false;
+    if (!q) return true;
+    return `${it.text}\n${KINDS[k].label}\n${sourceLabel(it)}`.toLowerCase().includes(q);
+  });
+  return list.slice().sort((a, b) => {
+    const d = (a.created_at || 0) - (b.created_at || 0);
+    return sortBy.value === "old" ? d : -d;
+  });
+});
+
+const emptyState = computed(() => {
+  if (search.value.trim()) {
+    return { icon: "search_off", title: "没有匹配的条目", sub: "" };
+  }
+  if (!items.value.length) {
+    return {
+      icon: "library_books",
+      title: "知识库还是空的",
+      sub: "点右下角「+」添加项目规范或共识，派发任务时会随任务书交给 Agent 遵守",
+    };
+  }
+  if (filter.value !== "all") {
+    return { icon: "filter_alt_off", title: `还没有${KINDS[filter.value].label}`, sub: "" };
+  }
+  return { icon: "library_books", title: "知识库还是空的", sub: "" };
+});
+
+async function load(r, { manual = false } = {}) {
   if (!r) {
     items.value = [];
     return;
   }
-  loading.value = true;
+  if (manual) refreshing.value = true;
+  else loading.value = true;
   try {
     items.value = await invoke("knowledge_list", { root: r });
   } catch (e) {
     showError(e);
   } finally {
     loading.value = false;
+    refreshing.value = false;
   }
 }
 
-async function add() {
-  if (!text.value.trim() || busy.value) return;
-  busy.value = true;
-  const addedKind = kind.value;
+/* 列表项被选中（点击）时打开详情弹窗；关闭弹窗时同时清掉选中态 */
+function pickItem(id) {
+  hideMenus();
+  const it = items.value.find((x) => x.id === id);
+  if (!it) return;
+  selectedId.value = it.id;
+  detail.value = it;
+}
+
+function closeDetail() {
+  detail.value = null;
+  selectedId.value = "";
+}
+
+function openAdd() {
+  editor.value = {
+    base: null,
+    text: "",
+    kind: filter.value === "consensus" ? "consensus" : "norm",
+  };
+}
+
+function openEdit(it) {
+  hideMenus();
+  if (!it) return;
+  if (detail.value) closeDetail();
+  editor.value = { base: it, text: it.text, kind: normKind(it.kind) };
+}
+
+function editFromDetail() {
+  if (detail.value) openEdit(detail.value);
+}
+
+/* 保存后若当前筛选 / 搜索看不到该条目，自动切到能看到它的状态 */
+function revealAfterSave(text, kind) {
+  if (filter.value !== "all" && filter.value !== kind) filter.value = kind;
+  const q = search.value.trim().toLowerCase();
+  if (q && !text.toLowerCase().includes(q) && !KINDS[kind].label.toLowerCase().includes(q)) {
+    search.value = "";
+  }
+}
+
+async function saveEditor() {
+  const e = editor.value;
+  if (!e || saving.value) return;
+  const text = e.text.trim();
+  if (!text) return;
+  saving.value = true;
+  try {
+    const item = e.base
+      ? { ...e.base, text, kind: e.kind }
+      : { id: "", text, kind: e.kind, source: "manual" };
+    items.value = await invoke("knowledge_upsert", { root: proj.root, item });
+    const wasEdit = !!e.base;
+    editor.value = null;
+    if (wasEdit) {
+      if (detail.value?.id === item.id) detail.value = items.value.find((x) => x.id === item.id) || null;
+      showSnackbar("已保存修改");
+    } else {
+      revealAfterSave(text, e.kind);
+      showSnackbar("已添加到知识库");
+    }
+  } catch (err) {
+    showError(err);
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function toggleKind(it) {
+  hideMenus();
+  if (!it) return;
+  const next = normKind(it.kind) === "norm" ? "consensus" : "norm";
   try {
     items.value = await invoke("knowledge_upsert", {
       root: proj.root,
-      item: { id: "", text: text.value.trim(), kind: addedKind, source: "manual" },
+      item: { ...it, kind: next },
     });
-    text.value = "";
-    /* 当前筛选看不到刚添加的条目时，自动切到对应分类，避免以为没加上 */
-    if (filter.value !== "all" && filter.value !== addedKind) filter.value = addedKind;
+    if (detail.value?.id === it.id) {
+      detail.value = items.value.find((x) => x.id === it.id) || null;
+    }
+    revealAfterSave(it.text, next);
+    showSnackbar(`已转为${KINDS[next].label}`);
   } catch (e) {
     showError(e);
-  } finally {
-    busy.value = false;
   }
 }
 
-function remove(it) {
+async function duplicate(it) {
+  hideMenus();
+  if (!it) return;
+  const kind = normKind(it.kind);
+  try {
+    items.value = await invoke("knowledge_upsert", {
+      root: proj.root,
+      item: { id: "", text: it.text, kind, source: "manual" },
+    });
+    revealAfterSave(it.text, kind);
+    showSnackbar("已复制为新条目");
+  } catch (e) {
+    showError(e);
+  }
+}
+
+function askRemove(it) {
+  hideMenus();
   if (!it) return;
   confirmDel.value = { id: it.id, text: it.text };
 }
@@ -106,6 +237,8 @@ async function doRemove() {
   if (!target) return;
   try {
     items.value = await invoke("knowledge_delete", { root: proj.root, id: target.id });
+    if (detail.value?.id === target.id) closeDetail();
+    showSnackbar("已删除知识条目");
   } catch (e) {
     showError(e);
   }
@@ -115,9 +248,36 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 </script>
 
 <template>
-  <div class="page kb-page">
+  <div class="page kb-page" :class="{ 'fixed-layout': !!proj.root }">
     <LoadingOverlay :show="loading" label="正在加载知识库…" />
     <PageHeader title="知识库" />
+
+    <!-- 右下角 FAB：主动作（添加条目）在上，辅助动作（刷新）其次 -->
+    <PageFab v-if="proj.root">
+      <m3e-fab
+        variant="primary"
+        :disabled="loading"
+        aria-label="添加知识条目"
+        title="添加知识条目"
+        @click="openAdd"
+      >
+        <span class="material-symbols-rounded" aria-hidden="true">add</span>
+      </m3e-fab>
+      <m3e-fab
+        variant="secondary-container"
+        size="small"
+        :disabled="refreshing"
+        :aria-label="refreshing ? '刷新中' : '刷新知识库'"
+        :title="refreshing ? '刷新中' : '刷新知识库'"
+        @click="load(proj.root, { manual: true })"
+      >
+        <span
+          class="material-symbols-rounded"
+          :class="{ spin: refreshing }"
+          aria-hidden="true"
+        >{{ refreshing ? "progress_activity" : "refresh" }}</span>
+      </m3e-fab>
+    </PageFab>
 
     <EmptyState
       v-if="!proj.root"
@@ -133,107 +293,229 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     </EmptyState>
 
     <template v-else>
-      <p class="kb-intro">
-        存放这个项目的共同规范和共识；每次派发任务都会随任务书交给 Agent 遵守。
-      </p>
-
-      <m3e-card>
-<div class="add-panel">
-        <m3e-textarea
-          class="add-input"
-          label="添加知识库条目"
-          hide-label
-          variant="filled"
-          :rows="2"
-          :value="text"
-          placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
-          @input="text = $event.target.value"
-        ></m3e-textarea>
-        <div class="add-foot">
-          <m3e-filter-chip-set aria-label="条目分类" @change="kind = $event.target.value">
-            <m3e-filter-chip
-              v-for="k in ['norm', 'consensus']"
-              :key="k"
-              :value="k"
-              :selected="kind === k"
-            >
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ KINDS[k].icon }}</span>
-              {{ KINDS[k].label }}
-            </m3e-filter-chip>
-          </m3e-filter-chip-set>
-          <m3e-button
-            class="add-btn"
-            variant="filled"
-            :disabled="!text.trim() || busy"
-            @click="add"
+      <!-- 搜索 / 筛选 / 排序：与任务页一致 -->
+      <div class="kb-tools">
+        <div class="list-tools">
+          <m3e-search-bar
+            class="kb-search"
+            clearable
+            clear-label="清空搜索"
+            @input="search = $event.target.value"
+            @clear="search = ''"
           >
-            <span
-              class="material-symbols-rounded"
-              slot="icon"
-              :class="{ spin: busy }"
-              aria-hidden="true"
-            >{{ busy ? "progress_activity" : "add" }}</span>
-            添加
-          </m3e-button>
+            <span slot="leading" class="material-symbols-rounded kb-search-ic" aria-hidden="true">search</span>
+            <input
+              slot="input"
+              aria-label="搜索知识库"
+              placeholder="搜索规范、共识或来源"
+              :value="search"
+              @input="search = $event.target.value"
+            />
+          </m3e-search-bar>
         </div>
-      </div></m3e-card>
 
-      <div class="kb-bar">
-        <m3e-filter-chip-set aria-label="筛选知识库" @change="filter = $event.target.value">
-          <m3e-filter-chip
-            v-for="f in FILTERS"
-            :key="f.id"
-            :value="f.id"
-            :selected="filter === f.id"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
-            {{ f.label }} · {{ counts[f.id] }}
-          </m3e-filter-chip>
-        </m3e-filter-chip-set>
+        <div class="filter-rows">
+          <div class="chip-row">
+            <m3e-filter-chip-set
+              class="chips"
+              aria-label="按类型筛选知识库"
+              @change="filter = $event.target.value || filter"
+            >
+              <m3e-filter-chip
+                v-for="f in FILTERS"
+                :key="f.id"
+                :value="f.id"
+                :selected="filter === f.id"
+              >
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+                {{ f.label }} · {{ counts[f.id] }}
+              </m3e-filter-chip>
+            </m3e-filter-chip-set>
+          </div>
+          <div class="chip-row">
+            <m3e-filter-chip-set
+              class="chips"
+              aria-label="知识库排序"
+              @change="sortBy = $event.target.value || sortBy"
+            >
+              <m3e-filter-chip
+                v-for="o in SORTS"
+                :key="o.id"
+                :value="o.id"
+                :selected="sortBy === o.id"
+              >
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+                {{ o.label }}
+              </m3e-filter-chip>
+            </m3e-filter-chip-set>
+          </div>
+        </div>
       </div>
 
-      <SectionLabel :title="filter === 'all' ? '全部条目' : KINDS[filter].label">
-        <template #trailing>
-          <StatusChip :tone="shown.length ? 'ok' : 'neutral'">{{ shown.length }}</StatusChip>
-        </template>
-      </SectionLabel>
-
-      <p v-if="!shown.length" class="quiet">
-        {{ filter === "all" ? "知识库还是空的，先写一条项目规范或共识吧" : `暂无${KINDS[filter].label}` }}
-      </p>
-      <m3e-card v-else>
-<div class="list-panel">
-        <TransitionGroup name="list" tag="div" class="klist">
-          <div v-for="it in shown" :key="it.id" class="kitem">
-            <span
-              class="kicon"
-              :class="{ consensus: normKind(it.kind) === 'consensus' }"
-              aria-hidden="true"
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">{{ KINDS[normKind(it.kind)].icon }}</span>
-            </span>
-            <div class="grow">
-              <p class="ktext">{{ it.text }}</p>
-              <span class="tiny">
-                {{ KINDS[normKind(it.kind)].label }} · {{ sourceLabel(it) }} · {{ when(it.created_at) }}
+      <!-- 列表：条目正文最多 3 行，点击打开详情弹窗，右侧「更多」提供操作菜单 -->
+      <div class="kb-list-wrap">
+        <EmptyState
+          v-if="!shown.length"
+          :icon="emptyState.icon"
+          :title="emptyState.title"
+          :sub="emptyState.sub"
+        />
+        <m3e-selection-list
+          v-else
+          variant="segmented"
+          hide-selection-indicator
+          class="kb-list"
+          aria-label="知识库条目"
+          @change="pickItem($event.target.value)"
+        >
+          <m3e-list-option
+            v-for="it in shown"
+            :key="it.id"
+            :value="it.id"
+            :selected="selectedId === it.id"
+            class="kb-item"
+          >
+            <span class="kb-item-top">
+              <span
+                class="kb-kind"
+                :class="{ consensus: normKind(it.kind) === 'consensus' }"
+                aria-hidden="true"
+              >
+                <span class="material-symbols-rounded" aria-hidden="true">{{ KINDS[normKind(it.kind)].icon }}</span>
               </span>
-            </div>
-            <m3e-icon-button aria-label="删除" title="删除" size="extra-small" @click="remove(it)">
-              <span class="material-symbols-rounded" aria-hidden="true">delete</span>
-            </m3e-icon-button>
-          </div>
-        </TransitionGroup>
-      </div></m3e-card>
+              <span class="kb-text">{{ it.text }}</span>
+              <span class="kb-more" @click.stop @keydown.stop>
+                <m3e-icon-button
+                  variant="standard"
+                  size="small"
+                  aria-label="更多操作"
+                  title="更多操作"
+                >
+                  <m3e-menu-trigger :for="`kb-menu-${it.id}`">
+                    <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
+                  </m3e-menu-trigger>
+                </m3e-icon-button>
+              </span>
+            </span>
+            <span slot="supporting-text" class="kb-meta">
+              <span>{{ KINDS[normKind(it.kind)].label }}</span>
+              <span>· {{ sourceLabel(it) }}</span>
+              <span v-if="it.created_at">· {{ when(it.created_at) }}</span>
+            </span>
+          </m3e-list-option>
+        </m3e-selection-list>
+      </div>
 
-      <p class="tiny kb-hint">
-        任务完成时生成的知识候选会显示在对应任务的详情里，确认后才写入知识库。
-      </p>
+      <!-- 条目操作菜单：查看详情 / 编辑 / 转换分类 / 复制为新条目 / 删除 -->
+      <m3e-menu
+        v-for="it in items"
+        :id="`kb-menu-${it.id}`"
+        :key="`kb-menu-${it.id}`"
+        :ref="(el) => setMenu(it.id, el)"
+        position-x="before"
+        position-y="below"
+      >
+        <m3e-menu-item @click="pickItem(it.id)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">visibility</span>
+          查看详情
+        </m3e-menu-item>
+        <m3e-menu-item @click="openEdit(it)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">edit</span>
+          编辑
+        </m3e-menu-item>
+        <m3e-menu-item @click="toggleKind(it)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">swap_horiz</span>
+          {{ normKind(it.kind) === "norm" ? "转为共识" : "转为规范" }}
+        </m3e-menu-item>
+        <m3e-menu-item @click="duplicate(it)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">content_copy</span>
+          复制为新条目
+        </m3e-menu-item>
+        <m3e-menu-gap></m3e-menu-gap>
+        <m3e-menu-item @click="askRemove(it)">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">delete</span>
+          删除
+        </m3e-menu-item>
+      </m3e-menu>
     </template>
 
+    <!-- 详情弹窗：完整内容 -->
+    <AppDialog :open="!!detail" dismissible min-width="480px" max-width="560px" @close="closeDetail">
+      <template #header>
+        <div class="dlg-title">{{ detail ? KINDS[normKind(detail.kind)].label : "知识条目" }}</div>
+        <div v-if="detail" class="dlg-sub">
+          {{ sourceLabel(detail) }}<template v-if="detail.created_at"> · {{ when(detail.created_at) }}</template>
+        </div>
+      </template>
+      <p v-if="detail" class="kb-detail-text">{{ detail.text }}</p>
+      <template #actions>
+        <m3e-button variant="text" @click="closeDetail">关闭</m3e-button>
+        <m3e-button variant="tonal" @click="editFromDetail">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
+          编辑
+        </m3e-button>
+      </template>
+    </AppDialog>
+
+    <!-- 添加 / 编辑弹窗 -->
+    <AppDialog :open="!!editor" dismissible min-width="480px" max-width="560px" @close="editor = null">
+      <template #header>
+        <div class="dlg-title">{{ editor?.base ? "编辑知识条目" : "添加知识条目" }}</div>
+        <div class="dlg-sub">派发任务时随任务书交给 Agent 遵守</div>
+      </template>
+      <div v-if="editor" class="kb-form">
+        <m3e-filter-chip-set
+          aria-label="条目分类"
+          @change="editor.kind = $event.target.value || editor.kind"
+        >
+          <m3e-filter-chip
+            v-for="k in ['norm', 'consensus']"
+            :key="k"
+            :value="k"
+            :selected="editor.kind === k"
+          >
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ KINDS[k].icon }}</span>
+            {{ KINDS[k].label }}
+          </m3e-filter-chip>
+        </m3e-filter-chip-set>
+        <m3e-textarea
+          class="kb-form-text"
+          label="条目内容"
+          hide-label
+          variant="filled"
+          :rows="5"
+          :value="editor.text"
+          placeholder="写一条项目规范或共识，例如：提交前先跑一遍测试"
+          @input="editor.text = $event.target.value"
+        ></m3e-textarea>
+        <p v-if="editor.base" class="tiny kb-form-meta">
+          来源：{{ sourceLabel(editor.base) }}<template v-if="editor.base.created_at"> · 添加于 {{ when(editor.base.created_at) }}</template>
+        </p>
+      </div>
+      <template #actions>
+        <m3e-button variant="text" @click="editor = null">取消</m3e-button>
+        <m3e-button
+          variant="filled"
+          :disabled="!editor?.text?.trim() || saving"
+          @click="saveEditor"
+        >
+          <span
+            class="material-symbols-rounded"
+            slot="icon"
+            :class="{ spin: saving }"
+            aria-hidden="true"
+          >{{ saving ? "progress_activity" : editor?.base ? "save" : "add" }}</span>
+          {{ editor?.base ? "保存" : "添加" }}
+        </m3e-button>
+      </template>
+    </AppDialog>
+
+    <!-- 删除确认 -->
     <AppDialog
       :open="!!confirmDel"
       alert
       dismissible
+      min-width="420px"
       max-width="460px"
       @close="confirmDel = null"
     >
@@ -255,105 +537,227 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 </template>
 
 <style scoped>
-/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
-.quiet {
-  font-size: 14px;
-  line-height: 20px;
-}
-
 .kb-page {
-  max-width: 880px;
+  max-width: 1020px;
 }
 
-.kb-intro {
-  margin: -8px 0 14px;
-  font-size: 14px;
-  line-height: 20px;
+/* 固定布局：页头、搜索与筛选不动，列表独立滚动（与任务页一致） */
+.kb-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.kb-page.fixed-layout > * {
+  flex: none;
+}
+
+/* 列表占据剩余高度，独立滚动 */
+.kb-page.fixed-layout > .kb-list-wrap {
+  flex: 1 1 0;
+}
+
+.kb-list-wrap {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 14px;
+}
+
+@media (max-width: 820px) {
+  .kb-page.fixed-layout {
+    height: auto;
+    display: block;
+    overflow: visible;
+    padding-bottom: 64px;
+  }
+
+  .kb-page.fixed-layout .kb-list-wrap {
+    overflow: visible;
+    padding-bottom: 0;
+  }
+}
+
+/* 列表工具区：搜索行 + 分类筛选一行 + 排序一行 */
+.kb-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-search {
+  flex: 1;
+  min-width: 0;
+  --m3e-search-bar-container-color: var(--surface-container-high);
+  --m3e-search-bar-container-height: 48px;
+}
+
+.kb-search-ic {
+  font-size: 22px;
   color: var(--on-surface-variant);
 }
 
-.add-panel {
+.filter-rows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+  gap: 8px;
+  min-width: 0;
 }
 
-.add-input {
-  --m3e-form-field-container-color: var(--surface-container-highest);
-}
-
-.add-foot {
+.chip-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
 
-.add-btn {
+.chip-row .chips {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 知识列表：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
+.kb-list {
   flex: none;
+  overflow: visible;
+  --m3e-segmented-list-segment-gap: 6px;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+  --m3e-list-item-one-line-top-space: 10px;
+  --m3e-list-item-one-line-bottom-space: 10px;
+  --m3e-list-item-two-line-top-space: 10px;
+  --m3e-list-item-two-line-bottom-space: 10px;
+  --m3e-list-item-three-line-top-space: 10px;
+  --m3e-list-item-three-line-bottom-space: 10px;
+  --m3e-list-item-one-line-height: 0px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-three-line-height: 0px;
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+  --m3e-list-item-between-space: 10px;
 }
 
-.kb-bar {
-  margin-top: 14px;
+.kb-item {
+  flex: none;
+  cursor: pointer;
 }
 
-.list-panel {
-  display: block;
-  padding: 10px;
-}
-
-.klist {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.kitem {
+.kb-item-top {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  transition: background var(--spring-effects);
+  gap: 8px;
+  min-width: 0;
 }
 
-.kitem:hover {
-  background: var(--surface-container-high);
-}
-
-.kicon {
+.kb-kind {
   flex: none;
-  width: 28px;
-  height: 28px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--r-sm);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
+  width: 22px;
+  height: 22px;
+  margin-top: -1px;
+  line-height: 1;
+  border-radius: 999px;
+  color: var(--primary);
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.kicon .material-symbols-rounded {
-  font-size: 18px;
+.kb-kind.consensus {
+  color: var(--tertiary);
 }
 
-.kicon.consensus {
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
+.kb-kind .material-symbols-rounded {
+  font-size: 14px;
 }
 
-.ktext {
-  margin: 0 0 3px;
+/* 条目正文最多显示 3 行，完整内容点开弹窗查看 */
+.kb-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
   font-size: 14px;
   line-height: 20px;
+}
+
+.kb-more {
+  flex: none;
+  display: inline-flex;
+  margin: -6px -8px -6px 0;
+}
+
+.kb-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 详情弹窗正文 */
+.kb-detail-text {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-lowest);
+  font-size: 14px;
+  line-height: 20px;
+  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }
 
-.kb-hint {
-  margin-top: 14px;
+/* 添加 / 编辑弹窗 */
+.kb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kb-form-text {
+  --m3e-form-field-container-color: var(--surface-container-highest);
+}
+
+.kb-form-meta {
+  margin: 0;
+}
+
+.del-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
 }
 
 .spin {
@@ -370,13 +774,5 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   .spin {
     animation: none;
   }
-}
-.del-text {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-  word-break: break-word;
-  user-select: text;
 }
 </style>
