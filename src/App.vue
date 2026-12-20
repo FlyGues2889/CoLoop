@@ -94,18 +94,6 @@ function openTask(id) {
 provide("openTask", openTask);
 provide("taskFocus", taskFocus);
 
-/* ---- 侧边栏展开 / 收起（持久化在本机） ---- */
-const railCollapsed = ref(false);
-try {
-  railCollapsed.value = localStorage.getItem("coloop.railCollapsed") === "1";
-} catch (_) {}
-function toggleRail() {
-  railCollapsed.value = !railCollapsed.value;
-  try {
-    localStorage.setItem("coloop.railCollapsed", railCollapsed.value ? "1" : "0");
-  } catch (_) {}
-}
-
 /* ---- 项目状态：应用以项目为主导，标题栏即项目选择器 ---- */
 function metaOf(info) {
   return info ? { name: info.name, branch: info.branch, is_git: info.is_git } : null;
@@ -173,8 +161,9 @@ const tabs = [
   { id: "agents", label: "Agent", icon: "smart_toy" },
   { id: "branches", label: "分支", icon: "call_split" },
   { id: "knowledge", label: "知识库", icon: "library_books" },
-  { id: "settings", label: "设置", icon: "settings" },
 ];
+/* 设置固定在侧边栏底部，不占用主导航分组 */
+const settingsTab = { id: "settings", label: "设置", icon: "settings" };
 
 /* 活跃会话：已派发、还没跑完的任务会话（执行中）。任务 / 分支标签各显示一个角标 */
 const activeSessions = computed(() =>
@@ -354,8 +343,8 @@ onUnmounted(() => {
     </header>
 
     <div class="app">
-      <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器，可收起为紧凑轨道 -->
-      <aside class="rail" :class="{ collapsed: railCollapsed }">
+      <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器 -->
+      <aside class="rail">
         <div class="rail-top">
           <button
             ref="projBtn"
@@ -364,7 +353,6 @@ onUnmounted(() => {
             :aria-label="`选择项目：${curName}`"
             :aria-expanded="pickerOpen"
             aria-haspopup="menu"
-            :title="railCollapsed ? curName : undefined"
             @click="togglePicker"
           >
             <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
@@ -407,17 +395,12 @@ onUnmounted(() => {
           </m3e-menu>
         </div>
 
-        <m3e-nav-rail
-          class="rail-nav"
-          :mode="railCollapsed ? 'compact' : 'expanded'"
-          aria-label="主导航"
-        >
+        <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="主导航">
           <m3e-nav-item
             v-for="t in tabs"
             :id="`nav-${t.id}`"
             :key="t.id"
             :selected="tab === t.id"
-            :title="railCollapsed ? t.label : undefined"
             @click="tab = t.id"
           >
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
@@ -435,18 +418,17 @@ onUnmounted(() => {
           {{ badgeOf(t.id) }}
         </m3e-badge>
 
-        <div class="rail-foot">
-          <button
-            class="rail-toggle"
-            :aria-label="railCollapsed ? '展开侧边栏' : '收起侧边栏'"
-            :title="railCollapsed ? '展开侧边栏' : '收起侧边栏'"
-            :aria-expanded="!railCollapsed"
-            @click="toggleRail"
+        <m3e-nav-rail class="rail-nav rail-bottom" mode="expanded" aria-label="设置">
+          <m3e-nav-item
+            :id="`nav-${settingsTab.id}`"
+            :selected="tab === settingsTab.id"
+            @click="tab = settingsTab.id"
           >
-            <span class="material-symbols-rounded" aria-hidden="true">{{ railCollapsed ? "menu" : "menu_open" }}</span>
-            <span v-if="!railCollapsed" class="rail-toggle-label">收起侧边栏</span>
-          </button>
-        </div>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ settingsTab.icon }}</span>
+            <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ settingsTab.icon }}</span>
+            {{ settingsTab.label }}
+          </m3e-nav-item>
+        </m3e-nav-rail>
       </aside>
 
       <main class="stage">
@@ -592,7 +574,7 @@ onUnmounted(() => {
   background: var(--surface);
 }
 
-/* 展开式导航轨道：surface container 色，无分隔线；可收起为紧凑轨道 */
+/* 展开式导航轨道：surface container 色，无分隔线 */
 .rail {
   width: var(--rail-w, 236px);
   flex: none;
@@ -600,80 +582,11 @@ onUnmounted(() => {
   flex-direction: column;
   padding: 16px 12px 18px;
   background: var(--surface-container);
-  transition: width var(--dur-effects) var(--ease-effects), padding var(--dur-effects) var(--ease-effects);
   overflow: hidden;
-}
-
-.rail.collapsed {
-  width: 84px;
-  padding: 16px 10px 18px;
-  align-items: stretch;
 }
 
 .rail-top {
   margin-bottom: 14px;
-}
-
-.rail.collapsed .proj-btn {
-  justify-content: center;
-  padding: 10px 0;
-  gap: 0;
-}
-
-.rail.collapsed .proj-text,
-.rail.collapsed .caret {
-  display: none;
-}
-
-/* 底部收起 / 展开按钮 */
-.rail-foot {
-  flex: none;
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--outline-variant);
-}
-
-.rail-toggle {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 13px;
-  font-weight: 500;
-  text-align: left;
-  transition:
-    background var(--spring-effects),
-    color var(--spring-effects);
-}
-
-.rail-toggle:hover {
-  background: var(--surface-container-high);
-  color: var(--on-surface);
-}
-
-.rail-toggle:active {
-  background: var(--surface-container-highest);
-}
-
-.rail-toggle .material-symbols-rounded {
-  font-size: 20px;
-}
-
-.rail.collapsed .rail-toggle {
-  justify-content: center;
-  padding: 0;
-}
-
-.rail-toggle-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* 项目选择器：标题栏 + 项目切换 */
@@ -791,18 +704,17 @@ onUnmounted(() => {
 
 .rail-nav {
   --m3e-nav-rail-expanded-width: 100%;
-  --m3e-nav-rail-compact-width: 100%;
   --m3e-nav-rail-top-space: 0;
   --m3e-nav-rail-bottom-space: 0;
   --m3e-nav-rail-inline-padding: 0;
   --m3e-nav-bar-container-color: transparent;
   --m3e-nav-rail-expanded-item-height: 48px;
-  flex: 1;
-  min-height: 0;
+  flex: none;
 }
 
-.rail.collapsed .rail-nav {
-  --m3e-nav-rail-compact-min-height: 0;
+/* 设置入口贴底：由剩余空间的自动外边距顶到侧边栏底部 */
+.rail-bottom {
+  margin-top: auto;
 }
 
 /* 移除项目确认弹窗正文 */
@@ -811,12 +723,6 @@ onUnmounted(() => {
   font-size: 13px;
   line-height: 20px;
   color: var(--on-surface-variant);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rail {
-    transition: none;
-  }
 }
 
 /* 内容区舞台：不滚动，承载滚动区 .main 与加载遮罩（遮罩绝对定位铺满舞台） */

@@ -12,6 +12,7 @@ import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import { sectorLabel } from "../sectorLayout.js";
 
 
 
@@ -234,12 +235,7 @@ const tree = computed(() => {
       })
       .map((s) => ({
         s,
-        label:
-          s.dir === "."
-            ? ".\\"
-            : s.name === g.name && g.sectors.length > 1
-            ? "直属"
-            : s.name,
+        label: sectorLabel(s, info.value.sectors),
         agents: sectorAgents.value[s.id] || [],
       }));
     return { ...g, kids, single: g.sectors.length === 1 };
@@ -259,6 +255,7 @@ const tree = computed(() => {
 });
 
 const detailAgents = computed(() => (detail.value ? sectorAgents.value[detail.value.id] || [] : []));
+const detailLabel = computed(() => sectorLabel(detail.value, info.value?.sectors));
 
 function pct(l) {
   return Math.max(3, Math.round((l.share || 0) * 100)) + "%";
@@ -602,11 +599,11 @@ onUnmounted(() => {
       :open="!!detail"
       dismissible
       max-width="540px"
-      :aria-label="detail ? `${detail.dir === '.' ? '.\\' : detail.name} 板块详情` : ''"
+      :aria-label="detail ? `${detailLabel} 板块详情` : ''"
       @close="detail = null"
     >
       <template #header>
-        <div class="dlg-title">{{ detail ? (detail.dir === "." ? ".\\" : detail.name) : "" }}</div>
+        <div class="dlg-title">{{ detail ? detailLabel : "" }}</div>
         <div class="dlg-sub">
           {{
             detail

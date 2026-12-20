@@ -371,6 +371,29 @@ pub struct MergeResult {
     pub merged: bool,
     pub commit: String,
     pub message: String,
+    /// 分支没有任何领先主分支的提交（已包含在主分支里），合并即清理
+    #[serde(default)]
+    pub already_merged: bool,
+}
+
+/// 分支领先主分支的提交数（0 表示已包含在主分支中）
+pub fn branch_ahead(root: &Path, branch: &str) -> u64 {
+    let root = clean_root(root);
+    let main = detect_main(&root, &current_branch(&root));
+    git_run(&root, &["rev-list", "--count", &format!("{main}..{branch}")])
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+/// 分支是否还存在
+pub fn branch_exists(root: &Path, branch: &str) -> bool {
+    let root = clean_root(root);
+    git_run(
+        &root,
+        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
+    )
+    .is_ok()
 }
 
 /// 把任务分支合并进主分支：要求当前在主分支且工作区干净；有冲突则拒绝，不产生半合并状态
@@ -397,10 +420,7 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             }
         ));
     }
-    let ahead = git_run(&root, &["rev-list", "--count", &format!("{main}..{branch}")])
-        .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+    let ahead = branch_ahead(&root, branch);
     if ahead == 0 {
         let hash = git_run(&root, &["rev-parse", "--short", "HEAD"])
             .map(|s| s.trim().to_string())
@@ -410,6 +430,7 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             merged: true,
             commit: hash.clone(),
             message: format!("{branch} 已包含在 {main} 中，没有新提交可合并（{hash}）"),
+            already_merged: true,
         });
     }
     let msg = if message.trim().is_empty() {
@@ -441,6 +462,7 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
                 merged: true,
                 commit: hash.clone(),
                 message: format!("已合并 {branch} 到 {main}（{hash}）"),
+                already_merged: false,
             })
         }
         Err(e) => {
@@ -450,14 +472,73 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
     }
 }
 
-/// 合并后清理任务 worktree 与已合并分支
+/// 合并后清理任务 worktree 与分支。
+///
+/// Windows 上 worktree 目录可能被仍在运行的进程占用而删不掉：这时让 git 清掉 worktree 登记、
+/// 必要时把残留 worktree 的 HEAD 摘离分支（detached），保证已合并的分支一定能删掉，
+/// 清理结果如实写进返回值（有失败项会带「未能」）。
 pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> String {
     let root = clean_root(root);
-    let wt_s = path_string(worktree);
-    let _ = git_run(&root, &["worktree", "remove", "--force", &wt_s]);
-    let _ = git_run(&root, &["worktree", "prune"]);
-    let _ = git_run(&root, &["branch", "-d", branch]);
-    "已清理任务 worktree 与分支".to_string()
+    let mut notes: Vec<String> = vec![];
+    let target = worktree_of(&root, branch)
+        .filter(|p| p.exists())
+        .or_else(|| {
+            let p = PathBuf::from(worktree);
+            if p.exists() { Some(p) } else { None }
+        })
+        .or_else(|| worktree_of(&root, branch));
+
+    if let Some(wt) = &target {
+        let wt_s = path_string(wt);
+        let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
+        let removed = git_run(&root, &["worktree", "remove", "--force", "--force", &wt_s]).is_ok();
+        let _ = git_run(&root, &["worktree", "prune"]);
+        if removed && !wt.exists() {
+            notes.push(format!("已移除 worktree {}", wt.display()));
+        } else if worktree_of(&root, branch).is_some() && wt.exists() {
+            // 目录被占用删不掉时，把 worktree 从分支摘离，分支就不再被它占用
+            if git_run(wt, &["checkout", "--quiet", "--detach", "HEAD"]).is_ok() {
+                let _ = git_run(&root, &["worktree", "prune"]);
+                notes.push("worktree 目录暂被占用，已摘离分支".to_string());
+            }
+        }
+    } else {
+        let _ = git_run(&root, &["worktree", "prune"]);
+    }
+
+    if branch_exists(&root, branch) {
+        let del = git_run(&root, &["branch", "-d", branch])
+            .or_else(|_| git_run(&root, &["branch", "-D", branch]));
+        match del {
+            Ok(_) => notes.push(format!("已删除分支 {branch}")),
+            Err(e) => notes.push(format!("分支 {branch} 未能删除：{}", e.trim())),
+        }
+    }
+    if notes.is_empty() {
+        "已清理任务 worktree 与分支".to_string()
+    } else {
+        notes.join("；")
+    }
+}
+
+/// 清理已合并且不再领先主分支的分支：挂有 worktree 时一并移除，再安全删除分支
+pub fn cleanup_merged_branch(root: &Path, branch: &str) -> String {
+    let root = clean_root(root);
+    if !branch_exists(&root, branch) {
+        return String::new();
+    }
+    if current_branch(&root) == branch {
+        return format!("{branch} 是当前所在分支，未删除");
+    }
+    if let Some(wt) = worktree_of(&root, branch) {
+        return cleanup_task_worktree(&root, branch, &wt);
+    }
+    match git_run(&root, &["branch", "-d", branch])
+        .or_else(|_| git_run(&root, &["branch", "-D", branch]))
+    {
+        Ok(_) => format!("已删除分支 {branch}"),
+        Err(e) => format!("分支 {branch} 未能删除：{}", e.trim()),
+    }
 }
 
 /// 找到某个分支挂载的 worktree 路径（没有则 None）
@@ -489,9 +570,18 @@ pub fn delete_branch(root: &Path, branch: &str, force: bool) -> Result<String, S
     }
     let mut notes: Vec<String> = vec![];
     if let Some(wt) = worktree_of(&root, branch) {
-        let _ = git_run(&root, &["worktree", "remove", "--force", &path_string(&wt)]);
+        let wt_s = path_string(&wt);
+        let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
+        let _ = git_run(&root, &["worktree", "remove", "--force", "--force", &wt_s]);
         let _ = git_run(&root, &["worktree", "prune"]);
-        notes.push(format!("已移除 worktree {}", wt.display()));
+        if worktree_of(&root, branch).is_some() && wt.exists() {
+            // 目录被占用删不掉：把 HEAD 摘离分支，让分支至少可以删除
+            let _ = git_run(&wt, &["checkout", "--quiet", "--detach", "HEAD"]);
+            let _ = git_run(&root, &["worktree", "prune"]);
+            notes.push(format!("worktree 目录暂被占用，已摘离分支 {}", wt.display()));
+        } else {
+            notes.push(format!("已移除 worktree {}", wt.display()));
+        }
     }
     let flag = if force { "-D" } else { "-d" };
     git_run(&root, &["branch", flag, branch]).map_err(|e| {
@@ -580,8 +670,20 @@ mod tests {
         // 已合并的分支（不领先主分支）再次合并应直接成功，便于清理残留分支
         let again = branch_merge(&repo, &branch_b, "").unwrap();
         assert!(again.merged);
+        assert!(again.already_merged);
         assert!(again.message.contains("已包含"), "msg: {}", again.message);
-        cleanup_task_worktree(&repo, &branch_b, &wt_b);
+        let note = cleanup_merged_branch(&repo, &branch_b);
+        assert!(note.contains("已删除分支"), "note: {note}");
+        assert!(!branch_exists(&repo, &branch_b));
+        assert!(!wt_b.exists(), "worktree 目录应被移除");
+
+        // 普通分支（没有关联任务）不领先主分支：合并不产生新提交，清理能删掉分支
+        g(&repo, &["branch", "feature/noop", "main"]);
+        let noop = branch_merge(&repo, "feature/noop", "").unwrap();
+        assert!(noop.merged && noop.already_merged);
+        let note = cleanup_merged_branch(&repo, "feature/noop");
+        assert!(note.contains("已删除分支"), "note: {note}");
+        assert!(!branch_exists(&repo, "feature/noop"));
 
         // 任务 C、D 改同一行 → 冲突
         let (branch_c, wt_c) =
@@ -622,13 +724,5 @@ mod tests {
         assert!(delete_branch(&repo, "main", true).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
-    }
-
-    fn branch_exists(repo: &Path, branch: &str) -> bool {
-        git_run(
-            repo,
-            &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
-        )
-        .is_ok()
     }
 }

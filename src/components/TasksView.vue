@@ -13,7 +13,7 @@ import MetaList from "./MetaList.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
-import { buildSectorBlocks } from "../sectorLayout.js";
+import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
@@ -374,7 +374,7 @@ function agentName(id) {
 }
 
 function sectorName(id) {
-  return info.value?.sectors?.find((s) => s.id === id)?.name || id;
+  return sectorDisplayName(info.value?.sectors, id) || id;
 }
 
 function taskSectors(t) {

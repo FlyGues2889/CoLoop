@@ -10,9 +10,9 @@ use coloop_core::check::{
     check_agent, data_dir, load_check_record, save_check_record, setup_env, AgentCheck, CheckRecord,
 };
 use coloop_core::gitops::{
-    branch_merge, branch_precheck, cleanup_task_worktree, commit_paths, commit_task_worktree,
-    delete_branch, dirty_paths, ensure_task_worktree, is_git_repo, isolation_dir, isolation_root,
-    worktree_of, CommitOutcome, MergeResult, PrecheckResult,
+    branch_ahead, branch_merge, branch_precheck, cleanup_merged_branch, commit_paths,
+    commit_task_worktree, delete_branch, dirty_paths, ensure_task_worktree, is_git_repo,
+    isolation_dir, isolation_root, CommitOutcome, MergeResult, PrecheckResult,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
 use coloop_core::memory::{self, MemoryPatch, ProjectMemory};
@@ -910,7 +910,7 @@ async fn task_propose(
             "- id: {} | 名称: {} | 路径: {} | 文件数: {}\n",
             s.id,
             s.name,
-            if s.dir == "." { ".\\（根目录直属文件）" } else { s.dir.as_str() },
+            if s.dir == "." { ".\\（根目录文件）" } else { s.dir.as_str() },
             s.files
         ));
     }
@@ -1146,7 +1146,7 @@ async fn task_dispatch_impl(
             .iter()
             .map(|d| {
                 if d == "." {
-                    ".\\（根目录直属文件）".to_string()
+                    ".\\（根目录文件）".to_string()
                 } else {
                     format!("`{d}`")
                 }
@@ -1539,8 +1539,11 @@ async fn task_merge(
         if t.status != "review" {
             return Err(format!("只有「待审查」的任务可以合并（当前：{}）", t.status));
         }
-        if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
-            return Err(reason);
+        // 没有领先主分支的提交（已包含/无改动）时直接清理，不再跑测试门禁
+        if branch_ahead(&root_p, &branch) > 0 {
+            if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
+                return Err(reason);
+            }
         }
 
         // 合并前先把 CoLoop 自己的状态文件提交掉，否则主工作区永远是脏的
@@ -1549,9 +1552,10 @@ async fn task_merge(
             return Err(dirty_hint(&left));
         }
 
-        let m = branch_merge(&root_p, &branch, &format!("merge task({}): {}", t.id, t.title))?;
-        if let Some(wt) = &t.worktree {
-            cleanup_task_worktree(&root_p, &branch, Path::new(wt));
+        let mut m = branch_merge(&root_p, &branch, &format!("merge task({}): {}", t.id, t.title))?;
+        let cleanup_note = cleanup_merged_branch(&root_p, &branch);
+        if (m.already_merged || cleanup_note.contains("未能")) && !cleanup_note.is_empty() {
+            m.message = format!("{}；{}", m.message, cleanup_note);
         }
         t.status = "merged".to_string();
         t.note = Some(m.message.clone());
@@ -1643,9 +1647,13 @@ async fn branch_merge_run(
         if !is_git_repo(&root_p) {
             return Err("当前项目不是 Git 仓库".to_string());
         }
-        if let Some(task) = task_of_branch(&root_p, &branch) {
-            if let Some(reason) = taskmeta::gate_block_reason(&root_p, &task, &branch) {
-                return Err(reason);
+        let is_task_branch = task_of_branch(&root_p, &branch).is_some();
+        // 不领先主分支（已包含/无改动）的分支合并即清理，不再要求重跑测试门禁
+        if is_task_branch && branch_ahead(&root_p, &branch) > 0 {
+            if let Some(task) = task_of_branch(&root_p, &branch) {
+                if let Some(reason) = taskmeta::gate_block_reason(&root_p, &task, &branch) {
+                    return Err(reason);
+                }
             }
         }
         let left = commit_state_files(&root_p, &branch)?;
@@ -1653,19 +1661,21 @@ async fn branch_merge_run(
             return Err(dirty_hint(&left));
         }
         // 预检 → 合并；冲突时 branch_merge 直接返回错误，主工作区保持干净
-        let m = branch_merge(&root_p, &branch, &format!("merge {branch}"))?;
+        let mut m = branch_merge(&root_p, &branch, &format!("merge {branch}"))?;
+
+        // 任务分支合并后清理 worktree 与分支；普通分支只在不领先（没有新提交可合并）时顺手清理
+        let cleanup_note = if is_task_branch || m.already_merged {
+            cleanup_merged_branch(&root_p, &branch)
+        } else {
+            String::new()
+        };
+        if (m.already_merged || cleanup_note.contains("未能")) && !cleanup_note.is_empty() {
+            m.message = format!("{}；{}", m.message, cleanup_note);
+        }
 
         let mut t = task_of_branch(&root_p, &branch);
         let mut cascaded = Vec::new();
         if let Some(task) = t.as_mut() {
-            let wt = task
-                .worktree
-                .clone()
-                .map(PathBuf::from)
-                .or_else(|| worktree_of(&root_p, &branch));
-            if let Some(wt) = wt {
-                cleanup_task_worktree(&root_p, &branch, &wt);
-            }
             task.status = "merged".to_string();
             task.worktree = None;
             task.note = Some(m.message.clone());
