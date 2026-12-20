@@ -194,6 +194,15 @@ function onFocusChange(e) {
   const id = e.target?.dataset?.focus;
   if (id) toggleFocus(id);
 }
+function onLayerChange(e) {
+  const layer = e.target?.dataset?.layer;
+  if (layer === "coupling") showCoupling.value = !showCoupling.value;
+  else if (layer === "heat") showHeat.value = !showHeat.value;
+}
+function onWidthChange(e) {
+  const id = e.target?.dataset?.width;
+  if (id) widthMode.value = id;
+}
 
 /* 焦点模式 / 实时施工 */
 const runningTasks = computed(() => tasks.value.filter((t) => t.status === "running"));
@@ -880,44 +889,68 @@ function staleHint() {
           </m3e-button>
         </div>
         <div class="layer-row">
-          <button
-            type="button"
-            class="tchip"
-            :class="{ on: showCoupling }"
-            :aria-pressed="showCoupling"
-            title="悬停板块时高亮常一起改的板块并连线（git 共变提交 + 任务 refs）"
-            @click="showCoupling = !showCoupling"
+          <m3e-button-group
+            class="layer-group"
+            variant="connected"
+            size="extra-small"
+            multi
+            aria-label="地图图层"
+            @change="onLayerChange"
           >
-            <span class="material-symbols-rounded" aria-hidden="true">hub</span>关联
-          </button>
-          <button
-            type="button"
-            class="tchip"
-            :class="{ on: showHeat }"
-            :aria-pressed="showHeat"
-            title="按近 7 / 30 天提交给卡片加热度色层"
-            @click="showHeat = !showHeat"
+            <m3e-button
+              variant="tonal"
+              size="extra-small"
+              toggle
+              data-layer="coupling"
+              :selected="showCoupling"
+              title="悬停板块时高亮常一起改的板块并连线（git 共变提交 + 任务 refs）"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">hub</span>
+              关联
+            </m3e-button>
+            <m3e-button
+              variant="tonal"
+              size="extra-small"
+              toggle
+              data-layer="heat"
+              :selected="showHeat"
+              title="按近 7 / 30 天提交给卡片加热度色层"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">local_fire_department</span>
+              活跃度
+            </m3e-button>
+          </m3e-button-group>
+          <m3e-button-group
+            class="width-group"
+            variant="connected"
+            size="extra-small"
+            aria-label="卡片宽度编码"
+            @change="onWidthChange"
           >
-            <span class="material-symbols-rounded" aria-hidden="true">local_fire_department</span>活跃度
-          </button>
-          <span class="seg" role="group" aria-label="卡片宽度编码">
-            <button
+            <m3e-button
               v-for="m in WIDTH_MODES"
               :key="m.id"
-              type="button"
-              class="seg-btn"
-              :class="{ on: widthMode === m.id }"
+              variant="tonal"
+              size="extra-small"
+              toggle
+              :data-width="m.id"
+              :selected="widthMode === m.id"
               :title="`卡片宽度按${m.label}编码`"
-              @click="widthMode = m.id"
             >
               {{ m.label }}
-            </button>
-          </span>
+            </m3e-button>
+          </m3e-button-group>
           <span class="grow"></span>
-          <button type="button" class="tchip" title="地图快照对比与导出" @click="snapOpen = true">
-            <span class="material-symbols-rounded" aria-hidden="true">compare</span>快照
+          <m3e-button
+            variant="tonal"
+            size="extra-small"
+            title="地图快照对比与导出"
+            @click="snapOpen = true"
+          >
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">compare</span>
+            快照
             <span v-if="snapshots.length" class="fcnt">{{ snapshots.length }}</span>
-          </button>
+          </m3e-button>
         </div>
       </div>
 
@@ -1214,23 +1247,9 @@ function staleHint() {
   gap: 6px;
 }
 
-.tchip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 32px;
-  padding: 0 11px;
-  border: none;
-  border-radius: var(--r-full);
-  background: var(--surface-container-lowest);
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 16px;
-  transition: background var(--dur-effects) var(--ease-effects),
-    color var(--dur-effects) var(--ease-effects);
-}
-
-.focus-group {
+.focus-group,
+.layer-group,
+.width-group {
   --m3e-button-extra-small-container-height: 32px;
   --m3e-button-extra-small-leading-space: 8px;
   --m3e-button-extra-small-trailing-space: 8px;
@@ -1262,44 +1281,6 @@ function staleHint() {
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
-}
-
-.tchip .material-symbols-rounded {
-  font-size: 15px;
-}
-
-.tchip:hover {
-  background: var(--surface-container-highest);
-}
-
-.tchip.on {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-weight: 600;
-}
-
-.seg {
-  display: inline-flex;
-  padding: 2px;
-  border-radius: var(--r-full);
-  background: var(--surface-container-lowest);
-}
-
-.seg-btn {
-  height: 28px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--r-full);
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.seg-btn.on {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
-  font-weight: 600;
 }
 
 .grow {
