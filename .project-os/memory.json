@@ -5,7 +5,7 @@
     "doubao": {
       "model": null,
       "thought_config_id": "effort",
-      "thought_level": "max"
+      "thought_level": "xhigh"
     },
     "opencode": {
       "model": null,
@@ -14,8 +14,15 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "fixed",
-  "sectors": [],
+  "sector_mode": "agent",
+  "sectors": [
+    "src-components",
+    "src-composables",
+    "src",
+    "src-tauri",
+    "crates-coloop-core"
+  ],
+  "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797747159
+  "updated_at": 1797751329
 }

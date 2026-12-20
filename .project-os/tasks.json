@@ -1,5 +1,102 @@
 [
   {
+    "id": "t-9252b497",
+    "title": "板块地图的新想法",
+    "goal": "关注模式（最值得先做）​：地图顶部加筛选层——执行中 / 待审查 / 有未提交 / 有冲突 / 门禁失败 / 久未触碰；非关注板块降噪变淡。让地图从“浏览图”变成“今天该看哪”的入口。\n从地图直接派活 + 沙箱边界可视化：在地图上点选板块（或卡片“在此板块新建任务”），直接带入新建任务弹窗的板块选择；派发后在卡片上标出“Agent 可写范围”，其余板块置灰，把安全链路做成看得见的边界。\n板块下钻与面包屑：现在只按顶层目录分组，src 里的子目录都压在一组里。点分组可放大进入下一层（项目 › src › components），配面包屑返回；根目录不再占一张卡，改成底部/侧边“直属文件”入口。\n关联层（隐藏耦合）​：加“关联”开关，用 git log --name-only 统计板块间同次提交的共同变更频次，悬停某板块时给常一起改的板块连线/加权；再叠加任务 refs 依赖关系。能看到“哪些板块其实是一体”，也能反推合并/拆分。\n活跃度与健康层：按近 7/30 天提交或任务数给卡片加热度/冷却色层；叠加门禁失败、未提交、进行中、久未改动（冷区）标记；卡片宽度可切换按文件数 / 字节 / 活跃度编码。\n板块职责卡 + 知识绑定：给板块写一句职责/边界/禁区；知识条目增加 sector_id，任务完成自动关联板块并在卡片显示“约定 N 条”；派发时只注入相关板块的约定，板块大改后旧知识标“待复核”。\n自定义板块（落 .project-os/sectors.json）​：Sector.inferred 已预留；支持重命名、合并（如 src/assets + public）、忽略（legacy/）、跨目录虚拟板块（把测试、文档、配置归为“工程基建”）、置顶/图标/颜色。\n板块时间线：点开板块弹窗加“历史”页签：经手任务、合并提交、改动文件、关联知识按时间排；活动页支持按板块过滤；卡片可直接跳该板块的任务筛选结果。\n地图快照对比：保存每次扫描快照，展示新增/删除/改名板块、体积变化、首次被某 AI 经手的板块；可导出 SVG/Markdown 项目地图放进 README。\n实时施工态：结合已有 task-event 流，执行中的板块卡片显示当前工具/阶段与耗时，点击直达实时事件面板；完成后短暂标记“新合并”。",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "xhigh",
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "src-composables",
+      "src",
+      "src-tauri",
+      "crates-coloop-core"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "src-composables",
+        "src",
+        "src-tauri",
+        "crates-coloop-core"
+      ],
+      "raw": "[\"src-components\",\"src-composables\",\"src\",\"src-tauri\",\"crates-coloop-core\"]",
+      "at": 1797751250
+    },
+    "status": "running",
+    "created_at": 1797751240,
+    "updated_at": 1797751331,
+    "session_id": null,
+    "branch": "task/src-components/t-9252b497",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9252b497",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-92501b96",
+    "title": "任务的详细信息卡片不要添加内容，本来的空间就不多 并且检查所…",
+    "goal": "任务的详细信息卡片不要添加内容，本来的空间就不多\n\n并且检查所有按钮和图标按钮，有outlined变体。一个操作组只有一个filled主操作，一个tonal次要操作，一个outlined次要操作和其它操作。数量视情况而定，你需要自行评估\n\n为申请跨出板块限制增加权限弹窗",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": "effort",
+    "thought_level": "max",
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "src-tauri"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "src-tauri"
+      ],
+      "raw": "[\"src-components\",\"src-tauri\"]",
+      "at": 1797751216
+    },
+    "status": "review",
+    "created_at": 1797751208,
+    "updated_at": 1797752553,
+    "session_id": "003db0c1-5f1a-4f52-a475-d2273548c5dc",
+    "branch": "task/src-components/t-92501b96",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-92501b96",
+    "note": "已提交 10 个改动文件到 task/src-components/t-92501b96；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-92501b96",
+    "last_reply": "完成了，三部分改动如下：\n\n**1. 跨出板块限制权限弹窗**\n- `src-tauri/src/session.rs`：路径超出板块范围时，不再直接拒绝，改为走询问流程；策略本身拒绝（如 `.project-os` 写入）和自检模式仍保持拒绝。校验通过后，审计记录会标注「跨出板块限制：…」。\n- `src-tauri/src/lib.rs`：权限请求事件新增 `sectorOutside` 和 `sectorReason` 字段，系统通知标题会区分「跨出板块申请」。\n- `src/components/PermissionDialog.vue`：跨板块请求显示「跨出板块申请」标题和板块范围警告，操作仍为 拒绝 / 本会话无限制 / 允许一次；弹窗由 App 全局挂载，**没有往任务详情卡片里加任何内容**。无人值守或已选「本会话无限制」时仍自动放行。\n\n**2. 按钮与图标按钮层级**\n按「一个操作组至多一个 filled 主操作、一个 tonal 次要操作、一个 outlined 次要操作，其余为 text/standard」统一梳理：\n- **TasksView**：详情操作行去掉大量 tonal 图标按钮。主操作保持 filled，继续会话或取消执行占 tonal，合并到主分支用 outlined，提交、标记完成、事件流、归档、编辑、删除改为 standard；派发弹窗「重新评估」、板块提案「重新评估」、放弃解决、清空已归档改为 outlined；知识候选改为 filled「存规范」+ tonal「存共识」+ text「忽略」。\n- **BranchesView**：分支操作行（filled 合并 / tonal 标记完成 / outlined 删除分支 / text 去任务）、门禁行（tonal 运行测试 / outlined 配置命令）、冲突解决区（filled 手动解决 / outlined 关闭临时 worktree / outlined 放弃解决）、历史操作行（filled 去任务 / tonal 标记完成）、删除弹窗（filled 安全删除 / outlined 强制删除）、门禁弹窗「保存」按是否有「保存并运行」自适应 filled/tonal。\n- **AgentsView / KnowledgeView / SecurityView / SettingsView**：卡片内唯一主操作（自检、编辑、生成模板、保存）改为 filled，辅助图标显式用 standard。\n\n**验证**：`cargo check`、`cargo test --lib`（7 passed）和前端 Vite 构建均通过。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src-tauri/src/lib.rs",
+      "src-tauri/src/session.rs",
+      "src/components/AgentsView.vue",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/PermissionDialog.vue",
+      "src/components/SecurityView.vue",
+      "src/components/SettingsView.vue",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「任务的详细信息卡片不要添加内容，本来的空间就不多 并且检查所…」完成：任务的详细信息卡片不要添加内容，本来的空间就不多  并且检查所有按钮和图标按钮，有outlined变体。一个操作组只有一个filled主操作，一个tonal次要操作，一个outlined次要操作和其它操作。数量视情况而定，你需要自行评估  ",
+      "kind": "norm",
+      "at": 1797752553
+    }
+  },
+  {
     "id": "t-91dc17c0",
     "title": "项目没有处理工作区git有未提交文件和处理冲突分支的能力，你…",
     "goal": "git-dirty-and-conflict-handling.md\n\nPath: E:\\demo\\tauri\\Coloop.worktrees\\t-91dc17c0\\docs\\git-dirty-and-conflict-handling.md结论：处理未提交改动时不要一概拦截，也不要替用户提交；有冲突的分支不要在用户的主工作区里解决，而应放进独立 worktree，交给任务原来的 Agent 处理。具体方案已经整理成文档并展示出来，核心是两条：\n\n- **主工作区有未提交改动**：先统一脏文件的判定，并顺带修掉两个误判：`is_clean` 没有排除 CoLoop 自己生成的 `.project-os/knowledge.md`，当前工作区正好有这个文件，所以会挡住合并；`dirty_paths` 缺 `-uall`。然后把合并前检查改成按重叠判断：如果本地改动与分支改动不重叠，就直接放行；如果重叠，就在合并弹窗里列出受影响文件，给三个选项：用 stash 暂存并在合并后恢复；只提交这些文件；取消合并。不提供丢弃改动的选项。\n- **有冲突的分支**：对任务分支，在它自己的 worktree 里执行 `git merge <main>`，再接着使用原会话，让 Agent 解决冲突并提交；如果在解决过程中没有未解决的冲突路径，就按失败处理。界面显示已解决的文件数，提供放弃解决按钮，该按钮会执行 `merge --abort`；冲突解决后，HEAD 会前进，现有门禁检查会自动判定结果已过期，并要求重跑测试。普通分支则开一个 `_resolve` 临时 worktree 供手动解决，主工作区全程保持干净。\n\n建议先实施第一步，即修复误判并按重叠情况放行；这一步不涉及 Agent，收益最大。文档里附了代码落点、测试场景和分期。git-dirty-and-conflict-handling.md\n\nPath: E:\\demo\\tauri\\Coloop.worktrees\\t-91dc17c0\\docs\\git-dirty-and-conflict-handling.md当前板块只允许改 `docs`，因此代码无法直接改动；我把方案更新成可以直接照着实现的规格，并已展示给你。",
@@ -93,13 +190,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "completed",
+    "status": "merged",
     "created_at": 1797741537,
-    "updated_at": 1797750744,
+    "updated_at": 1797750755,
     "session_id": "368c3c3b-f28d-4186-8ebf-224faa2c0bdb",
     "branch": "task/general/t-91bee88f",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-91bee88f",
-    "note": "已手动标记完成",
+    "worktree": null,
+    "note": "task/general/t-91bee88f 已包含在 main 中，没有新提交可合并（4598d12）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-91bee88f；已删除分支 task/general/t-91bee88f",
     "last_reply": "六项都已完成，改动仍留在工作区，尚未提交。\n\n1. **关闭自动补全**：全部 `m3e-text-field`、`m3e-textarea`、`m3e-number-field`、原生 `textarea` 和搜索框均加上 `autocomplete=\"off\"`、`spellcheck=\"false\"`。\n2. **搜索框方框**：全局 `:focus-visible` 的外框覆盖了 m3e 搜索框自带的 `outline: unset`；现在原生输入控件不再叠加全局外框。\n3. **执行中插话**：运行中的任务工作区新增「插话」输入框，按 Enter 或点发送即可。后端新增 `task_interject`，会向 Agent 发送 `session/cancel` 停止当前回合，再在同一会话上下文里注入补充要求继续执行；插话记入审计事件并显示在实时面板与活动页，10 秒内未停下则报错退出。\n4. **文案审查**：按 UX Writer 方式删除了弹窗副标题、派发说明、知识库介绍与脚注、空态副文案、重复的权限说明等，缩短了危险确认与提示。策略卡——定位：本地多 Agent 编码任务桌面工具；用户：熟悉 Git 与 Agent 的开发者，高频使用；语气：中性简短、正式说明、按钮「动词＋对象」；词表：项目 / 任务 / 工作区 / 会话 / 板块 / 分支 / 权限确认 / 插话 / 无人值守模式。\n5. **Snackbar 圆角**：设置 `--m3e-snackbar-container-shape: var(--r-lg)`（16px）。\n6. **无人值守记忆**：项目记忆新增 `unattended`，新建任务自动回填上次开关状态，切换即保存；说明文字改为标题旁的 info 图标（悬停提示与 `aria-label`），未新增模式。\n\n验证：`vite build` 通过（151 modules）；`coloop-core` 15 项测试通过；`src-tauri` 6 项测试通过（含新增插话队列测试）。未做真实 Agent 的插话端到端手测，实际停下速度取决于各 Agent 对 `session/cancel` 的响应。",
     "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
     "changed_files": [
