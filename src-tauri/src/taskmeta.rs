@@ -19,6 +19,17 @@ const LEGACY_CATEGORIES: &[&str] = &["修复", "新增", "增加功能", "删除
 
 static META_LOCK: Mutex<()> = Mutex::new(());
 
+/// 任务分支正在解决与主分支的合并冲突
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct MergeState {
+    #[serde(default)]
+    pub main_head: String,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    #[serde(default)]
+    pub started_at: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct TaskMeta {
     #[serde(default)]
@@ -33,6 +44,8 @@ pub struct TaskMeta {
     pub ended_at: i64,
     #[serde(default)]
     pub gate_result: Option<GateResult>,
+    #[serde(default)]
+    pub merge_state: Option<MergeState>,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -167,6 +180,7 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
         o.insert("started_at".into(), json!(meta.started_at));
         o.insert("ended_at".into(), json!(meta.ended_at));
         o.insert("gate_result".into(), json!(meta.gate_result));
+        o.insert("merge_state".into(), json!(meta.merge_state));
     }
     v
 }
@@ -269,6 +283,36 @@ mod tests {
         assert_eq!(clean_title("", "做点什么", "优化"), "做点什么");
         assert_eq!(clean_title("优化", "", "优化"), "优化");
         assert_eq!(clean_title("  修好登录页 ", "goal", ""), "修好登录页");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn merge_state_roundtrip_and_enrich() {
+        let root = std::env::temp_dir().join(format!("coloop-meta-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        update(&root, "t-9", |m| {
+            m.merge_state = Some(MergeState {
+                main_head: "abc123".into(),
+                conflicts: vec!["docs/a.md".into()],
+                started_at: 123,
+            });
+        })
+        .unwrap();
+        let meta = get(&root, "t-9");
+        let ms = meta.merge_state.clone().expect("应保存 merge_state");
+        assert_eq!(ms.main_head, "abc123");
+        assert_eq!(ms.conflicts, vec!["docs/a.md".to_string()]);
+        let t = Task {
+            id: "t-9".into(),
+            title: "x".into(),
+            ..Default::default()
+        };
+        let v = enrich_task_with(&t, &meta);
+        assert_eq!(v["merge_state"]["conflicts"][0], "docs/a.md");
+        assert_eq!(v["merge_state"]["main_head"], "abc123");
+
+        update(&root, "t-9", |m| m.merge_state = None).unwrap();
+        assert!(get(&root, "t-9").merge_state.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
