@@ -983,6 +983,7 @@ function pathSegs(p) {
 
     <AppDialog
       :open="!!confirmDel"
+      alert
       dismissible
       max-width="480px"
       @close="confirmDel = null"
@@ -1000,9 +1001,15 @@ function pathSegs(p) {
       </p>
 
       <template #actions>
-        <m3e-button variant="text" @click="confirmDel = null">取消</m3e-button>
-        <m3e-button variant="tonal" @click="removeBranch(false)">安全删除</m3e-button>
-        <m3e-button variant="filled" @click="removeBranch(true)">强制删除</m3e-button>
+        <m3e-button variant="text" @click="confirmDel = null">
+          <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+        </m3e-button>
+        <m3e-button variant="tonal" @click="removeBranch(false)">
+          <m3e-dialog-action return-value="safe">安全删除</m3e-dialog-action>
+        </m3e-button>
+        <m3e-button variant="filled" @click="removeBranch(true)">
+          <m3e-dialog-action return-value="force">强制删除</m3e-dialog-action>
+        </m3e-button>
       </template>
     </AppDialog>
 

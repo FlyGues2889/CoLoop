@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from "vue";
+import "@m3e/web/search";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
@@ -276,11 +277,15 @@ const CATEGORY_ICONS = {
   文档: "description",
 };
 const SORT_OPTIONS = [
-  { value: "updated", label: "最近更新" },
-  { value: "created", label: "最新创建" },
-  { value: "duration", label: "耗时最长" },
-  { value: "files", label: "改动最多" },
-  { value: "category", label: "按分类" },
+  { value: "updated", label: "最近更新", icon: "update" },
+  { value: "created", label: "最新创建", icon: "new_releases" },
+  { value: "duration", label: "耗时最长", icon: "timer" },
+  { value: "files", label: "改动最多", icon: "description" },
+  { value: "category", label: "按分类", icon: "category" },
+];
+const STATUS_GROUPS = [
+  { label: "未结束", items: ["all", "draft", "awaiting_approval", "running", "review"] },
+  { label: "已结束", items: ["merged", "completed", "terminated", "failed", "archived"] },
 ];
 function filterIcon(f) {
   if (f === "archived") return "archive";
@@ -791,6 +796,11 @@ function startEdit(t) {
 /* ---- 任务引用 ---- */
 const refCandidates = computed(() =>
   tasks.value.filter((t) => t.id !== editing.value?.id)
+);
+const selectedRefTasks = computed(() =>
+  normRefs(editing.value?.refs).map(
+    (id) => taskById(id) || { id, title: "已删除任务", status: "" }
+  )
 );
 function isRefOn(id) {
   return (editing.value?.refs || []).includes(id);
@@ -1639,7 +1649,6 @@ onUnmounted(() => {
                       <span class="material-symbols-rounded">title</span>
                     </span>
                     <span class="fl-title">标题</span>
-                    <span v-if="!(editing.title || '').trim()" slot="trailing" class="fl-hint">留空取任务说明首行</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-text-field
                         label="任务标题"
@@ -1649,6 +1658,7 @@ onUnmounted(() => {
                         placeholder="一句话说清要改什么（可留空）"
                         @input="editing.title = $event.target.value"
                       ></m3e-text-field>
+                      <span v-if="!(editing.title || '').trim()" class="fl-hint">留空取任务说明首行</span>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1747,7 +1757,6 @@ onUnmounted(() => {
                       <span class="material-symbols-rounded">view_module</span>
                     </span>
                     <span class="fl-title">板块</span>
-                    <span v-if="editing.sectorMode === 'fixed'" slot="trailing" class="fl-hint">不选 = 整个项目</span>
                     <span slot="supporting-text" class="fl-body">
                       <m3e-filter-chip-set
                         class="chips"
@@ -1763,6 +1772,7 @@ onUnmounted(() => {
                           Agent 决定
                         </m3e-filter-chip>
                       </m3e-filter-chip-set>
+                      <span v-if="editing.sectorMode === 'fixed'" class="fl-hint">不选 = 整个项目</span>
                       <div v-if="editing.sectorMode === 'fixed'" class="sector-atlas">
                         <div class="sector-blocks">
                           <template v-for="(blk, bi) in sectorBlocks" :key="bi">
@@ -1829,91 +1839,98 @@ onUnmounted(() => {
               </div>
 
               <div class="form-col">
-                <m3e-list variant="segmented" class="form-list" aria-label="任务说明">
-                  <m3e-list-item class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                <section class="form-card grow grow-primary" aria-labelledby="task-goal-label">
+                  <div class="form-card-head">
+                    <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">edit_note</span>
                     </span>
-                    <span class="fl-title">任务说明</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <textarea
-                        class="native-ta"
-                        rows="7"
-                        aria-label="任务说明"
-                        placeholder="目标、范围与约束"
-                        :value="editing.goal"
-                        @input="editing.goal = $event.target.value"
-                      ></textarea>
-                    </span>
-                  </m3e-list-item>
-                </m3e-list>
+                    <span id="task-goal-label" class="fl-title">任务说明</span>
+                  </div>
+                  <div class="form-card-body">
+                    <textarea
+                      class="native-ta"
+                      rows="7"
+                      aria-label="任务说明"
+                      placeholder="目标、范围与约束"
+                      :value="editing.goal"
+                      @input="editing.goal = $event.target.value"
+                    ></textarea>
+                  </div>
+                </section>
 
-                <m3e-list variant="segmented" class="form-list" aria-label="验收标准">
-                  <m3e-list-item class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                <section class="form-card grow" aria-labelledby="task-accept-label">
+                  <div class="form-card-head">
+                    <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">fact_check</span>
                     </span>
-                    <span class="fl-title">验收标准</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <textarea
-                        class="native-ta"
-                        rows="4"
-                        aria-label="验收标准"
-                        placeholder="每行一条"
-                        :value="editing.acceptanceText"
-                        @input="editing.acceptanceText = $event.target.value"
-                      ></textarea>
-                    </span>
-                  </m3e-list-item>
-                </m3e-list>
+                    <span id="task-accept-label" class="fl-title">验收标准</span>
+                  </div>
+                  <div class="form-card-body">
+                    <textarea
+                      class="native-ta"
+                      rows="4"
+                      aria-label="验收标准"
+                      placeholder="每行一条"
+                      :value="editing.acceptanceText"
+                      @input="editing.acceptanceText = $event.target.value"
+                    ></textarea>
+                  </div>
+                </section>
 
-                <m3e-list variant="segmented" class="form-list" aria-label="引用之前的任务">
-                  <m3e-list-item class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
+                <section class="form-card" aria-labelledby="task-ref-label">
+                  <div class="form-card-head">
+                    <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">link</span>
                     </span>
-                    <span class="fl-title">引用之前的任务</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <div v-if="refCandidates.length" class="ref-picks" role="group" aria-label="引用之前的任务">
-                        <button
-                          v-for="r in refCandidates"
+                    <span id="task-ref-label" class="fl-title">引用之前的任务</span>
+                  </div>
+                  <div class="form-card-body">
+                    <div v-if="refCandidates.length" class="ref-picker">
+                      <m3e-button variant="tonal" size="small" class="ref-trigger">
+                        <m3e-menu-trigger for="task-ref-menu">
+                          {{ selectedRefTasks.length ? `已选 ${selectedRefTasks.length} 个任务` : "选择引用任务" }}
+                          <span class="material-symbols-rounded ref-caret" aria-hidden="true">expand_more</span>
+                        </m3e-menu-trigger>
+                      </m3e-button>
+                      <div v-if="selectedRefTasks.length" class="ref-picked-list">
+                        <span
+                          v-for="r in selectedRefTasks"
                           :key="r.id"
-                          type="button"
-                          role="checkbox"
-                          class="ref-pick"
-                          :class="{ on: isRefOn(r.id) }"
-                          :aria-checked="isRefOn(r.id)"
+                          class="ref-picked"
                           :title="`${r.id} · ${statusOf(r.status).label}${r.goal ? ' · ' + r.goal : ''}`"
-                          @click="toggleRef(r.id)"
                         >
-                          <m3e-checkbox
-                            class="ref-pick-box"
-                            :checked="isRefOn(r.id)"
-                            tabindex="-1"
-                            aria-hidden="true"
-                          ></m3e-checkbox>
-                          <span class="ref-pick-main">
-                            <span class="ref-pick-title">{{ taskTitle(r) }}</span>
-                            <span class="ref-pick-meta">
-                              <StatusChip
-                                plain
-                                :tone="statusOf(r.status).cls"
-                                :icon="statusOf(r.status).icon"
-                                :title="statusOf(r.status).label"
-                                :aria-label="statusOf(r.status).label"
-                              />
-                              <span class="ref-pick-status">{{ statusOf(r.status).label }}</span>
-                              <span class="ref-pick-id mono">{{ r.id }}</span>
-                            </span>
-                          </span>
-                        </button>
+                          <span class="material-symbols-rounded" aria-hidden="true">{{ statusOf(r.status).icon }}</span>
+                          <span class="ref-picked-title">{{ taskTitle(r) }}</span>
+                        </span>
                       </div>
-                      <p v-else class="quiet">暂无可引用的任务</p>
-                    </span>
-                  </m3e-list-item>
-                </m3e-list>
+                    </div>
+                    <p v-else class="quiet">暂无可引用的任务</p>
+                  </div>
+                </section>
               </div>
             </div>
+
+            <m3e-menu id="task-ref-menu" class="ref-menu" position-x="after" position-y="below">
+              <m3e-menu-item-checkbox
+                v-for="r in refCandidates"
+                :key="r.id"
+                :checked="isRefOn(r.id)"
+                @click.prevent="toggleRef(r.id)"
+              >
+                <span
+                  slot="icon"
+                  class="material-symbols-rounded"
+                  aria-hidden="true"
+                >{{ CATEGORY_ICONS[taskCategory(r)] || "label" }}</span>
+                <span class="ref-menu-main">
+                  <span class="ref-menu-title">{{ taskTitle(r) }}</span>
+                  <span class="ref-menu-meta">
+                    <span>{{ statusOf(r.status).label }}</span>
+                    <span class="mono">{{ r.id }}</span>
+                  </span>
+                </span>
+              </m3e-menu-item-checkbox>
+            </m3e-menu>
           </div>
 
           <template #actions>
@@ -1970,6 +1987,7 @@ onUnmounted(() => {
         <!-- 派发确认弹窗：详情里的派发 / 批准 / 评估入口都先经过这里 -->
         <AppDialog
           :open="!!dispatchTask"
+          alert
           dismissible
           max-width="560px"
           max-height="680px"
@@ -2035,7 +2053,9 @@ onUnmounted(() => {
             </p>
           </div>
           <template #actions>
-            <m3e-button variant="text" @click="dispatchFor = ''">取消</m3e-button>
+            <m3e-button variant="text" @click="dispatchFor = ''">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
             <m3e-button
               v-if="dispatchTask && dispatchActionOf(dispatchTask).kind === 'approve' && dispatchTask.proposal"
               variant="text"
@@ -2043,7 +2063,7 @@ onUnmounted(() => {
               @click="reproposeFromDialog"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
-              重新评估
+              <m3e-dialog-action return-value="repropose">重新评估</m3e-dialog-action>
             </m3e-button>
             <m3e-button
               variant="filled"
@@ -2051,7 +2071,7 @@ onUnmounted(() => {
               @click="confirmDispatch"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ dispatchActionOf(dispatchTask).icon }}</span>
-              {{ dispatchActionOf(dispatchTask).confirmLabel }}
+              <m3e-dialog-action return-value="confirm">{{ dispatchActionOf(dispatchTask).confirmLabel }}</m3e-dialog-action>
             </m3e-button>
           </template>
         </AppDialog>
@@ -2059,6 +2079,7 @@ onUnmounted(() => {
         <!-- 删除任务确认 -->
         <AppDialog
           :open="!!confirmDelete"
+          alert
           dismissible
           max-width="440px"
           @close="confirmDelete = null"
@@ -2069,10 +2090,12 @@ onUnmounted(() => {
           </template>
           <p class="dlg-text">删除后任务记录会从列表移除，无法恢复。</p>
           <template #actions>
-            <m3e-button variant="text" @click="confirmDelete = null">取消</m3e-button>
+            <m3e-button variant="text" @click="confirmDelete = null">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
             <m3e-button variant="filled" @click="confirmRemoveTask">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete</span>
-              删除
+              <m3e-dialog-action return-value="delete">删除</m3e-dialog-action>
             </m3e-button>
           </template>
         </AppDialog>
@@ -2105,7 +2128,9 @@ onUnmounted(() => {
             </p>
           </div>
           <template #actions>
-            <m3e-button variant="text" @click="resumeFor = ''">取消</m3e-button>
+            <m3e-button variant="text" @click="resumeFor = ''">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
             <m3e-button variant="filled" :disabled="resuming" @click="confirmResume">
               <span
                 class="material-symbols-rounded"
@@ -2113,7 +2138,7 @@ onUnmounted(() => {
                 :class="{ spin: resuming }"
                 aria-hidden="true"
               >{{ resuming ? "progress_activity" : "history" }}</span>
-              继续执行
+              <m3e-dialog-action return-value="resume">继续执行</m3e-dialog-action>
             </m3e-button>
           </template>
         </AppDialog>
@@ -2121,6 +2146,7 @@ onUnmounted(() => {
         <!-- 清空已归档确认 -->
         <AppDialog
           :open="confirmPurge"
+          alert
           dismissible
           max-width="440px"
           @close="confirmPurge = false"
@@ -2130,75 +2156,96 @@ onUnmounted(() => {
           </template>
           <p class="dlg-text">将删除 {{ archivedTasks.length }} 个已归档任务记录，无法恢复。</p>
           <template #actions>
-            <m3e-button variant="text" @click="confirmPurge = false">取消</m3e-button>
+            <m3e-button variant="text" @click="confirmPurge = false">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
             <m3e-button variant="filled" @click="purgeArchived">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
-              清空
+              <m3e-dialog-action return-value="purge">清空</m3e-dialog-action>
             </m3e-button>
           </template>
         </AppDialog>
 
-        <!-- 状态筛选 -->
-        <m3e-filter-chip-set
-          class="chips filter-row"
-          aria-label="按状态筛选任务"
-          @change="setFilter($event.target.value || filter)"
-        >
-          <m3e-filter-chip
-            v-for="f in FILTERS"
-            :key="f"
-            :value="f"
-            :selected="filter === f"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
-            {{ filterLabel(f) }} · {{ countOf(f) }}
-          </m3e-filter-chip>
-        </m3e-filter-chip-set>
+        <!-- 搜索 / 筛选 / 排序 -->
+        <div class="task-tools">
+          <div class="list-tools">
+            <m3e-search-bar
+              class="tk-search"
+              clearable
+              clear-label="清空搜索"
+              @input="setSearch($event.target.value)"
+              @clear="setSearch('')"
+            >
+              <span slot="leading" class="material-symbols-rounded tk-search-ic" aria-hidden="true">search</span>
+              <input
+                slot="input"
+                aria-label="搜索任务"
+                placeholder="搜索分类、标题、说明、Agent、分支"
+                :value="search"
+                @input="setSearch($event.target.value)"
+              />
+            </m3e-search-bar>
+            <m3e-button
+              v-if="finishedCount"
+              variant="tonal"
+              size="small"
+              :disabled="archiveBusy"
+              :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`"
+              @click="archiveFinished"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
+              归档已结束 · {{ finishedCount }}
+            </m3e-button>
+            <m3e-button
+              v-if="filter === 'archived' && archivedTasks.length"
+              variant="text"
+              size="small"
+              :disabled="archiveBusy"
+              @click="confirmPurge = true"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
+              清空已归档
+            </m3e-button>
+          </div>
 
-        <!-- 搜索 / 排序 / 归档 -->
-        <div class="list-tools">
-          <m3e-text-field
-            class="tk-search"
-            label="搜索任务"
-            hide-label
-            variant="filled"
-            :value="search"
-            placeholder="搜索分类、标题、说明、Agent、分支"
-            @input="setSearch($event.target.value)"
-          >
-            <span slot="prefix" class="material-symbols-rounded" aria-hidden="true">search</span>
-          </m3e-text-field>
-          <m3e-dropdown
-            class="tk-sort"
-            label="排序"
-            hide-label
-            hide-subscript="always"
-            :value="sortBy"
-            @change="setSort($event.target.value || 'updated')"
-          >
-            <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
-          </m3e-dropdown>
-          <m3e-button
-            v-if="finishedCount"
-            variant="tonal"
-            size="small"
-            :disabled="archiveBusy"
-            :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`"
-            @click="archiveFinished"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
-            归档已结束 · {{ finishedCount }}
-          </m3e-button>
-          <m3e-button
-            v-if="filter === 'archived' && archivedTasks.length"
-            variant="text"
-            size="small"
-            :disabled="archiveBusy"
-            @click="confirmPurge = true"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
-            清空已归档
-          </m3e-button>
+          <div class="filter-rows">
+            <div v-for="g in STATUS_GROUPS" :key="g.label" class="chip-row">
+              <span class="chip-row-label">{{ g.label }}</span>
+              <m3e-filter-chip-set
+                class="chips"
+                :aria-label="`按状态筛选任务（${g.label}）`"
+                @change="setFilter($event.target.value || filter)"
+              >
+                <m3e-filter-chip
+                  v-for="f in g.items"
+                  :key="f"
+                  :value="f"
+                  :selected="filter === f"
+                >
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
+                  {{ filterLabel(f) }} · {{ countOf(f) }}
+                </m3e-filter-chip>
+              </m3e-filter-chip-set>
+            </div>
+            <div class="chip-row">
+              <span class="chip-row-label">排序</span>
+              <m3e-filter-chip-set
+                class="chips"
+                aria-label="任务排序"
+                @change="setSort($event.target.value || sortBy)"
+              >
+                <m3e-filter-chip
+                  v-for="o in SORT_OPTIONS"
+                  :key="o.value"
+                  :value="o.value"
+                  :selected="sortBy === o.value"
+                >
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+                  {{ o.label }}
+                </m3e-filter-chip>
+              </m3e-filter-chip-set>
+            </div>
+          </div>
         </div>
 
         <div class="split">
@@ -2226,8 +2273,14 @@ onUnmounted(() => {
               >
                 <span class="tk-item-top">
                   <span class="ttl">
-                    <span v-if="taskCategory(t)" class="tk-cat" :title="`分类：${taskCategory(t)}`">
-                      <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(t)] || "label" }}</span>{{ taskCategory(t) }}
+                    <span
+                      v-if="taskCategory(t)"
+                      class="tk-cat"
+                      role="img"
+                      :title="`分类：${taskCategory(t)}`"
+                      :aria-label="`分类：${taskCategory(t)}`"
+                    >
+                      <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(t)] || "label" }}</span>
                     </span>
                     <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
                   </span>
@@ -2278,8 +2331,14 @@ onUnmounted(() => {
                 <div class="detail-head">
                   <div class="grow">
                     <h3>
-                      <span v-if="taskCategory(sel)" class="tk-cat" :title="`分类：${taskCategory(sel)}`">
-                        <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(sel)] || "label" }}</span>{{ taskCategory(sel) }}
+                      <span
+                        v-if="taskCategory(sel)"
+                        class="tk-cat"
+                        role="img"
+                        :title="`分类：${taskCategory(sel)}`"
+                        :aria-label="`分类：${taskCategory(sel)}`"
+                      >
+                        <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(sel)] || "label" }}</span>
                       </span>
                       {{ taskTitle(sel) }}
                     </h3>
@@ -3264,10 +3323,6 @@ onUnmounted(() => {
   }
 }
 
-.filter-row {
-  margin-bottom: 12px;
-}
-
 .ttl {
   font-size: 14px;
   line-height: 20px;
@@ -3516,102 +3571,103 @@ onUnmounted(() => {
   margin: 12px 0;
 }
 
-/* 弹窗内引用任务：多选列表（整行可点 + m3e 复选框） */
-.ref-picks {
+/* 弹窗内引用任务：按钮弹出多选菜单 */
+.ref-picker {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 176px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 2px;
-  margin: -2px;
-}
-
-.ref-pick {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
+  align-items: flex-start;
+  gap: 8px;
   min-width: 0;
-  padding: 6px 10px 6px 4px;
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  text-align: left;
-  cursor: pointer;
-  transition: background var(--dur-effects) var(--ease-effects),
-    border-color var(--dur-effects) var(--ease-effects);
 }
 
-.ref-pick:hover {
-  background: var(--surface-container-high);
+.ref-trigger {
+  max-width: 100%;
 }
 
-.ref-pick.on {
+.ref-trigger m3e-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ref-caret {
+  font-size: 18px;
+  margin-inline-end: -2px;
+}
+
+.ref-picked-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ref-picked {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 9px 3px 7px;
+  border-radius: 999px;
   background: var(--secondary-container);
-  border-color: color-mix(in srgb, var(--primary) 42%, transparent);
   color: var(--on-secondary-container);
+  font-size: 12px;
+  line-height: 16px;
 }
 
-.ref-pick-box {
+.ref-picked .material-symbols-rounded {
   flex: none;
-  pointer-events: none;
-  --m3e-checkbox-container-size: 28px;
-  --m3e-checkbox-icon-size: 18px;
+  font-size: 14px;
 }
 
-.ref-pick-main {
+.ref-picked-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-menu {
+  --m3e-menu-container-min-width: 280px;
+  --m3e-menu-container-max-width: min(420px, calc(100vw - 48px));
+  --m3e-menu-container-max-height: min(360px, calc(100vh - 160px));
+}
+
+.ref-menu-main {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1;
   min-width: 0;
 }
 
-.ref-pick-title {
+.ref-menu-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
 }
 
-.ref-pick-meta {
+.ref-menu-meta {
   display: flex;
   align-items: center;
-  gap: 4px;
-  min-width: 0;
+  gap: 6px;
   font-size: 12px;
   line-height: 16px;
+  font-weight: 400;
   color: var(--on-surface-variant);
-  white-space: nowrap;
 }
 
-.ref-pick.on .ref-pick-meta {
-  color: inherit;
-  opacity: 0.82;
-}
-
-.ref-pick-meta .status-plain {
-  min-width: 16px;
-  min-height: 16px;
-}
-
-.ref-pick-meta :deep(.status-plain-icon) {
-  font-size: 16px;
-}
-
-.ref-pick-status {
-  flex: none;
-}
-
-.ref-pick-id {
+.ref-menu-meta .mono {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+m3e-menu-item-checkbox[checked] .ref-menu-meta {
+  color: inherit;
+  opacity: 0.82;
 }
 
 /* 详情里的引用 / 被引用任务 */
@@ -3820,8 +3876,8 @@ onUnmounted(() => {
 }
 
 .unattended-title {
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   font-weight: 600;
   color: var(--on-surface);
 }
@@ -3836,11 +3892,57 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
+/* 右列：与左列 segmented 列表项同款的卡片，任务说明卡片随列高伸缩，保证左右底部对齐 */
+.form-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.form-card.grow {
+  flex: 1 1 auto;
+}
+
+.form-card.grow-primary {
+  flex: 2 1 auto;
+}
+
+.form-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.form-card-head .fl-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.form-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-top: 6px;
+}
+
+.form-card.grow .native-ta {
+  flex: 1 1 auto;
+  min-height: 120px;
+}
+
 .form-cols {
   display: grid;
   grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .form-col {
@@ -3904,9 +4006,10 @@ onUnmounted(() => {
 }
 
 .fl-hint {
-  margin-top: 2px;
+  margin-top: -4px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
-  white-space: nowrap;
 }
 
 .fl-body {
@@ -4024,34 +4127,65 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-/* 列表工具条：搜索 / 排序 / 归档 */
+/* 列表工具区：搜索行 + 状态两行 + 排序一行 */
+.task-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
 .list-tools {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
   min-width: 0;
 }
 
 .tk-search {
   flex: 1;
   min-width: 0;
-  --m3e-form-field-width: 100%;
+  --m3e-search-bar-container-color: var(--surface-container-high);
+  --m3e-search-bar-container-height: 48px;
 }
 
-.tk-search .material-symbols-rounded {
-  font-size: 20px;
+.tk-search-ic {
+  font-size: 22px;
   color: var(--on-surface-variant);
-}
-
-.tk-sort {
-  flex: none;
-  width: 132px;
-  --m3e-form-field-width: 132px;
 }
 
 .list-tools > m3e-button {
   flex: none;
+}
+
+.filter-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chip-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chip-row-label {
+  flex: none;
+  width: 40px;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+  text-align: right;
+}
+
+.chip-row .chips {
+  flex: 1;
+  min-width: 0;
 }
 
 /* 任务列表项：分类标签 + 标题 + goal 摘要 + 元信息 */
@@ -4072,30 +4206,28 @@ onUnmounted(() => {
 .tk-cat {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
   flex: none;
-  padding: 0 7px 0 5px;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
   border-radius: 999px;
   background: color-mix(in srgb, currentColor 10%, transparent);
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 600;
-  white-space: nowrap;
 }
 
 .tk-cat .material-symbols-rounded {
-  font-size: 13px;
+  font-size: 14px;
 }
 
 h3 .tk-cat {
   margin-right: 6px;
-  vertical-align: 1px;
-  font-size: 12px;
-  line-height: 20px;
+  vertical-align: -3px;
+  width: 26px;
+  height: 26px;
 }
 
 h3 .tk-cat .material-symbols-rounded {
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .tk-archived {
