@@ -6,7 +6,7 @@ defineProps({
 
 <template>
   <header class="page-head">
-    <m3e-heading variant="headline" size="small" level="1" emphasized>{{ title }}</m3e-heading>
+    <m3e-heading variant="headline"  size="medium" level="1" emphasized>{{ title }}</m3e-heading>
     <div v-if="$slots.actions" class="page-actions">
       <slot name="actions" />
     </div>

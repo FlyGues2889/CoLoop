@@ -2262,8 +2262,8 @@ watch(
                       :selected="selectedKey === it.key"
                       class="br-item"
                     >
+                    <span class="br-item-icon material-symbols-rounded" slot="leading" aria-hidden="true">{{ it.icon }}</span>
                       <span class="br-item-top">
-                        <span class="br-item-icon material-symbols-rounded" aria-hidden="true">{{ it.icon }}</span>
                         <span class="ttl mono">{{ it.label }}</span>
                         <span class="trail" @click.stop @keydown.stop>
                           <StatusChip
@@ -2277,6 +2277,7 @@ watch(
                           <m3e-icon-button
                             variant="text"
                             size="extra-small"
+                            width="narrow"
                             aria-label="更多操作"
                             title="更多操作"
                           >
@@ -3568,13 +3569,10 @@ watch(
   --m3e-expansion-panel-text-color: var(--on-surface-variant);
   --m3e-expansion-panel-elevation: 0;
   --m3e-expansion-panel-open-elevation: 0;
-  --m3e-expansion-panel-shape: 0;
   --m3e-expansion-panel-open-shape: 0;
   --m3e-expansion-panel-content-padding: 0;
-  --m3e-expansion-header-collapsed-height: 30px;
-  --m3e-expansion-header-expanded-height: 30px;
-  --m3e-expansion-header-padding-left: 4px;
-  --m3e-expansion-header-padding-right: 4px;
+  --m3e-expansion-header-collapsed-height: 2rem;
+  --m3e-expansion-header-expanded-height: 3rem;
   --m3e-expansion-header-spacing: 4px;
   --m3e-expansion-header-font-size: 12px;
   --m3e-expansion-header-font-weight: 600;
@@ -3608,32 +3606,6 @@ watch(
   font-weight: 600;
 }
 
-.branch-list {
-  flex: none;
-  overflow: visible;
-  --m3e-segmented-list-segment-gap: 4px;
-  --m3e-segmented-list-item-container-color: transparent;
-  --m3e-list-item-selected-container-color: var(--secondary-container);
-  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-leading-space: 8px;
-  --m3e-list-item-trailing-space: 4px;
-  --m3e-list-item-one-line-top-space: 6px;
-  --m3e-list-item-one-line-bottom-space: 6px;
-  --m3e-list-item-two-line-top-space: 6px;
-  --m3e-list-item-two-line-bottom-space: 6px;
-  --m3e-list-item-three-line-top-space: 6px;
-  --m3e-list-item-three-line-bottom-space: 6px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-three-line-height: 0px;
-  --m3e-list-item-font-size: 13px;
-  --m3e-list-item-line-height: 18px;
-  --m3e-list-item-font-weight: 400;
-  --m3e-list-item-tracking: normal;
-  --m3e-list-item-between-space: 8px;
-}
 
 .br-item {
   flex: none;
@@ -3645,7 +3617,7 @@ watch(
 
 .br-item-top {
   display: flex;
-  align-items: center;
+  align-items: top;
   gap: 6px;
   min-width: 0;
   width: 100%;
@@ -3653,7 +3625,6 @@ watch(
 
 .br-item-icon {
   flex: none;
-  font-size: 15px;
   line-height: 1;
   color: var(--on-surface-variant);
 }
@@ -3661,16 +3632,10 @@ watch(
 .ttl {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 500;
+  font-size: 0.8rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.br-item .tmeta {
-  margin-top: 3px;
 }
 
 .trail {
@@ -3679,18 +3644,6 @@ watch(
   align-items: center;
   gap: 0;
   margin-left: auto;
-}
-
-.br-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 1px;
-  width: 100%;
-  min-width: 0;
-  margin-top: 3px;
-  white-space: normal;
-  overflow: visible;
 }
 
 .br-goal {

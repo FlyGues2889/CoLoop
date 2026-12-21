@@ -2419,7 +2419,6 @@ onUnmounted(() => {
                     :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
                     :aria-label="statusOf(sel.status).label" />
                 </div>
-                <p v-if="showGoalLine(sel)" class="detail-goal">{{ goalSummary(sel.goal, 120) }}</p>
 
                 <div class="row action-row">
                   <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
@@ -3039,6 +3038,7 @@ onUnmounted(() => {
 .action-row {
   flex-wrap: wrap;
   gap: 8px;
+  margin:0.5rem 0;
 }
 
 .answer.big {

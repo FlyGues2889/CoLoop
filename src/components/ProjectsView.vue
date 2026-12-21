@@ -868,7 +868,7 @@ function staleHint() {
           <m3e-button-group
             class="focus-group"
             variant="connected"
-            size="extra-small"
+            size="small"
             multi
             aria-label="按板块状态筛选"
             @change="onFocusChange"
@@ -1246,7 +1246,6 @@ function staleHint() {
   margin-bottom: 12px;
   padding: 10px 12px;
   border-radius: var(--r-xl);
-  background: var(--surface-container);
 }
 
 .focus-row,

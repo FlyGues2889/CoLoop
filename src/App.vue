@@ -54,7 +54,7 @@ async function syncMaximized() {
   if (!appWindow) return;
   try {
     maximized.value = await appWindow.isMaximized();
-  } catch (_) {}
+  } catch (_) { }
 }
 
 async function minimizeWin() {
@@ -144,7 +144,7 @@ const proj = reactive({
     proj.root = root;
     try {
       localStorage.setItem("coloop.lastProject", root);
-    } catch (_) {}
+    } catch (_) { }
     const cached = entryOf(root);
     proj.meta = metaOf(cached?.info);
     try {
@@ -167,7 +167,7 @@ const proj = reactive({
     proj.meta = metaOf(snap?.info);
     try {
       localStorage.setItem("coloop.lastProject", proj.root);
-    } catch (_) {}
+    } catch (_) { }
   },
   async removeCurrent() {
     if (!proj.root) return;
@@ -183,7 +183,7 @@ const proj = reactive({
       try {
         const snap = await scanProject(proj.root);
         proj.meta = metaOf(snap?.info) || proj.meta;
-      } catch (_) {}
+      } catch (_) { }
     }
   },
 });
@@ -254,7 +254,7 @@ function togglePicker() {
 
 function onMenuToggle(e) {
   pickerOpen.value = e.newState === "open";
-  if (pickerOpen.value) proj.refresh().catch(() => {});
+  if (pickerOpen.value) proj.refresh().catch(() => { });
 }
 
 async function pick(root) {
@@ -335,14 +335,14 @@ onMounted(async () => {
     try {
       await syncMaximized();
       unWinState = await appWindow.onResized(() => syncMaximized());
-    } catch (_) {}
+    } catch (_) { }
   }
   try {
     proj.projects = await invoke("projects_list");
     let last = "";
     try {
       last = localStorage.getItem("coloop.lastProject") || "";
-    } catch (_) {}
+    } catch (_) { }
     const pickItem =
       proj.projects.find((p) => (p.root || "").toLowerCase() === last.toLowerCase()) ||
       proj.projects[0];
@@ -364,7 +364,7 @@ onMounted(async () => {
       if (anyReady) localStorage.setItem("coloop.setupSeen", "1");
       else guideOpen.value = true;
     }
-  } catch (_) {}
+  } catch (_) { }
 });
 
 onUnmounted(() => {
@@ -386,13 +386,10 @@ onUnmounted(() => {
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
           <span class="material-symbols-rounded" aria-hidden="true">remove</span>
         </button>
-        <button
-          class="win-btn"
-          :aria-label="maximized ? '还原' : '最大化'"
-          :title="maximized ? '还原' : '最大化'"
-          @click="toggleMaxWin"
-        >
-          <span class="material-symbols-rounded" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square" }}</span>
+        <button class="win-btn" :aria-label="maximized ? '还原' : '最大化'" :title="maximized ? '还原' : '最大化'"
+          @click="toggleMaxWin">
+          <span class="material-symbols-rounded" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square"
+            }}</span>
         </button>
         <button class="win-btn close" aria-label="关闭" title="关闭" @click="closeWin">
           <span class="material-symbols-rounded" aria-hidden="true">close</span>
@@ -404,46 +401,32 @@ onUnmounted(() => {
       <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器 -->
       <aside class="rail">
         <div class="rail-top">
-          <button
-            ref="projBtn"
-            class="proj-btn"
-            :class="{ open: pickerOpen }"
-            :aria-label="`选择项目：${curName}`"
-            :aria-expanded="pickerOpen"
-            aria-haspopup="menu"
-            @click="togglePicker"
-          >
+          <button ref="projBtn" class="proj-btn" :class="{ open: pickerOpen }" :aria-label="`选择项目：${curName}`"
+            :aria-expanded="pickerOpen" aria-haspopup="menu" @click="togglePicker">
             <span class="proj-avatar" aria-hidden="true">{{ initial }}</span>
             <span class="proj-text">
               <span class="proj-name">{{ curName }}</span>
               <span class="proj-sub">{{ curSub }}</span>
             </span>
-            <span class="material-symbols-rounded caret" aria-hidden="true">{{ pickerOpen ? "expand_less" : "expand_more" }}</span>
+            <span class="material-symbols-rounded caret" aria-hidden="true">{{ pickerOpen ? "expand_less" :
+              "expand_more" }}</span>
           </button>
 
           <m3e-menu id="proj-menu" ref="projMenu" class="proj-menu" @toggle="onMenuToggle">
-            <m3e-menu-item
-              v-for="p in proj.projects"
-              :key="p.root"
-              :title="p.root"
-              @click="pick(p.root)"
-            >
+            <m3e-menu-item v-for="p in proj.projects" :key="p.root" :title="p.root" @click="pick(p.root)">
               <span slot="icon" class="pick-avatar" aria-hidden="true">{{
                 p.name.slice(0, 1).toUpperCase()
               }}</span>
               <span class="pick-name">{{ p.name }}</span>
-              <span
-                v-if="p.root === proj.root"
-                class="material-symbols-rounded-fill"
-                slot="trailing-icon"
-                aria-hidden="true"
-              >check</span>
+              <span v-if="p.root === proj.root" class="material-symbols-rounded-fill" slot="trailing-icon"
+                aria-hidden="true">check</span>
             </m3e-menu-item>
 
             <m3e-divider></m3e-divider>
 
             <m3e-menu-item :disabled="adding" @click="addFromFolder">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ adding ? "progress_activity" : "add" }}</span>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ adding ? "progress_activity" :
+                "add" }}</span>
               {{ adding ? "正在打开…" : "添加项目" }}
             </m3e-menu-item>
             <m3e-menu-item v-if="proj.root" @click="askRemoveCurrent">
@@ -454,37 +437,24 @@ onUnmounted(() => {
         </div>
 
         <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="主导航">
-          <m3e-nav-item
-            v-for="t in tabs"
-            :id="`nav-${t.id}`"
-            :key="t.id"
-            :selected="tab === t.id"
-            @click="tab = t.id"
-          >
+          <m3e-nav-item v-for="t in tabs" :id="`nav-${t.id}`" :key="t.id" :selected="tab === t.id" @click="tab = t.id">
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
             <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
             {{ t.label }}
 
-            <m3e-badge
-          v-for="t in tabs.filter((x) => badgeOf(x.id))"
-          :key="`badge-${t.id}`"
-          :for="`nav-${t.id}`"
-          :title="badgeTitleOf(t.id)"
-        >
-          {{ badgeOf(t.id) }}
-        </m3e-badge>
+            <m3e-badge v-for="t in tabs.filter((x) => badgeOf(x.id))" :key="`badge-${t.id}`" :for="`nav-${t.id}`"
+              :title="badgeTitleOf(t.id)">
+              {{ badgeOf(t.id) }}
+            </m3e-badge>
           </m3e-nav-item>
         </m3e-nav-rail>
 
 
         <m3e-nav-rail class="rail-nav rail-bottom" mode="expanded" aria-label="设置">
-          <m3e-nav-item
-            :id="`nav-${settingsTab.id}`"
-            :selected="tab === settingsTab.id"
-            @click="tab = settingsTab.id"
-          >
+          <m3e-nav-item :id="`nav-${settingsTab.id}`" :selected="tab === settingsTab.id" @click="tab = settingsTab.id">
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ settingsTab.icon }}</span>
-            <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ settingsTab.icon }}</span>
+            <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ settingsTab.icon
+              }}</span>
             {{ settingsTab.label }}
           </m3e-nav-item>
         </m3e-nav-rail>
@@ -505,12 +475,7 @@ onUnmounted(() => {
     <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 移除项目确认：只移出列表，不动本机文件 -->
-    <AppDialog
-      :open="confirmRemove"
-      dismissible
-      max-width="460px"
-      @close="confirmRemove = false"
-    >
+    <AppDialog :open="confirmRemove" dismissible max-width="460px" @close="confirmRemove = false">
       <template #header>
         <div class="dlg-title">移除项目</div>
         <div class="dlg-sub">{{ curName }}</div>
@@ -522,14 +487,8 @@ onUnmounted(() => {
       </template>
     </AppDialog>
 
-    <m3e-snackbar
-      v-if="snackState.current"
-      :key="snackState.current.id"
-      ref="snackEl"
-      dismissible
-      :duration="snackState.current.duration"
-      @toggle="onSnackToggle"
-    >
+    <m3e-snackbar v-if="snackState.current" :key="snackState.current.id" ref="snackEl" dismissible
+      :duration="snackState.current.duration" @toggle="onSnackToggle">
       {{ snackState.current.message }}
     </m3e-snackbar>
   </div>
@@ -540,7 +499,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--surface);
 }
 
 /* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */
@@ -629,7 +587,7 @@ onUnmounted(() => {
   display: flex;
   flex: 1;
   min-height: 0;
-  background: var(--surface);
+  background: var(--surface-container-low);
 }
 
 /* 展开式导航轨道：surface container 色，无分隔线 */
@@ -639,7 +597,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   padding: 16px 12px 18px;
-  background: var(--surface-container);
+  background: var(--surface-container-low);
   overflow: hidden;
 }
 
@@ -791,7 +749,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface);
 }
 
 .main {
@@ -801,6 +758,8 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
+  border-radius: 1rem;
+  margin: 0 0.5rem 0.5rem 0;
   background: var(--surface);
 }
 </style>
