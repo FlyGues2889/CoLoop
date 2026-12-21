@@ -97,13 +97,13 @@
       "raw": "[\"src\",\"src-components\"]",
       "at": 1797826824
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797826816,
-    "updated_at": 1797828314,
+    "updated_at": 1797828540,
     "session_id": "c6d8fde9-de5f-479d-a52c-045fc225d88a",
     "branch": "task/src/t-96d353cc",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96d353cc",
-    "note": "Agent 已在 task/src/t-96d353cc 上自行提交（领先 2 个提交）；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96d353cc",
+    "worktree": null,
+    "note": "已合并 task/src/t-96d353cc 到 main（1fe2d0b）",
     "last_reply": "分支页按 VS Code 风格完成了改造，`npm run build` 已通过（172 个模块，构建耗时约 0.9s）。\n\n实现内容：\n- 左侧边栏：仓库与当前分支状态、搜索、筛选（全部/本地/任务/远端/标签/历史）、可折叠分组、每项的更多操作菜单。\n- 右侧详情：概览、提交图、更改三个 m3e tabs；提交图支持单线/多泳道 SVG、提交详情与文件 diff；更改面板支持暂存/取消暂存/丢弃/提交/Stash 与差异查看。\n- 保留原有分支预检、合并（含脏工作区弹窗）、冲突解决、测试门禁、删除分支、标记完成、去任务与项目记忆筛选。\n- 新增前端适配层 `src/gitRepo.js` 和提交图布局 `src/gitGraph.js`，并补充 `src/m3e.js` 的 `search`、`segmented-button` 引入；新增 `BranchCommitGraph.vue`、`BranchChangesPanel.vue`、`DiffViewer.vue`。\n\n限制说明：当前后端没有 `repo_refs`、`repo_state`、`branch_create`、`stage_paths`、`commit_staged`、`git_fetch` 等新命令，所以页面会自动降级为「基础模式」：扫描缓存数据正常展示，分支切换、新建、重命名、暂存提交、Stash、远端同步、标签、Cherry-pick/Revert/Reset 等按钮禁用并给出原因，不会伪造成功结果；这些写操作需要后续在 `src-tauri` 补齐对应命令（超出本次可修改板块）。冲突已解决并提交到 `task/src/t-96d353cc`。\n\n- 保留本任务分支的提交图面板样式 `.graph-panel :deep(.cg-wrap)`。\n- 合并主分支对 `.detail-head h3` 的调整：移除硬编码字号，沿用主分支的 `line-height: 28px`；`TasksView.vue` 的主分支改动也已保留。\n- 已确认没有冲突标记，`npm run build` 构建通过（172 个模块，约 0.94s）。\n- 提交：`be5b647 Merge branch 'main' into task/src/t-96d353cc`；未执行 `git merge --abort`，未修改主工作区。\n- 当前仅剩合并前已有的未跟踪文件 `.project-os/knowledge.md`，未纳入提交。",
     "last_error": null,
     "changed_files": [
