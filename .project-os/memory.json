@@ -24,8 +24,8 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "agent",
+  "sector_mode": "fixed",
   "unattended": true,
   "branch_filter": "all",
-  "updated_at": 1797838651
+  "updated_at": 1797839770
 }

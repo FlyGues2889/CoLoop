@@ -1,5 +1,122 @@
 [
   {
+    "id": "t-97998fdb",
+    "title": "做引用内容",
+    "goal": "做引用内容",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "running",
+    "created_at": 1797839763,
+    "updated_at": 1797839774,
+    "session_id": "8553c782-ba68-4e97-86ff-8b23e67d6462",
+    "branch": "task/general/t-97998fdb",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97998fdb",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [
+      "t-978efc19"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-978efc19",
+    "title": "做引用内容",
+    "goal": "做引用内容",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "docs"
+      ],
+      "raw": "[\"docs\"]",
+      "at": 1797839110
+    },
+    "status": "completed",
+    "created_at": 1797839102,
+    "updated_at": 1797839775,
+    "session_id": "011e5dea-1a99-4249-9a14-c32fc970cc4a",
+    "branch": "task/general/t-978efc19",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-978efc19",
+    "note": "已提交 1 个改动文件到 task/general/t-978efc19；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-978efc19；已手动标记完成",
+    "last_reply": "已按引用任务 t-976e43fa 的方案写好文档，改动仅在 `docs`：\n\n- 新增 `docs/knowledge-tools.md`：四个 Agent 的 MCP/Skill 检测路径表、`.project-os/integrations.json` 配置格式、知识库「本机 MCP 与 Skill」段落、Skill 复制与权限放行边界、MCP 注入开关与回退规则、测试要点。\n- 更新 `docs/README.md`：加入该文档索引。\n\n说明：关联任务当前在 `main` 里没有代码产出（`integrations.rs`、`docs/knowledge-tools.md` 都不存在），而本次任务的板块只有 `docs`，所以只能落文档规格；`crates/coloop-core`、`src-tauri` 等代码实现需要另开含对应板块的任务。已把实现落点补进 `docs/knowledge-tools.md`：逐文件列出 `integrations.rs`、`knowledge.rs`、`runner.rs`、`session.rs`、`policy.rs`、`gitops.rs` 的改动，并补了 7 条验收清单和复制 Skill 的路径安全约束。\n\n代码本身仍动不了：本任务板块只有 `docs`，板块外写入会被拒绝。要真正落地，需要另开一个包含 `crates/coloop-core` 和 `src-tauri` 的任务，按这份文档直接施工。",
+    "last_error": null,
+    "changed_files": [
+      "docs/knowledge-tools.md"
+    ],
+    "refs": [
+      "t-976e43fa"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「做引用内容」完成：做引用内容",
+      "kind": "norm",
+      "at": 1797839401
+    }
+  },
+  {
+    "id": "t-978a9668",
+    "title": "1.筛选的按钮组以分支为标准，左右各一个按钮组更好，据此修改…",
+    "goal": "1.筛选的按钮组以分支为标准，左右各一个按钮组更好，据此修改其它区域。如果只有图标没有文字，不用添加icon插槽\n2.新建和编辑任务弹窗的分类请只用图标，执行agent请改用radio+item\n3.新建任务和编辑任务弹窗的内容过多，分类放到m3e-stepper内吧\n4.新建任务和编辑任务弹窗的文本框要扩充完整覆盖卡片。如果不满足要求，可以使用html原生文本框+m3e圆角和颜色代替，此为例外。",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797839215
+    },
+    "status": "review",
+    "created_at": 1797838967,
+    "updated_at": 1797839665,
+    "session_id": "d7b4b9bd-ee04-4ca5-9e03-cd397347b30f",
+    "branch": "task/src-components/t-978a9668",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-978a9668",
+    "note": "已提交 4 个改动文件到 task/src-components/t-978a9668；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-978a9668",
+    "last_reply": "四项都改完了，`npm run build` 已通过。\n\n- **筛选按钮组**：以分支页的筛选样式为准，知识库页和任务页的筛选、排序按钮统一成左侧筛选、右侧排序各一组；这些只有图标的按钮都去掉了 `slot=\"icon\"`，让图标直接放在按钮内容里，按钮间距和图标大小也与分支页统一。涉及 `BranchesView.vue`、`KnowledgeView.vue`、`TasksView.vue`\n- **分类与执行 Agent**：分类选择改成只显示图标；执行 Agent 改成 `m3e-radio-group`，每个选项包含一个 `m3e-radio` 和该项名称，未通过自检的选项仍不可选。\n- **分类放入 stepper**：分类从左侧列表移到弹窗顶部的 `m3e-stepper` 中，左侧只保留标题、执行配置和板块；选择自定义分类时仍会显示输入框，询问分类的提示保留。\n- **文本框铺满卡片**：任务说明和验收标准改用原生 `textarea`，沿用 m3e 的圆角和颜色，并借助 flex 布局撑满整张卡片；引用任务的卡片保持原样。\n\n此外在 `TasksView.vue` 中补上了 `@m3e/web/stepper` 和 `@m3e/web/radio-group` 的按需引入。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「1.筛选的按钮组以分支为标准，左右各一个按钮组更好，据此修改…」完成：1.筛选的按钮组以分支为标准，左右各一个按钮组更好，据此修改其它区域。如果只有图标没有文字，不用添加icon插槽 2.新建和编辑任务弹窗的分类请只用图标，执行agent请改用radio+item 3.新建任务和编辑任务弹窗的内容过多，分类放",
+      "kind": "norm",
+      "at": 1797839665
+    }
+  },
+  {
     "id": "t-976e43fa",
     "title": "为知识库添加统一链接的MCP和skill指向，可以检测电脑配…",
     "goal": "为知识库添加统一链接的MCP和skill指向，可以检测电脑配置给不同agent的这些内容并进行项目内复用。帮我补充，再给出详细方案，我同意再开始",
@@ -23,13 +140,13 @@
       "raw": "[\"docs\",\"crates-coloop-core\"]",
       "at": 1797836992
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797836984,
-    "updated_at": 1797837662,
+    "updated_at": 1797838692,
     "session_id": "4791eed3-ba7a-43ef-8722-30f31abd56dc",
     "branch": "task/docs/t-976e43fa",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-976e43fa",
-    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-976e43fa): 为知识库添加统一链接的MCP和skill指向，可以检测电脑配… --quiet 失败：On branch task/docs/t-976e43fa\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "note": "task/docs/t-976e43fa 已包含在 main 中，没有新提交可合并（fc60dfe）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-976e43fa；已删除分支 task/docs/t-976e43fa",
     "last_reply": "看完了代码和本机配置，下面是方案，还没动文件。\n\n**现状**\n\n- 知识库目前只有 `knowledge.json`（规范/共识）。派发任务时，`write_prompt_file_for` 会把它渲染成工作区里的 `.project-os/knowledge.md`，任务书只让 Agent 读这个文件。\n- 核心代码对 4 个 Agent 的 MCP 和 skill 配置还没有任何读取；ACP 的 `NewSessionRequest.mcp_servers` 字段目前是空着没用。\n- 本机实测能读到的内容：\n  - OpenCode：`~/.config/opencode/opencode.json` 的 `mcp.servers`（desk、m3e）；skills 在 `~/.config/opencode/skills`（5 个）\n  - WorkBuddy：`~/.workbuddy/mcp.json` 的 `mcpServers`（m3e、chrome-devtools）；skills 在 `~/.workbuddy/skills`（6 个）\n  - DSH：`~/.dsh/profiles/desktop/cordis.patch.yml` 里 `@deepseek-ai/dsh-mcp-client` 的块（windows、m3e）；skills 在 `~/.dsh/skills`（3 个）\n  - 豆包：本机没找到 MCP 配置；用户 skills 在 `%LOCALAPPDATA%\\doubao_cli\\agent_mode\\<id>\\workspace\\.user_skills`（5 个），另有 50+ 内置 skill（不列，避免刷屏）\n- 一个硬限制：现有策略对工作区外路径一律拒绝，`.project-os/**` 只放行 `knowledge.md` 这一个文件的读取。所以只在知识库里写 skill 的绝对路径，Agent 是读不到的，必须把 skill 复制进工作区。\n\n**改动（只限 `docs`、`crates/coloop-core`）**\n\n1. 新增 `crates/coloop-core/src/integrations.rs`\n   - `detect_machine()`：按上面 4 个位置扫描，按名称合并去重，一条 skill/MCP 标出它已接入哪些 Agent；单个配置损坏只记 warning，不影响其它。\n   - 只提取名称、类型、命令等元信息；env、header 之类可能带密钥的值不落盘、不进日志。\n   - 项目级配置 `.project-os/integrations.json`（可选，手编）：指定启用注入的 MCP 名单、附加 skill 路径、额外 MCP。文件不存在时只生成指向，不注入 MCP。\n   - `render_section()`：生成知识库里的「本机 MCP 与 Skill」段，skill 按名字合并成一条，写工作区相对路径；MCP 列出可用 Agent 和来源。\n   - `materialize_skills()`：把启用的 skill 复制到 `workspace/.project-os/skills/<name>/`，内容一致就跳过。\n   - `session_mcp_servers()`：把启用的 MCP 转成 ACP 的 `McpServer`，需要 env 时现场从原配置读取。\n2. `knowledge.rs`：渲染 knowledge.md 时在规范/共识之后追加这段工具指向，并同步复制 skill；函数签名不变，`src-tauri` 的调用点不用改。\n3. `runner.rs`：建会话时把启用的 MCP 放进 `NewSessionRequest.mcp_servers`；安全自检模式（全拒绝）跳过；带 MCP 建会话失败就退回空列表重试一次，不卡任务。\n4. `policy.rs`、`runner.rs`、`gitops.rs`：只读放行 `.project-os/skills/**`，板块沙箱同步例外；路径加进临时文件规则（前缀匹配），不进提交、不算改动。\n5. 测试：四家配置解析用临时目录 fixture（不依赖真实 home），覆盖合并去重、渲染输出、skill 复制幂等、权限放行、不进 git 改动。\n6. 文档：新增 `docs/knowledge-tools.md`（检测路径表、registry 格式、复制目录和权限边界、怎么开关），`docs/README.md` 加索引。根目录 README、CHANGELOG 不在可写范围，这次不动。\n\n**两个默认值，你可以改**\n\n- Skill 默认复制各 Agent 用户级 skills 的并集（本机约 10 个去重后条目），平台内置 skill 不复制、不列出。\n- MCP 默认只写指向、不自动带进会话，需要在 `.project-os/integrations.json` 写 `\"mcp_enabled\": [\"m3e\"]` 才注入。原因是 chrome-devtools、windows 桌面这类 MCP 工具不经过 CoLoop 的权限审批，等于给所有 Agent 放开权限。想改成检测到就全量注入，直接说。\n\n同意就按这个开工；MCP 注入范围没特别说明的话我按白名单默认做。",
     "last_error": null,
     "changed_files": [],
