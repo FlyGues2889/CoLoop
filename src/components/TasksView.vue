@@ -361,7 +361,9 @@ function goalSummary(goal, max = 64) {
 function taskTitle(t) {
   const title = String(t?.title || "").trim();
   if (title && title !== "未命名任务" && !LEGACY_CATEGORY_TITLES.includes(title)) return title;
-  return goalSummary(t?.goal, 30) || title || taskCategory(t) || "未命名任务";
+  const id = String(t?.id || "").trim();
+  if (id) return `${taskCategory(t) || "任务"}#${id}`;
+  return goalSummary(t?.goal, 30) || taskCategory(t) || "未命名任务";
 }
 function showGoalLine(t) {
   const g = goalSummary(t?.goal, 64);
@@ -553,6 +555,14 @@ const editCustomCategory = computed(() => {
   return !!c && !CATEGORIES.includes(c);
 });
 const editIsInquiry = computed(() => isInquiryCategory(editing.value?.category));
+const editPrimaryAction = computed(() => {
+  const e = editing.value;
+  if (!e) return { label: "", icon: "save" };
+  if (editIsInquiry.value) return { label: "派发", icon: "send" };
+  if (e._mode === "edit") return { label: "保存修改", icon: "save" };
+  if ((e.sectorMode || "fixed") === "agent") return { label: "让 Agent 评估", icon: "psychology" };
+  return { label: "暂存", icon: "save" };
+});
 
 function stopLabel(s) {
   if (!s) return "结束";
@@ -1039,12 +1049,19 @@ async function saveNew() {
     savingNew.value = true;
     try {
       const task = draftTask(e);
+      const inquiry = isInquiryCategory(task.category);
       const list = await invoke("task_upsert", { root: proj.root, task });
       if (proj.root) setTasks(list);
       editing.value = null;
       autosaveNote.value = "";
       selectedId.value = task.id;
-      showSnackbar("已保存修改");
+      const saved = taskById(task.id);
+      if (inquiry && saved) {
+        savingNew.value = false;
+        await dispatch(saved);
+      } else {
+        showSnackbar(inquiry ? "已保存" : "已保存修改");
+      }
     } catch (err) {
       showError(err);
     } finally {
@@ -1052,8 +1069,9 @@ async function saveNew() {
     }
     return;
   }
-  /* 新建：指定板块 / 询问 → 暂存；Agent 决定板块 → 暂存后立即让 Agent 评估（询问不评估板块） */
-  const evaluate = !isInquiryCategory(e.category) && (e.sectorMode || "fixed") === "agent";
+  /* 新建：询问 → 保存后立即派发；指定板块 → 暂存；Agent 决定板块 → 暂存后让 Agent 评估 */
+  const inquiry = isInquiryCategory(e.category);
+  const evaluate = !inquiry && (e.sectorMode || "fixed") === "agent";
   savingNew.value = true;
   try {
     const ok = await requestDraftSave();
@@ -1062,7 +1080,13 @@ async function saveNew() {
     autosaveNote.value = "";
     const id = e.id || tasks.value[0]?.id || "";
     if (id) selectedId.value = id;
-    if (evaluate && id) {
+    if (id && inquiry) {
+      const t = taskById(id);
+      if (t) {
+        savingNew.value = false;
+        await dispatch(t);
+      }
+    } else if (evaluate && id) {
       const t = taskById(id);
       if (t) await propose(t);
     } else if (id) {
@@ -1103,7 +1127,7 @@ async function confirmRemoveTask() {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
     setResult(target.id, null);
-    showSnackbar(`已删除任务「${target.title}」`);
+    showSnackbar(`已删除任务「${taskTitle(target)}」`);
   } catch (e) {
     showError(e);
   }
@@ -1147,29 +1171,29 @@ async function approveAndStart(t) {
 
 /* 任务当前应执行的派发动作：评估 / 批准 / 派发。所有入口（详情按钮、提案卡片）都经过派发弹窗确认 */
 function dispatchActionOf(t) {
-  if (!t) return { kind: "dispatch", label: "派发", confirmLabel: "派发", icon: "play_arrow" };
+  if (!t) return { kind: "dispatch", label: "派发", confirmLabel: "派发", icon: "send" };
   if (isInquiryCategory(taskCategory(t))) {
     return {
       kind: "dispatch",
       label: t.status === "draft" ? "派发" : "重新派发",
       confirmLabel: t.status === "draft" ? "派发" : "重新派发",
-      icon: "play_arrow",
+      icon: t.status === "draft" ? "send" : "keyboard_double_arrow_right",
     };
   }
   if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
     if (t.proposal) {
-      return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_arrow" };
+      return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_circle" };
     }
     return { kind: "propose", label: "Agent 评估", confirmLabel: "让 Agent 评估", icon: "psychology" };
   }
   if (t.status === "awaiting_approval" && !t.sector_approved) {
-    return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_arrow" };
+    return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_circle" };
   }
   return {
     kind: "dispatch",
     label: t.status === "draft" ? "派发" : "重新派发",
     confirmLabel: t.status === "draft" ? "派发" : "重新派发",
-    icon: "play_arrow",
+    icon: t.status === "draft" ? "send" : "keyboard_double_arrow_right",
   };
 }
 
@@ -1826,21 +1850,23 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">分类</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-filter-chip-set class="chips" aria-label="任务分类" @change="
-                        $event.target.value === '__custom__'
+                      <m3e-button-group class="chips" variant="connected" size="extra-small" aria-label="任务分类" @change="
+                        $event.target.dataset.category === '__custom__'
                           ? pickCustomCategory()
-                          : $event.target.value && pickCategory($event.target.value)
+                          : $event.target.dataset.category && pickCategory($event.target.dataset.category)
                         ">
-                        <m3e-filter-chip v-for="c in CATEGORIES" :key="c" :value="c" :selected="editing.category === c">
+                        <m3e-button v-for="c in CATEGORIES" :key="c" variant="tonal" size="extra-small" toggle
+                          :data-category="c" :selected="editing.category === c">
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c]
                           }}</span>
                           {{ c }}
-                        </m3e-filter-chip>
-                        <m3e-filter-chip value="__custom__" :selected="!editing.category || editCustomCategory">
+                        </m3e-button>
+                        <m3e-button variant="tonal" size="extra-small" toggle data-category="__custom__"
+                          :selected="!editing.category || editCustomCategory">
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
                           自定义
-                        </m3e-filter-chip>
-                      </m3e-filter-chip-set>
+                        </m3e-button>
+                      </m3e-button-group>
                       <m3e-text-field v-if="!editing.category || editCustomCategory" label="自定义分类" hide-label
                         variant="filled" autocomplete="off" spellcheck="false"
                         :value="editCustomCategory ? editing.category : ''" placeholder="例如：性能优化"
@@ -1861,7 +1887,7 @@ onUnmounted(() => {
                       <m3e-text-field label="任务标题" hide-label variant="filled" autocomplete="off" spellcheck="false"
                         :value="editing.title" placeholder="一句话说清要改什么"
                         @input="editing.title = $event.target.value"></m3e-text-field>
-                      <span v-if="!(editing.title || '').trim()" class="fl-hint">留空取任务说明首行</span>
+                      <span v-if="!(editing.title || '').trim()" class="fl-hint">留空时显示为 分类#ID</span>
                     </span>
                   </m3e-list-item>
                 </m3e-list>
@@ -1872,16 +1898,16 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">执行 Agent</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-filter-chip-set class="chips" aria-label="执行 Agent" @change="
-                        $event.target.value &&
-                        pickAgent(agents.find((a) => a.id === $event.target.value))
+                      <m3e-button-group class="chips" variant="connected" size="extra-small" aria-label="执行 Agent" @change="
+                        $event.target.dataset.agent &&
+                        pickAgent(agents.find((a) => a.id === $event.target.dataset.agent))
                         ">
-                        <m3e-filter-chip v-for="a in agents" :key="a.id" :value="a.id"
-                          :selected="editing.agent === a.id" :disabled="!(a.exists && a.ok === true)"
+                        <m3e-button v-for="a in agents" :key="a.id" variant="tonal" size="extra-small" toggle
+                          :data-agent="a.id" :selected="editing.agent === a.id" :disabled="!(a.exists && a.ok === true)"
                           :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
                           {{ a.display }}
-                        </m3e-filter-chip>
-                      </m3e-filter-chip-set>
+                        </m3e-button>
+                      </m3e-button-group>
                       <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
                         还没有通过自检的 Agent，先到 Agent 页自检。
                       </p>
@@ -1933,17 +1959,19 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">板块</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-filter-chip-set class="chips" aria-label="板块决定方式"
-                        @change="$event.target.value && setSectorMode($event.target.value)">
-                        <m3e-filter-chip value="fixed" :selected="editing.sectorMode === 'fixed'">
+                      <m3e-button-group class="chips" variant="connected" size="extra-small" aria-label="板块决定方式"
+                        @change="$event.target.dataset.mode && setSectorMode($event.target.dataset.mode)">
+                        <m3e-button variant="tonal" size="extra-small" toggle data-mode="fixed"
+                          :selected="editing.sectorMode === 'fixed'">
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">view_module</span>
                           指定板块
-                        </m3e-filter-chip>
-                        <m3e-filter-chip value="agent" :selected="editing.sectorMode === 'agent'">
+                        </m3e-button>
+                        <m3e-button variant="tonal" size="extra-small" toggle data-mode="agent"
+                          :selected="editing.sectorMode === 'agent'">
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">smart_toy</span>
                           Agent 决定
-                        </m3e-filter-chip>
-                      </m3e-filter-chip-set>
+                        </m3e-button>
+                      </m3e-button-group>
                       <span v-if="editing.sectorMode === 'fixed'" class="fl-hint">不选 = 整个项目</span>
                       <div v-if="editing.sectorMode === 'fixed'" class="sector-atlas">
                         <div class="sector-blocks">
@@ -1952,30 +1980,25 @@ onUnmounted(() => {
                               :style="{ background: `color-mix(in srgb, ${blk.tint} 10%, transparent)` }">
                               <span class="sector-grp-name">{{ blk.name }}</span>
                               <div class="sector-grp-kids">
-                                <button v-for="k in blk.kids" :key="k.s.id" type="button" class="sector-sec"
-                                  :class="{ on: isSectorOn(k.s.id) }" :aria-pressed="isSectorOn(k.s.id)"
-                                  :title="k.label" @click="toggleSector(k.s.id)">
-                                  <span class="sector-sec-top">
-                                    <span v-if="isSectorOn(k.s.id)"
-                                      class="material-symbols-rounded-fill sector-sec-check"
-                                      aria-hidden="true">check</span>
-                                    <span class="sector-sec-name">{{ k.label }}</span>
-                                  </span>
-                                  <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
-                                </button>
+                                <m3e-filter-chip-set multi class="sector-chips" :aria-label="`${blk.name} 板块`">
+                                  <m3e-filter-chip v-for="k in blk.kids" :key="k.s.id" :value="k.s.id"
+                                    :selected="isSectorOn(k.s.id)" :title="k.label"
+                                    @change="toggleSector(k.s.id)">
+                                    {{ k.label }}
+                                    <span class="sector-chip-meta">{{ k.s.files }} 文件</span>
+                                  </m3e-filter-chip>
+                                </m3e-filter-chip-set>
                               </div>
                             </div>
                             <div v-else class="sector-solo-row">
-                              <button v-for="k in blk.kids" :key="k.s.id" type="button" class="sector-sec"
-                                :class="{ on: isSectorOn(k.s.id) }" :aria-pressed="isSectorOn(k.s.id)" :title="k.label"
-                                @click="toggleSector(k.s.id)">
-                                <span class="sector-sec-top">
-                                  <span v-if="isSectorOn(k.s.id)" class="material-symbols-rounded-fill sector-sec-check"
-                                    aria-hidden="true">check</span>
-                                  <span class="sector-sec-name">{{ k.label }}</span>
-                                </span>
-                                <span class="sector-sec-meta">{{ k.s.files }} 文件</span>
-                              </button>
+                              <m3e-filter-chip-set multi class="sector-chips" aria-label="板块">
+                                <m3e-filter-chip v-for="k in blk.kids" :key="k.s.id" :value="k.s.id"
+                                  :selected="isSectorOn(k.s.id)" :title="k.label"
+                                  @change="toggleSector(k.s.id)">
+                                  {{ k.label }}
+                                  <span class="sector-chip-meta">{{ k.s.files }} 文件</span>
+                                </m3e-filter-chip>
+                              </m3e-filter-chip-set>
                             </div>
                           </template>
                         </div>
@@ -1994,9 +2017,9 @@ onUnmounted(() => {
                     <span id="task-goal-label" class="fl-title">任务说明</span>
                   </div>
                   <div class="form-card-body">
-                    <textarea class="native-ta" rows="7" aria-label="任务说明" autocomplete="off" autocorrect="off"
-                      autocapitalize="off" spellcheck="false" placeholder="目标、范围与约束" :value="editing.goal"
-                      @input="editing.goal = $event.target.value"></textarea>
+                    <m3e-textarea class="form-ta" label="任务说明" hide-label variant="filled" :rows="7" autosize :max-rows="14"
+                      autocomplete="off" spellcheck="false" placeholder="目标、范围与约束" :value="editing.goal"
+                      @input="editing.goal = $event.target.value"></m3e-textarea>
                   </div>
                 </section>
 
@@ -2008,9 +2031,9 @@ onUnmounted(() => {
                     <span id="task-accept-label" class="fl-title">验收标准</span>
                   </div>
                   <div class="form-card-body">
-                    <textarea class="native-ta" rows="4" aria-label="验收标准" autocomplete="off" autocorrect="off"
-                      autocapitalize="off" spellcheck="false" placeholder="每行一条" :value="editing.acceptanceText"
-                      @input="editing.acceptanceText = $event.target.value"></textarea>
+                    <m3e-textarea class="form-ta" label="验收标准" hide-label variant="filled" :rows="4" autosize :max-rows="10"
+                      autocomplete="off" spellcheck="false" placeholder="每行一条" :value="editing.acceptanceText"
+                      @input="editing.acceptanceText = $event.target.value"></m3e-textarea>
                   </div>
                 </section>
 
@@ -2076,21 +2099,9 @@ onUnmounted(() => {
             <m3e-button variant="filled" :disabled="!editingCanSave || savingNew"
               :title="editingCanSave ? '' : '填写分类或标题、任务说明并选择可用 Agent 后继续'" @click="saveNew">
               <span class="material-symbols-rounded" slot="icon" :class="{ spin: savingNew }" aria-hidden="true">{{
-                savingNew
-                  ? "progress_activity"
-                  : editing && editing._mode === "edit"
-                    ? "save"
-                    : editing && !editIsInquiry && editing.sectorMode === "agent"
-                      ? "psychology"
-                      : "save"
+                savingNew ? "progress_activity" : editPrimaryAction.icon
               }}</span>
-              {{
-                editing && editing._mode === "edit"
-                  ? "保存修改"
-                  : editing && !editIsInquiry && editing.sectorMode === "agent"
-                    ? "让 Agent 评估"
-                    : "暂存"
-              }}
+              {{ editPrimaryAction.label }}
             </m3e-button>
           </template>
         </AppDialog>
@@ -2243,33 +2254,61 @@ onUnmounted(() => {
             </m3e-button>
           </div>
 
-          <div class="filter-rows">
-            <div v-if="sectorFilter" class="chip-row">
-              <button type="button" class="sector-filter-chip" title="清除板块筛选"
-                @click="sectorFilter = ''; ensureSelectedVisible()">
-                <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
-                板块：{{ sectorName(sectorFilter) }}
-                <span class="material-symbols-rounded" aria-hidden="true">close</span>
-              </button>
-            </div>
-            <div v-for="g in STATUS_GROUPS" :key="g.label" class="chip-row">
-              <m3e-filter-chip-set class="chips" :aria-label="`按状态筛选任务（${g.label}）`"
-                @change="setFilter($event.target.value || filter)">
-                <m3e-filter-chip v-for="f in g.items" :key="f" :value="f" :selected="filter === f">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
-                  {{ filterLabel(f) }} · {{ countOf(f) }}
-                </m3e-filter-chip>
-              </m3e-filter-chip-set>
-            </div>
-            <div class="chip-row">
-              <m3e-filter-chip-set class="chips" aria-label="任务排序" @change="setSort($event.target.value || sortBy)">
-                <m3e-filter-chip v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value"
-                  :selected="sortBy === o.value">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
-                  {{ o.label }}
-                </m3e-filter-chip>
-              </m3e-filter-chip-set>
-            </div>
+          <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
+            <m3e-button-group
+              class="filter-group"
+              variant="connected"
+              size="extra-small"
+              aria-label="按状态筛选任务"
+              @change="setFilter($event.target.dataset.filter || filter)"
+            >
+              <m3e-button
+                v-for="f in FILTERS"
+                :key="f"
+                variant="tonal"
+                size="extra-small"
+                toggle
+                :data-filter="f"
+                :selected="filter === f"
+                :aria-label="`${filterLabel(f)} · ${countOf(f)}`"
+                :title="`${filterLabel(f)} · ${countOf(f)}`"
+              >
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
+              </m3e-button>
+            </m3e-button-group>
+            <m3e-input-chip
+              v-if="sectorFilter"
+              class="sector-filter-chip"
+              variant="tonal"
+              removable
+              remove-label="清除板块筛选"
+              @remove="sectorFilter = ''; ensureSelectedVisible()"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
+              板块：{{ sectorName(sectorFilter) }}
+            </m3e-input-chip>
+            <span class="grow"></span>
+            <m3e-button-group
+              class="sort-group"
+              variant="connected"
+              size="extra-small"
+              aria-label="任务排序"
+              @change="setSort($event.target.dataset.sort || sortBy)"
+            >
+              <m3e-button
+                v-for="o in SORT_OPTIONS"
+                :key="o.value"
+                variant="tonal"
+                size="extra-small"
+                toggle
+                :data-sort="o.value"
+                :selected="sortBy === o.value"
+                :aria-label="o.label"
+                :title="o.label"
+              >
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+              </m3e-button>
+            </m3e-button-group>
           </div>
         </div>
 
@@ -2292,6 +2331,7 @@ onUnmounted(() => {
                       }}</span>
                     </span>
                     <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
+                    <span class="tk-id mono" :title="`任务 ID：${t.id}`">#{{ t.id }}</span>
                   </span>
                   <span class="trail">
                     <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
@@ -2303,20 +2343,21 @@ onUnmounted(() => {
                 <span slot="supporting-text" class="tmeta tk-meta">
                   <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
                   <span class="tk-sub">
-                    <span>{{ agentName(t.agent) }}</span>
-                    <span v-if="isUnattended(t.id)">· 无人值守</span>
-                    <span v-if="taskSectors(t).length" class="mono">
-                      · {{ taskSectors(t).map(sectorName).join("、") }}
+                    <span class="tk-meta-line">
+                      <span>{{ agentName(t.agent) }}</span>
+                      <span v-if="isUnattended(t.id)">· 无人值守</span>
+                      <span v-if="taskSectors(t).length" class="mono">
+                        · {{ taskSectors(t).map(sectorName).join("、") }}
+                      </span>
+                      <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
+                      <span v-if="t.acceptance.length">
+                        · 验收 {{t.acceptance.filter((a) => a.done).length}}/{{ t.acceptance.length }}
+                      </span>
+                      <span v-if="t.changed_files?.length">· 改动 {{ t.changed_files.length }} 文件</span>
+                      <span v-if="taskDuration(t) != null">· 耗时 {{ fmtDuration(taskDuration(t)) }}</span>
+                      <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
                     </span>
-                    <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
-                    <span v-if="t.acceptance.length">
-                      · 验收 {{t.acceptance.filter((a) => a.done).length}}/{{ t.acceptance.length }}
-                    </span>
-                    <span v-if="t.changed_files?.length">· 改动 {{ t.changed_files.length }} 文件</span>
-                    <span v-if="taskDuration(t) != null">· 耗时 {{ fmtDuration(taskDuration(t)) }}</span>
-                    <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
-                    <span class="grow"></span>
-                    <span :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
+                    <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
                   </span>
                 </span>
               </m3e-list-option>
@@ -2343,7 +2384,7 @@ onUnmounted(() => {
                         <span class="material-symbols-rounded" aria-hidden="true">archive</span>已归档
                         <template v-if="sel.archived_at"> · {{ fullTime(sel.archived_at) }}</template>
                       </span>
-                      <span class="mono tiny">{{ sel.id }}</span>
+                      <span class="mono tiny">#{{ sel.id }}</span>
                     </div>
                   </div>
                   <StatusChip plain class="status-pill" :tone="statusOf(sel.status).cls"
@@ -2377,12 +2418,12 @@ onUnmounted(() => {
                   <m3e-button v-if="sel.status === 'running'" variant="tonal" :disabled="!!cancelling[sel.id]"
                     :title="cancelling[sel.id] ? '正在停止 Agent 进程' : '中止当前执行，保留会话以便之后继续'" @click="cancelTask(sel)">
                     <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!cancelling[sel.id] }"
-                      aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "cancel" }}</span>
+                      aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "stop_circle" }}</span>
                     {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
                   </m3e-button>
                   <m3e-button v-if="canResume(sel)" variant="tonal" :disabled="!canResumeAgent(sel)"
                     :title="canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)" @click="askResume(sel)">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">resume</span>
                     继续会话
                   </m3e-button>
                   <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
@@ -2464,44 +2505,42 @@ onUnmounted(() => {
 
                   <div v-if="sel.acceptance.length" class="sec">
                     <div class="flabel">验收标准</div>
-                    <button v-for="(a, i) in sel.acceptance" :key="i" class="acc-row" :class="{ done: a.done }"
-                      :disabled="taskBusy(sel.id)" @click="toggleAcceptance(sel, i)">
-                      <span class="box" :class="{ on: a.done }" aria-hidden="true">
-                        <span v-if="a.done" class="material-symbols-rounded-fill acc-check"
-                          aria-hidden="true">check</span>
-                      </span>
+                    <label v-for="(a, i) in sel.acceptance" :key="i" class="acc-row" :class="{ done: a.done }"
+                      @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
+                      <m3e-checkbox :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
+                        @change="toggleAcceptance(sel, i)"></m3e-checkbox>
                       <MarkdownView class="atext" :source="a.text" inline :links="false" />
-                    </button>
+                    </label>
                   </div>
 
                   <div v-if="selRefs.length" class="sec">
                     <div class="flabel">引用任务（本任务完成后一并完成）</div>
-                    <div class="ref-list">
-                      <button v-for="r in selRefs" :key="r.id" type="button" class="ref-item" @click="openTask(r)">
-                        <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
+                    <m3e-list v-if="selRefs.length" variant="segmented" class="ref-list">
+                      <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
+                        <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label" />
                         <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
-                        <span class="mono tiny">{{ r.id }}</span>
-                      </button>
-                    </div>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
+                    </m3e-list>
                   </div>
 
                   <div v-if="sel.resolved_by || selReferencedBy.length" class="sec">
                     <div class="flabel">关联任务</div>
-                    <div class="ref-list">
+                    <m3e-list variant="segmented" class="ref-list">
                       <span v-if="sel.resolved_by" class="rel-note">
-                        已由任务 <span class="mono">{{ sel.resolved_by }}</span> 一并完成
+                        已由任务 <span class="mono">#{{ sel.resolved_by }}</span> 一并完成
                       </span>
-                      <button v-for="r in selReferencedBy" :key="r.id" type="button" class="ref-item"
+                      <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
                         @click="openTask(r)">
-                        <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
+                        <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label" />
                         <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
-                        <span class="mono tiny">{{ r.id }}</span>
-                      </button>
-                    </div>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
+                    </m3e-list>
                   </div>
 
                   <div class="sec">
@@ -3075,74 +3114,21 @@ onUnmounted(() => {
   padding-left: 8px;
 }
 
-.sector-sec {
+.sector-chips {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  min-height: 30px;
-  padding: 5px 8px;
-  border: none;
-  border-radius: 10px;
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  text-align: left;
-  overflow: hidden;
-  transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects),
-    transform var(--dur-spatial-fast) var(--ease-spatial-fast);
-}
-
-.sector-sec:hover {
-  background: var(--surface-container-high);
-}
-
-.sector-sec:active {
-  transform: scale(0.98);
-}
-
-.sector-sec.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  box-shadow: inset 0 0 0 1px var(--primary);
-}
-
-.sector-sec-top {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
   min-width: 0;
 }
 
-.sector-sec-name {
-  min-width: 0;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sector-chips m3e-filter-chip {
+  --md-sys-density-scale: -2;
 }
 
-.sector-sec-meta {
-  flex: none;
+.sector-chip-meta {
+  margin-left: 5px;
   font-size: 11px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  white-space: nowrap;
-}
-
-.sector-sec.on .sector-sec-meta {
-  color: var(--on-secondary-container);
-  opacity: 0.85;
-}
-
-.sector-sec-check {
-  flex: none;
-  font-size: 12px;
-  animation: acc-check-in 200ms var(--ease-spatial-fast) both;
+  opacity: 0.78;
 }
 
 /* 任务内的知识候选卡片 */
@@ -3198,6 +3184,7 @@ onUnmounted(() => {
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .detail {
@@ -3280,11 +3267,18 @@ onUnmounted(() => {
   text-align: left;
   font-size: 14px;
   line-height: 20px;
+  cursor: pointer;
   transition: background var(--dur-effects) var(--ease-effects);
 }
 
-.acc-row:hover:not(:disabled) {
+.acc-row:hover {
   background: var(--surface-container-high);
+}
+
+.acc-row m3e-checkbox {
+  flex: none;
+  --md-sys-density-scale: -2;
+  pointer-events: auto;
 }
 
 .box {
@@ -3546,33 +3540,31 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  --m3e-segmented-list-segment-gap: 4px;
+  --m3e-list-item-container-color: var(--surface-container-lowest);
+  --m3e-list-item-hover-state-layer-color: var(--on-surface);
+  --m3e-list-item-one-line-top-space: 7px;
+  --m3e-list-item-one-line-bottom-space: 7px;
+  --m3e-list-item-one-line-height: 20px;
+  --m3e-list-item-leading-space: 10px;
+  --m3e-list-item-trailing-space: 10px;
+  --m3e-list-item-between-space: 8px;
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-supporting-text-size: 12px;
 }
 
 .ref-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
-  padding: 7px 10px;
-  border: none;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  text-align: left;
-  font-size: 14px;
-  line-height: 20px;
-  transition: background 140ms var(--ease-effects);
-}
-
-.ref-item:hover {
-  background: var(--surface-container-high);
 }
 
 .ref-title {
-  flex: 1;
+  display: block;
+  width: 100%;
   min-width: 0;
   overflow: hidden;
-  white-space: pre;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -3595,43 +3587,14 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   line-height: 20px;
 }
 
-/* 原生文本框：按 M3E filled text area 的样式（顶部 4px 圆角、底部指示线、16/24 输入文字） */
-.native-ta {
+.form-ta {
   display: block;
-  box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: 12px 16px;
-  border: none;
-  border-radius: var(--r-xs) var(--r-xs) 0 0;
-  background: var(--surface-container-highest);
-  box-shadow: inset 0 -1px 0 var(--on-surface-variant);
-  color: var(--on-surface);
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 24px;
-  letter-spacing: 0.01em;
-  /* 原生 textarea 不提供拖拽改高度，高度随卡片伸缩 */
-  resize: none;
-  overflow-y: auto;
-  outline: none;
-  transition: background var(--dur-effects) var(--ease-effects),
-    box-shadow var(--dur-effects) var(--ease-effects);
-}
-
-.native-ta::placeholder {
-  color: var(--on-surface-variant);
-  opacity: 0.72;
-}
-
-.native-ta:hover {
-  background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest));
-  box-shadow: inset 0 -3px 0 var(--on-surface-variant);
-}
-
-.native-ta:focus {
-  background: color-mix(in srgb, var(--on-surface) 8%, var(--surface-container-highest));
-  box-shadow: inset 0 -3px 0 var(--primary);
+  --m3e-textarea-container-color: var(--surface-container-highest);
+  --m3e-textarea-input-text-size: 16px;
+  --m3e-textarea-input-text-line-height: 24px;
+  --m3e-textarea-supporting-text-size: 0px;
 }
 
 /* 卡片内边距：m3e-card 的表面在内部 .base 上，所以加在内容包裹层上 */
@@ -3798,7 +3761,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin-top: 6px;
 }
 
-.form-card.grow .native-ta {
+.form-card.grow .form-ta {
   flex: 1 1 auto;
   min-height: 120px;
 }
@@ -3985,56 +3948,27 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   flex: none;
 }
 
-.filter-rows {
+.filter-row {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
 }
 
-.chip-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+.filter-row m3e-button {
+  --m3e-button-height: 32px;
+  --m3e-button-padding-inline-start: 6px;
+  --m3e-button-padding-inline-end: 6px;
+}
+
+.filter-row m3e-button .material-symbols-rounded {
+  font-size: 18px;
 }
 
 .sector-filter-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border: none;
-  border-radius: var(--r-full);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-}
-
-.sector-filter-chip .material-symbols-rounded {
-  font-size: 15px;
-}
-
-.sector-filter-chip:hover {
-  background: color-mix(in srgb, var(--primary) 22%, var(--primary-container));
-}
-
-.chip-row-label {
-  flex: none;
-  width: 40px;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  color: var(--on-surface-variant);
-  text-align: right;
-}
-
-.chip-row .chips {
-  flex: 1;
-  min-width: 0;
+  --md-sys-density-scale: -2;
+  max-width: 240px;
 }
 
 /* 任务列表项：分类标签 + 标题 + goal 摘要 + 元信息 */
@@ -4046,7 +3980,23 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .tk-ttl-text {
+  flex: 1 1 auto;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-id {
+  flex: none;
+  max-width: 96px;
+  padding: 0 5px;
+  border-radius: var(--r-xs);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 10px;
+  line-height: 16px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4107,14 +4057,34 @@ h3 .tk-cat .material-symbols-rounded {
 .tk-sub {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   width: 100%;
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
+}
+
+.tk-meta-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-meta-line > span {
+  white-space: nowrap;
+}
+
+.tk-time {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 /* 详情头：归档标签 / goal 摘要 */

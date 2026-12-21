@@ -251,16 +251,17 @@ function emptyDiffText() {
               <div v-if="detail.parents && detail.parents.length">
                 <span class="cg-mk">父提交</span>
                 <span class="cg-mv cg-parents">
-                  <button
+                  <m3e-button
                     v-for="p in detail.parents"
                     :key="p"
-                    type="button"
+                    variant="text"
+                    size="extra-small"
                     class="cg-parent mono"
                     :class="{ clickable: isKnown(p) }"
                     :title="p"
                     :disabled="!isKnown(p)"
                     @click="$emit('select', p)"
-                  >{{ shortRefName(p) }}</button>
+                  >{{ shortRefName(p) }}</m3e-button>
                 </span>
               </div>
             </div>
@@ -283,25 +284,26 @@ function emptyDiffText() {
               </span>
             </div>
 
-            <div v-if="detail.files && detail.files.length" class="cg-files">
-              <button
+            <m3e-list v-if="detail.files && detail.files.length" variant="segmented" class="cg-files">
+              <m3e-list-item
                 v-for="f in detail.files"
                 :key="f.path"
-                type="button"
                 class="cg-file-row"
-                :class="{ selected: detail.file === f.path }"
+                :selected="detail.file === f.path"
                 :title="f.path"
                 @click="pickFile(f)"
               >
-                <span class="cg-status mono" :class="'st-' + statusKey(f.status)">{{ statusLetter(f.status) }}</span>
-                <span class="mono cg-file-path">{{ f.path }}</span>
-                <span v-if="f.sector" class="cg-sector">{{ f.sector }}</span>
-                <span v-if="f.additions != null || f.deletions != null" class="cg-file-stat mono">
-                  <span v-if="f.additions != null" class="add">+{{ f.additions }}</span>
-                  <span v-if="f.deletions != null" class="del">-{{ f.deletions }}</span>
+                <span class="cg-file-line">
+                  <span class="cg-status mono" :class="'st-' + statusKey(f.status)">{{ statusLetter(f.status) }}</span>
+                  <span class="mono cg-file-path">{{ f.path }}</span>
+                  <span v-if="f.sector" class="cg-sector">{{ f.sector }}</span>
+                  <span v-if="f.additions != null || f.deletions != null" class="cg-file-stat mono">
+                    <span v-if="f.additions != null" class="add">+{{ f.additions }}</span>
+                    <span v-if="f.deletions != null" class="del">-{{ f.deletions }}</span>
+                  </span>
                 </span>
-              </button>
-            </div>
+              </m3e-list-item>
+            </m3e-list>
             <p v-else class="cg-quiet tiny">
               {{ detail.noFilesNote || (detail.extended ? "该提交没有文件变更" : "扫描缓存里没有这个提交的文件列表") }}
             </p>
@@ -563,6 +565,17 @@ function emptyDiffText() {
   color: var(--on-surface-variant);
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cg-row-meta > span {
+  flex: none;
+}
+
+.cg-row-meta > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cg-row.selected .cg-row-meta {
@@ -692,22 +705,18 @@ function emptyDiffText() {
 }
 
 .cg-parent {
-  border: none;
-  padding: 0 5px;
-  border-radius: var(--r-sm);
-  background: var(--surface-container-high);
-  color: inherit;
-  font-size: 11px;
-  line-height: 17px;
+  --m3e-button-height: 20px;
+  --m3e-button-padding-inline-start: 5px;
+  --m3e-button-padding-inline-end: 5px;
+  --m3e-button-label-text-size: 11px;
+  --m3e-button-label-text-line-height: 17px;
+  --m3e-button-container-color: var(--surface-container-high);
+  --m3e-button-label-text-color: inherit;
 }
 
 .cg-parent.clickable {
   cursor: pointer;
-  color: var(--primary);
-}
-
-.cg-parent.clickable:hover {
-  background: var(--secondary-container);
+  --m3e-button-label-text-color: var(--primary);
 }
 
 .cg-files-head {
@@ -751,36 +760,28 @@ function emptyDiffText() {
   max-height: 200px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  --m3e-segmented-list-segment-gap: 2px;
+  --m3e-segmented-list-item-container-color: transparent;
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-leading-space: 8px;
+  --m3e-list-item-trailing-space: 8px;
+  --m3e-list-item-one-line-top-space: 0px;
+  --m3e-list-item-one-line-bottom-space: 0px;
+  --m3e-list-item-one-line-height: 29px;
 }
 
 .cg-file-row {
+  min-width: 0;
+  cursor: pointer;
+}
+
+.cg-file-line {
   display: flex;
   align-items: center;
   gap: 7px;
   width: 100%;
-  padding: 6px 8px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
   min-width: 0;
-}
-
-.cg-file-row:hover {
-  background: var(--surface-container-low);
-}
-
-.cg-file-row.selected {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.cg-file-row:focus-visible {
-  outline: 2px solid var(--primary);
-  outline-offset: -2px;
 }
 
 .cg-status {

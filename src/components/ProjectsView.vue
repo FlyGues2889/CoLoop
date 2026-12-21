@@ -252,6 +252,12 @@ function runningTaskOf(sid) {
   return null;
 }
 
+function taskTitle(t) {
+  const title = String(t?.title || "").trim();
+  if (title && title !== "未命名任务") return title;
+  return `${t?.category || "任务"}#${t?.id ?? ""}`;
+}
+
 function fmtElapsed(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(sec / 60);
@@ -979,12 +985,13 @@ function staleHint() {
           <nav v-if="view.crumbs.length > 1" class="crumbs" aria-label="当前位置">
             <template v-for="(c, i) in view.crumbs" :key="i">
               <span v-if="i" class="crumb-sep material-symbols-rounded" aria-hidden="true">chevron_right</span>
-              <button
+              <m3e-button
                 v-if="i < view.crumbs.length - 1"
-                type="button"
+                variant="text"
+                size="extra-small"
                 class="crumb"
                 @click="crumbTo(c.parts)"
-              >{{ c.label }}</button>
+              >{{ c.label }}</m3e-button>
               <span v-else class="crumb cur" aria-current="page">{{ c.label }}</span>
             </template>
           </nav>
@@ -1139,20 +1146,22 @@ function staleHint() {
           </template>
         </SectionLabel>
         <m3e-card>
-          <div class="branches">
-            <button v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
-              <StatusChip
-                :tone="b.name === info.branch ? 'accent' : b.name.startsWith('task/') ? 'ok' : 'neutral'"
-              >
-                {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
-              </StatusChip>
-              <span class="mono bname" :title="b.name">{{ b.name }}</span>
-              <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
-              <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
-              <span class="bsub grow">{{ b.subject || "无提交" }}</span>
-              <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
-            </button>
-          </div>
+          <m3e-list variant="segmented" class="branches">
+            <m3e-list-item v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
+              <span class="brow-line">
+                <StatusChip
+                  :tone="b.name === info.branch ? 'accent' : b.name.startsWith('task/') ? 'ok' : 'neutral'"
+                >
+                  {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
+                </StatusChip>
+                <span class="mono bname" :title="b.name">{{ b.name }}</span>
+                <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
+                <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
+                <span class="bsub grow">{{ b.subject || "无提交" }}</span>
+                <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
+              </span>
+            </m3e-list-item>
+          </m3e-list>
         </m3e-card>
       </template>
     </template>
@@ -1192,18 +1201,19 @@ function staleHint() {
 
     <!-- 实时施工：点击任意执行中板块直达该任务的实时事件 -->
     <div v-if="runningTasks.length" class="live-jump">
-      <button
+      <m3e-button
         v-for="t in runningTasks"
         :key="t.id"
-        type="button"
+        variant="filled"
+        size="small"
         class="live-jump-btn"
-        :title="`查看 ${t.title} 的实时事件`"
+        :title="`查看 ${taskTitle(t)} 的实时事件`"
         @click="openActivity({ sessionId: lives[t.id]?.sessionId || t.session_id || '' })"
       >
-        <span class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
-        <span class="lj-title">{{ t.title }}</span>
+        <span class="material-symbols-rounded spin" slot="icon" aria-hidden="true">progress_activity</span>
+        <span class="lj-title">{{ taskTitle(t) }}</span>
         <span class="mono lj-time">{{ fmtElapsed(nowMs - ((lives[t.id]?.startedAt) || (t.started_at ? t.started_at * 1000 : t.created_at * 1000) || Date.now())) }}</span>
-      </button>
+      </m3e-button>
     </div>
   </div>
 </template>
@@ -1614,32 +1624,35 @@ function staleHint() {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow: visible;
+  --m3e-segmented-list-segment-gap: 2px;
+  --m3e-segmented-list-item-container-color: transparent;
+  --m3e-list-item-leading-space: 8px;
+  --m3e-list-item-trailing-space: 8px;
+  --m3e-list-item-one-line-top-space: 0px;
+  --m3e-list-item-one-line-bottom-space: 0px;
+  --m3e-list-item-one-line-height: 40px;
 }
 
 .brow {
+  min-width: 0;
+  --m3e-list-item-font-size: 13px;
+  --m3e-list-item-line-height: 20px;
+}
+
+.brow-line {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
   min-width: 0;
-  height: 40px;
-  padding: 0 8px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: transparent;
-  color: var(--on-surface);
-  text-align: left;
-}
-
-.brow:hover {
-  background: var(--surface-container-high);
+  width: 100%;
 }
 
 .brow .status-chip {
   flex: none;
 }
 
-.brow > .tiny {
+.brow .tiny {
   flex: none;
   white-space: nowrap;
 }
@@ -1672,18 +1685,14 @@ function staleHint() {
 }
 
 .live-jump-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   max-width: 280px;
-  height: 34px;
-  padding: 0 12px;
-  border: none;
-  border-radius: var(--r-full);
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-  font-size: 12px;
-  line-height: 16px;
+  --m3e-button-height: 34px;
+  --m3e-button-padding-inline-start: 12px;
+  --m3e-button-padding-inline-end: 12px;
+  --m3e-button-label-text-size: 12px;
+  --m3e-button-label-text-line-height: 16px;
+  --m3e-button-container-color: var(--tertiary-container);
+  --m3e-button-label-text-color: var(--on-tertiary-container);
 }
 
 .live-jump-btn .material-symbols-rounded {
@@ -1699,6 +1708,7 @@ function staleHint() {
 
 .lj-time {
   flex: none;
+  margin-left: 6px;
   font-size: 11px;
 }
 

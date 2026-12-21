@@ -35,6 +35,11 @@ const emit = defineEmits([
 
 const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", doubao: "豆包" };
 const agentName = (id) => AGENTS[id]?.name || AGENTS[id] || id || "未知";
+function taskTitle(t) {
+  const title = String(t?.title || "").trim();
+  if (title && title !== "未命名任务") return title;
+  return `${t?.category || "任务"}#${t?.id ?? ""}`;
+}
 
 const tab = ref("overview");
 watch(
@@ -132,24 +137,18 @@ function size(b) {
     </template>
 
     <div v-if="sector" class="dlg-body">
-      <div class="tabs" role="tablist">
-        <button
+      <m3e-tabs class="sect-tabs" variant="primary" aria-label="板块详情分区">
+        <m3e-tab
           v-for="t in [
-            { id: 'overview', label: '概览', icon: 'info' },
-            { id: 'charter', label: '职责', icon: 'assignment_ind' },
-            { id: 'history', label: `历史${timeline.length ? ' · ' + timeline.length : ''}`, icon: 'history' },
+            { id: 'overview', label: '概览' },
+            { id: 'charter', label: '职责' },
+            { id: 'history', label: `历史${timeline.length ? ' · ' + timeline.length : ''}` },
           ]"
           :key="t.id"
-          type="button"
-          role="tab"
-          class="tab"
-          :class="{ on: tab === t.id }"
-          :aria-selected="tab === t.id"
+          :selected="tab === t.id"
           @click="tab = t.id"
-        >
-          <span class="material-symbols-rounded" aria-hidden="true">{{ t.icon }}</span>{{ t.label }}
-        </button>
-      </div>
+        >{{ t.label }}</m3e-tab>
+      </m3e-tabs>
 
       <!-- 概览 -->
       <template v-if="tab === 'overview'">
@@ -197,18 +196,19 @@ function size(b) {
         <div v-if="tasks.length" class="kv">
           <span class="k">任务</span>
           <span class="v agents-row">
-            <button
+            <m3e-button
               v-for="t in tasks"
               :key="t.id"
-              type="button"
-              class="ag-chip task-chip"
-              :title="`在任务页打开：${t.title}`"
+              variant="tonal"
+              size="extra-small"
+              class="task-chip"
+              :title="`在任务页打开：${taskTitle(t)}`"
               @click="$emit('open-task', t.id)"
             >
-              <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
-              {{ t.title }}
-              <span class="muted">{{ statusLabel(t.status) }}</span>
-            </button>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
+              {{ taskTitle(t) }}
+              <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
+            </m3e-button>
           </span>
         </div>
 
@@ -257,18 +257,39 @@ function size(b) {
       <!-- 职责卡 -->
       <template v-else-if="tab === 'charter'">
         <div class="charter-grid">
-          <label class="field">
-            <span class="field-label">职责（一句话）</span>
-            <textarea v-model="charter.desc" rows="2" class="ta" placeholder="这个板块负责什么？"></textarea>
-          </label>
-          <label class="field">
-            <span class="field-label">边界</span>
-            <textarea v-model="charter.boundary" rows="2" class="ta" placeholder="允许改什么、和谁协作？"></textarea>
-          </label>
-          <label class="field">
-            <span class="field-label">禁区</span>
-            <textarea v-model="charter.forbidden" rows="2" class="ta" placeholder="哪些东西不能动？"></textarea>
-          </label>
+          <m3e-textarea
+            class="field"
+            label="职责（一句话）"
+            variant="filled"
+            :rows="2"
+            autosize
+            :max-rows="5"
+            placeholder="这个板块负责什么？"
+            :value="charter.desc"
+            @input="charter.desc = $event.target.value"
+          ></m3e-textarea>
+          <m3e-textarea
+            class="field"
+            label="边界"
+            variant="filled"
+            :rows="2"
+            autosize
+            :max-rows="5"
+            placeholder="允许改什么、和谁协作？"
+            :value="charter.boundary"
+            @input="charter.boundary = $event.target.value"
+          ></m3e-textarea>
+          <m3e-textarea
+            class="field"
+            label="禁区"
+            variant="filled"
+            :rows="2"
+            autosize
+            :max-rows="5"
+            placeholder="哪些东西不能动？"
+            :value="charter.forbidden"
+            @input="charter.forbidden = $event.target.value"
+          ></m3e-textarea>
         </div>
         <div class="row">
           <m3e-button variant="tonal" size="small" @click="saveCharter">
@@ -305,22 +326,37 @@ function size(b) {
         <div class="sect">
           <div class="sect-head"><b>自定义板块</b></div>
           <div class="meta-grid">
-            <label class="field">
-              <span class="field-label">名称</span>
-              <input v-model="meta.name" class="inp" type="text" />
-            </label>
-            <label class="field short">
-              <span class="field-label">图标</span>
-              <input v-model="meta.icon" class="inp" type="text" placeholder="widgets" />
-            </label>
-            <label class="field short">
-              <span class="field-label">颜色</span>
-              <input v-model="meta.color" class="inp color-inp" type="color" />
-            </label>
+            <m3e-text-field
+              class="field"
+              label="名称"
+              variant="outlined"
+              :value="meta.name"
+              @input="meta.name = $event.target.value"
+            ></m3e-text-field>
+            <m3e-text-field
+              class="field short"
+              label="图标"
+              variant="outlined"
+              placeholder="widgets"
+              :value="meta.icon"
+              @input="meta.icon = $event.target.value"
+            ></m3e-text-field>
+            <m3e-form-field class="field short" variant="outlined">
+              <label slot="label" for="sector-color-input">颜色</label>
+              <input
+                id="sector-color-input"
+                v-model="meta.color"
+                class="inp color-inp"
+                type="color"
+              />
+            </m3e-form-field>
           </div>
           <div class="row">
             <label class="pin-check">
-              <input v-model="meta.pinned" type="checkbox" />
+              <m3e-checkbox
+                :checked="meta.pinned"
+                @change="meta.pinned = $event.target.checked"
+              ></m3e-checkbox>
               置顶
             </label>
             <m3e-button variant="tonal" size="small" @click="saveMeta">
@@ -353,9 +389,9 @@ function size(b) {
             </span>
             <div class="tl-main">
               <template v-if="it.kind === 'task'">
-                <button type="button" class="tl-title link" @click="$emit('open-task', it.task.id)">
-                  {{ it.task.title }}
-                </button>
+                <m3e-button variant="text" size="extra-small" class="tl-link" @click="$emit('open-task', it.task.id)">
+                  {{ taskTitle(it.task) }}
+                </m3e-button>
                 <span class="tl-sub">
                   {{ it.task.agent || "—" }} · {{ statusLabel(it.task.status) }}
                   <template v-if="(it.task.changed_files || []).length"> · 改 {{ it.task.changed_files.length }} 文件</template>
@@ -423,38 +459,9 @@ function size(b) {
   color: var(--on-surface-variant);
 }
 
-.tabs {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: var(--r-full);
-  background: var(--surface-container);
+.sect-tabs {
   flex: none;
-}
-
-.tab {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  height: 34px;
-  border: none;
-  border-radius: var(--r-full);
-  background: transparent;
-  color: var(--on-surface-variant);
-  font-size: 13px;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.tab .material-symbols-rounded {
-  font-size: 16px;
-}
-
-.tab.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
+  --m3e-tabs-container-color: transparent;
 }
 
 .charter-line {
@@ -644,17 +651,14 @@ function size(b) {
 
 .task-chip {
   max-width: 100%;
-  padding: 4px 10px;
-  margin: -4px 0;
-  border: none;
-  border-radius: var(--r-md);
-  background: var(--surface-container-high);
-  color: var(--on-surface);
-  text-align: left;
+  --m3e-button-height: 30px;
+  --m3e-button-padding-inline-start: 8px;
+  --m3e-button-padding-inline-end: 10px;
+  --m3e-button-container-height: 30px;
 }
 
-.task-chip:hover {
-  background: var(--surface-container-highest);
+.task-chip-status {
+  margin-left: 6px;
 }
 
 .task-chip .material-symbols-rounded {
@@ -686,7 +690,6 @@ function size(b) {
   color: var(--on-surface-variant);
 }
 
-.ta,
 .inp {
   width: 100%;
   box-sizing: border-box;
@@ -698,10 +701,8 @@ function size(b) {
   font: inherit;
   font-size: 13px;
   line-height: 18px;
-  resize: vertical;
 }
 
-.ta:focus,
 .inp:focus {
   outline: 2px solid var(--primary);
   outline-offset: -1px;
@@ -722,9 +723,10 @@ function size(b) {
 .pin-check {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   font-size: 13px;
   margin-right: auto;
+  cursor: pointer;
 }
 
 .sect {
@@ -842,10 +844,18 @@ function size(b) {
   padding: 0;
 }
 
-.tl-title.link:hover {
-  color: var(--primary);
-  text-decoration: underline;
-  cursor: pointer;
+.tl-link {
+  align-self: flex-start;
+  --m3e-button-height: 22px;
+  --m3e-button-padding-inline-start: 0;
+  --m3e-button-padding-inline-end: 0;
+  --m3e-button-label-text-size: 13px;
+  --m3e-button-label-text-weight: 600;
+  --m3e-button-label-text-color: var(--on-surface);
+}
+
+.tl-link:hover {
+  --m3e-button-label-text-color: var(--primary);
 }
 
 .tl-sub {
