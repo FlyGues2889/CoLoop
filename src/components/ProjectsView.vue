@@ -878,7 +878,7 @@ function staleHint() {
               :key="f.id"
               class="focus-btn"
               :class="{ none: !focusCounts[f.id] && !focusSel.includes(f.id) }"
-              variant="tonal"
+              :variant="focusSel.includes(f.id) ? 'tonal' : 'text'"
               size="extra-small"
               toggle
               :data-focus="f.id"
@@ -1268,21 +1268,6 @@ function staleHint() {
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
   max-width: 100%;
-}
-
-.focus-group {
-  --m3e-button-selected-container-color: var(--primary);
-  --m3e-button-selected-label-text-color: var(--on-primary);
-  --m3e-button-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-label-text-color: var(--on-primary);
-  --m3e-button-hover-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
-  --m3e-button-focus-selected-label-text-color: var(--on-primary);
-  --m3e-button-focus-selected-icon-color: var(--on-primary);
-  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
-  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
-  --m3e-button-pressed-selected-icon-color: var(--on-primary);
-  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
 .focus-btn {

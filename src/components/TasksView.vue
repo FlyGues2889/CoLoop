@@ -557,10 +557,13 @@ const editCustomCategory = computed(() => {
   const c = String(editing.value?.category || "").trim();
   return !!c && !CATEGORIES.includes(c);
 });
+const categorySelectValue = computed(() => {
+  const c = String(editing.value?.category || "").trim();
+  return c && CATEGORIES.includes(c) ? c : "__custom__";
+});
 const editIsInquiry = computed(() => isInquiryCategory(editing.value?.category));
 const taskSteps = computed(() => {
   const steps = [
-    { id: "category", label: "分类", icon: "category" },
     { id: "content", label: "内容", icon: "edit_note" },
     { id: "exec", label: "执行配置", icon: "smart_toy" },
   ];
@@ -947,21 +950,10 @@ async function dismissCandidate(t) {
   }
 }
 
-function pickCategory(c) {
+function onCategoryChange(e) {
   if (!editing.value) return;
-  editing.value.category = c;
-}
-
-function pickCustomCategory() {
-  if (!editing.value) return;
-  if (CATEGORIES.includes(editing.value.category || "")) editing.value.category = "";
-}
-
-function onCategoryPick(e) {
-  const c = e.target?.dataset?.category;
-  if (!c) return;
-  if (c === "__custom__") pickCustomCategory();
-  else pickCategory(c);
+  const v = e.target.value;
+  editing.value.category = v === "__custom__" ? "" : v;
 }
 
 function hasDraftContent(e) {
@@ -1888,45 +1880,49 @@ onUnmounted(() => {
                 {{ s.label }}
               </m3e-step>
 
-              <m3e-step-panel id="task-step-category" :active="taskStep === 0">
+              <m3e-step-panel id="task-step-content" :active="taskStep === 0">
                 <div class="step-pane">
-                  <m3e-button-group class="cat-group" variant="connected" aria-label="任务分类" @change="onCategoryPick">
-                    <m3e-button v-for="c in CATEGORIES" :key="c" variant="tonal" toggle
-                      :data-category="c" :selected="editing.category === c" :aria-label="c" :title="c">
-                      <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
-                    </m3e-button>
-                    <m3e-button variant="tonal" toggle data-category="__custom__"
-                      :selected="!editing.category || editCustomCategory" aria-label="自定义分类" title="自定义分类">
-                      <span class="material-symbols-rounded" aria-hidden="true">edit_note</span>
-                    </m3e-button>
-                  </m3e-button-group>
-                  <m3e-text-field v-if="!editing.category || editCustomCategory" class="cat-custom"
-                    label="自定义分类" hide-label variant="filled" autocomplete="off" spellcheck="false"
-                    :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
-                    @input="editing.category = $event.target.value"></m3e-text-field>
-                  <p v-if="editIsInquiry" class="cat-note">
-                    <span class="material-symbols-rounded" aria-hidden="true">info</span>
-                    询问分类不会修改任何文件，也不涉及板块。
-                  </p>
-                </div>
-              </m3e-step-panel>
+                  <section class="form-card ta-card" aria-labelledby="task-cat-label">
+                    <div class="form-card-head">
+                      <span class="fl-ic" aria-hidden="true">
+                        <span class="material-symbols-rounded">category</span>
+                      </span>
+                      <h3 id="task-cat-label" class="fl-title">分类</h3>
+                    </div>
+                    <div class="form-card-body">
+                      <div class="form-select-wrap">
+                        <select class="form-select" aria-label="分类" :value="categorySelectValue"
+                          @change="onCategoryChange">
+                          <option v-for="c in CATEGORIES" :key="c" :value="c">{{ c }}</option>
+                          <option value="__custom__">自定义分类</option>
+                        </select>
+                        <span class="material-symbols-rounded form-select-caret" aria-hidden="true">expand_more</span>
+                      </div>
+                      <input v-if="!editing.category || editCustomCategory" class="form-input" type="text"
+                        aria-label="自定义分类" autocomplete="off" spellcheck="false"
+                        :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
+                        @input="editing.category = $event.target.value">
+                      <p v-if="editIsInquiry" class="cat-note">
+                        <span class="material-symbols-rounded" aria-hidden="true">info</span>
+                        询问分类不会修改任何文件，也不涉及板块。
+                      </p>
+                    </div>
+                  </section>
 
-              <m3e-step-panel id="task-step-content" :active="taskStep === 1">
-                <div class="step-pane">
-                  <m3e-list variant="segmented" class="form-list" aria-label="标题">
-                    <m3e-list-item class="form-item">
-                      <span slot="leading" class="fl-ic" aria-hidden="true">
+                  <section class="form-card ta-card" aria-labelledby="task-title-label">
+                    <div class="form-card-head">
+                      <span class="fl-ic" aria-hidden="true">
                         <span class="material-symbols-rounded">title</span>
                       </span>
-                      <h3 class="fl-title">标题</h3>
-                      <span slot="supporting-text" class="fl-body">
-                        <m3e-text-field label="任务标题" hide-label variant="filled" autocomplete="off" spellcheck="false"
-                          :value="editing.title" placeholder="一句话说清要改什么"
-                          @input="editing.title = $event.target.value"></m3e-text-field>
-                        <span v-if="!(editing.title || '').trim()" class="fl-hint">留空时显示为 分类#ID</span>
-                      </span>
-                    </m3e-list-item>
-                  </m3e-list>
+                      <h3 id="task-title-label" class="fl-title">标题</h3>
+                    </div>
+                    <div class="form-card-body">
+                      <input class="form-input" type="text" aria-label="任务标题" autocomplete="off" spellcheck="false"
+                        :value="editing.title" placeholder="一句话说清要改什么"
+                        @input="editing.title = $event.target.value">
+                      <span v-if="!(editing.title || '').trim()" class="fl-hint">留空时显示为 分类#ID</span>
+                    </div>
+                  </section>
 
                   <section class="form-card ta-card goal-card" aria-labelledby="task-goal-label">
                     <div class="form-card-head">
@@ -1978,7 +1974,7 @@ onUnmounted(() => {
                 </div>
               </m3e-step-panel>
 
-              <m3e-step-panel id="task-step-exec" :active="taskStep === 2">
+              <m3e-step-panel id="task-step-exec" :active="taskStep === 1">
                 <div class="step-pane">
                   <m3e-list variant="segmented" class="form-list" aria-label="执行配置">
                     <m3e-list-item class="form-item">
@@ -2043,7 +2039,7 @@ onUnmounted(() => {
                 </div>
               </m3e-step-panel>
 
-              <m3e-step-panel v-if="!editIsInquiry" id="task-step-sector" :active="taskStep === 3">
+              <m3e-step-panel v-if="!editIsInquiry" id="task-step-sector" :active="taskStep === 2">
                 <div class="step-pane">
                   <m3e-list variant="segmented" class="form-list" aria-label="板块">
                     <m3e-list-item class="form-item">
@@ -2297,7 +2293,7 @@ onUnmounted(() => {
               <m3e-button
                 v-for="f in FILTERS"
                 :key="f"
-                variant="tonal"
+                :variant="filter === f ? 'tonal' : 'text'"
                 size="extra-small"
                 toggle
                 :data-filter="f"
@@ -3594,11 +3590,32 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   caret-color: var(--primary);
 }
 
-.form-ta::placeholder {
+.form-input,
+.form-select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: none;
+  border-radius: var(--r-xl);
+  outline: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  caret-color: var(--primary);
+}
+
+.form-ta::placeholder,
+.form-input::placeholder {
   color: var(--on-surface-variant);
 }
 
-.form-ta:focus-visible {
+.form-ta:focus-visible,
+.form-input:focus-visible,
+.form-select:focus-visible {
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 
@@ -3687,9 +3704,9 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 
 .task-stepper {
   min-width: 0;
-  --m3e-step-padding: 12px 10px;
-  --m3e-step-icon-size: 26px;
-  --m3e-step-icon-label-space: 8px;
+  --m3e-step-padding: 10px 10px;
+  --m3e-step-icon-size: 20px;
+  --m3e-step-icon-label-space: 6px;
   --m3e-step-icon-shape: var(--r-full);
   --m3e-step-divider-color: var(--outline-variant);
   --m3e-step-selected-icon-container-color: var(--primary);
@@ -3715,17 +3732,25 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
 }
 
-.cat-group {
-  align-self: flex-start;
-}
-
-.cat-group .material-symbols-rounded {
-  font-size: 18px;
-}
-
-.cat-custom {
-  width: 100%;
+.form-select-wrap {
+  position: relative;
   min-width: 0;
+}
+
+.form-select {
+  appearance: none;
+  padding-right: 42px;
+  cursor: pointer;
+}
+
+.form-select-caret {
+  position: absolute;
+  top: 50%;
+  right: 14px;
+  font-size: 20px;
+  color: var(--on-surface-variant);
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 
 .cat-note {
@@ -4079,6 +4104,9 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
   --m3e-button-hero-icon-size: 18px;
+}
+
+.filter-row .sort-group m3e-button {
   --m3e-button-selected-container-color: var(--primary);
   --m3e-button-selected-label-text-color: var(--on-primary);
   --m3e-button-selected-icon-color: var(--on-primary);
