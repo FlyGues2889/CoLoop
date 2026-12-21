@@ -63,13 +63,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797836920
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797836370,
-    "updated_at": 1797838208,
+    "updated_at": 1797838630,
     "session_id": "2bddc014-8727-4007-b9a8-acefc0d1ddf6",
     "branch": "task/src-components/t-975dbcbd",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-975dbcbd",
-    "note": "已提交 10 个改动文件到 task/src-components/t-975dbcbd；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-975dbcbd",
+    "note": "已合并 task/src-components/t-975dbcbd 到 main（75c2d00）",
     "last_reply": "修改已完成，`npm run build` 通过。\n\n- 分支、任务、知识库三页的筛选区都改成了图标按钮组：左侧放条件筛选按钮组，右侧放排序按钮组；按钮只显示图标，文字说明通过悬停提示显示；分支页补充了“最近更新”和“按名称”两种排序方式。\n- 分支页侧栏的展开按钮和分组菜单统一改成了 `m3e-accordion` + `m3e-expansion-panel` 手风琴菜单结构。\n- 任务弹窗中选中“询问”分类后，主按钮会显示为“派发”，点击保存后会直接派发该任务。\n- 继续或重新派发的图标改为 `keyboard_double_arrow_right`；首次派发使用 `send`；“取消执行”改为 `stop_circle`；“继续会话”改为 `resume`。\n- 分支详情标签页（tab）的图标已删除。\n- 任务页里，任务列表、详情头和关联项中的任务 ID 统一显示为 `#id`；无标题时统一显示为 `分类#ID`（分支页、板块详情、项目实时条也同步处理）。\n- 任务页左侧概览的灰色说明文字改用单行省略号截断，时间固定在右侧，不再被挤占或遮挡。\n- 全组件扫描了文本溢出和原生控件。补全了省略号；把原生输入框、下拉框、文本域、复选框、自定义标签页、分组切换、手风琴、步骤条和单选列表等替换为 m3e 组件。",
     "last_error": null,
     "changed_files": [

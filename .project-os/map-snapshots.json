@@ -1,126 +1,5 @@
 [
   {
-    "at": 1797826646,
-    "head": "b22e225",
-    "sectors": [
-      {
-        "id": "root",
-        "name": ".\\",
-        "dir": ".",
-        "files": 7,
-        "bytes": 44436,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "crates-coloop-cli",
-        "name": "coloop-cli",
-        "dir": "crates/coloop-cli",
-        "files": 3,
-        "bytes": 57494,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "crates-coloop-core",
-        "name": "coloop-core",
-        "dir": "crates/coloop-core",
-        "files": 15,
-        "bytes": 326176,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "docs",
-        "name": "docs",
-        "dir": "docs",
-        "files": 4,
-        "bytes": 22897,
-        "agents": [
-          "doubao",
-          "opencode"
-        ]
-      },
-      {
-        "id": "probe",
-        "name": "probe",
-        "dir": "probe",
-        "files": 440,
-        "bytes": 32353541,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "public",
-        "name": "public",
-        "dir": "public",
-        "files": 3,
-        "bytes": 158844,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "src",
-        "name": ".\\",
-        "dir": "src",
-        "files": 7,
-        "bytes": 61457,
-        "agents": [
-          "doubao",
-          "workbuddy"
-        ]
-      },
-      {
-        "id": "src-tauri",
-        "name": "src-tauri",
-        "dir": "src-tauri",
-        "files": 67,
-        "bytes": 1235360,
-        "agents": [
-          "doubao",
-          "opencode"
-        ]
-      },
-      {
-        "id": "src-assets",
-        "name": "assets",
-        "dir": "src/assets",
-        "files": 6,
-        "bytes": 28262,
-        "agents": [
-          "doubao"
-        ]
-      },
-      {
-        "id": "src-components",
-        "name": "components",
-        "dir": "src/components",
-        "files": 24,
-        "bytes": 456996,
-        "agents": [
-          "doubao",
-          "workbuddy"
-        ]
-      },
-      {
-        "id": "src-composables",
-        "name": "composables",
-        "dir": "src/composables",
-        "files": 6,
-        "bytes": 14664,
-        "agents": [
-          "doubao",
-          "workbuddy"
-        ]
-      }
-    ]
-  },
-  {
     "at": 1797826824,
     "head": "b22e225",
     "sectors": [
@@ -1437,6 +1316,135 @@
         "dir": "src/components",
         "files": 28,
         "bytes": 590843,
+        "agents": [
+          "doubao",
+          "workbuddy"
+        ]
+      },
+      {
+        "id": "src-composables",
+        "name": "composables",
+        "dir": "src/composables",
+        "files": 6,
+        "bytes": 14664,
+        "agents": [
+          "doubao",
+          "workbuddy"
+        ]
+      },
+      {
+        "id": "src-lib",
+        "name": "lib",
+        "dir": "src/lib",
+        "files": 1,
+        "bytes": 3676,
+        "agents": [
+          "doubao"
+        ]
+      }
+    ]
+  },
+  {
+    "at": 1797838632,
+    "head": "75c2d00",
+    "sectors": [
+      {
+        "id": "root",
+        "name": ".\\",
+        "dir": ".",
+        "files": 7,
+        "bytes": 44436,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "crates-coloop-cli",
+        "name": "coloop-cli",
+        "dir": "crates/coloop-cli",
+        "files": 3,
+        "bytes": 57494,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "crates-coloop-core",
+        "name": "coloop-core",
+        "dir": "crates/coloop-core",
+        "files": 15,
+        "bytes": 326176,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "docs",
+        "name": "docs",
+        "dir": "docs",
+        "files": 4,
+        "bytes": 22897,
+        "agents": [
+          "doubao",
+          "opencode"
+        ]
+      },
+      {
+        "id": "probe",
+        "name": "probe",
+        "dir": "probe",
+        "files": 440,
+        "bytes": 32353541,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "public",
+        "name": "public",
+        "dir": "public",
+        "files": 3,
+        "bytes": 158844,
+        "agents": []
+      },
+      {
+        "id": "src",
+        "name": ".\\",
+        "dir": "src",
+        "files": 9,
+        "bytes": 85270,
+        "agents": [
+          "doubao",
+          "workbuddy"
+        ]
+      },
+      {
+        "id": "src-tauri",
+        "name": "src-tauri",
+        "dir": "src-tauri",
+        "files": 67,
+        "bytes": 1235360,
+        "agents": [
+          "doubao",
+          "opencode"
+        ]
+      },
+      {
+        "id": "src-assets",
+        "name": "assets",
+        "dir": "src/assets",
+        "files": 6,
+        "bytes": 28262,
+        "agents": [
+          "doubao"
+        ]
+      },
+      {
+        "id": "src-components",
+        "name": "components",
+        "dir": "src/components",
+        "files": 28,
+        "bytes": 596926,
         "agents": [
           "doubao",
           "workbuddy"
