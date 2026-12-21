@@ -374,7 +374,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :aria-label="`${f.label} · ${counts[f.id]}`"
               :title="`${f.label} · ${counts[f.id]}`"
             >
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+              <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
             </m3e-button>
           </m3e-button-group>
           <span class="grow"></span>
@@ -396,7 +396,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :aria-label="o.label"
               :title="o.label"
             >
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+              <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
             </m3e-button>
           </m3e-button-group>
         </div>
@@ -706,7 +706,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 .filter-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -714,6 +714,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   --m3e-button-height: 32px;
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
+  --m3e-button-hero-icon-size: 18px;
 }
 
 .filter-row m3e-button .material-symbols-rounded {
