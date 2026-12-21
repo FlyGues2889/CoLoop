@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import AgentLogo from "./AgentLogo.vue";
+import { markdownToPlain } from "../lib/markdown.js";
 
 const props = defineProps({
   sector: { type: Object, required: true },
@@ -62,7 +63,7 @@ function sizeText(b) {
     :style="style"
     :data-sid="sector.id"
     :aria-label="`${label} 板块，${sector.files} 个文件`"
-    :title="sector.desc || sector.name"
+    :title="markdownToPlain(sector.desc) || sector.name"
     @click="$emit('pick', sector)"
     @mouseenter="$emit('hover', sector.id)"
     @mouseleave="$emit('leave')"

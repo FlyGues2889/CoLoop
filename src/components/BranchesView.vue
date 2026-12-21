@@ -11,11 +11,13 @@ import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import BranchCommitGraph from "./BranchCommitGraph.vue";
 import BranchChangesPanel from "./BranchChangesPanel.vue";
+import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { shortHash } from "../gitGraph.js";
+import { markdownToPlain } from "../lib/markdown.js";
 import {
   GitUnavailableError,
   gitErrorText,
@@ -246,7 +248,7 @@ const sections = computed(() => {
       branchName: t.branch,
       task: t,
       label: t.branch || t.id,
-      goal: (t.goal || "").trim() || t.title || t.branch || "无说明",
+      goal: markdownToPlain((t.goal || "").trim()) || t.title || t.branch || "无说明",
       pill: {
         cls: statusOf(t.status).cls,
         text: statusOf(t.status).label,
@@ -2633,9 +2635,11 @@ watch(
                           <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
                         </span>
                       </div>
-                      <p v-if="sel.task.gate_result && !sel.task.gate_result.passed" class="tiny op-hint">
-                        {{ sel.task.gate_result.note }}
-                      </p>
+                      <MarkdownView
+                        v-if="sel.task.gate_result && !sel.task.gate_result.passed"
+                        class="tiny op-hint"
+                        :source="sel.task.gate_result.note"
+                      />
                       <div v-if="selGateRuns.length" class="gate-runs">
                         <div v-for="run in selGateRuns" :key="run.key" class="gate-run">
                           <div class="gate-run-head">
@@ -2812,7 +2816,7 @@ watch(
 
                   <!-- 历史任务概览 -->
                   <template v-else-if="sel.kind === 'history'">
-                    <p class="goal">{{ sel.task.goal || "无任务说明" }}</p>
+                    <MarkdownView class="goal" :source="sel.task.goal || '无任务说明'" />
                     <div class="meta-grid">
                       <div>
                         <span class="mk">分支</span>
@@ -2828,7 +2832,7 @@ watch(
                       </div>
                       <div v-if="sel.task.note">
                         <span class="mk">备注</span>
-                        <span class="mv">{{ sel.task.note }}</span>
+                        <MarkdownView class="mv" :source="sel.task.note" />
                       </div>
                       <div>
                         <span class="mk">更新时间</span>
@@ -3850,7 +3854,6 @@ watch(
   font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }
