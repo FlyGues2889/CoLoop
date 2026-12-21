@@ -464,18 +464,18 @@ onUnmounted(() => {
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
             <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
             {{ t.label }}
-          </m3e-nav-item>
-        </m3e-nav-rail>
 
-        <m3e-badge
+            <m3e-badge
           v-for="t in tabs.filter((x) => badgeOf(x.id))"
           :key="`badge-${t.id}`"
           :for="`nav-${t.id}`"
           :title="badgeTitleOf(t.id)"
-          position="after"
         >
           {{ badgeOf(t.id) }}
         </m3e-badge>
+          </m3e-nav-item>
+        </m3e-nav-rail>
+
 
         <m3e-nav-rail class="rail-nav rail-bottom" mode="expanded" aria-label="设置">
           <m3e-nav-item

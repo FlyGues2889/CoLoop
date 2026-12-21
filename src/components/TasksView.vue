@@ -1763,8 +1763,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page tasks-page"
-    :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
+  <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
     <LoadingOverlay v-if="mode === 'tasks'" :show="busy" label="正在加载任务…" />
     <PageHeader title="任务">
       <template #actions>
@@ -1832,7 +1831,7 @@ onUnmounted(() => {
                         ">
                         <m3e-filter-chip v-for="c in CATEGORIES" :key="c" :value="c" :selected="editing.category === c">
                           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c]
-                            }}</span>
+                          }}</span>
                           {{ c }}
                         </m3e-filter-chip>
                         <m3e-filter-chip value="__custom__" :selected="!editing.category || editCustomCategory">
@@ -1846,13 +1845,11 @@ onUnmounted(() => {
                         @input="editing.category = $event.target.value"></m3e-text-field>
                     </span>
                   </m3e-list-item>
-                </m3e-list>
-                <p v-if="editIsInquiry" class="inq-note">
-                  <span class="material-symbols-rounded" aria-hidden="true">info</span>
-                  询问只回答问题、给出建议，不修改任何文件，也不涉及板块。
-                </p>
+                  <m3e-list-item v-if="editIsInquiry">
+                    <span class="material-symbols-rounded" aria-hidden="true" slot="leading">info</span>
+                    询问分类不会修改任何文件，也不涉及板块。
+                  </m3e-list-item>
 
-                <m3e-list variant="segmented" class="form-list" aria-label="任务标题">
                   <m3e-list-item class="form-item">
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">title</span>
@@ -1865,7 +1862,8 @@ onUnmounted(() => {
                       <span v-if="!(editing.title || '').trim()" class="fl-hint">留空取任务说明首行</span>
                     </span>
                   </m3e-list-item>
-
+                </m3e-list>
+                <m3e-list variant="segmented" class="form-list" aria-label="执行配置">
                   <m3e-list-item class="form-item">
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">smart_toy</span>
@@ -2060,8 +2058,7 @@ onUnmounted(() => {
                   @change="toggleUnattended($event.target.checked)"></m3e-switch>
                 <span class="unattended-copy">
                   <span class="unattended-title">无人值守模式</span>
-                  <span class="unattended-info material-symbols-rounded" role="img"
-                    aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
+                  <span class="unattended-info material-symbols-rounded" role="img" aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
                     title="执行中默认允许所有操作，不再询问，直到任务完成">info</span>
                 </span>
               </label>
@@ -2154,7 +2151,7 @@ onUnmounted(() => {
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
                 dispatchActionOf(dispatchTask).icon }}</span>
               <m3e-dialog-action return-value="confirm">{{ dispatchActionOf(dispatchTask).confirmLabel
-                }}</m3e-dialog-action>
+              }}</m3e-dialog-action>
             </m3e-button>
           </template>
         </AppDialog>
@@ -2184,9 +2181,8 @@ onUnmounted(() => {
             <div class="dlg-sub">{{ resumeTarget ? taskTitle(resumeTarget) : "" }}</div>
           </template>
           <div v-if="resumeTarget" class="resume-body">
-            <m3e-text-field label="补充说明（可选）" variant="filled" autocomplete="off" spellcheck="false"
-              :value="resumeNote" placeholder="例如：先修复失败的测试"
-              @input="resumeNote = $event.target.value"></m3e-text-field>
+            <m3e-text-field label="补充说明（可选）" variant="filled" autocomplete="off" spellcheck="false" :value="resumeNote"
+              placeholder="例如：先修复失败的测试" @input="resumeNote = $event.target.value"></m3e-text-field>
             <p v-if="resumeTarget.last_error" class="disp-block">
               <span class="material-symbols-rounded" aria-hidden="true">info</span>
               {{ resumeTarget.last_error }}
@@ -2288,7 +2284,7 @@ onUnmounted(() => {
                       :aria-label="`分类：${taskCategory(t)}`">
                       <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(t)] ||
                         "label"
-                        }}</span>
+                      }}</span>
                     </span>
                     <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
                   </span>
@@ -2413,29 +2409,35 @@ onUnmounted(() => {
                     :disabled="archiveBusy || sel.status === 'running' || isDispatching(sel.id)"
                     @click="archiveTasks(sel.id, !sel.archived)">
                     <span class="material-symbols-rounded" aria-hidden="true">{{ sel.archived ? "unarchive" : "archive"
-                      }}</span>
+                    }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button v-if="sel.status !== 'draft'" variant="standard" aria-label="编辑" title="编辑"
                     :disabled="!canEditTask(sel)" @click="startEdit(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">edit</span>
                   </m3e-icon-button>
-                  <m3e-icon-button variant="standard" aria-label="删除" title="删除" :disabled="taskBusy(sel.id)" @click="removeTask(sel)">
+                  <m3e-icon-button variant="standard" aria-label="删除" title="删除" :disabled="taskBusy(sel.id)"
+                    @click="removeTask(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">delete</span>
                   </m3e-icon-button>
                 </div>
 
                 <div v-if="sel.merge_state" class="resolve-banner">
-                  <span class="material-symbols-rounded" :class="{ spin: sel.status === 'running' }" aria-hidden="true">call_merge</span>
+                  <span class="material-symbols-rounded" :class="{ spin: sel.status === 'running' }"
+                    aria-hidden="true">call_merge</span>
                   <div class="grow resolve-banner-text">
                     <b>解决冲突中</b>
-                    <span class="tiny">已解决 {{ Math.max(0, selResolveConflicts.length - selResolveUnresolved.length) }} / {{ selResolveConflicts.length }}</span>
+                    <span class="tiny">已解决 {{ Math.max(0, selResolveConflicts.length - selResolveUnresolved.length) }} /
+                      {{
+                        selResolveConflicts.length }}</span>
                     <div v-if="selResolveUnresolved.length" class="tiny mono resolve-banner-files">
                       未解决：{{ selResolveUnresolved.join("、") }}
                     </div>
                   </div>
-                  <m3e-button variant="outlined" size="small" :disabled="!!abortingResolve[sel.id]" @click="abortResolve(sel)">
-                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!abortingResolve[sel.id] }" aria-hidden="true">{{
-                      abortingResolve[sel.id] ? "progress_activity" : "undo" }}</span>
+                  <m3e-button variant="outlined" size="small" :disabled="!!abortingResolve[sel.id]"
+                    @click="abortResolve(sel)">
+                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!abortingResolve[sel.id] }"
+                      aria-hidden="true">{{
+                        abortingResolve[sel.id] ? "progress_activity" : "undo" }}</span>
                     {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
                   </m3e-button>
                 </div>
@@ -2543,7 +2545,8 @@ onUnmounted(() => {
                       </span>
                     </div>
 
-                    <m3e-card v-if="sel.sector_mode === 'agent' && !isInquiryCategory(taskCategory(sel))" variant="outlined">
+                    <m3e-card v-if="sel.sector_mode === 'agent' && !isInquiryCategory(taskCategory(sel))"
+                      variant="outlined">
                       <div class="proposal-box">
                         <div class="row">
                           <span class="flabel grow">Agent 板块建议</span>
@@ -2574,7 +2577,7 @@ onUnmounted(() => {
                               :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
                               <span class="material-symbols-rounded" slot="icon"
                                 :class="{ spin: isDispatching(sel.id) }" aria-hidden="true">{{ isDispatching(sel.id) ?
-                                "progress_activity" : "play_arrow" }}</span>
+                                  "progress_activity" : "play_arrow" }}</span>
                               {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
                             </m3e-button>
                             <m3e-button variant="outlined" size="extra-small" :disabled="!canDispatchTask(sel)"
@@ -2631,7 +2634,8 @@ onUnmounted(() => {
                             <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                           </div>
                         </div>
-                        <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length" class="quiet">暂无事件</p>
+                        <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length" class="quiet">
+                          暂无事件</p>
                       </div>
                     </Transition>
                     <div v-if="sel.status === 'running'" class="interject">
@@ -2641,8 +2645,8 @@ onUnmounted(() => {
                         @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
                       <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
                         :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
-                        <span class="material-symbols-rounded" :class="{ spin: sendingInterject }"
-                          aria-hidden="true">{{ sendingInterject ? "progress_activity" : "send" }}</span>
+                        <span class="material-symbols-rounded" :class="{ spin: sendingInterject }" aria-hidden="true">{{
+                          sendingInterject ? "progress_activity" : "send" }}</span>
                       </m3e-icon-button>
                     </div>
                   </div>
@@ -2754,14 +2758,8 @@ onUnmounted(() => {
       </template>
     </template>
 
-    <MergeDirtyDialog
-      :open="!!mergeDlg"
-      :branch="mergeDlg?.branch || ''"
-      :overlap="mergeDlg?.overlap || []"
-      :other-dirty="mergeDlg?.other_dirty || []"
-      @cancel="mergeDlg = null"
-      @confirm="confirmMergeDirty"
-    />
+    <MergeDirtyDialog :open="!!mergeDlg" :branch="mergeDlg?.branch || ''" :overlap="mergeDlg?.overlap || []"
+      :other-dirty="mergeDlg?.other_dirty || []" @cancel="mergeDlg = null" @confirm="confirmMergeDirty" />
   </div>
 </template>
 
@@ -2827,7 +2825,7 @@ onUnmounted(() => {
 }
 
 /* 活动页（嵌入）：页头固定，左侧会话列表占满剩余高度并在内部滚动 */
-.tasks-page.fixed-layout > .act-embed {
+.tasks-page.fixed-layout>.act-embed {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -2870,7 +2868,7 @@ onUnmounted(() => {
     overflow: visible;
   }
 
-  .tasks-page.fixed-layout > .act-embed {
+  .tasks-page.fixed-layout>.act-embed {
     flex: none;
     overflow: visible;
   }
@@ -4154,7 +4152,7 @@ h3 .tk-cat .material-symbols-rounded {
   min-width: 0;
 }
 
-.resolve-banner > .material-symbols-rounded {
+.resolve-banner>.material-symbols-rounded {
   flex: none;
   font-size: 20px;
   line-height: 24px;
