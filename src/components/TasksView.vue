@@ -2308,6 +2308,7 @@ onUnmounted(() => {
           <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
             <m3e-button-group
               class="filter-group"
+              variant="connected"
               size="extra-small"
               aria-label="按状态筛选任务"
               @change="setFilter($event.target.dataset.filter || filter)"
@@ -2340,6 +2341,7 @@ onUnmounted(() => {
             <span class="grow"></span>
             <m3e-button-group
               class="sort-group"
+              variant="connected"
               size="extra-small"
               aria-label="任务排序"
               @change="setSort($event.target.dataset.sort || sortBy)"
@@ -4133,6 +4135,18 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
   --m3e-button-hero-icon-size: 18px;
+  --m3e-button-selected-container-color: var(--primary);
+  --m3e-button-selected-label-text-color: var(--on-primary);
+  --m3e-button-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-label-text-color: var(--on-primary);
+  --m3e-button-hover-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
+  --m3e-button-focus-selected-label-text-color: var(--on-primary);
+  --m3e-button-focus-selected-icon-color: var(--on-primary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
+  --m3e-button-pressed-selected-icon-color: var(--on-primary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
 .filter-row m3e-button .material-symbols-rounded {

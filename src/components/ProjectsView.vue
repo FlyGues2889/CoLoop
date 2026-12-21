@@ -867,6 +867,7 @@ function staleHint() {
         <div class="focus-row">
           <m3e-button-group
             class="focus-group"
+            variant="connected"
             size="extra-small"
             multi
             aria-label="按板块状态筛选"
@@ -1267,6 +1268,21 @@ function staleHint() {
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
   max-width: 100%;
+}
+
+.focus-group {
+  --m3e-button-selected-container-color: var(--primary);
+  --m3e-button-selected-label-text-color: var(--on-primary);
+  --m3e-button-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-label-text-color: var(--on-primary);
+  --m3e-button-hover-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
+  --m3e-button-focus-selected-label-text-color: var(--on-primary);
+  --m3e-button-focus-selected-icon-color: var(--on-primary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
+  --m3e-button-pressed-selected-icon-color: var(--on-primary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
 .focus-btn {

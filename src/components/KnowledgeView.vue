@@ -358,6 +358,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         <div class="filter-row" role="toolbar" aria-label="知识库筛选与排序">
           <m3e-button-group
             class="filter-group"
+            variant="connected"
             size="extra-small"
             aria-label="按类型筛选知识库"
             @change="filter = $event.target.dataset.filter || filter"
@@ -379,6 +380,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           <span class="grow"></span>
           <m3e-button-group
             class="sort-group"
+            variant="connected"
             size="extra-small"
             aria-label="知识库排序"
             @change="sortBy = $event.target.dataset.sort || sortBy"
@@ -713,6 +715,18 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
   --m3e-button-hero-icon-size: 18px;
+  --m3e-button-selected-container-color: var(--primary);
+  --m3e-button-selected-label-text-color: var(--on-primary);
+  --m3e-button-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-label-text-color: var(--on-primary);
+  --m3e-button-hover-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
+  --m3e-button-focus-selected-label-text-color: var(--on-primary);
+  --m3e-button-focus-selected-icon-color: var(--on-primary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
+  --m3e-button-pressed-selected-icon-color: var(--on-primary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
 .filter-row m3e-button .material-symbols-rounded {
