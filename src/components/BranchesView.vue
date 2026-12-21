@@ -2243,7 +2243,7 @@ watch(
                     :aria-label="`${f.label} · ${filterCount(f.id)}`"
                     :title="`${f.label} · ${filterCount(f.id)}`"
                   >
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+                    <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
                   </m3e-button>
                 </m3e-button-group>
                 <span class="grow"></span>
@@ -2265,7 +2265,7 @@ watch(
                     :aria-label="s.label"
                     :title="s.label"
                   >
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ s.icon }}</span>
+                    <span class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
                   </m3e-button>
                 </m3e-button-group>
               </div>

@@ -1,6 +1,8 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from "vue";
 import "@m3e/web/search";
+import "@m3e/web/radio-group";
+import "@m3e/web/stepper";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
@@ -763,7 +765,7 @@ function rememberTask(t) {
 }
 
 function pickAgent(a) {
-  if (!(a.exists && a.ok === true)) return;
+  if (!a || !(a.exists && a.ok === true)) return;
   editing.value.agent = a.id;
   const pref = agentPref(a.id);
   editing.value.model = pref.model || "";
@@ -923,6 +925,13 @@ function pickCategory(c) {
 function pickCustomCategory() {
   if (!editing.value) return;
   if (CATEGORIES.includes(editing.value.category || "")) editing.value.category = "";
+}
+
+function onCategoryStep(e) {
+  const idx = Number(e.target?.selectedIndex);
+  if (!Number.isFinite(idx) || idx < 0) return;
+  if (idx >= CATEGORIES.length) pickCustomCategory();
+  else if (CATEGORIES[idx]) pickCategory(CATEGORIES[idx]);
 }
 
 function hasDraftContent(e) {
@@ -1841,43 +1850,38 @@ onUnmounted(() => {
           </template>
 
           <div v-if="editing" class="task-form">
+            <div class="cat-step-row">
+              <span class="cat-step-label">
+                <span class="fl-ic" aria-hidden="true">
+                  <span class="material-symbols-rounded">category</span>
+                </span>
+                分类
+              </span>
+              <m3e-stepper class="cat-stepper" aria-label="任务分类" @change="onCategoryStep">
+                <m3e-step v-for="c in CATEGORIES" :key="c" :selected="editing.category === c" :aria-label="c"
+                  :title="c">
+                  <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[c] }}</span>
+                  <span slot="done-icon" class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[c]
+                  }}</span>
+                </m3e-step>
+                <m3e-step :selected="!editing.category || editCustomCategory" aria-label="自定义分类" title="自定义分类">
+                  <span slot="icon" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                  <span slot="done-icon" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                </m3e-step>
+              </m3e-stepper>
+            </div>
+            <m3e-text-field v-if="!editing.category || editCustomCategory" class="cat-custom" label="自定义分类" hide-label
+              variant="filled" autocomplete="off" spellcheck="false"
+              :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
+              @input="editing.category = $event.target.value"></m3e-text-field>
+            <p v-if="editIsInquiry" class="cat-note">
+              <span class="material-symbols-rounded" aria-hidden="true">info</span>
+              询问分类不会修改任何文件，也不涉及板块。
+            </p>
+
             <div class="form-cols">
               <div class="form-col">
-                <m3e-list variant="segmented" class="form-list" aria-label="分类">
-                  <m3e-list-item class="form-item">
-                    <span slot="leading" class="fl-ic" aria-hidden="true">
-                      <span class="material-symbols-rounded">category</span>
-                    </span>
-                    <span class="fl-title">分类</span>
-                    <span slot="supporting-text" class="fl-body">
-                      <m3e-button-group class="chips" variant="connected" size="extra-small" aria-label="任务分类" @change="
-                        $event.target.dataset.category === '__custom__'
-                          ? pickCustomCategory()
-                          : $event.target.dataset.category && pickCategory($event.target.dataset.category)
-                        ">
-                        <m3e-button v-for="c in CATEGORIES" :key="c" variant="tonal" size="extra-small" toggle
-                          :data-category="c" :selected="editing.category === c">
-                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ CATEGORY_ICONS[c]
-                          }}</span>
-                          {{ c }}
-                        </m3e-button>
-                        <m3e-button variant="tonal" size="extra-small" toggle data-category="__custom__"
-                          :selected="!editing.category || editCustomCategory">
-                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
-                          自定义
-                        </m3e-button>
-                      </m3e-button-group>
-                      <m3e-text-field v-if="!editing.category || editCustomCategory" label="自定义分类" hide-label
-                        variant="filled" autocomplete="off" spellcheck="false"
-                        :value="editCustomCategory ? editing.category : ''" placeholder="例如：性能优化"
-                        @input="editing.category = $event.target.value"></m3e-text-field>
-                    </span>
-                  </m3e-list-item>
-                  <m3e-list-item v-if="editIsInquiry">
-                    <span class="material-symbols-rounded" aria-hidden="true" slot="leading">info</span>
-                    询问分类不会修改任何文件，也不涉及板块。
-                  </m3e-list-item>
-
+                <m3e-list variant="segmented" class="form-list" aria-label="标题">
                   <m3e-list-item class="form-item">
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">title</span>
@@ -1898,16 +1902,16 @@ onUnmounted(() => {
                     </span>
                     <span class="fl-title">执行 Agent</span>
                     <span slot="supporting-text" class="fl-body">
-                      <m3e-button-group class="chips" variant="connected" size="extra-small" aria-label="执行 Agent" @change="
-                        $event.target.dataset.agent &&
-                        pickAgent(agents.find((a) => a.id === $event.target.dataset.agent))
-                        ">
-                        <m3e-button v-for="a in agents" :key="a.id" variant="tonal" size="extra-small" toggle
-                          :data-agent="a.id" :selected="editing.agent === a.id" :disabled="!(a.exists && a.ok === true)"
+                      <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
+                        @change="pickAgent(agents.find((a) => a.id === $event.target.value))">
+                        <label v-for="a in agents" :key="a.id" class="agent-radio"
+                          :class="{ on: editing.agent === a.id, off: !(a.exists && a.ok === true) }"
                           :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
-                          {{ a.display }}
-                        </m3e-button>
-                      </m3e-button-group>
+                          <m3e-radio :value="a.id" :checked="editing.agent === a.id"
+                            :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                          <span class="agent-radio-name">{{ a.display }}</span>
+                        </label>
+                      </m3e-radio-group>
                       <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
                         还没有通过自检的 Agent，先到 Agent 页自检。
                       </p>
@@ -2009,7 +2013,7 @@ onUnmounted(() => {
               </div>
 
               <div class="form-col">
-                <section class="form-card grow grow-primary" aria-labelledby="task-goal-label">
+                <section class="form-card ta-card grow grow-primary" aria-labelledby="task-goal-label">
                   <div class="form-card-head">
                     <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">edit_note</span>
@@ -2017,13 +2021,13 @@ onUnmounted(() => {
                     <span id="task-goal-label" class="fl-title">任务说明</span>
                   </div>
                   <div class="form-card-body">
-                    <m3e-textarea class="form-ta" label="任务说明" hide-label variant="filled" :rows="7" autosize :max-rows="14"
-                      autocomplete="off" spellcheck="false" placeholder="目标、范围与约束" :value="editing.goal"
-                      @input="editing.goal = $event.target.value"></m3e-textarea>
+                    <textarea class="form-ta" aria-label="任务说明" autocomplete="off" spellcheck="false"
+                      placeholder="目标、范围与约束" :value="editing.goal"
+                      @input="editing.goal = $event.target.value"></textarea>
                   </div>
                 </section>
 
-                <section class="form-card grow" aria-labelledby="task-accept-label">
+                <section class="form-card ta-card grow" aria-labelledby="task-accept-label">
                   <div class="form-card-head">
                     <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">fact_check</span>
@@ -2031,13 +2035,13 @@ onUnmounted(() => {
                     <span id="task-accept-label" class="fl-title">验收标准</span>
                   </div>
                   <div class="form-card-body">
-                    <m3e-textarea class="form-ta" label="验收标准" hide-label variant="filled" :rows="4" autosize :max-rows="10"
-                      autocomplete="off" spellcheck="false" placeholder="每行一条" :value="editing.acceptanceText"
-                      @input="editing.acceptanceText = $event.target.value"></m3e-textarea>
+                    <textarea class="form-ta" aria-label="验收标准" autocomplete="off" spellcheck="false"
+                      placeholder="每行一条" :value="editing.acceptanceText"
+                      @input="editing.acceptanceText = $event.target.value"></textarea>
                   </div>
                 </section>
 
-                <section class="form-card" aria-labelledby="task-ref-label">
+                <section class="form-card ref-card" aria-labelledby="task-ref-label">
                   <div class="form-card-head">
                     <span class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">link</span>
@@ -2273,7 +2277,7 @@ onUnmounted(() => {
                 :aria-label="`${filterLabel(f)} · ${countOf(f)}`"
                 :title="`${filterLabel(f)} · ${countOf(f)}`"
               >
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
+                <span class="material-symbols-rounded" aria-hidden="true">{{ filterIcon(f) }}</span>
               </m3e-button>
             </m3e-button-group>
             <m3e-input-chip
@@ -2306,7 +2310,7 @@ onUnmounted(() => {
                 :aria-label="o.label"
                 :title="o.label"
               >
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+                <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
               </m3e-button>
             </m3e-button-group>
           </div>
@@ -3589,12 +3593,29 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 
 .form-ta {
   display: block;
+  flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  --m3e-textarea-container-color: var(--surface-container-highest);
-  --m3e-textarea-input-text-size: 16px;
-  --m3e-textarea-input-text-line-height: 24px;
-  --m3e-textarea-supporting-text-size: 0px;
+  margin: 0;
+  padding: 12px 14px;
+  border: none;
+  border-radius: var(--r-xl);
+  outline: none;
+  resize: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  caret-color: var(--primary);
+}
+
+.form-ta::placeholder {
+  color: var(--on-surface-variant);
+}
+
+.form-ta:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--primary);
 }
 
 /* 卡片内边距：m3e-card 的表面在内部 .base 上，所以加在内容包裹层上 */
@@ -3672,10 +3693,75 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin-top: 4px;
 }
 
-/* 任务弹窗：每块内容都是独立的 m3e-list（segmented）列表项，左列配置、右列内容 */
+/* 任务弹窗：分类收进顶部 stepper，左列配置、右列内容 */
 .task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-width: 0;
   padding: 2px 2px 4px;
+}
+
+.cat-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container-lowest);
+}
+
+.cat-step-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.cat-stepper {
+  flex: 1 1 auto;
+  min-width: 0;
+  --m3e-step-padding: 8px;
+  --m3e-step-icon-size: 22px;
+  --m3e-step-icon-label-space: 0px;
+  --m3e-step-icon-shape: var(--r-full);
+  --m3e-step-divider-color: var(--outline-variant);
+  --m3e-step-selected-icon-container-color: var(--primary);
+  --m3e-step-selected-icon-color: var(--on-primary);
+  --m3e-step-completed-icon-container-color: var(--surface-container-highest);
+  --m3e-step-completed-icon-color: var(--on-surface);
+  --m3e-step-unselected-icon-container-color: var(--surface-container-highest);
+  --m3e-step-unselected-icon-color: var(--on-surface-variant);
+}
+
+.cat-stepper m3e-step {
+  --m3e-step-label-color: var(--on-surface);
+}
+
+.cat-custom {
+  width: 100%;
+  min-width: 0;
+}
+
+.cat-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.cat-note .material-symbols-rounded {
+  font-size: 16px;
 }
 
 /* 任务弹窗左下角：无人值守模式开关 */
@@ -3720,7 +3806,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   cursor: help;
 }
 
-/* 右列：与左列 segmented 列表项同款的卡片，任务说明卡片随列高伸缩，保证左右底部对齐 */
+/* 右列：文本卡片由原生 textarea 铺满整张卡片，任务说明卡片随列高伸缩，保证左右底部对齐 */
 .form-card {
   display: flex;
   flex-direction: column;
@@ -3729,6 +3815,17 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   border-radius: var(--r-xl);
   background: var(--surface);
   color: var(--on-surface);
+}
+
+.form-card.ta-card {
+  gap: 6px;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.form-card.ta-card .form-card-head {
+  padding: 2px 4px 0;
 }
 
 .form-card.grow {
@@ -3759,6 +3856,10 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   flex: 1 1 auto;
   min-width: 0;
   margin-top: 6px;
+}
+
+.form-card.ta-card .form-card-body {
+  margin-top: 0;
 }
 
 .form-card.grow .form-ta {
@@ -3821,6 +3922,55 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 
 .fl-body .chips {
   gap: 6px;
+}
+
+.agent-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  --m3e-radio-container-size: 28px;
+  --m3e-radio-icon-size: 18px;
+}
+
+.agent-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 10px 0 1px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
+}
+
+.agent-radio:hover {
+  background: var(--surface-container-high);
+}
+
+.agent-radio.on {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.agent-radio.off {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.agent-radio.off:hover {
+  background: var(--surface-container-lowest);
+}
+
+.agent-radio-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-hint {
@@ -3952,7 +4102,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -3960,6 +4110,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-button-height: 32px;
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
+  --m3e-button-hero-icon-size: 18px;
 }
 
 .filter-row m3e-button .material-symbols-rounded {
