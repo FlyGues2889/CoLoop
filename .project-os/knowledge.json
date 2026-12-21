@@ -1,11 +1,25 @@
 [
   {
+    "id": "k-9831b70b",
+    "text": "如果有需要审核的内容，写在回复第一段",
+    "kind": "norm",
+    "status": "confirmed",
+    "created_at": 1797849724,
+    "source": "manual",
+    "sector_id": null,
+    "needs_review": false,
+    "review_note": null
+  },
+  {
     "id": "k-8bfb6f0b",
     "text": "用户自建了 communication-preferences 用户级 skill，日常协作默认适用，不必等用户点名。\n- 位置：E:\\demo\\md\\communication-preferences\n- 核心：短指令直接推进，不重复确认；大改先给一页方案，批准后自主做完；汇报给实际证据（命令、输出、文件、数据），不说“应该可以”。\n- 硬约束：不编造数据与界面状态；不静默失败；不动用户手改的内容；不把 mock 说成真实；密钥与 PII 不进代码日志提交；不越权（付款、开通、删除、对外发布）。\n- 回复：先结论后细节，5–15 行；不客套、不复述、不写“希望对你有帮助”、结尾不问“还需要我做什么”。\n- 纠错：用户说“还是不行 / 没改 / 不对”时，先复现定位再解释，1–2 句说根因，修完横向排查同类位置，不长篇道歉。\n- 代笔（“替我写”、UI 文案、教程、更新日志、提交信息）时读 skill 内 references/voice.md。\n- 该 skill 只放通用偏好；项目专属约定写进项目 AGENTS.md，不回写 skill。",
     "kind": "norm",
     "status": "confirmed",
     "created_at": 1797644840,
-    "source": "manual"
+    "source": "manual",
+    "sector_id": null,
+    "needs_review": false,
+    "review_note": null
   },
   {
     "id": "k-8bfa98be",
@@ -13,6 +27,9 @@
     "kind": "consensus",
     "status": "confirmed",
     "created_at": 1797644785,
-    "source": "manual"
+    "source": "manual",
+    "sector_id": null,
+    "needs_review": false,
+    "review_note": null
   }
 ]
