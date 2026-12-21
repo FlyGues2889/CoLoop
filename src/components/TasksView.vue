@@ -2308,7 +2308,6 @@ onUnmounted(() => {
           <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
             <m3e-button-group
               class="filter-group"
-              variant="connected"
               size="extra-small"
               aria-label="按状态筛选任务"
               @change="setFilter($event.target.dataset.filter || filter)"
@@ -2341,7 +2340,6 @@ onUnmounted(() => {
             <span class="grow"></span>
             <m3e-button-group
               class="sort-group"
-              variant="connected"
               size="extra-small"
               aria-label="任务排序"
               @change="setSort($event.target.dataset.sort || sortBy)"

@@ -358,7 +358,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         <div class="filter-row" role="toolbar" aria-label="知识库筛选与排序">
           <m3e-button-group
             class="filter-group"
-            variant="connected"
             size="extra-small"
             aria-label="按类型筛选知识库"
             @change="filter = $event.target.dataset.filter || filter"
@@ -380,7 +379,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           <span class="grow"></span>
           <m3e-button-group
             class="sort-group"
-            variant="connected"
             size="extra-small"
             aria-label="知识库排序"
             @change="sortBy = $event.target.dataset.sort || sortBy"
