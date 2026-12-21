@@ -1,11 +1,11 @@
 {
   "version": 0,
-  "default_agent": "workbuddy",
+  "default_agent": "doubao",
   "agents": {
     "doubao": {
       "model": null,
-      "thought_config_id": "effort",
-      "thought_level": "xhigh"
+      "thought_config_id": null,
+      "thought_level": null
     },
     "dsh": {
       "model": null,
@@ -24,8 +24,8 @@
     }
   },
   "ask_timeout_secs": null,
-  "sector_mode": "agent",
+  "sector_mode": "fixed",
   "unattended": true,
   "branch_filter": null,
-  "updated_at": 1797821839
+  "updated_at": 1797823804
 }

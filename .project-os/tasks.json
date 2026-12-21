@@ -1,5 +1,54 @@
 [
   {
+    "id": "t-968a811d",
+    "title": "应用程序每次启动都会加载白屏很长时间，我希望先保证加载器出现…",
+    "goal": "应用程序每次启动都会加载白屏很长时间，我希望先保证加载器出现，不要出现这样的白屏",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "root",
+    "sectors": [
+      "root",
+      "src-tauri",
+      "src"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "root",
+        "src-tauri",
+        "src"
+      ],
+      "raw": "[\"root\",\"src-tauri\",\"src\"]",
+      "at": 1797822083
+    },
+    "status": "review",
+    "created_at": 1797822074,
+    "updated_at": 1797823563,
+    "session_id": "add4b1ac-56df-4101-9f2c-70ee3e5b8144",
+    "branch": "task/general/t-968a811d",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-968a811d",
+    "note": "已提交 4 个改动文件到 task/general/t-968a811d；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-968a811d",
+    "last_reply": "已改成“先显示加载器，再由前端接管”，重启后窗口出现的第一帧就是加载器，不会再露出白屏。\n\n- `index.html`：把加载器（转圈图标 + “正在加载项目…”）用内联 HTML/CSS 直接写进首屏，不依赖 JS 模块加载；配色和居中对齐位置与 `m3e-theme` 生成的 `#3f6e91` 主题及 Vue 接管后的遮罩一致，明暗主题都适配；内联脚本在解析到加载器时立即调用 `app_ready` 显示窗口。\n- `src-tauri/tauri.conf.json`：主窗口改为隐藏创建（`visible: false`），窗口底色设为 `#f8f9fd`，避免显示前闪白。\n- `src-tauri/src/lib.rs`：新增 `app_ready` 命令负责 `show()` + `set_focus()`；并加 10 秒兜底，前端异常没调用时也会把窗口显示出来。\n\n验证：`vite build`、`cargo check`、启用内嵌前端的 `cargo build` 均通过；实际启动抓帧确认窗口约 250ms 显示且首帧就是加载器，随后平滑切到 Vue 的加载遮罩，全程无白屏。临时构建产物和 node_modules 联接已清理。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "index.html",
+      "src-tauri/src/lib.rs",
+      "src-tauri/tauri.conf.json"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「应用程序每次启动都会加载白屏很长时间，我希望先保证加载器出现…」完成：应用程序每次启动都会加载白屏很长时间，我希望先保证加载器出现，不要出现这样的白屏",
+      "kind": "norm",
+      "at": 1797823563
+    }
+  },
+  {
     "id": "t-9687bb01",
     "title": "包 CLI 重装后功能正常，登录状态有效。 验证结果 登录状…",
     "goal": "包 CLI 重装后功能正常，登录状态有效。\n验证结果\n\n登录状态：doubao auth status --verify 输出“登录成功，账号已通过验证”，用户 ID 为 332502996627354。\n模型列表：doubao model list 返回 20 个可用模型，默认模型为 DeepSeek V4.1 Flash。\n对话任务：执行 doubao -C <临时目录> -p \"只回复两个字：正常\" 后，输出 正常，退出码为 0，并正常返回 session_id。\n工具执行：在临时目录写入内容后，模型读取 test.txt 并准确返回 doubao-smoke-ok-20261221，说明沙箱和文件工具调用均正常。\n\n过程中出现的一次误报：首次使用 2>&1 | 时命令返回 internal_error，原生日志定位到 runtime.cc:272: Cannot duplicate CLI output for Worker: overlapped output handles are not supported。原因是合并 stdout 和 stderr 后，CLI 无法复用同一个输出句柄，导致主任务 worker 创建失败；这并非重装或环境问题。改为分别重定向 stdout 和 stderr 后，上述测试全部通过。日常在普通终端中交互使用不受影响；如果在脚本中调用，请避免把两条输出流合并到同一句柄。\n另外，每个 -p 调用都会在 stderr 输出一行 {\"type\":\"session\",\"session_id\":...}，属于正常行为。测试用的临时目录已清理。",
@@ -17,13 +66,13 @@
       "raw": "[][]",
       "at": 1797821834
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797821828,
-    "updated_at": 1797821943,
+    "updated_at": 1797821968,
     "session_id": "7789b8d3-2277-4783-88bd-84f6d3926727",
     "branch": "task/general/t-9687bb01",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9687bb01",
-    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-9687bb01): 包 CLI 重装后功能正常，登录状态有效。 验证结果 登录状… --quiet 失败：On branch task/general/t-9687bb01\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "note": "task/general/t-9687bb01 已包含在 main 中，没有新提交可合并（35497cc）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-9687bb01；已删除分支 task/general/t-9687bb01",
     "last_reply": "已确认。CoLoop 侧无需改动，豆包 CLI 现在可以正常使用。\n\n- CoLoop 通过 `doubao acp serve` 调用豆包（`crates/coloop-core/src/agent.rs:74`），并且 ACP 库在启动进程时会分别用独立的管道连接 stdin、stdout 和 stderr（`acp_agent.rs:319-321`）。它不会把这两条输出流合并到同一个句柄，也不使用 `-p` 模式，因此不会触发 `overlapped output handles` 错误；stderr 输出的 session 行会由 stderr 读取逻辑单独接收并处理。\n- 实测 `doubao.cmd acp --help` 正常返回 ACP 用法，退出码为 0，说明 `acp serve` 子命令可用。\n- 同时复现了报告中的问题：使用 `2>&1 | head` 时输出 `internal_error: 无法启动主任务`；分开重定向后则正常，与你的定位一致。\n- 当前工作区未修改任何文件，测试临时文件已清理。已确认。CoLoop 侧无需改动，豆包 CLI 现在可以正常使用。\n\n- CoLoop 通过 `doubao acp serve` 调用豆包（`crates/coloop-core/src/agent.rs:74`），并且 ACP 库在启动进程时会分别用独立的管道连接 stdin、stdout 和 stderr（`acp_agent.rs:319-321`）。它不会把这两条输出流合并到同一个句柄，也不使用 `-p` 模式，因此不会触发 `overlapped output handles` 错误；stderr 输出的 session 行会由 stderr 读取逻辑单独接收并处理。\n- 实测 `doubao.cmd acp --help` 正常返回 ACP 用法，退出码为 0，说明 `acp serve` 子命令可用。\n- 同时复现了报告中的问题：使用 `2>&1 | head` 时输出 `internal_error: 无法启动主任务`；分开重定向后则正常，与你的定位一致。\n- 当前工作区未修改任何文件，测试临时文件已清理。",
     "last_error": null,
     "changed_files": [],
