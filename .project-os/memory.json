@@ -25,7 +25,7 @@
   },
   "ask_timeout_secs": null,
   "sector_mode": "agent",
-  "unattended": true,
+  "unattended": false,
   "branch_filter": "all",
-  "updated_at": 1797840648
+  "updated_at": 1797840829
 }

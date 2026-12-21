@@ -21,21 +21,28 @@
       "raw": "[\"src-components\"]",
       "at": 1797840394
     },
-    "status": "running",
+    "status": "review",
     "created_at": 1797840360,
-    "updated_at": 1797840651,
+    "updated_at": 1797841065,
     "session_id": "dd6e7185-66fa-4d92-927f-27a62dbc5199",
     "branch": "task/src-components/t-97a212e8",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97a212e8",
-    "note": null,
-    "last_reply": null,
+    "note": "已提交 2 个改动文件到 task/src-components/t-97a212e8；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-97a212e8",
+    "last_reply": "改好了。弹窗现在是一个由 `m3e-stepper` 驱动的分步表单：\n\n- **分类**：分类按钮组只显示图标，前面带自定义分类输入框；选择「询问」时会显示提示。\n- **内容**：填写标题、任务说明、验收标准和引用任务。\n- **执行配置**：选择执行 Agent（radio）、模型和思考强度。\n- **板块**：选择板块，或交给 Agent 决定；「询问」任务自动跳过这一步。\n\n底部按钮随步骤切换成「上一步」和「下一步」，最后一步显示原来的提交按钮。顶部步骤条可直接点击跳转，已走过的步骤显示完成状态；编辑和新建都会从「分类」开始。\n\n`npm run build` 已通过，无报错。",
     "last_error": null,
-    "changed_files": [],
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/TasksView.vue"
+    ],
     "refs": [
       "t-978a9668"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再…」完成：你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再用m3e-stepper",
+      "kind": "norm",
+      "at": 1797841065
+    }
   },
   {
     "id": "t-97998fdb",
@@ -51,13 +58,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "review",
+    "status": "merged",
     "created_at": 1797839763,
-    "updated_at": 1797840746,
+    "updated_at": 1797840764,
     "session_id": "8553c782-ba68-4e97-86ff-8b23e67d6462",
     "branch": "task/general/t-97998fdb",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97998fdb",
-    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-97998fdb): 做引用内容 --quiet 失败：On branch task/general/t-97998fdb\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "note": "已合并 task/general/t-97998fdb 到 main（c6f31b6）",
     "last_reply": "已按旧任务里定下的方案完成实现，相关改动也已提交到任务分支 `task/general/t-97998fdb`（commit `0511e8d`）。\n\n- 新增 `integrations.rs`：扫描本机 OpenCode、WorkBuddy、DSH 和豆包的 MCP 与 Skill 配置；同名项在扫描结果中合并为一项；解析失败时只记一条警告；密钥不会写入磁盘，也不会出现在日志中。\n- 生成知识库时追加「本机 MCP 与 Skill」段，并按 `.project-os/integrations.json` 复制 Skill；逐文件比较内容，重复生成不会重复写入。\n- 只读放行 `.project-os/skills/**`，板块沙箱也同步允许读取；`gitops` 把临时文件和复制出的 Skill 视为非任务改动，清理 worktree 时一并删除。\n- 派发任务和续聊这两条路径都按白名单注入 ACP `mcp_servers`；自检模式跳过注入；带 MCP 创建会话失败时，用空列表重试一次。\n- 旧任务 `t-978efc19` 的两笔文档提交已并入当前分支，实际分支名已修正为任务记录中的 `task/general/t-978efc19`。\n\n验证：`coloop-core` 全部 37 个测试通过，`coloop-cli` 与 `src-tauri` 编译检查通过；并用本机真实配置实际测试，识别到 9 个 Skill 和 4 个 MCP。",
     "last_error": null,
     "changed_files": [],
