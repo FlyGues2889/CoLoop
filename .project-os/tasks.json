@@ -1,5 +1,43 @@
 [
   {
+    "id": "t-97a212e8",
+    "title": "你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再…",
+    "goal": "你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再用m3e-stepper",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797840394
+    },
+    "status": "running",
+    "created_at": 1797840360,
+    "updated_at": 1797840651,
+    "session_id": "dd6e7185-66fa-4d92-927f-27a62dbc5199",
+    "branch": "task/src-components/t-97a212e8",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97a212e8",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [
+      "t-978a9668"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
     "id": "t-97998fdb",
     "title": "做引用内容",
     "goal": "做引用内容",
@@ -13,21 +51,25 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "running",
+    "status": "review",
     "created_at": 1797839763,
-    "updated_at": 1797839774,
+    "updated_at": 1797840746,
     "session_id": "8553c782-ba68-4e97-86ff-8b23e67d6462",
     "branch": "task/general/t-97998fdb",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97998fdb",
-    "note": null,
-    "last_reply": null,
+    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-97998fdb): 做引用内容 --quiet 失败：On branch task/general/t-97998fdb\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "last_reply": "已按旧任务里定下的方案完成实现，相关改动也已提交到任务分支 `task/general/t-97998fdb`（commit `0511e8d`）。\n\n- 新增 `integrations.rs`：扫描本机 OpenCode、WorkBuddy、DSH 和豆包的 MCP 与 Skill 配置；同名项在扫描结果中合并为一项；解析失败时只记一条警告；密钥不会写入磁盘，也不会出现在日志中。\n- 生成知识库时追加「本机 MCP 与 Skill」段，并按 `.project-os/integrations.json` 复制 Skill；逐文件比较内容，重复生成不会重复写入。\n- 只读放行 `.project-os/skills/**`，板块沙箱也同步允许读取；`gitops` 把临时文件和复制出的 Skill 视为非任务改动，清理 worktree 时一并删除。\n- 派发任务和续聊这两条路径都按白名单注入 ACP `mcp_servers`；自检模式跳过注入；带 MCP 创建会话失败时，用空列表重试一次。\n- 旧任务 `t-978efc19` 的两笔文档提交已并入当前分支，实际分支名已修正为任务记录中的 `task/general/t-978efc19`。\n\n验证：`coloop-core` 全部 37 个测试通过，`coloop-cli` 与 `src-tauri` 编译检查通过；并用本机真实配置实际测试，识别到 9 个 Skill 和 4 个 MCP。",
     "last_error": null,
     "changed_files": [],
     "refs": [
       "t-978efc19"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「做引用内容」完成：做引用内容",
+      "kind": "norm",
+      "at": 1797840746
+    }
   },
   {
     "id": "t-978efc19",
@@ -93,13 +135,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797839215
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797838967,
-    "updated_at": 1797839665,
+    "updated_at": 1797839792,
     "session_id": "d7b4b9bd-ee04-4ca5-9e03-cd397347b30f",
     "branch": "task/src-components/t-978a9668",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-978a9668",
-    "note": "已提交 4 个改动文件到 task/src-components/t-978a9668；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-978a9668",
+    "note": "已合并 task/src-components/t-978a9668 到 main（cb5b6cb）",
     "last_reply": "四项都改完了，`npm run build` 已通过。\n\n- **筛选按钮组**：以分支页的筛选样式为准，知识库页和任务页的筛选、排序按钮统一成左侧筛选、右侧排序各一组；这些只有图标的按钮都去掉了 `slot=\"icon\"`，让图标直接放在按钮内容里，按钮间距和图标大小也与分支页统一。涉及 `BranchesView.vue`、`KnowledgeView.vue`、`TasksView.vue`\n- **分类与执行 Agent**：分类选择改成只显示图标；执行 Agent 改成 `m3e-radio-group`，每个选项包含一个 `m3e-radio` 和该项名称，未通过自检的选项仍不可选。\n- **分类放入 stepper**：分类从左侧列表移到弹窗顶部的 `m3e-stepper` 中，左侧只保留标题、执行配置和板块；选择自定义分类时仍会显示输入框，询问分类的提示保留。\n- **文本框铺满卡片**：任务说明和验收标准改用原生 `textarea`，沿用 m3e 的圆角和颜色，并借助 flex 布局撑满整张卡片；引用任务的卡片保持原样。\n\n此外在 `TasksView.vue` 中补上了 `@m3e/web/stepper` 和 `@m3e/web/radio-group` 的按需引入。",
     "last_error": null,
     "changed_files": [
