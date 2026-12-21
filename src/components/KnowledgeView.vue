@@ -366,7 +366,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             <m3e-button
               v-for="f in FILTERS"
               :key="f.id"
-              variant="tonal"
+              :variant="filter === f.id ? 'tonal' : 'text'"
               size="extra-small"
               toggle
               :data-filter="f.id"
@@ -715,6 +715,9 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
   --m3e-button-hero-icon-size: 18px;
+}
+
+.filter-row .sort-group m3e-button {
   --m3e-button-selected-container-color: var(--primary);
   --m3e-button-selected-label-text-color: var(--on-primary);
   --m3e-button-selected-icon-color: var(--on-primary);
