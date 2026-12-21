@@ -21,13 +21,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797840394
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797840360,
-    "updated_at": 1797841065,
+    "updated_at": 1797841080,
     "session_id": "dd6e7185-66fa-4d92-927f-27a62dbc5199",
     "branch": "task/src-components/t-97a212e8",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97a212e8",
-    "note": "已提交 2 个改动文件到 task/src-components/t-97a212e8；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-97a212e8",
+    "note": "已合并 task/src-components/t-97a212e8 到 main（e18c865）",
     "last_reply": "改好了。弹窗现在是一个由 `m3e-stepper` 驱动的分步表单：\n\n- **分类**：分类按钮组只显示图标，前面带自定义分类输入框；选择「询问」时会显示提示。\n- **内容**：填写标题、任务说明、验收标准和引用任务。\n- **执行配置**：选择执行 Agent（radio）、模型和思考强度。\n- **板块**：选择板块，或交给 Agent 决定；「询问」任务自动跳过这一步。\n\n底部按钮随步骤切换成「上一步」和「下一步」，最后一步显示原来的提交按钮。顶部步骤条可直接点击跳转，已走过的步骤显示完成状态；编辑和新建都会从「分类」开始。\n\n`npm run build` 已通过，无报错。",
     "last_error": null,
     "changed_files": [
