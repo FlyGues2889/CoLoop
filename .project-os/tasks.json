@@ -1,5 +1,94 @@
 [
   {
+    "id": "t-97cb912e",
+    "title": "1.把所有筛选的按钮组取消变体 2. 分支页面： - 取消顺…",
+    "goal": "1.把所有筛选的按钮组取消变体\n2. 分支页面：\n- 取消顺序筛选按钮组\n- 所有弹窗设置为点击空白区域可关闭\n- 分段按钮改为connected按钮组",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "src-composables",
+      "src"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "src-composables",
+        "src"
+      ],
+      "raw": "[\"src-components\",\"src-composables\",\"src\"]",
+      "at": 1797843244
+    },
+    "status": "review",
+    "created_at": 1797843173,
+    "updated_at": 1797843525,
+    "session_id": "f14791c7-0255-4d0e-80aa-8dce9a5a31a3",
+    "branch": "task/src-components/t-97cb912e",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97cb912e",
+    "note": "已提交 8 个改动文件到 task/src-components/t-97cb912e；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-97cb912e",
+    "last_reply": "改动已完成，`npm run build` 通过（179 个模块）。\n\n- 筛选按钮组移除 `variant=\"connected\"`，改用默认的按钮组样式：分支、任务、知识库的筛选与排序组，以及地图的板块状态筛选组都已调整。\n- 分支页移除了排序按钮组，并清理了不再使用的排序状态与逻辑。\n- 弹窗在点击空白区域时可关闭：根因是 `AppDialog` 绑定了 `disable-close` 属性，导致所有弹窗的 `disableClose` 实际为真；现改为绑定 `disableClose` 属性，所有弹窗均点击遮罩关闭。\n- 提交图范围的分段按钮改为 `m3e-button-group variant=\"connected\"`，并移除了不再使用的 `segmented-button` 引入。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/AppDialog.vue",
+      "src/components/BranchCommitGraph.vue",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/TasksView.vue",
+      "src/m3e.js"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「1.把所有筛选的按钮组取消变体 2. 分支页面： - 取消顺…」完成：1.把所有筛选的按钮组取消变体 2. 分支页面： - 取消顺序筛选按钮组 - 所有弹窗设置为点击空白区域可关闭 - 分段按钮改为connected按钮组",
+      "kind": "norm",
+      "at": 1797843525
+    }
+  },
+  {
+    "id": "t-97c7cf21",
+    "title": "关于新建任务弹窗： 1 分类不能正常初次显示按钮组 2 弹窗…",
+    "goal": "关于新建任务弹窗：\n1 分类不能正常初次显示按钮组\n2 弹窗宽度会抽搐改变，强制定义宽度\n3 内容的标题也改为html原生标题\n4 自定义板块时无法展开弹窗，高度不正确，改为强制定义高度\n5 板块的chip不要自定义样式，改为正常的并列视图，不要区块内一行行排列",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797842969
+    },
+    "status": "running",
+    "created_at": 1797842947,
+    "updated_at": 1797842986,
+    "session_id": "24ec327e-f39f-4562-9fe7-ee8e6ff11064",
+    "branch": "task/src-components/t-97c7cf21",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97c7cf21",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
     "id": "t-97a212e8",
     "title": "你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再…",
     "goal": "你理解错我的意思了，我的意思是将弹窗内的内容分成几个步骤，再用m3e-stepper",
@@ -98,13 +187,13 @@
       "raw": "[\"docs\"]",
       "at": 1797839110
     },
-    "status": "completed",
+    "status": "merged",
     "created_at": 1797839102,
-    "updated_at": 1797839775,
+    "updated_at": 1797841475,
     "session_id": "011e5dea-1a99-4249-9a14-c32fc970cc4a",
     "branch": "task/general/t-978efc19",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-978efc19",
-    "note": "已提交 1 个改动文件到 task/general/t-978efc19；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-978efc19；已手动标记完成",
+    "worktree": null,
+    "note": "task/general/t-978efc19 已包含在 main 中，没有新提交可合并（8516479）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-978efc19；已删除分支 task/general/t-978efc19",
     "last_reply": "已按引用任务 t-976e43fa 的方案写好文档，改动仅在 `docs`：\n\n- 新增 `docs/knowledge-tools.md`：四个 Agent 的 MCP/Skill 检测路径表、`.project-os/integrations.json` 配置格式、知识库「本机 MCP 与 Skill」段落、Skill 复制与权限放行边界、MCP 注入开关与回退规则、测试要点。\n- 更新 `docs/README.md`：加入该文档索引。\n\n说明：关联任务当前在 `main` 里没有代码产出（`integrations.rs`、`docs/knowledge-tools.md` 都不存在），而本次任务的板块只有 `docs`，所以只能落文档规格；`crates/coloop-core`、`src-tauri` 等代码实现需要另开含对应板块的任务。已把实现落点补进 `docs/knowledge-tools.md`：逐文件列出 `integrations.rs`、`knowledge.rs`、`runner.rs`、`session.rs`、`policy.rs`、`gitops.rs` 的改动，并补了 7 条验收清单和复制 Skill 的路径安全约束。\n\n代码本身仍动不了：本任务板块只有 `docs`，板块外写入会被拒绝。要真正落地，需要另开一个包含 `crates/coloop-core` 和 `src-tauri` 的任务，按这份文档直接施工。",
     "last_error": null,
     "changed_files": [
