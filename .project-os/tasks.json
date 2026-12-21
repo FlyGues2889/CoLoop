@@ -27,22 +27,21 @@
     },
     "status": "review",
     "created_at": 1797828121,
-    "updated_at": 1797828714,
+    "updated_at": 1797828969,
     "session_id": "67fa01c5-c924-4708-bb59-f81c11c2ebf6",
     "branch": "task/src-components/t-96e7bb1b",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
-    "note": "已提交 14 个改动文件到 task/src-components/t-96e7bb1b；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
-    "last_reply": "已按之前的方案完成，并把适用范围扩大到所有可能出现 Markdown 的展示位置。\n\n- 新增 `src/components/MarkdownView.vue` 和 `src/lib/markdown.js`，使用 `marked` + `DOMPurify`（两个库文件随 `src/lib/vendor/` 放在仓库内，带许可证），支持 GFM：标题、列表、任务勾选、表格、代码块、引用、链接、删除线等。\n- 对内容先进行净化：禁止 `style`、`iframe`、`img` 等标签和 `style` 属性，禁用 `javascript:` 链接；外部链接点击时通过 Tauri 的 opener 插件在系统默认浏览器中打开。\n- 流式输出会做节流：流式渲染最多每 60ms 渲染一次，并缓存已经完成的段落块，只重新解析末尾还在变化的那一块；未闭合的代码围栏会先临时补全，结束后再完整重渲染。\n- 已接入的展示位置如下：\n  - 任务页：实时思考内容和实时回复、插话、最终回复、结果回复、任务目标、验收标准、派发预览、方案原文、知识候选、任务备注；列表摘要中的 Markdown 标记会先转成纯文本。\n  - 知识库页：列表摘要、正文详情、复核备注和删除确认。\n  - 分支页：分支列表摘要、历史任务目标和备注、门禁未通过提示。\n  - 板块详情：板块职责描述、知识条目、复核备注和时间线标题。\n  - 板块卡片的悬停提示会显示剥离 Markdown 标记后的纯文本。\n\n`vite build` 已通过；Markdown 渲染、内容净化、流式渲染和纯文本提取都用 jsdom 跑过测试。",
+    "note": "Agent 已在 task/src-components/t-96e7bb1b 上自行提交（领先 2 个提交）；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
+    "last_reply": "已按之前的方案完成，并把适用范围扩大到所有可能出现 Markdown 的展示位置。\n\n- 新增 `src/components/MarkdownView.vue` 和 `src/lib/markdown.js`，使用 `marked` + `DOMPurify`（两个库文件随 `src/lib/vendor/` 放在仓库内，带许可证），支持 GFM：标题、列表、任务勾选、表格、代码块、引用、链接、删除线等。\n- 对内容先进行净化：禁止 `style`、`iframe`、`img` 等标签和 `style` 属性，禁用 `javascript:` 链接；外部链接点击时通过 Tauri 的 opener 插件在系统默认浏览器中打开。\n- 流式输出会做节流：流式渲染最多每 60ms 渲染一次，并缓存已经完成的段落块，只重新解析末尾还在变化的那一块；未闭合的代码围栏会先临时补全，结束后再完整重渲染。\n- 已接入的展示位置如下：\n  - 任务页：实时思考内容和实时回复、插话、最终回复、结果回复、任务目标、验收标准、派发预览、方案原文、知识候选、任务备注；列表摘要中的 Markdown 标记会先转成纯文本。\n  - 知识库页：列表摘要、正文详情、复核备注和删除确认。\n  - 分支页：分支列表摘要、历史任务目标和备注、门禁未通过提示。\n  - 板块详情：板块职责描述、知识条目、复核备注和时间线标题。\n  - 板块卡片的悬停提示会显示剥离 Markdown 标记后的纯文本。\n\n`vite build` 已通过；Markdown 渲染、内容净化、流式渲染和纯文本提取都用 jsdom 跑过测试。已把主分支 `main` 合并进当前任务分支，冲突已解决，合并提交 `d1a3eb5` 已完成。\n\n冲突只出现在 `src/components/BranchesView.vue`：主分支重写了分支页，加入提交图、改动面板等功能。我保留了主分支的全部新功能，并重新应用了 Markdown 相关改动：\n\n- 门禁未通过提示改用 `MarkdownView` 渲染。\n- 历史任务的说明和备注改用 `MarkdownView` 渲染。\n- 历史列表的摘要先转成纯文本，避免出现原始 Markdown 符号。\n\n合并后 `vite build` 已通过，工作区干净；只有原本未跟踪的 `.project-os/knowledge.md` 保持原样。",
     "last_error": null,
     "changed_files": [
-      ".project-os/policy.json",
       "src/components/BranchesView.vue",
       "src/components/KnowledgeView.vue",
+      "src/components/MarkdownView.vue",
       "src/components/MetaList.vue",
       "src/components/SectorCard.vue",
       "src/components/SectorDetailDialog.vue",
       "src/components/TasksView.vue",
-      "src/components/MarkdownView.vue",
       "src/lib/markdown.js",
       "src/lib/vendor/dompurify.LICENSE",
       "src/lib/vendor/dompurify.LICENSE-MPL",
@@ -57,7 +56,7 @@
     "knowledge_candidate": {
       "text": "任务「实现引用内容，但范围改为所有有markdown的地方都要提供…」完成：实现引用内容，但范围改为所有有markdown的地方都要提供markdown支持",
       "kind": "norm",
-      "at": 1797828714
+      "at": 1797828969
     }
   },
   {
