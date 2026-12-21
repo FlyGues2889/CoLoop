@@ -16,7 +16,8 @@ use coloop_core::gitops::{
     cleanup_merged_branch, commit_paths, commit_paths_as_user, commit_task_worktree,
     current_branch, delete_branch, dirty_paths, ensure_task_worktree,
     finalize_worktree_merge, has_unmerged_conflicts, is_git_repo, isolation_dir, isolation_root,
-    merge_head_exists, merge_plan, path_key, resolve_worktree_path, restore_stash, rev_parse,
+    merge_head_exists, merge_plan, path_key, prune_stale_worktrees, resolve_worktree_path,
+    restore_stash, rev_parse,
     stash_dirty, unmerged_paths, worktree_add, worktree_merge_main, worktree_of,
     worktree_remove_force, CommitOutcome, MergePlan, MergeResult, PrecheckResult, StashOutcome,
 };
@@ -897,11 +898,22 @@ async fn project_open(
         return Err(format!("目录不存在：{root}"));
     }
     let _ = recover_orphans(&app, state.inner(), &root_p);
+    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
     tokio::task::spawn_blocking(move || {
         let p = root_p;
         let mut info = scan_project(&p);
         let info_root = std::path::PathBuf::from(&info.root);
         let tasks = task::load_tasks(&info_root);
+        if is_git_repo(&info_root) {
+            // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
+            let mut keep = active;
+            for t in &tasks {
+                if t.status == "running" && !keep.contains(&t.id) {
+                    keep.push(t.id.clone());
+                }
+            }
+            let _ = prune_stale_worktrees(&info_root, &keep);
+        }
         project::record_snapshot(&info_root, &mut info, &tasks);
         let _ = remember_project(&info_root);
         Ok(info)

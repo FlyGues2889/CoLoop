@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// 单条门禁命令的超时（秒）
-pub const COMMAND_TIMEOUT_SECS: u64 = 300;
+/// 单条门禁命令的超时（秒）：共享 target 冷编译可能较慢，留足时间
+pub const COMMAND_TIMEOUT_SECS: u64 = 900;
 /// 保存的输出上限（字符）
 const OUTPUT_TAIL_CHARS: usize = 3000;
 
@@ -155,6 +155,7 @@ pub fn run_shell(cwd: &Path, command: &str, timeout: Duration) -> CommandResult 
         c
     };
     cmd.current_dir(cwd)
+        .env("CARGO_INCREMENTAL", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

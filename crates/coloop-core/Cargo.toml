@@ -12,3 +12,9 @@ serde_json = "1"
 rusqlite = { version = "0.37", features = ["bundled"] }
 globset = "0.4"
 chrono = "0.4"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0

@@ -78,7 +78,8 @@
 规则：
 
 - Windows 下用 `cmd /D /S /C <命令>` 执行，其它平台用 `sh -c <命令>`。
-- 单条命令超时 300 秒，超时后终止进程并记为未通过。
+- 每条命令都以 `CARGO_INCREMENTAL=0` 执行，任务分支的门禁不产生增量编译缓存（主仓库手动开发不受影响）。
+- 单条命令超时 900 秒，超时后终止进程并记为未通过。
 - 两条命令都会执行，不会因检查失败跳过测试。
 - 每条命令保留退出码、耗时与输出尾部最多 3000 个字符（截断处在开头加 `…`）。
 - 任务执行中（`running`）不能运行门禁。
@@ -114,6 +115,16 @@
 | 最近一次运行通过且 HEAD 一致 | 放行 |
 
 分支列表与分支详情在已配置门禁时同步显示「尚未运行 / 未通过 / 已通过」，未通过时禁用合并按钮。
+
+## 任务分支的磁盘占用
+
+任务分支与 worktree 只存放源码，构建产物与依赖统一共享，避免每个任务分支各存一份：
+
+- 仓库根的 `.cargo/config.toml` 把 `target-dir` 指向共享目录 `E:/demo/tauri/Coloop.target`，主仓库、三个 crate 与所有任务 worktree 共用同一份 Cargo 编译缓存。
+- 三个 Cargo 清单的 `[profile.dev]` 使用 `debug = "line-tables-only"`，`[profile.dev.package."*"]` 使用 `debug = 0`，缩小共享 target 体积。
+- 新建（或复用）任务 worktree 时，如果主仓库有 `node_modules` 且 worktree 的 `package.json`、`pnpm-lock.yaml` 与主工作区一致，会在 worktree 里建 `node_modules` 目录联接指向主仓库，前端依赖零复制。
+- 合并或删除分支前先摘掉 `node_modules` 联接；worktree 目录被占用删不掉时，清掉其中的本地 `target` 与 `node_modules` 再摘离分支。
+- 打开项目时扫描 `<仓库>.worktrees`，移除未登记在 `git worktree list` 的残留目录（执行中的任务目录与 `_managed` / `_probe` / `_check` 不动）。
 
 ## Agent 自检有效期与探测隔离
 

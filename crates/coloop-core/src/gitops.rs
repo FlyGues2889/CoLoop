@@ -145,6 +145,139 @@ pub fn isolation_dir(repo_root: Option<&Path>, name: &str) -> PathBuf {
     }
 }
 
+/// Windows 下目录联接 / 符号链接带 REPARSE_POINT 属性；Unix 下看 is_symlink
+fn path_is_link(p: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(p) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// 只删目录联接 / 符号链接本身，不进入目标目录（避免误删主仓库 node_modules）
+fn remove_dir_link(path: &Path) -> bool {
+    if !path_is_link(path) {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        let target = path_string(path);
+        let ok = hidden_command("cmd")
+            .args(["/D", "/S", "/C", "rmdir", &target])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if ok {
+            return true;
+        }
+    }
+    std::fs::remove_dir(path).is_ok()
+}
+
+/// 建目录联接：Windows 用 mklink /J（不需要管理员），其它平台用 symlink
+fn dir_link(target: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let target_s = path_string(target);
+        let link_s = path_string(link);
+        hidden_command("cmd")
+            .args(["/D", "/S", "/C", "mklink", "/J", &link_s, &target_s])
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(windows))]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+}
+
+/// 文本内容比较：忽略换行差异（Windows 检出时 LF 可能被转成 CRLF）
+fn same_text(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        std::fs::read_to_string(p)
+            .map(|s| s.replace("\r\n", "\n"))
+            .ok()
+    };
+    match (norm(a), norm(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => std::fs::read(a).ok() == std::fs::read(b).ok(),
+    }
+}
+
+/// worktree 里没有 node_modules 时，如果依赖清单（package.json / pnpm-lock.yaml）与主工作区一致，
+/// 建一个指向主仓库 node_modules 的目录联接，前端依赖不复制、不占额外磁盘
+fn link_shared_node_modules(root: &Path, wt: &Path) -> bool {
+    let src = root.join("node_modules");
+    let dst = wt.join("node_modules");
+    if !src.is_dir() || std::fs::symlink_metadata(&dst).is_ok() {
+        return false;
+    }
+    for f in ["package.json", "pnpm-lock.yaml"] {
+        let main_f = root.join(f);
+        if !main_f.is_file() {
+            continue;
+        }
+        let wt_f = wt.join(f);
+        if !wt_f.is_file() || !same_text(&wt_f, &main_f) {
+            return false;
+        }
+    }
+    dir_link(&src, &dst)
+}
+
+fn collect_target_dirs(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
+    if depth > 3 {
+        return;
+    }
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if !p.is_dir() || path_is_link(&p) {
+            continue;
+        }
+        let name = e.file_name().to_string_lossy().to_string();
+        if matches!(name.as_str(), ".git" | "node_modules" | "dist" | ".project-os") {
+            continue;
+        }
+        if name == "target" {
+            out.push(p);
+            continue;
+        }
+        collect_target_dirs(&p, depth + 1, out);
+    }
+}
+
+/// 清掉 worktree 里可再生的构建产物（本地 target 目录与 node_modules 联接），目录本身保留
+pub fn purge_worktree_artifacts(wt: &Path) -> bool {
+    let mut changed = false;
+    let nm = wt.join("node_modules");
+    if path_is_link(&nm) {
+        changed |= remove_dir_link(&nm);
+    } else if nm.is_dir() {
+        changed |= std::fs::remove_dir_all(&nm).is_ok();
+    }
+    let mut targets = Vec::new();
+    collect_target_dirs(wt, 1, &mut targets);
+    for t in targets {
+        changed |= std::fs::remove_dir_all(&t).is_ok();
+    }
+    changed
+}
+
 /// 为任务准备独立分支与 worktree：分支 `task/<sector|general>/<task_id>`，从主分支切出。
 /// 已存在（重试场景）则复用。
 pub fn ensure_task_worktree(
@@ -168,6 +301,7 @@ pub fn ensure_task_worktree(
         std::fs::create_dir_all(p).map_err(|e| format!("创建 worktree 目录失败：{e}"))?;
     }
     if wt.join(".git").exists() {
+        let _ = link_shared_node_modules(&root, &wt);
         return Ok((branch, wt));
     }
     let wt_s = path_string(&wt);
@@ -181,6 +315,7 @@ pub fn ensure_task_worktree(
     } else {
         git_run(&root, &["worktree", "add", "-b", &branch, &wt_s, &main])?;
     }
+    let _ = link_shared_node_modules(&root, &wt);
     Ok((branch, wt))
 }
 
@@ -464,15 +599,20 @@ pub fn worktree_add(root: &Path, wt: &Path, branch: &str) -> Result<(), String> 
     let root = clean_root(root);
     let wt_s = path_string(wt);
     git_run(&root, &["worktree", "add", &wt_s, branch])?;
+    let _ = link_shared_node_modules(&root, wt);
     Ok(())
 }
 
-/// 强制移除 worktree（先解锁）并清理登记
+/// 强制移除 worktree（先解锁并摘掉 node_modules 联接，避免误删主仓库依赖）并清理登记
 pub fn worktree_remove_force(root: &Path, wt: &Path) -> Result<(), String> {
     let root = clean_root(root);
     let wt_s = path_string(wt);
+    let _ = remove_dir_link(&wt.join("node_modules"));
     let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
     git_run(&root, &["worktree", "remove", "--force", &wt_s])?;
+    if wt.exists() {
+        let _ = purge_worktree_artifacts(wt);
+    }
     let _ = git_run(&root, &["worktree", "prune"]);
     Ok(())
 }
@@ -834,6 +974,8 @@ pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> Stri
         .or_else(|| worktree_of(&root, branch));
 
     if let Some(wt) = &target {
+        // 先摘掉 node_modules 联接，git 递归删除 worktree 时不会进入主仓库的依赖目录
+        let _ = remove_dir_link(&wt.join("node_modules"));
         let wt_s = path_string(wt);
         let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
         let removed = git_run(&root, &["worktree", "remove", "--force", "--force", &wt_s]).is_ok();
@@ -841,10 +983,15 @@ pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> Stri
         if removed && !wt.exists() {
             notes.push(format!("已移除 worktree {}", wt.display()));
         } else if worktree_of(&root, branch).is_some() && wt.exists() {
-            // 目录被占用删不掉时，把 worktree 从分支摘离，分支就不再被它占用
+            // 目录被占用删不掉时，清掉里面的构建产物，再把 worktree 从分支摘离
+            let purged = purge_worktree_artifacts(wt);
             if git_run(wt, &["checkout", "--quiet", "--detach", "HEAD"]).is_ok() {
                 let _ = git_run(&root, &["worktree", "prune"]);
-                notes.push("worktree 目录暂被占用，已摘离分支".to_string());
+                notes.push(if purged {
+                    "worktree 目录暂被占用，已清掉构建产物并摘离分支".to_string()
+                } else {
+                    "worktree 目录暂被占用，已摘离分支".to_string()
+                });
             }
         }
     } else {
@@ -906,6 +1053,82 @@ pub fn worktree_of(root: &Path, branch: &str) -> Option<PathBuf> {
     None
 }
 
+/// 已登记在 `git worktree list` 的路径（规范化后用于比较）
+fn registered_worktrees(root: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let Ok(text) = git_run(root, &["worktree", "list", "--porcelain"]) else {
+        return out;
+    };
+    for line in text.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            let p = clean_root(Path::new(p.trim()));
+            out.push(path_key(&p.to_string_lossy()));
+        }
+    }
+    out
+}
+
+fn prune_worktree_dir(p: &Path, registered: &[String], keep_ids: &[String], notes: &mut Vec<String>) {
+    let meta = std::fs::symlink_metadata(p);
+    let Ok(meta) = meta else { return };
+    if !meta.is_dir() {
+        return;
+    }
+    let key = path_key(&clean_root(p).to_string_lossy());
+    if registered.contains(&key) {
+        return;
+    }
+    let name = p
+        .file_name()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default();
+    if keep_ids.iter().any(|k| k == &name) {
+        return;
+    }
+    let _ = remove_dir_link(&p.join("node_modules"));
+    if std::fs::remove_dir_all(p).is_err() {
+        let _ = purge_worktree_artifacts(p);
+        if std::fs::remove_dir_all(p).is_err() {
+            notes.push(format!("残留目录 {} 未能删除", p.display()));
+            return;
+        }
+    }
+    notes.push(format!("已清理残留 worktree {}", p.display()));
+}
+
+/// 清理 `<仓库>.worktrees` 下未登记在 `git worktree list` 的残留目录（含只剩 node_modules 联接的空壳）。
+/// `_managed` / `_probe` / `_check` 不动；`keep_ids` 里的任务 id（仍在执行）一律跳过。
+pub fn prune_stale_worktrees(root: &Path, keep_ids: &[String]) -> Vec<String> {
+    let root = clean_root(root);
+    let iso = clean_root(&isolation_root(&root));
+    if !iso.is_dir() {
+        return vec![];
+    }
+    let registered = registered_worktrees(&root);
+    let mut notes = Vec::new();
+    let Ok(entries) = std::fs::read_dir(&iso) else {
+        return notes;
+    };
+    for e in entries.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().to_string();
+        if matches!(name.as_str(), "_managed" | "_probe" | "_check") {
+            continue;
+        }
+        if name == "_resolve" {
+            if let Ok(subs) = std::fs::read_dir(&p) {
+                for sub in subs.flatten() {
+                    prune_worktree_dir(&sub.path(), &registered, keep_ids, &mut notes);
+                }
+            }
+            let _ = std::fs::remove_dir(&p);
+            continue;
+        }
+        prune_worktree_dir(&p, &registered, keep_ids, &mut notes);
+    }
+    notes
+}
+
 /// 删除分支：先移除它挂载的 worktree，再删分支。
 /// `force=false` 时只删已合并分支（git 拒绝未合并分支），`force=true` 强制删除。
 pub fn delete_branch(root: &Path, branch: &str, force: bool) -> Result<String, String> {
@@ -915,12 +1138,14 @@ pub fn delete_branch(root: &Path, branch: &str, force: bool) -> Result<String, S
     }
     let mut notes: Vec<String> = vec![];
     if let Some(wt) = worktree_of(&root, branch) {
+        let _ = remove_dir_link(&wt.join("node_modules"));
         let wt_s = path_string(&wt);
         let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
         let _ = git_run(&root, &["worktree", "remove", "--force", "--force", &wt_s]);
         let _ = git_run(&root, &["worktree", "prune"]);
         if worktree_of(&root, branch).is_some() && wt.exists() {
-            // 目录被占用删不掉：把 HEAD 摘离分支，让分支至少可以删除
+            // 目录被占用删不掉：清掉构建产物并把 HEAD 摘离分支，让分支至少可以删除
+            let _ = purge_worktree_artifacts(&wt);
             let _ = git_run(&wt, &["checkout", "--quiet", "--detach", "HEAD"]);
             let _ = git_run(&root, &["worktree", "prune"]);
             notes.push(format!("worktree 目录暂被占用，已摘离分支 {}", wt.display()));
@@ -1306,5 +1531,78 @@ mod tests {
             .ends_with("_resolve/feature-x"));
 
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
+    }
+
+    #[test]
+    fn worktree_shares_node_modules_and_prunes_stale_dirs() {
+        let repo = init_repo("gitops-nm");
+        std::fs::write(repo.join("package.json"), "{\"name\":\"x\"}\n").unwrap();
+        std::fs::write(repo.join("pnpm-lock.yaml"), "lockfileVersion: 1\n").unwrap();
+        std::fs::write(repo.join(".gitignore"), "node_modules\n").unwrap();
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "deps"]);
+        std::fs::create_dir_all(repo.join("node_modules/vue")).unwrap();
+        std::fs::write(repo.join("node_modules/vue/index.js"), "main dep").unwrap();
+
+        let base = repo.parent().unwrap();
+        let wt_root = isolation_root(&repo);
+        let (branch_a, wt_a) =
+            ensure_task_worktree(&repo, Some("docs"), "t-aaaa", &wt_root).unwrap();
+        // 依赖清单一致：worktree 里的 node_modules 是指向主仓库的目录联接，不复制文件
+        assert!(path_is_link(&wt_a.join("node_modules")), "应创建 node_modules 联接");
+        assert_eq!(
+            read_text(wt_a.join("node_modules/vue/index.js")),
+            "main dep"
+        );
+
+        // 清理 worktree 时只删联接本身，主仓库依赖保持完整
+        cleanup_task_worktree(&repo, &branch_a, &wt_a);
+        assert!(!wt_a.exists());
+        assert!(!branch_exists(&repo, &branch_a));
+        assert_eq!(read_text(repo.join("node_modules/vue/index.js")), "main dep");
+
+        // 第二个已登记 worktree：清理残留目录时不能误删
+        let (_branch_b, wt_b) =
+            ensure_task_worktree(&repo, Some("docs"), "t-bbbb", &wt_root).unwrap();
+        // 依赖清单不一致（主工作区 package.json 改过）时不建联接
+        std::fs::write(repo.join("package.json"), "{\"name\":\"changed\"}\n").unwrap();
+        let (_branch_c, wt_c) =
+            ensure_task_worktree(&repo, Some("docs"), "t-cccc", &wt_root).unwrap();
+        assert!(
+            !path_is_link(&wt_c.join("node_modules")),
+            "依赖清单不一致时不应建联接"
+        );
+        // 残留目录：空壳、带联接的旧目录、只有联接的空目录
+        let stale = wt_root.join("t-stale");
+        std::fs::create_dir_all(stale.join("src-tauri/target")).unwrap();
+        std::fs::write(stale.join("src-tauri/target/old.o"), "bin").unwrap();
+        assert!(dir_link(&repo.join("node_modules"), &stale.join("node_modules")));
+        let stale2 = wt_root.join("t-stale2");
+        std::fs::create_dir_all(&stale2).unwrap();
+        let running = wt_root.join("t-running");
+        std::fs::create_dir_all(&running).unwrap();
+
+        // 删不掉的目录里可再生的构建产物能单独清掉
+        let target_dir = wt_b.join("src-tauri/target");
+        std::fs::create_dir_all(&target_dir).unwrap();
+        std::fs::write(target_dir.join("artifact.o"), "bin").unwrap();
+        assert!(purge_worktree_artifacts(&wt_b));
+        assert!(!target_dir.exists());
+        assert!(wt_b.join("docs/b.md").exists());
+        assert!(!wt_b.join("node_modules").exists());
+        assert_eq!(read_text(repo.join("node_modules/vue/index.js")), "main dep");
+
+        let keep = vec!["t-running".to_string()];
+        let notes = prune_stale_worktrees(&repo, &keep);
+        assert!(notes.iter().any(|n| n.contains("t-stale")), "notes: {notes:?}");
+        assert!(!stale.exists(), "残留目录应被清理");
+        assert!(!stale2.exists(), "空残留目录应被清理");
+        assert!(running.exists(), "keep_ids 里的执行中目录不能删");
+        assert!(wt_b.exists(), "已登记的 worktree 不能删");
+        assert_eq!(read_text(repo.join("node_modules/vue/index.js")), "main dep");
+
+        let _ = prune_stale_worktrees(&repo, &[]);
+        assert!(!running.exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 }
