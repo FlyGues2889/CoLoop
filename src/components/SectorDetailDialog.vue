@@ -2,6 +2,7 @@
 import { ref, computed, watch } from "vue";
 import AgentLogo from "./AgentLogo.vue";
 import AppDialog from "./AppDialog.vue";
+import MarkdownView from "./MarkdownView.vue";
 import StatusChip from "./StatusChip.vue";
 import { ago, fullTime } from "../composables/useClock.js";
 import { sectorDirs, sectorTimeline } from "../sectorInsights.js";
@@ -153,7 +154,8 @@ function size(b) {
       <!-- 概览 -->
       <template v-if="tab === 'overview'">
         <div v-if="sector.desc" class="charter-line">
-          <span class="material-symbols-rounded" aria-hidden="true">flag</span>{{ sector.desc }}
+          <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+          <MarkdownView class="charter-text" :source="sector.desc" />
         </div>
 
         <div class="kv">
@@ -289,8 +291,8 @@ function size(b) {
                 </span>
                 <span v-if="k.needs_review" class="kchip warn">待复核</span>
               </span>
-              <span class="ktxt">{{ k.text }}</span>
-              <span v-if="k.needs_review && k.review_note" class="ktiny">{{ k.review_note }}</span>
+              <MarkdownView class="ktxt" :source="k.text" />
+              <MarkdownView v-if="k.needs_review && k.review_note" class="ktiny" :source="k.review_note" inline />
             </div>
           </div>
           <p v-else class="quiet">这个板块还没有专属约定（全项目通用约定对所有板块生效）</p>
@@ -368,7 +370,7 @@ function size(b) {
                 <span v-for="f in (it.commit.files || []).slice(0, 3)" :key="f" class="mono tl-file">{{ f }}</span>
               </template>
               <template v-else>
-                <span class="tl-title">{{ it.item.text }}</span>
+                <MarkdownView class="tl-title" :source="it.item.text" inline />
                 <span class="tl-sub">
                   {{ it.item.kind === "consensus" ? "共识" : "规范" }}
                   <template v-if="it.item.needs_review"> · 待复核</template>
@@ -472,6 +474,11 @@ function size(b) {
   flex: none;
   color: var(--primary);
   margin-top: 2px;
+}
+
+.charter-line .charter-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .kv {
@@ -786,7 +793,6 @@ function size(b) {
 }
 
 .ktxt {
-  white-space: pre-wrap;
   word-break: break-word;
 }
 

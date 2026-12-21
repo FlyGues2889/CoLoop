@@ -9,10 +9,12 @@ import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
+import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
+import { markdownToPlain } from "../lib/markdown.js";
 
 
 
@@ -149,7 +151,7 @@ const sections = computed(() => {
         kind: "history",
         task: t,
         branchName: t.branch,
-        goal: (t.goal || "").trim() || t.branch || "无说明",
+        goal: markdownToPlain((t.goal || "").trim()) || t.branch || "无说明",
         pill: {
           cls: statusOf(t.status).cls,
           text: statusOf(t.status).label,
@@ -1193,12 +1195,11 @@ function pathSegs(p) {
                       <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
                     </span>
                   </div>
-                  <p
+                  <MarkdownView
                     v-if="sel.task.gate_result && !sel.task.gate_result.passed"
                     class="tiny op-hint"
-                  >
-                    {{ sel.task.gate_result.note }}
-                  </p>
+                    :source="sel.task.gate_result.note"
+                  />
                   <div v-if="selGateRuns.length" class="gate-runs">
                     <div v-for="run in selGateRuns" :key="run.key" class="gate-run">
                       <div class="gate-run-head">
@@ -1363,12 +1364,12 @@ function pathSegs(p) {
                 </div>
               </div>
               <div class="detail-panel scroll-y">
-                <p class="goal">{{ sel.task.goal }}</p>
+                <MarkdownView class="goal" :source="sel.task.goal" />
                 <div class="meta-grid">
                   <div><span class="mk">分支</span><span class="mv mono">{{ sel.task.branch }}</span></div>
                   <div v-if="sel.task.model"><span class="mk">模型</span><span class="mv mono">{{ sel.task.model }}</span></div>
                   <div v-if="sel.task.worktree"><span class="mk">Worktree</span><span class="mv mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.task.worktree)" :key="i" class="pseg">{{ seg }}</span></span></div>
-                  <div v-if="sel.task.note"><span class="mk">备注</span><span class="mv">{{ sel.task.note }}</span></div>
+                  <div v-if="sel.task.note"><span class="mk">备注</span><MarkdownView class="mv" :source="sel.task.note" /></div>
                   <div>
                     <span class="mk">更新时间</span>
                     <span class="mv" :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</span>
@@ -1756,7 +1757,6 @@ function pathSegs(p) {
   font-size: 14px;
   line-height: 20px;
   color: var(--on-surface-variant);
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }

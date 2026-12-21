@@ -6,9 +6,11 @@ import EmptyState from "./EmptyState.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
+import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
 import { sectorDisplayName } from "../sectorLayout.js";
+import { markdownToPlain } from "../lib/markdown.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -422,7 +424,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               >
                 <span class="material-symbols-rounded" aria-hidden="true">{{ KINDS[normKind(it.kind)].icon }}</span>
               </span>
-              <span class="kb-text">{{ it.text }}</span>
+              <span class="kb-text">{{ markdownToPlain(it.text) }}</span>
               <span class="kb-more" @click.stop @keydown.stop>
                 <m3e-icon-button
                   variant="standard"
@@ -498,10 +500,11 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         <span v-else>全项目通用</span>
         <span v-if="detail.needs_review" class="kb-review-badge">待复核</span>
       </div>
-      <p v-if="detail?.needs_review && detail.review_note" class="kb-review-note">
-        <span class="material-symbols-rounded" aria-hidden="true">info</span>{{ detail.review_note }}
-      </p>
-      <p v-if="detail" class="kb-detail-text">{{ detail.text }}</p>
+      <div v-if="detail?.needs_review && detail.review_note" class="kb-review-note">
+        <span class="material-symbols-rounded" aria-hidden="true">info</span>
+        <MarkdownView :source="detail.review_note" inline />
+      </div>
+      <MarkdownView v-if="detail" class="kb-detail-text" :source="detail.text" />
       <template #actions>
         <m3e-button v-if="detail?.needs_review" variant="tonal" @click="markReviewed(detail)">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">task_alt</span>
@@ -590,7 +593,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       <template #header>
         <div class="dlg-title">删除知识条目</div>
       </template>
-      <p class="del-text">{{ confirmDel ? confirmDel.text : "" }}</p>
+      <MarkdownView class="del-text" :source="confirmDel ? confirmDel.text : ''" />
       <template #actions>
         <m3e-button variant="text" @click="confirmDel = null">
           <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
@@ -798,7 +801,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   background: var(--surface-container-lowest);
   font-size: 14px;
   line-height: 20px;
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }

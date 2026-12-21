@@ -11,8 +11,10 @@ import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
+import MarkdownView from "./MarkdownView.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
+import { markdownToPlain } from "../lib/markdown.js";
 import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
@@ -351,7 +353,7 @@ function taskCategory(t) {
   return LEGACY_CATEGORY_TITLES.includes(title) ? title : "";
 }
 function goalSummary(goal, max = 64) {
-  const s = String(goal || "").replace(/\s+/g, " ").trim();
+  const s = markdownToPlain(goal).replace(/\s+/g, " ").trim();
   if (!s) return "";
   const chars = Array.from(s);
   return chars.length > max ? chars.slice(0, max).join("") + "…" : s;
@@ -514,7 +516,7 @@ const selAgentMeta = computed(() => {
   if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守" });
   if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
   if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
-  if (t.note) rows.push({ k: "备注", v: t.note });
+  if (t.note) rows.push({ k: "备注", v: t.note, md: true });
   rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
@@ -871,7 +873,7 @@ const selReferencedBy = computed(() =>
 
 /* 引用任务展示正文内容：最多 8 个字，不足补全角空白占位对齐 */
 function refLabel(t) {
-  const raw = String(t?.goal || t?.title || "").replace(/\s+/g, " ").trim();
+  const raw = markdownToPlain(t?.goal || t?.title || "").replace(/\s+/g, " ").trim();
   const chars = Array.from(raw).slice(0, 8);
   return chars.join("") + "\u3000".repeat(Math.max(0, 8 - chars.length));
 }
@@ -2124,7 +2126,7 @@ onUnmounted(() => {
               </div>
               <div class="disp-row">
                 <span class="dk">说明</span>
-                <span class="dv goal-prev">{{ dispatchTask.goal }}</span>
+                <MarkdownView class="dv goal-prev" :source="dispatchTask.goal" />
               </div>
               <div v-if="dispatchTask.acceptance && dispatchTask.acceptance.length" class="disp-row">
                 <span class="dk">验收</span>
@@ -2457,7 +2459,7 @@ onUnmounted(() => {
                 <m3e-tab-panel id="task-tab-overview" class="detail-panel scroll-y">
                   <div class="sec">
                     <div class="flabel">提示词</div>
-                    <p class="goal">{{ sel.goal }}</p>
+                    <MarkdownView class="goal" :source="sel.goal" />
                   </div>
 
                   <div v-if="sel.acceptance.length" class="sec">
@@ -2468,7 +2470,7 @@ onUnmounted(() => {
                         <span v-if="a.done" class="material-symbols-rounded-fill acc-check"
                           aria-hidden="true">check</span>
                       </span>
-                      <span class="atext">{{ a.text }}</span>
+                      <MarkdownView class="atext" :source="a.text" inline :links="false" />
                     </button>
                   </div>
 
@@ -2564,9 +2566,7 @@ onUnmounted(() => {
                             </StatusChip>
                             <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
                           </div>
-                          <div v-if="sel.proposal.raw" class="proposal-raw tiny">
-                            {{ sel.proposal.raw }}
-                          </div>
+                          <MarkdownView v-if="sel.proposal.raw" class="proposal-raw tiny" :source="sel.proposal.raw" />
                         </template>
                         <div v-if="!sel.sector_approved" class="row proposal-actions">
                           <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
@@ -2620,12 +2620,12 @@ onUnmounted(() => {
                           <span class="tiny">{{ agentName(sel.agent) }}</span>
                           <span class="mono tiny">{{ selLiveElapsed }}</span>
                         </div>
-                        <div v-if="selLive.thought" class="live-thought">{{ selLive.thought }}</div>
-                        <div v-if="selLive.reply" class="live-reply">{{ selLive.reply }}</div>
+                        <MarkdownView v-if="selLive.thought" class="live-thought" :source="selLive.thought" streaming />
+                        <MarkdownView v-if="selLive.reply" class="live-reply" :source="selLive.reply" streaming />
                         <div v-if="selLive.interjects?.length" class="live-list">
                           <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
                             <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
-                            <span class="live-text">{{ x.text }}</span>
+                            <MarkdownView class="live-text" :source="x.text" inline />
                             <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
                           </div>
                         </div>
@@ -2666,7 +2666,7 @@ onUnmounted(() => {
                           <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                         </m3e-icon-button>
                       </div>
-                      <pre v-if="sel.last_reply" class="answer big">{{ sel.last_reply }}</pre>
+                      <MarkdownView v-if="sel.last_reply" class="answer big" :source="sel.last_reply" />
                       <p v-else class="quiet">
                         {{ sel.status === "running" ? "执行中" : "暂无回复" }}
                       </p>
@@ -2701,9 +2701,11 @@ onUnmounted(() => {
                       <p v-if="selResult.outcome.error" class="err" style="margin: 0">
                         {{ selResult.outcome.error }}
                       </p>
-                      <pre v-if="selResult.outcome.assistant_text" class="answer">{{
-                        selResult.outcome.assistant_text
-                      }}</pre>
+                      <MarkdownView
+                        v-if="selResult.outcome.assistant_text"
+                        class="answer"
+                        :source="selResult.outcome.assistant_text"
+                      />
                       <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
                       <div v-if="selResult.outcome.perms?.length" class="verdicts">
                         <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
@@ -2729,7 +2731,7 @@ onUnmounted(() => {
                         <StatusChip plain class="status-pill" tone="warn" icon="pending_actions" title="待确认"
                           aria-label="待确认" />
                       </div>
-                      <p class="kb-cand-text">{{ sel.knowledge_candidate.text }}</p>
+                      <MarkdownView class="kb-cand-text" :source="sel.knowledge_candidate.text" />
                       <div class="row kb-cand-actions">
                         <m3e-button variant="filled" size="extra-small" :disabled="!!confirmingKb[sel.id]"
                           @click="confirmCandidate(sel, 'norm')">
@@ -2908,7 +2910,6 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
-  white-space: pre-wrap;
   word-break: break-word;
 }
 
@@ -2917,7 +2918,6 @@ onUnmounted(() => {
   overflow-y: auto;
   font-size: 14px;
   line-height: 20px;
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }
@@ -3017,7 +3017,6 @@ onUnmounted(() => {
 }
 
 .proposal-raw {
-  white-space: pre-wrap;
   word-break: break-word;
   max-height: 120px;
   overflow-y: auto;
@@ -3259,7 +3258,6 @@ onUnmounted(() => {
   background: var(--surface-container-lowest);
   font-size: 14px;
   line-height: 20px;
-  white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
 }
@@ -3391,7 +3389,6 @@ onUnmounted(() => {
   font-family: inherit;
   font-size: 14px;
   line-height: 20px;
-  white-space: pre-wrap;
   word-break: break-word;
   max-height: 260px;
   overflow-y: auto;
@@ -3930,7 +3927,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .goal-prev {
   max-height: 132px;
   overflow-y: auto;
-  white-space: pre-wrap;
 }
 
 .disp-block {

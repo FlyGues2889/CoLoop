@@ -1,6 +1,8 @@
 <script setup>
+import MarkdownView from "./MarkdownView.vue";
+
 defineProps({
-  /* [{ k, v, mono?, title? }] */
+  /* [{ k, v, mono?, title?, md? }] */
   items: { type: Array, default: () => [] },
   labelWidth: { type: String, default: "78px" },
 });
@@ -10,7 +12,14 @@ defineProps({
   <div class="meta-list" :style="{ '--m3-kv-label': labelWidth }">
     <div v-for="(it, i) in items" :key="i" class="meta-row">
       <span class="meta-k">{{ it.k }}</span>
-      <span class="meta-v" :class="{ mono: it.mono }" :title="it.title || undefined">{{ it.v }}</span>
+      <MarkdownView
+        v-if="it.md"
+        class="meta-v"
+        :source="it.v"
+        inline
+        :title="it.title || undefined"
+      />
+      <span v-else class="meta-v" :class="{ mono: it.mono }" :title="it.title || undefined">{{ it.v }}</span>
     </div>
   </div>
 </template>
