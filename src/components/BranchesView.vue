@@ -1745,7 +1745,6 @@ function pathSegs(p) {
 
 .detail-head h3 {
   margin: 0;
-  font-size: 22px;
   line-height: 28px;
   font-weight: 500;
   word-break: break-all;
