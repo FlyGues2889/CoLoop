@@ -388,7 +388,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             <m3e-button
               v-for="o in SORTS"
               :key="o.id"
-              variant="tonal"
+              :variant="sortBy === o.id ? 'tonal' : 'text'"
               size="extra-small"
               toggle
               :data-sort="o.id"

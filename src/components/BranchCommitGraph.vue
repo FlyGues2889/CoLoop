@@ -92,7 +92,7 @@ function emptyDiffText() {
         <m3e-button
           v-for="s in scopes"
           :key="s.id"
-          variant="tonal"
+          :variant="scope === s.id ? 'tonal' : 'text'"
           toggle
           :data-scope="s.id"
           :selected="scope === s.id"

@@ -136,26 +136,11 @@ export function heatColor(t) {
   return `color-mix(in srgb, var(--tertiary) ${Math.round(heatOpacity(t) * 100)}%, transparent)`;
 }
 
-export const WIDTH_MODES = [
-  { id: "files", label: "文件数", icon: "description" },
-  { id: "bytes", label: "字节", icon: "data_usage" },
-  { id: "activity", label: "活跃度", icon: "local_fire_department" },
-];
-
-export function cardWidth(s, mode, maxima) {
-  const m = maxima || {};
+/* 卡片宽度只按文件数量计算：最大文件数的板块最宽，其余开方归一避免小板块过窄 */
+export function cardWidth(s, maxFiles) {
   const min = 128;
   const span = 72;
-  if (mode === "bytes") {
-    const r = m.bytes ? Math.sqrt((s.bytes || 0) / m.bytes) : 0;
-    return Math.round(min + Math.min(1, r) * span);
-  }
-  if (mode === "activity") {
-    const v = (s.commits7 || 0) * 2 + (s.commits30 || 0);
-    const r = m.activity ? v / m.activity : 0;
-    return Math.round(min + Math.min(1, r) * span);
-  }
-  const r = m.files ? Math.sqrt((s.files || 0) / m.files) : 0;
+  const r = maxFiles ? Math.sqrt((s.files || 0) / maxFiles) : 0;
   return Math.round(min + Math.min(1, r) * span);
 }
 
