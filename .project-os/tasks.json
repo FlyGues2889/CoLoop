@@ -1,5 +1,41 @@
 [
   {
+    "id": "t-9687bb01",
+    "title": "包 CLI 重装后功能正常，登录状态有效。 验证结果 登录状…",
+    "goal": "包 CLI 重装后功能正常，登录状态有效。\n验证结果\n\n登录状态：doubao auth status --verify 输出“登录成功，账号已通过验证”，用户 ID 为 332502996627354。\n模型列表：doubao model list 返回 20 个可用模型，默认模型为 DeepSeek V4.1 Flash。\n对话任务：执行 doubao -C <临时目录> -p \"只回复两个字：正常\" 后，输出 正常，退出码为 0，并正常返回 session_id。\n工具执行：在临时目录写入内容后，模型读取 test.txt 并准确返回 doubao-smoke-ok-20261221，说明沙箱和文件工具调用均正常。\n\n过程中出现的一次误报：首次使用 2>&1 | 时命令返回 internal_error，原生日志定位到 runtime.cc:272: Cannot duplicate CLI output for Worker: overlapped output handles are not supported。原因是合并 stdout 和 stderr 后，CLI 无法复用同一个输出句柄，导致主任务 worker 创建失败；这并非重装或环境问题。改为分别重定向 stdout 和 stderr 后，上述测试全部通过。日常在普通终端中交互使用不受影响；如果在脚本中调用，请避免把两条输出流合并到同一句柄。\n另外，每个 -p 调用都会在 stderr 输出一行 {\"type\":\"session\",\"session_id\":...}，属于正常行为。测试用的临时目录已清理。",
+    "acceptance": [],
+    "agent": "workbuddy",
+    "model": "deepseek-v4.1-flash",
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [],
+      "raw": "[][]",
+      "at": 1797821834
+    },
+    "status": "review",
+    "created_at": 1797821828,
+    "updated_at": 1797821943,
+    "session_id": "7789b8d3-2277-4783-88bd-84f6d3926727",
+    "branch": "task/general/t-9687bb01",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9687bb01",
+    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-9687bb01): 包 CLI 重装后功能正常，登录状态有效。 验证结果 登录状… --quiet 失败：On branch task/general/t-9687bb01\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "last_reply": "已确认。CoLoop 侧无需改动，豆包 CLI 现在可以正常使用。\n\n- CoLoop 通过 `doubao acp serve` 调用豆包（`crates/coloop-core/src/agent.rs:74`），并且 ACP 库在启动进程时会分别用独立的管道连接 stdin、stdout 和 stderr（`acp_agent.rs:319-321`）。它不会把这两条输出流合并到同一个句柄，也不使用 `-p` 模式，因此不会触发 `overlapped output handles` 错误；stderr 输出的 session 行会由 stderr 读取逻辑单独接收并处理。\n- 实测 `doubao.cmd acp --help` 正常返回 ACP 用法，退出码为 0，说明 `acp serve` 子命令可用。\n- 同时复现了报告中的问题：使用 `2>&1 | head` 时输出 `internal_error: 无法启动主任务`；分开重定向后则正常，与你的定位一致。\n- 当前工作区未修改任何文件，测试临时文件已清理。已确认。CoLoop 侧无需改动，豆包 CLI 现在可以正常使用。\n\n- CoLoop 通过 `doubao acp serve` 调用豆包（`crates/coloop-core/src/agent.rs:74`），并且 ACP 库在启动进程时会分别用独立的管道连接 stdin、stdout 和 stderr（`acp_agent.rs:319-321`）。它不会把这两条输出流合并到同一个句柄，也不使用 `-p` 模式，因此不会触发 `overlapped output handles` 错误；stderr 输出的 session 行会由 stderr 读取逻辑单独接收并处理。\n- 实测 `doubao.cmd acp --help` 正常返回 ACP 用法，退出码为 0，说明 `acp serve` 子命令可用。\n- 同时复现了报告中的问题：使用 `2>&1 | head` 时输出 `internal_error: 无法启动主任务`；分开重定向后则正常，与你的定位一致。\n- 当前工作区未修改任何文件，测试临时文件已清理。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「包 CLI 重装后功能正常，登录状态有效。 验证结果 登录状…」完成：包 CLI 重装后功能正常，登录状态有效。 验证结果  登录状态：doubao auth status --verify 输出“登录成功，账号已通过验证”，用户 ID 为 332502996627354。 模型列表：doubao model",
+      "kind": "norm",
+      "at": 1797821943
+    }
+  },
+  {
     "id": "t-93ea09f3",
     "title": "1.为对应agent平台条件调整项目操作按钮的禁用状态，如D…",
     "goal": "1.为对应agent平台条件调整项目操作按钮的禁用状态，如DSH (DeepSeek Harness) 不支持恢复历史会话（未声明 session/load 能力），那就用disabled禁用继续对话按钮\n2.地图页面的筛选按钮区域没有替换完全为m3e按钮，分组按钮用button-group，而且按钮是有toggle属性的",
@@ -23,13 +59,13 @@
       "raw": "[\"src-components\", \"src-composables\"][\"src-components\", \"src-composables\"]",
       "at": 1797778059
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797778050,
-    "updated_at": 1797778369,
+    "updated_at": 1797778505,
     "session_id": "49c3eb52-08ba-47b6-8502-7d5352f30562",
     "branch": "task/src-components/t-93ea09f3",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-93ea09f3",
-    "note": "已提交 1 个改动文件到 task/src-components/t-93ea09f3；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-93ea09f3",
+    "note": "已合并 task/src-components/t-93ea09f3 到 main（fc1bb53）",
     "last_reply": "已完成：在 `TasksView.vue` 中，回复 tab 现在仅在当前任务存在非空 `last_reply` 时显示；它出现时会排在其他 tab 前面，顺序为「回复、概览、工作」，没有回复时只显示「概览、工作」。没有回复时，程序会自动切回「概览」；回复面板本身也同步加上了 `v-if=\"hasReply\"`。\n\n`TasksView.vue` 已通过 `@vue/compiler-sfc` 的脚本与模板编译检查。已完成：在 `TasksView.vue` 中，回复 tab 现在仅在当前任务存在非空 `last_reply` 时显示；它出现时会排在其他 tab 前面，顺序为「回复、概览、工作」，没有回复时只显示「概览、工作」。没有回复时，程序会自动切回「概览」；回复面板本身也同步加上了 `v-if=\"hasReply\"`。\n\n`TasksView.vue` 已通过 `@vue/compiler-sfc` 的脚本与模板编译检查。",
     "last_error": null,
     "changed_files": [
@@ -57,19 +93,23 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "failed",
+    "status": "completed",
     "created_at": 1797777139,
-    "updated_at": 1797777881,
+    "updated_at": 1797778519,
     "session_id": "9c3ed807-c55b-4183-a7cc-c36de9d01f59",
     "branch": null,
     "worktree": null,
-    "note": "询问任务：只读回答，不修改文件、不涉及板块",
+    "note": "询问任务：只读回答，不修改文件、不涉及板块；已手动标记完成",
     "last_reply": null,
     "last_error": "DSH (DeepSeek Harness) 不支持恢复历史会话（未声明 session/load 能力），请改用「重新派发」",
     "changed_files": [],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「豆包CLI一直无法正常工作，重新登录也不行。排查原因」完成：豆包CLI一直无法正常工作，重新登录也不行。排查原因",
+      "kind": "norm",
+      "at": 1797778519
+    }
   },
   {
     "id": "t-93999a79",
