@@ -1,5 +1,98 @@
 [
   {
+    "id": "t-976e43fa",
+    "title": "为知识库添加统一链接的MCP和skill指向，可以检测电脑配…",
+    "goal": "为知识库添加统一链接的MCP和skill指向，可以检测电脑配置给不同agent的这些内容并进行项目内复用。帮我补充，再给出详细方案，我同意再开始",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "docs",
+    "sectors": [
+      "docs",
+      "crates-coloop-core"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "docs",
+        "crates-coloop-core"
+      ],
+      "raw": "[\"docs\",\"crates-coloop-core\"]",
+      "at": 1797836992
+    },
+    "status": "review",
+    "created_at": 1797836984,
+    "updated_at": 1797837662,
+    "session_id": "4791eed3-ba7a-43ef-8722-30f31abd56dc",
+    "branch": "task/docs/t-976e43fa",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-976e43fa",
+    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-976e43fa): 为知识库添加统一链接的MCP和skill指向，可以检测电脑配… --quiet 失败：On branch task/docs/t-976e43fa\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "last_reply": "看完了代码和本机配置，下面是方案，还没动文件。\n\n**现状**\n\n- 知识库目前只有 `knowledge.json`（规范/共识）。派发任务时，`write_prompt_file_for` 会把它渲染成工作区里的 `.project-os/knowledge.md`，任务书只让 Agent 读这个文件。\n- 核心代码对 4 个 Agent 的 MCP 和 skill 配置还没有任何读取；ACP 的 `NewSessionRequest.mcp_servers` 字段目前是空着没用。\n- 本机实测能读到的内容：\n  - OpenCode：`~/.config/opencode/opencode.json` 的 `mcp.servers`（desk、m3e）；skills 在 `~/.config/opencode/skills`（5 个）\n  - WorkBuddy：`~/.workbuddy/mcp.json` 的 `mcpServers`（m3e、chrome-devtools）；skills 在 `~/.workbuddy/skills`（6 个）\n  - DSH：`~/.dsh/profiles/desktop/cordis.patch.yml` 里 `@deepseek-ai/dsh-mcp-client` 的块（windows、m3e）；skills 在 `~/.dsh/skills`（3 个）\n  - 豆包：本机没找到 MCP 配置；用户 skills 在 `%LOCALAPPDATA%\\doubao_cli\\agent_mode\\<id>\\workspace\\.user_skills`（5 个），另有 50+ 内置 skill（不列，避免刷屏）\n- 一个硬限制：现有策略对工作区外路径一律拒绝，`.project-os/**` 只放行 `knowledge.md` 这一个文件的读取。所以只在知识库里写 skill 的绝对路径，Agent 是读不到的，必须把 skill 复制进工作区。\n\n**改动（只限 `docs`、`crates/coloop-core`）**\n\n1. 新增 `crates/coloop-core/src/integrations.rs`\n   - `detect_machine()`：按上面 4 个位置扫描，按名称合并去重，一条 skill/MCP 标出它已接入哪些 Agent；单个配置损坏只记 warning，不影响其它。\n   - 只提取名称、类型、命令等元信息；env、header 之类可能带密钥的值不落盘、不进日志。\n   - 项目级配置 `.project-os/integrations.json`（可选，手编）：指定启用注入的 MCP 名单、附加 skill 路径、额外 MCP。文件不存在时只生成指向，不注入 MCP。\n   - `render_section()`：生成知识库里的「本机 MCP 与 Skill」段，skill 按名字合并成一条，写工作区相对路径；MCP 列出可用 Agent 和来源。\n   - `materialize_skills()`：把启用的 skill 复制到 `workspace/.project-os/skills/<name>/`，内容一致就跳过。\n   - `session_mcp_servers()`：把启用的 MCP 转成 ACP 的 `McpServer`，需要 env 时现场从原配置读取。\n2. `knowledge.rs`：渲染 knowledge.md 时在规范/共识之后追加这段工具指向，并同步复制 skill；函数签名不变，`src-tauri` 的调用点不用改。\n3. `runner.rs`：建会话时把启用的 MCP 放进 `NewSessionRequest.mcp_servers`；安全自检模式（全拒绝）跳过；带 MCP 建会话失败就退回空列表重试一次，不卡任务。\n4. `policy.rs`、`runner.rs`、`gitops.rs`：只读放行 `.project-os/skills/**`，板块沙箱同步例外；路径加进临时文件规则（前缀匹配），不进提交、不算改动。\n5. 测试：四家配置解析用临时目录 fixture（不依赖真实 home），覆盖合并去重、渲染输出、skill 复制幂等、权限放行、不进 git 改动。\n6. 文档：新增 `docs/knowledge-tools.md`（检测路径表、registry 格式、复制目录和权限边界、怎么开关），`docs/README.md` 加索引。根目录 README、CHANGELOG 不在可写范围，这次不动。\n\n**两个默认值，你可以改**\n\n- Skill 默认复制各 Agent 用户级 skills 的并集（本机约 10 个去重后条目），平台内置 skill 不复制、不列出。\n- MCP 默认只写指向、不自动带进会话，需要在 `.project-os/integrations.json` 写 `\"mcp_enabled\": [\"m3e\"]` 才注入。原因是 chrome-devtools、windows 桌面这类 MCP 工具不经过 CoLoop 的权限审批，等于给所有 Agent 放开权限。想改成检测到就全量注入，直接说。\n\n同意就按这个开工；MCP 注入范围没特别说明的话我按白名单默认做。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「为知识库添加统一链接的MCP和skill指向，可以检测电脑配…」完成：为知识库添加统一链接的MCP和skill指向，可以检测电脑配置给不同agent的这些内容并进行项目内复用。帮我补充，再给出详细方案，我同意再开始",
+      "kind": "norm",
+      "at": 1797837662
+    }
+  },
+  {
+    "id": "t-975dbcbd",
+    "title": "关于分支页面： - 修改筛选的chip样式，现在过于扁且区域…",
+    "goal": "1. 关于分支页面：\n- 修改筛选的chip请改为按钮组，所有筛选条件简化为图标，左侧放条件筛选按钮组，右侧放排序筛选按钮组。这个更改也应用到任务页和知识库。\n- 下面的菜单项和展开按钮请统一改为手风琴菜单\n2. 在选择询问分类后弹窗的操作按钮应该是派发而非保存\n3. 检查所有区域的图标是否符合其内容对应的意思，如继续派发应该改为keyboard_double_arrow_right\n4. 删除分支详情的tab图标\n5. 分派的任务请统一添加id编号，如果没有标题，使用这个代替：分类#ID\n6.任务页面左侧概览菜单项的解释灰色字左侧会过长，挡住右侧的时间显示，想办法统一形式减少占用或进行裁剪\n7.所有文本溢出方式为添加省略号...而非直接截断\n8.扫描所有组件，将仍未替换的自定义组件替换为m3e组件。如分组切换按钮应该改为button-group",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797836920
+    },
+    "status": "review",
+    "created_at": 1797836370,
+    "updated_at": 1797838208,
+    "session_id": "2bddc014-8727-4007-b9a8-acefc0d1ddf6",
+    "branch": "task/src-components/t-975dbcbd",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-975dbcbd",
+    "note": "已提交 10 个改动文件到 task/src-components/t-975dbcbd；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-975dbcbd",
+    "last_reply": "修改已完成，`npm run build` 通过。\n\n- 分支、任务、知识库三页的筛选区都改成了图标按钮组：左侧放条件筛选按钮组，右侧放排序按钮组；按钮只显示图标，文字说明通过悬停提示显示；分支页补充了“最近更新”和“按名称”两种排序方式。\n- 分支页侧栏的展开按钮和分组菜单统一改成了 `m3e-accordion` + `m3e-expansion-panel` 手风琴菜单结构。\n- 任务弹窗中选中“询问”分类后，主按钮会显示为“派发”，点击保存后会直接派发该任务。\n- 继续或重新派发的图标改为 `keyboard_double_arrow_right`；首次派发使用 `send`；“取消执行”改为 `stop_circle`；“继续会话”改为 `resume`。\n- 分支详情标签页（tab）的图标已删除。\n- 任务页里，任务列表、详情头和关联项中的任务 ID 统一显示为 `#id`；无标题时统一显示为 `分类#ID`（分支页、板块详情、项目实时条也同步处理）。\n- 任务页左侧概览的灰色说明文字改用单行省略号截断，时间固定在右侧，不再被挤占或遮挡。\n- 全组件扫描了文本溢出和原生控件。补全了省略号；把原生输入框、下拉框、文本域、复选框、自定义标签页、分组切换、手风琴、步骤条和单选列表等替换为 m3e 组件。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/AgentsView.vue",
+      "src/components/BranchCommitGraph.vue",
+      "src/components/BranchesView.vue",
+      "src/components/KnowledgeView.vue",
+      "src/components/MergeDirtyDialog.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/SectorDetailDialog.vue",
+      "src/components/SetupGuideDialog.vue",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「关于分支页面： - 修改筛选的chip样式，现在过于扁且区域…」完成：1. 关于分支页面： - 修改筛选的chip请改为按钮组，所有筛选条件简化为图标，左侧放条件筛选按钮组，右侧放排序筛选按钮组。这个更改也应用到任务页和知识库。 - 下面的菜单项和展开按钮请统一改为手风琴菜单 2. 在选择询问分类后弹窗的操作",
+      "kind": "norm",
+      "at": 1797838208
+    }
+  },
+  {
     "id": "t-96e7bb1b",
     "title": "实现引用内容，但范围改为所有有markdown的地方都要提供…",
     "goal": "实现引用内容，但范围改为所有有markdown的地方都要提供markdown支持",
@@ -25,13 +118,13 @@
       "raw": "[\"src-components\",\"src-composables\",\"src\"]",
       "at": 1797828130
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797828121,
-    "updated_at": 1797828969,
+    "updated_at": 1797829120,
     "session_id": "67fa01c5-c924-4708-bb59-f81c11c2ebf6",
     "branch": "task/src-components/t-96e7bb1b",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
-    "note": "Agent 已在 task/src-components/t-96e7bb1b 上自行提交（领先 2 个提交）；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
+    "note": "已合并 task/src-components/t-96e7bb1b 到 main（2704760）",
     "last_reply": "已按之前的方案完成，并把适用范围扩大到所有可能出现 Markdown 的展示位置。\n\n- 新增 `src/components/MarkdownView.vue` 和 `src/lib/markdown.js`，使用 `marked` + `DOMPurify`（两个库文件随 `src/lib/vendor/` 放在仓库内，带许可证），支持 GFM：标题、列表、任务勾选、表格、代码块、引用、链接、删除线等。\n- 对内容先进行净化：禁止 `style`、`iframe`、`img` 等标签和 `style` 属性，禁用 `javascript:` 链接；外部链接点击时通过 Tauri 的 opener 插件在系统默认浏览器中打开。\n- 流式输出会做节流：流式渲染最多每 60ms 渲染一次，并缓存已经完成的段落块，只重新解析末尾还在变化的那一块；未闭合的代码围栏会先临时补全，结束后再完整重渲染。\n- 已接入的展示位置如下：\n  - 任务页：实时思考内容和实时回复、插话、最终回复、结果回复、任务目标、验收标准、派发预览、方案原文、知识候选、任务备注；列表摘要中的 Markdown 标记会先转成纯文本。\n  - 知识库页：列表摘要、正文详情、复核备注和删除确认。\n  - 分支页：分支列表摘要、历史任务目标和备注、门禁未通过提示。\n  - 板块详情：板块职责描述、知识条目、复核备注和时间线标题。\n  - 板块卡片的悬停提示会显示剥离 Markdown 标记后的纯文本。\n\n`vite build` 已通过；Markdown 渲染、内容净化、流式渲染和纯文本提取都用 jsdom 跑过测试。已把主分支 `main` 合并进当前任务分支，冲突已解决，合并提交 `d1a3eb5` 已完成。\n\n冲突只出现在 `src/components/BranchesView.vue`：主分支重写了分支页，加入提交图、改动面板等功能。我保留了主分支的全部新功能，并重新应用了 Markdown 相关改动：\n\n- 门禁未通过提示改用 `MarkdownView` 渲染。\n- 历史任务的说明和备注改用 `MarkdownView` 渲染。\n- 历史列表的摘要先转成纯文本，避免出现原始 Markdown 符号。\n\n合并后 `vite build` 已通过，工作区干净；只有原本未跟踪的 `.project-os/knowledge.md` 保持原样。",
     "last_error": null,
     "changed_files": [
