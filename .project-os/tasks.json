@@ -17,21 +17,37 @@
       "raw": "[]",
       "at": 1797825215
     },
-    "status": "running",
+    "status": "review",
     "created_at": 1797825206,
-    "updated_at": 1797825230,
+    "updated_at": 1797826163,
     "session_id": "a5d413be-8795-4533-a428-c44eb83d1ce3",
     "branch": "task/general/t-96bb6902",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96bb6902",
-    "note": null,
-    "last_reply": null,
+    "note": "已提交 11 个改动文件到 task/general/t-96bb6902；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96bb6902",
+    "last_reply": "接下来我会写入共享 Cargo target 的 `.cargo/config.toml`，并给核心、CLI 和 Tauri 三个 Cargo.toml 加上 dev profile 瘦身配置；后台清理构建产物的任务仍在运行。我已按引用方案完成。E 盘这次共腾出约 30 GB。\n\n- **立即回收**：删除主仓库的 `src-tauri/target`、`crates/coloop-core/target`、`crates/coloop-cli/target` 和 `probe` 下两份 target 目录后，主仓库从 30.5 GB 降到 383 MB；先用 `rmdir` 摘掉 `t-92880acc` 的 node_modules 联接，再连同 `t-93903486`、`t-93999a79` 三个残留 worktree 一起删掉，主仓库的 node_modules 仍完好；`%LOCALAPPDATA%\\CoLoop\\backups` 的旧测试备份也清掉了，共 281 MB。\n- **共享构建缓存**：新增 `.cargo/config.toml`，把 `target-dir` 指向 `E:/demo/tauri/Coloop.target`，三个 Cargo.toml 的 `[profile.dev]` 改为 `debug = \"line-tables-only\"`、依赖 `debug = 0`。\n- **门禁调整**：`gate.rs` 让门禁命令带 `CARGO_INCREMENTAL=0` 执行，单条超时从 300 秒改为 900 秒。\n- **worktree 瘦身与清理**：`gitops.rs` 在创建或复用任务 worktree 时，如果依赖清单与主工作区一致，就创建 `node_modules` 目录联接；清理前先摘掉联接，删不掉目录时清掉本地 `target` 与 `node_modules` 再摘离分支；`project_open` 时清理 `.worktrees` 下未登记的残留，跳过执行中的任务及 `_managed` / `_probe` / `_check`。\n- **文档**：同步更新了 README、`docs/task-control-and-gates.md` 和 CHANGELOG。\n\n验证结果：`coloop-core` 27 个单元测试全过；`src-tauri` 10 个测试全过，`cargo check` 冷检查 2 分 04 秒通过。共享 target 经过检查和测试后共 2.97 GB，任务 worktree 只有 2.5 MB。引用里标为最低优先级的 `audit.db` 清理未动。",
     "last_error": null,
-    "changed_files": [],
+    "changed_files": [
+      ".project-os/policy.json",
+      "CHANGELOG.md",
+      "README.md",
+      "crates/coloop-cli/Cargo.toml",
+      "crates/coloop-core/Cargo.toml",
+      "crates/coloop-core/src/gitops.rs",
+      "docs/task-control-and-gates.md",
+      "src-tauri/Cargo.toml",
+      "src-tauri/src/gate.rs",
+      "src-tauri/src/lib.rs",
+      ".cargo/config.toml"
+    ],
     "refs": [
       "t-96b36d81"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「按照引用内容做」完成：按照引用内容做",
+      "kind": "norm",
+      "at": 1797826163
+    }
   },
   {
     "id": "t-96b9c91f",
@@ -57,13 +73,13 @@
       "raw": "[\"src-assets\",\"src-components\"]",
       "at": 1797825146
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797825138,
-    "updated_at": 1797825838,
+    "updated_at": 1797825863,
     "session_id": "60e41f8d-00b9-406e-827a-f8bc37acaa13",
     "branch": "task/src-assets/t-96b9c91f",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96b9c91f",
-    "note": "已提交 12 个改动文件到 task/src-assets/t-96b9c91f；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96b9c91f",
+    "note": "已合并 task/src-assets/t-96b9c91f 到 main（705a60b）",
     "last_reply": "修好了。\n\n引用任务菜单文字溢出的原因是：m3e 菜单项的 `.wrapper` 宽度默认是 `auto`，长标题会把整个菜单项撑出菜单边界，导致 `.ref-menu-title` 无法出现省略号。现在为菜单显式指定宽度，并把 `.ref-menu-main` 改为可收缩的 `flex: 1 1 0; width: 0; min-width: 0`，标题会正常显示省略号。\n\n同时检查并修复了其它几处同类隐患：\n- 项目页分支列表的行内元素在窄宽度下会挤压、溢出，已把分支名改为可省略并在 hover 显示全名；分组名也同样处理。\n- 板块详情弹窗的路径、未提交文件、任务分支名、时间线文件改为可断行，键值网格改为 `minmax(0, 1fr)` 防止长路径撑破弹窗。\n- Agent 卡片诊断文案、引导弹窗里的登录命令和路径、合并冲突弹窗的文件列表、快照对比条目、设置页元信息、AppDialog 标题和副标题均增加长文本换行和省略保护。\n- 地图板块卡片元信息文字溢出时改为显示省略号，活动页板块标签限制最大宽度。",
     "last_error": null,
     "changed_files": [
