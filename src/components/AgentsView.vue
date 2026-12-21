@@ -714,6 +714,7 @@ onMounted(() => refresh());
   background: transparent;
   text-align: left;
   min-width: 220px;
+  max-width: 100%;
 }
 
 .glyph {
@@ -901,6 +902,7 @@ onMounted(() => refresh());
   margin-top: 2px;
   font-size: 12.5px;
   line-height: 18px;
+  overflow-wrap: anywhere;
 }
 
 .diag-sug {
@@ -909,6 +911,7 @@ onMounted(() => refresh());
   line-height: 18px;
   font-weight: 500;
   opacity: 0.92;
+  overflow-wrap: anywhere;
 }
 
 .diag-actions {

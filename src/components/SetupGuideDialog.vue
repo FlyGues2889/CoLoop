@@ -696,6 +696,7 @@ watch(
   font-size: 12px;
   line-height: 18px;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
 }
 
 .row-hint.strong {
@@ -736,11 +737,15 @@ watch(
 }
 
 .login-cmd {
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 2px 8px;
   border-radius: var(--r-sm);
   background: var(--surface-container-high);
   font-size: 12px;
   line-height: 20px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: text;
 }
 
@@ -788,10 +793,12 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
   padding: 8px 10px;
   border-radius: var(--r-md);
   font-size: 12px;
   line-height: 18px;
+  overflow-wrap: anywhere;
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
 }

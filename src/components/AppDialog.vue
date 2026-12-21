@@ -76,6 +76,7 @@ function onClosed() {
   font-size: 24px;
   line-height: 32px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .dlg-header :deep(.dlg-sub) {
@@ -83,6 +84,7 @@ function onClosed() {
   line-height: 16px;
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
 }
 
 .dlg-actions {

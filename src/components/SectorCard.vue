@@ -287,6 +287,9 @@ function sizeText(b) {
 }
 
 .sec-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   line-height: 16px;
   color: var(--on-surface-variant);
