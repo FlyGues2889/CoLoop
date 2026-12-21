@@ -2,7 +2,7 @@
 
 知识库目前只把规范与共识写进 `.project-os/knowledge.md`。各 Agent 的 MCP 与 Skill 配置分散在本机用户目录里，项目内既看不到，也没法直接复用。本文定义一套统一检测与复用规则：检测本机各 Agent 已配置的 MCP 和 Skill，汇总成知识库里的「本机 MCP 与 Skill」段，并按项目配置复制 Skill、把启用的 MCP 带进任务会话。
 
-> 状态：本文是规格说明。对应代码改动（`crates/coloop-core/src/integrations.rs`、知识库渲染、策略放行、会话注入等）不在本次任务的 `docs` 可写范围内，尚未落地。
+> 状态：已按本文落地实现，对应代码在 `crates/coloop-core/src/integrations.rs`、`knowledge.rs`、`policy.rs`、`runner.rs`、`gitops.rs` 与 `src-tauri/src/session.rs`。
 
 ## 为什么要复制 Skill
 
@@ -60,7 +60,7 @@
 
 ## Skill 复制与权限边界
 
-启用的 Skill 复制到 `<workspace>/.project-os/skills/<name>/`。逐文件比较，内容一致就跳过，重复渲染幂等。
+配置存在时，检测到的用户级 Skill 与 `extra_skill_paths` 一并复制到 `<workspace>/.project-os/skills/<name>/`。逐文件比较，内容一致就跳过，重复渲染幂等；未提供 `.project-os/integrations.json` 时不复制。
 
 - 读取放行：`.project-os/skills/**` 只读放行，与 `.project-os/knowledge.md` 一样不受 `.project-os/**` 拒绝规则影响；混读其它 `.project-os` 文件仍按原策略裁决。
 - 板块沙箱同步例外：板块范围校验同样放行 `.project-os/skills/**`，否则选了板块的任务仍读不到 Skill。

@@ -347,6 +347,7 @@ async fn cmd_run(
         ask_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        mcp_servers: coloop_core::integrations::session_mcp_servers(&ws),
     })
     .await;
 

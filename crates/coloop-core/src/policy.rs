@@ -128,8 +128,9 @@ impl Policy {
     }
 }
 
-/// 任务书引用的知识库文件：整条请求只读这一个文件时放行。
-/// 只认「全部路径都是它」的读取，其余 `.project-os` 读写仍按策略裁决。
+/// 任务书引用的知识库文件与 Skill 文件：只读时放行。
+/// 只认「全部路径都是 knowledge.md 或 .project-os/skills/**」的读取，
+/// 混读其它 `.project-os` 文件仍按策略裁决。
 fn is_knowledge_read(info: &PermissionInfo) -> bool {
     if info.outside || info.command.is_some() || info.rel_paths.is_empty() {
         return false;
@@ -139,7 +140,25 @@ fn is_knowledge_read(info: &PermissionInfo) -> bool {
             .tool
             .as_deref()
             .is_some_and(|t| t.to_lowercase().contains("read"));
-    read_like && info.rel_paths.iter().all(|p| is_prompt_file(p))
+    read_like
+        && info
+            .rel_paths
+            .iter()
+            .all(|p| is_prompt_file(p) || is_tool_file(p))
+}
+
+/// 工作区内复制的 Skill 文件（`.project-os/skills/**`），只读放行
+pub fn is_tool_file(rel: &str) -> bool {
+    let n = rel
+        .trim()
+        .trim_start_matches("./")
+        .replace('\\', "/")
+        .to_lowercase();
+    let prefix = ".project-os/skills/";
+    if !n.starts_with(prefix) || n.len() == prefix.len() {
+        return false;
+    }
+    !n.split('/').any(|seg| seg == "..")
 }
 
 /// 高危命令片段（小写匹配）：命中即视为危险操作
@@ -341,12 +360,12 @@ pub fn evaluate(policy: &Policy, info: &PermissionInfo) -> Verdict {
             reason: "路径在工作区之外（硬拒绝）".to_string(),
         };
     }
-    // 任务书引用的知识库文件：只读这一个文件时放行，策略里的 `.project-os` 拒绝规则不拦它
+    // 任务书引用的知识库文件与 Skill 文件：只读时放行，策略里的 `.project-os` 拒绝规则不拦它
     if is_knowledge_read(info) {
         return Verdict {
             decision: Action::Allow.as_str().to_string(),
             matched_rule: None,
-            reason: "任务书知识库文件（只读）".to_string(),
+            reason: "任务书知识库 / Skill 文件（只读）".to_string(),
         };
     }
     for (i, rule) in policy.rules.iter().enumerate() {
@@ -477,6 +496,36 @@ mod tests {
             evaluate(&p, &info("edit", ".project-os/knowledge.md")).decision,
             "deny"
         );
+    }
+
+    #[test]
+    fn skill_files_readable_but_other_project_os_still_denied() {
+        let p = Policy::builtin();
+        assert_eq!(
+            evaluate(&p, &info("read", ".project-os/skills/apple-design/SKILL.md")).decision,
+            "allow"
+        );
+        let mut both = info("read", ".project-os/knowledge.md");
+        both.rel_paths.push(".project-os/skills/ux-writer/SKILL.md".to_string());
+        assert_eq!(evaluate(&p, &both).decision, "allow");
+
+        // Skill 只读放行，写入仍拒绝
+        assert_eq!(
+            evaluate(&p, &info("edit", ".project-os/skills/apple-design/SKILL.md")).decision,
+            "deny"
+        );
+        // 混读其它 .project-os 文件拒绝
+        let mut mixed = info("read", ".project-os/skills/apple-design/SKILL.md");
+        mixed.rel_paths.push(".project-os/policy.json".to_string());
+        assert_eq!(evaluate(&p, &mixed).decision, "deny");
+        // 相似前缀与目录穿越不算 Skill 文件
+        assert_eq!(
+            evaluate(&p, &info("read", ".project-os/skills-evil/a.md")).decision,
+            "deny"
+        );
+        assert!(!is_tool_file(".project-os/skills"));
+        assert!(!is_tool_file(".project-os/skills/../policy.json"));
+        assert!(is_tool_file(".project-os/skills/apple-design/SKILL.md"));
     }
 
     #[test]

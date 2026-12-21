@@ -8,14 +8,15 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     CancelNotification, ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
-    ElicitationUrlCapabilities, InitializeRequest, LoadSessionRequest, NewSessionRequest,
+    ElicitationUrlCapabilities, InitializeRequest, LoadSessionRequest,
     PromptRequest, SessionId, SessionNotification, SessionUpdate, TextContent,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, UntypedMessage};
 use coloop_core::audit::VerdictRow;
 use coloop_core::knowledge::is_prompt_file;
 use coloop_core::policy::{
-    dangerous_reason, evaluate, path_in_scope, rel_to_workspace, PermissionInfo, Policy,
+    dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
+    Policy,
 };
 use coloop_core::runner::{
     AskAnswer, AskPrompt, EventHandler, PermRecord, PermissionMode, RunOutcome, RunRequest,
@@ -837,6 +838,11 @@ async fn run_once(
     let thought = req.thought.clone();
     let quiet = req.quiet;
     let ask_handler = req.ask_handler.clone();
+    let mcp_servers = if req.mode == PermissionMode::RejectAll {
+        Vec::new()
+    } else {
+        req.mcp_servers.clone()
+    };
     let agent_label = req.agent.display().to_string();
     let cancel_conn = cancel.clone();
 
@@ -928,6 +934,7 @@ async fn run_once(
                     {
                         let outside = info.rel_paths.iter().any(|rp| {
                             !is_prompt_file(rp)
+                                && !is_tool_file(rp)
                                 && !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp))
                         });
                         if outside {
@@ -1122,12 +1129,22 @@ async fn run_once(
                 }
                 SessionId::new(prev.clone())
             } else {
-                match cx
-                    .send_request(NewSessionRequest::new(ws_conn.clone()))
-                    .block_task()
-                    .await
+                match coloop_core::integrations::new_session_with_fallback(
+                    ws_conn.clone(),
+                    mcp_servers,
+                    |r| {
+                        let cx = cx.clone();
+                        async move { cx.send_request(r).block_task().await }
+                    },
+                )
+                .await
                 {
-                    Ok(sess) => sess.session_id,
+                    Ok((sess, fallback)) => {
+                        if fallback && !quiet {
+                            eprintln!("[mcp] 带 MCP 创建会话失败，已改为空列表重试一次");
+                        }
+                        sess.session_id
+                    }
                     Err(e) => {
                         state_conn.lock().unwrap().fatal =
                             Some(format!("{agent_label} 创建会话失败：{e:?}"));
