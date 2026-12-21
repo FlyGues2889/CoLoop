@@ -25,13 +25,13 @@
       "raw": "[\"root\",\"src-tauri\",\"src\"]",
       "at": 1797822083
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797822074,
-    "updated_at": 1797823563,
+    "updated_at": 1797824212,
     "session_id": "add4b1ac-56df-4101-9f2c-70ee3e5b8144",
     "branch": "task/general/t-968a811d",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-968a811d",
-    "note": "已提交 4 个改动文件到 task/general/t-968a811d；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-968a811d",
+    "worktree": null,
+    "note": "task/general/t-968a811d 已包含在 main 中，没有新提交可合并（c0cc4a1）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-968a811d；已删除分支 task/general/t-968a811d",
     "last_reply": "已改成“先显示加载器，再由前端接管”，重启后窗口出现的第一帧就是加载器，不会再露出白屏。\n\n- `index.html`：把加载器（转圈图标 + “正在加载项目…”）用内联 HTML/CSS 直接写进首屏，不依赖 JS 模块加载；配色和居中对齐位置与 `m3e-theme` 生成的 `#3f6e91` 主题及 Vue 接管后的遮罩一致，明暗主题都适配；内联脚本在解析到加载器时立即调用 `app_ready` 显示窗口。\n- `src-tauri/tauri.conf.json`：主窗口改为隐藏创建（`visible: false`），窗口底色设为 `#f8f9fd`，避免显示前闪白。\n- `src-tauri/src/lib.rs`：新增 `app_ready` 命令负责 `show()` + `set_focus()`；并加 10 秒兜底，前端异常没调用时也会把窗口显示出来。\n\n验证：`vite build`、`cargo check`、启用内嵌前端的 `cargo build` 均通过；实际启动抓帧确认窗口约 250ms 显示且首帧就是加载器，随后平滑切到 Vue 的加载遮罩，全程无白屏。临时构建产物和 node_modules 联接已清理。",
     "last_error": null,
     "changed_files": [

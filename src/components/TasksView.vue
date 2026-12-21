@@ -1865,9 +1865,7 @@ onUnmounted(() => {
                       <span v-if="!(editing.title || '').trim()" class="fl-hint">留空取任务说明首行</span>
                     </span>
                   </m3e-list-item>
-                </m3e-list>
 
-                <m3e-list variant="segmented" class="form-list" aria-label="Agent 配置">
                   <m3e-list-item class="form-item">
                     <span slot="leading" class="fl-ic" aria-hidden="true">
                       <span class="material-symbols-rounded">smart_toy</span>
@@ -3800,37 +3798,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
 }
 
-.form-list {
-  flex: none;
-  overflow: visible;
-  --m3e-segmented-list-segment-gap: 6px;
-  --m3e-segmented-list-item-container-color: var(--surface-container);
-  --m3e-segmented-list-item-container-shape: var(--r-xl);
-  --m3e-list-item-leading-space: 14px;
-  --m3e-list-item-trailing-space: 14px;
-  --m3e-list-item-between-space: 10px;
-  --m3e-list-item-one-line-top-space: 12px;
-  --m3e-list-item-one-line-bottom-space: 12px;
-  --m3e-list-item-two-line-top-space: 12px;
-  --m3e-list-item-two-line-bottom-space: 12px;
-  --m3e-list-item-three-line-top-space: 12px;
-  --m3e-list-item-three-line-bottom-space: 12px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-three-line-height: 0px;
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 600;
-  --m3e-list-item-tracking: normal;
-  --m3e-list-item-supporting-text-font-size: 14px;
-  --m3e-list-item-supporting-text-line-height: 20px;
-  --m3e-list-item-trailing-text-font-size: 12px;
-  --m3e-list-item-trailing-text-line-height: 16px;
-}
-
-.form-item {
-  flex: none;
-}
 
 .fl-ic {
   flex: none;
