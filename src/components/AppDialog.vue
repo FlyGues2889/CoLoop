@@ -12,6 +12,9 @@ const props = defineProps({
   maxWidth: { type: String, default: "560px" },
   /* 弹窗内容区的最大高度上限；实际高度还会受窗口高度约束，内容超出时在正文区滚动 */
   maxHeight: { type: String, default: "640px" },
+  /* 强制固定宽高（不随步骤内容变化）；高度固定时正文区在固定高度内滚动 */
+  width: { type: String, default: "" },
+  height: { type: String, default: "" },
 });
 
 const emit = defineEmits(["update:open", "close"]);
@@ -19,11 +22,18 @@ const dlg = ref(null);
 
 /* 宽度和高度都不允许超过窗口：任何窗口尺寸下弹窗四周都留出至少 24px 边距 */
 const style = computed(() => {
+  const vw = "calc(100vw - 48px)";
+  const vh = "calc(100vh - 48px)";
   const s = {
-    "--m3e-dialog-max-width": `min(${props.maxWidth}, calc(100vw - 48px))`,
-    "--m3e-dialog-max-height": `min(${props.maxHeight}, calc(100vh - 48px))`,
+    "--m3e-dialog-max-width": `min(${props.width || props.maxWidth}, ${vw})`,
+    "--m3e-dialog-max-height": `min(${props.height || props.maxHeight}, ${vh})`,
   };
-  if (props.minWidth) s["--m3e-dialog-min-width"] = `min(${props.minWidth}, calc(100vw - 48px))`;
+  if (props.width) s["--m3e-dialog-min-width"] = `min(${props.width}, ${vw})`;
+  else if (props.minWidth) s["--m3e-dialog-min-width"] = `min(${props.minWidth}, ${vw})`;
+  if (props.height) {
+    /* 头部 80px + 底部操作区 88px（实测固定值），剩余高度交由正文区固定占用 */
+    s["--app-dialog-content-height"] = `max(120px, calc(min(${props.height}, ${vh}) - 168px))`;
+  }
   return s;
 });
 
@@ -57,7 +67,7 @@ function onClosed() {
     @closed="onClosed"
   >
     <div v-if="$slots.header" slot="header" class="dlg-header"><slot name="header" /></div>
-    <div class="dlg-scroll">
+    <div class="dlg-scroll" :class="{ 'is-fixed-height': !!height }">
       <slot />
     </div>
     <div v-if="$slots.actions" slot="actions" class="dlg-actions"><slot name="actions" /></div>
@@ -73,6 +83,7 @@ function onClosed() {
 }
 
 .dlg-header :deep(.dlg-title) {
+  margin: 0;
   font-size: 24px;
   line-height: 32px;
   font-weight: 600;
@@ -101,5 +112,10 @@ function onClosed() {
 .dlg-scroll {
   min-width: 0;
   padding: 2px 0 4px;
+}
+
+.dlg-scroll.is-fixed-height {
+  height: var(--app-dialog-content-height);
+  min-height: 0;
 }
 </style>
