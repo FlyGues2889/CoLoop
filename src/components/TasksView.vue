@@ -2045,9 +2045,12 @@ onUnmounted(() => {
                 <span class="ref-menu-main">
                   <span class="ref-menu-title">{{ taskTitle(r) }}</span>
                   <span class="ref-menu-meta">
-                    <span>{{ statusOf(r.status).label }}</span>
                     <span class="mono">{{ r.id }}</span>
                   </span>
+                </span>
+                <span slot="trailing-icon" class="ref-menu-status">
+                  <StatusChip plain :tone="statusOf(r.status).cls" :icon="statusOf(r.status).icon"
+                    :title="statusOf(r.status).label" :aria-label="statusOf(r.status).label" />
                 </span>
               </m3e-menu-item-checkbox>
             </m3e-menu>
@@ -3482,9 +3485,25 @@ onUnmounted(() => {
 
 .ref-menu-main {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.ref-menu-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ref-menu :deep(.ref-menu-status .status-plain) {
+  min-width: 0;
+  min-height: 0;
+}
+
+.ref-menu :deep(.ref-menu-status .status-plain-icon) {
+  font-size: 16px;
 }
 
 .ref-menu-title {
@@ -3745,7 +3764,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
   padding: 12px 14px;
   border-radius: var(--r-xl);
-  background: var(--surface-container);
+  background: var(--surface);
   color: var(--on-surface);
 }
 
