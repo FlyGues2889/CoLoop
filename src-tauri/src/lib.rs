@@ -3056,12 +3056,33 @@ fn app_paths(root: Option<String>) -> serde_json::Value {
     })
 }
 
+/// 前端首帧加载器就绪后显示主窗口（窗口在配置里以隐藏状态创建，避免先露出白屏）
+#[tauri::command]
+fn app_ready(window: tauri::WebviewWindow) {
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
+        .setup(|app| {
+            // 兜底：前端异常没机会调用 app_ready 时，超时后也要把窗口亮出来，避免应用隐身
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                if let Some(win) = handle.get_webview_window("main") {
+                    if !win.is_visible().unwrap_or(true) {
+                        let _ = win.show();
+                        let _ = win.set_focus();
+                    }
+                }
+            });
+            Ok(())
+        })
         .on_window_event(|window, event| {
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
@@ -3108,6 +3129,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler![
+            app_ready,
             list_agents,
             agent_models,
             last_check,
