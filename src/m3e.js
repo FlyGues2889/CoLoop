@@ -2,7 +2,6 @@
 import "@m3e/web/theme";
 import "@m3e/web/button";
 import "@m3e/web/button-group";
-import "@m3e/web/segmented-button";
 import "@m3e/web/icon-button";
 import "@m3e/web/card";
 import "@m3e/web/chips";

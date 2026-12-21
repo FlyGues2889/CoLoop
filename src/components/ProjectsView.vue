@@ -867,7 +867,6 @@ function staleHint() {
         <div class="focus-row">
           <m3e-button-group
             class="focus-group"
-            variant="connected"
             size="extra-small"
             multi
             aria-label="按板块状态筛选"

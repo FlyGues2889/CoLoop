@@ -53,7 +53,7 @@ function onClosed() {
     :style="style"
     :dismissible="dismissible"
     :alert="alert"
-    :disable-close="disableClose"
+    :disableClose="disableClose"
     @closed="onClosed"
   >
     <div v-if="$slots.header" slot="header" class="dlg-header"><slot name="header" /></div>

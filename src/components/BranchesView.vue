@@ -74,7 +74,6 @@ const loading = ref(false);
 const refreshing = ref(false);
 const selectedKey = ref("");
 const filter = ref("all");
-const sortBy = ref("updated");
 const search = ref("");
 const collapsed = ref({});
 
@@ -150,19 +149,10 @@ function normFilter(id) {
   return FILTERS.some((f) => f.id === id) ? id : "all";
 }
 
-const SORTS = [
-  { id: "updated", label: "最近更新", icon: "schedule" },
-  { id: "name", label: "按名称", icon: "sort_by_alpha" },
-];
-
 function pickFilter(id) {
   const next = normFilter(id);
   filter.value = next;
   saveMemory({ branch_filter: next });
-}
-
-function pickSort(id) {
-  if (SORTS.some((s) => s.id === id)) sortBy.value = id;
 }
 
 const taskBranches = computed(() => localBranches.value.filter((b) => b.isTask));
@@ -293,12 +283,7 @@ function searchTextOf(it) {
 
 const visibleSections = computed(() => {
   const q = search.value.trim().toLowerCase();
-  const sorted = (items) =>
-    items.slice().sort((a, b) =>
-      sortBy.value === "name"
-        ? String(a.label || "").localeCompare(String(b.label || ""), "zh-Hans-CN")
-        : (b.time || 0) - (a.time || 0)
-    );
+  const sorted = (items) => items.slice().sort((a, b) => (b.time || 0) - (a.time || 0));
   return sections.value
     .filter((sec) => filter.value === "all" || sec.filterId === filter.value)
     .map((sec) => ({
@@ -2227,7 +2212,6 @@ watch(
               <div class="side-filter-row" role="toolbar" aria-label="筛选与排序">
                 <m3e-button-group
                   class="filter-group"
-                  variant="connected"
                   size="extra-small"
                   aria-label="按类别筛选引用"
                   @change="pickFilter($event.target.dataset.filter || filter)"
@@ -2244,28 +2228,6 @@ watch(
                     :title="`${f.label} · ${filterCount(f.id)}`"
                   >
                     <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
-                  </m3e-button>
-                </m3e-button-group>
-                <span class="grow"></span>
-                <m3e-button-group
-                  class="sort-group"
-                  variant="connected"
-                  size="extra-small"
-                  aria-label="排序方式"
-                  @change="pickSort($event.target.dataset.sort || sortBy)"
-                >
-                  <m3e-button
-                    v-for="s in SORTS"
-                    :key="s.id"
-                    variant="tonal"
-                    size="extra-small"
-                    toggle
-                    :data-sort="s.id"
-                    :selected="sortBy === s.id"
-                    :aria-label="s.label"
-                    :title="s.label"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
                   </m3e-button>
                 </m3e-button-group>
               </div>

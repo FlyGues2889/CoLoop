@@ -61,13 +61,10 @@ function shortRefName(hash) {
 }
 
 function onScopeChange(e) {
-  const t = e.target;
-  let v = t?.value;
-  if (Array.isArray(v)) v = v[0];
-  if (!v && t?.selected?.length) v = t.selected[0].value || t.selected[0].getAttribute?.("value");
+  const v = e.target?.dataset?.scope;
+  if (!v || v === props.scope) return;
   const first = props.scopes[0]?.id || "branch";
-  const next = v ? String(v) : props.scope === "branch" ? "all" : "branch";
-  if (next !== props.scope) emit("scope-change", next || first);
+  emit("scope-change", v || first);
 }
 
 function pickFile(f) {
@@ -85,21 +82,24 @@ function emptyDiffText() {
 <template>
   <div class="cg-wrap">
     <div class="cg-toolbar">
-      <m3e-segmented-button
+      <m3e-button-group
         v-if="scopes.length > 1"
         class="cg-scope"
+        variant="connected"
         aria-label="提交图范围"
         @change="onScopeChange"
       >
-        <m3e-button-segment
+        <m3e-button
           v-for="s in scopes"
           :key="s.id"
-          :value="s.id"
-          :checked="scope === s.id"
+          variant="tonal"
+          toggle
+          :data-scope="s.id"
+          :selected="scope === s.id"
         >
           {{ s.label }}
-        </m3e-button-segment>
-      </m3e-segmented-button>
+        </m3e-button>
+      </m3e-button-group>
       <span v-else class="tiny cg-scope-label">{{ scopes[0]?.label || "提交历史" }}</span>
       <span class="grow"></span>
       <span v-if="commits.length" class="tiny cg-count">{{ commits.length }} 个提交</span>
@@ -359,7 +359,10 @@ function emptyDiffText() {
 }
 
 .cg-scope {
-  --m3e-segmented-button-outline-width: 1px;
+  --m3e-button-container-height: 36px;
+  --m3e-button-padding-inline-start: 14px;
+  --m3e-button-padding-inline-end: 14px;
+  --m3e-button-label-text-font-size: 13px;
 }
 
 .cg-scope-label {
