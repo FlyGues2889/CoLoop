@@ -1,5 +1,164 @@
 [
   {
+    "id": "t-96e7bb1b",
+    "title": "实现引用内容，但范围改为所有有markdown的地方都要提供…",
+    "goal": "实现引用内容，但范围改为所有有markdown的地方都要提供markdown支持",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-components",
+    "sectors": [
+      "src-components",
+      "src-composables",
+      "src"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-components",
+        "src-composables",
+        "src"
+      ],
+      "raw": "[\"src-components\",\"src-composables\",\"src\"]",
+      "at": 1797828130
+    },
+    "status": "running",
+    "created_at": 1797828121,
+    "updated_at": 1797828142,
+    "session_id": "67fa01c5-c924-4708-bb59-f81c11c2ebf6",
+    "branch": "task/src-components/t-96e7bb1b",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96e7bb1b",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [
+      "t-96e552d9"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-96e552d9",
+    "title": "我需要为回复内容、知识库展示等有markdown的地方提供m…",
+    "goal": "我需要为回复内容、知识库展示等有markdown的地方提供markdown支持，可以引用库，提个方案吧，要轻量化的",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "completed",
+    "created_at": 1797827994,
+    "updated_at": 1797828095,
+    "session_id": "7523bfbd-90bc-44ad-948f-fcfcec889a06",
+    "branch": null,
+    "worktree": null,
+    "note": "询问任务：只读回答，不修改文件、不涉及板块；已手动标记完成",
+    "last_reply": "**建议用 marked + DOMPurify 包成一个全局的 `MarkdownView` 组件**，不需要改动 Rust 侧代码，也不需要引入编辑器框架。项目是在 Vue 3 + Vite 中运行的 Tauri 2 应用，目前回复和知识库正文都是 `{{ }}` 配合 `white-space: pre-wrap` 显示的纯文本，改用这套方案收益最大、改动最小。\n\n**方案选型**\n\n| 方案 | 体积（min+gzip） | 评价 |\n|---|---|---|\n| **marked + DOMPurify**（推荐） | 合计约 20KB | 支持 GFM 常见语法（表格、任务列表、删除线），速度快，API 简单 |\n| markdown-it + 插件 | 约 30KB+ | 插件生态更全；除非要数学公式、脚注这类扩展，否则没必要 |\n| markdown-it + highlight.js | 100KB+ | 只为了代码块高亮并不划算，且仓库里目前也没有这类需求 |\n\n另外，不建议引入 shiki、MDX、TipTap。如果以后确实需要公式，KaTeX 单独懒加载即可，不要放进主包。\n\n**接入结构**\n\n1. `src/lib/markdown.js`：导出一个配置好的 marked 实例，其中 `breaks: true` 用于让单换行在聊天场景中生效；再导出两个函数：\n   - `renderMarkdown(src)`：先用 marked 解析，再经过 DOMPurify 清洗，返回字符串。\n   - `markdownToPlain(src)`：去除标记，只保留纯文本，供列表摘要使用。\n2. `src/components/MarkdownView.vue`：`props: { source, streaming? }`，内部用 `computed` 计算 HTML，并渲染到 `<div class=\"md-body\" v-html=\"html\" @click=\"onLinkClick\">`。\n3. `src/styles/markdown.css`：全部使用现有的 M3 变量（`--on-surface`、`--on-surface-variant`、`--primary`、`--surface-container-lowest`、`--r-lg`），保持和现在卡片一致的观感。因为组件都是 `scoped`，要么在组件里使用 `:deep()`，要么把这份样式作为全局样式引入一次。\n\n**Tauri 里的两个必须处理的点**\n\n- **清洗**：`tauri.conf.json` 里 `csp` 是 `null`，而回复和知识库内容来自模型或外部，`v-html` 直接渲染会有 XSS 风险。DOMPurify 默认白名单即可，再在配置里禁用 `style`、`iframe` 和 `img`（除非确定要显示远程图片）。\n- **外链**：不要让 `<a>` 在 webview 里直接跳转。拦截容器上的点击事件，只放行 `http/https/mailto` 链接，并用已经在项目里的 `@tauri-apps/plugin-opener` 打开。同时去掉 marked 默认给链接加上的不再适用的属性。\n\n**两个场景区别对待**\n\n- **回复内容**（`TasksView` 的 `.live-reply` 和最终回复，`BranchesView` 里的备注类长文本）：整段走 `MarkdownView`。\n- **知识库**：列表项 `.kb-text` 现在有 3 行 `-webkit-line-clamp`，换成 `v-html` 后，`p`、`ul` 这类块级元素会让截断不可靠。建议列表用 `markdownToPlain` 做摘要，详情弹窗的 `.kb-detail-text` 再用 `MarkdownView` 完整渲染。这样也顺带解决了列表重复渲染的性能问题。\n- 任务目标 `.goal`、备注这类一两句话的短字段，保持纯文本更稳。\n\n**流式回复的性能**\n\n`selLive.reply` 每来一个分片就会整段更新，如果每次都重新解析，在长回复下会卡顿。做法是：\n\n- 用约 60ms 的节流（或 `requestAnimationFrame`）触发重新解析；\n- 把已完成的段落块按索引缓存，只重新解析末尾未闭合的那一块；\n- 流式过程中代码围栏还没闭合时，先临时补齐 ```，等结束再还原。\n\nmarked 本身解析很快，加上这层节流基本感觉不到开销。\n\n**落地顺序**\n\n1. 安装 `marked`、`dompurify`，编写 `markdown.js` 和样式；\n2. 封装 `MarkdownView.vue`，先接入 `TasksView` 的 `live-reply` 和最终回复；\n3. 接入 `KnowledgeView` 详情弹窗，列表改用纯文本摘要；\n4. 最后根据实际情况决定是否加代码块复制按钮、表格横向滚动这些细节。\n\n这套改动只涉及 3 到 4 个新文件，并改动两个组件里的几处模板，没有新增运行时或构建配置。如果要开始实现，我可以按这个顺序动手。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「我需要为回复内容、知识库展示等有markdown的地方提供m…」完成：我需要为回复内容、知识库展示等有markdown的地方提供markdown支持，可以引用库，提个方案吧，要轻量化的",
+      "kind": "norm",
+      "at": 1797828095
+    }
+  },
+  {
+    "id": "t-96d353cc",
+    "title": "实现引用内容，绘制UI时尽量全部只用m3e组件，你可以调用M…",
+    "goal": "实现引用内容，绘制UI时尽量全部只用m3e组件，你可以调用MCP",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src",
+    "sectors": [
+      "src",
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src",
+        "src-components"
+      ],
+      "raw": "[\"src\",\"src-components\"]",
+      "at": 1797826824
+    },
+    "status": "review",
+    "created_at": 1797826816,
+    "updated_at": 1797828135,
+    "session_id": "c6d8fde9-de5f-479d-a52c-045fc225d88a",
+    "branch": "task/src/t-96d353cc",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96d353cc",
+    "note": "已提交 8 个改动文件到 task/src/t-96d353cc；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96d353cc",
+    "last_reply": "分支页按 VS Code 风格完成了改造，`npm run build` 已通过（172 个模块，构建耗时约 0.9s）。\n\n实现内容：\n- 左侧边栏：仓库与当前分支状态、搜索、筛选（全部/本地/任务/远端/标签/历史）、可折叠分组、每项的更多操作菜单。\n- 右侧详情：概览、提交图、更改三个 m3e tabs；提交图支持单线/多泳道 SVG、提交详情与文件 diff；更改面板支持暂存/取消暂存/丢弃/提交/Stash 与差异查看。\n- 保留原有分支预检、合并（含脏工作区弹窗）、冲突解决、测试门禁、删除分支、标记完成、去任务与项目记忆筛选。\n- 新增前端适配层 `src/gitRepo.js` 和提交图布局 `src/gitGraph.js`，并补充 `src/m3e.js` 的 `search`、`segmented-button` 引入；新增 `BranchCommitGraph.vue`、`BranchChangesPanel.vue`、`DiffViewer.vue`。\n\n限制说明：当前后端没有 `repo_refs`、`repo_state`、`branch_create`、`stage_paths`、`commit_staged`、`git_fetch` 等新命令，所以页面会自动降级为「基础模式」：扫描缓存数据正常展示，分支切换、新建、重命名、暂存提交、Stash、远端同步、标签、Cherry-pick/Revert/Reset 等按钮禁用并给出原因，不会伪造成功结果；这些写操作需要后续在 `src-tauri` 补齐对应命令（超出本次可修改板块）。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/BranchesView.vue",
+      "src/m3e.js",
+      "src/components/BranchChangesPanel.vue",
+      "src/components/BranchCommitGraph.vue",
+      "src/components/DiffViewer.vue",
+      "src/gitGraph.js",
+      "src/gitRepo.js"
+    ],
+    "refs": [
+      "t-96cfcc96"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「实现引用内容，绘制UI时尽量全部只用m3e组件，你可以调用M…」完成：实现引用内容，绘制UI时尽量全部只用m3e组件，你可以调用MCP",
+      "kind": "norm",
+      "at": 1797828135
+    }
+  },
+  {
+    "id": "t-96cfcc96",
+    "title": "我想让分支页像vscode一样管理所有分支和版本管理，需要怎…",
+    "goal": "我想让分支页像vscode一样管理所有分支和版本管理，需要怎么修改？",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "fixed",
+    "sector_approved": false,
+    "proposal": null,
+    "status": "completed",
+    "created_at": 1797826607,
+    "updated_at": 1797826822,
+    "session_id": "fe23baac-ce82-43f8-affc-b042c1f0bfc9",
+    "branch": null,
+    "worktree": null,
+    "note": "询问任务：只读回答，不修改文件、不涉及板块；已手动标记完成",
+    "last_reply": "结论先说：现在的分支页只支持“任务分支”这一种流程，还不是通用 Git 客户端。它只能列出本地分支、查看待合并分支的冲突预检结果、合并进主分支、删除分支、标记完成，以及查看扁平提交列表；后端 `crates/coloop-core/src/gitops.rs` 尚无 `checkout / switch`、新建分支、暂存/提交/丢弃、fetch/pull/push、tag、stash 列表、提交图等能力。要像 VS Code 那样管理所有分支和版本，需要先补齐后端 Git 能力，再重排 `BranchesView.vue`。\n\n## 现状与限制位置\n\n- 数据来源：`project.rs` 的 `scan_project` 只用 `for-each-ref refs/heads` 取**本地分支**，`BranchRef` 只有 name/ahead/subject/time/worktree/changed；`ahead` 相对主分支，且每个分支单独 fork 一次 `rev-list`；`changed` 只算 `task/` 分支。\n- 前端：`BranchesView.vue` 左侧分「任务分支 / 其他分支 / 历史记录」，右侧详情支持合并、标记完成、删除、跑门禁、解决冲突；提交历史是 `branch_log` 的 50 条扁平列表（hash、作者、时间、标题），无父子关系、无文件改动、无 diff。\n- 固定假设：主工作区停在主分支，任务在 `<仓库名>.worktrees/<task_id>` 的独立 worktree 里做，合并目标写死为 `detect_main`，写操作靠 `MAIN_GIT_LOCK` 串行化。要支持“切分支”，这是第一个要决定的点。\n\n## 需要改的地方\n\n### 1. 后端：`crates/coloop-core/src/gitops.rs` + `project.rs`\n\n新增或改造这些函数（复用现有 `git_raw` / `git_run`，保持 `core.quotepath=false`）：\n\n| 能力 | 建议命令 | 说明 |\n|---|---|---|\n| 分支清单升级 | 新 `repo_refs(root)` | 用一次 `for-each-ref --format=\"%(refname:short)%00%(objectname:short)%00%(HEAD)%00%(upstream:short)%00%(upstream:track)%00%(subject)%00%(authordate:unix)\" refs/heads refs/remotes refs/tags` 拿全部本地/远端/标签、upstream 与 ahead/behind，替代逐分支 fork |\n| 当前状态 | `repo_state(root)` | 当前分支或 detached HEAD、是否在 merge/rebase/cherry-pick 中、主工作区脏文件数 |\n| 新建分支 | `branch_create(root, name, start, checkout)` | `git branch` / `git switch -c` |\n| 切换分支 | `branch_switch(root, name)` | 先拿 `dirty_entries` 判断；有冲突文件时走提示，不替用户提交或丢弃 |\n| 重命名 / 删除 | 扩展现有 `delete_branch`，新增 `branch_rename` | 兼顾远端分支和 worktree 占用 |\n| 合并目标泛化 | 改 `merge_plan` / `branch_precheck` / `branch_merge` | 现在的 target 写死 `detect_main`，改成参数（合并到当前分支或指定分支），原有“合并进主分支”保留为默认 |\n| 暂存/提交/丢弃 | `stage_paths` / `unstage_paths` / `discard_paths` / `commit_staged` | 可复用 `commit_paths_as_user` 的身份处理，但需要真正用暂存区，不是 `add -A -- paths` |\n| Stash | `stash_list` / `stash_push` / `stash_pop` / `stash_drop` | `stash_dirty` / `restore_stash` 已有，补列表与删除 |\n| 远端同步 | `git_fetch` / `git_pull` / `git_push` | 设 `GIT_TERMINAL_PROMPT=0` 避免卡住；走现有凭据管理器或 SSH；作为长任务异步执行 |\n| 提交图 | `commit_graph(root, rev_range, limit)` | `git log --all --date-order --parents --format=...`，带 parents 才能画泳道 |\n| 提交详情 | `commit_detail(root, hash)` | `git show --stat --name-status` + 单文件 `git diff parent hash -- file` |\n\n另外把清单读取从 `scan_project` 里拆出来：`scan_project` 每 6 个轮询周期（约 48 秒）整仓重扫一次，把远端分支、ahead/behind、标签塞进去会明显变慢，建议新开一个按需刷新的 `git_overview(root)`。\n\n### 2. 后端入口：`src-tauri/src/lib.rs`\n\n- 在 `#[tauri::command]` 区域新增命令包装，写操作统一加 `let _git_guard = MAIN_GIT_LOCK.lock().await;`，耗时操作放 `spawn_blocking`。\n- 在 `generate_handler!` 列表（3188 行附近 `branch_*` 后面）注册新命令。\n\n### 3. 前端：`src/components/BranchesView.vue`\n\n这个文件已经 69KB，建议拆成三块，别继续往一个文件里堆：\n\n- **左侧栏改为 VS Code 式分组**：`当前`、`本地`、`远端`、`标签`、`暂存`。每项显示分支名、`↑n ↓n`（对 upstream）、worktree 标记、最近提交时间。顶部加“新建分支”输入框（名称 + 起点 + 是否立即切换）和 fetch / pull / push 按钮。\n- **右键/更多菜单**：切换到此分支、合并到当前分支、从该分支新建、重命名、删除、复制分支名、打开 worktree。原有的任务分支动作（合并到主分支、门禁、Agent 解决冲突）保留在任务分支的详情里。\n- **右侧详情改为 Tab**：`概览`（保留现有门禁/冲突区）、`提交图`（新建 `CommitGraph.vue`，SVG 画泳道，点提交展开文件列表）、`更改`（新建 `ChangesPanel.vue`：已暂存/未暂存/未跟踪分组，单文件暂存、取消暂存、丢弃，底部提交说明 + 提交按钮，以及 stash 列表）。diff 展示抽一个 `DiffViewer.vue`。\n\n### 4. 状态同步\n\n- 新建 `src/composables/useGitRepo.js` 管分支/状态/提交图数据，每次写操作完成后刷新该 composable，并调一次 `scanProject(proj.root, { force: true })`，否则 `App.vue` 侧边栏的“未闭合分支”角标和地图页不会更新。\n- 切换当前分支后，`info.branch`、`main_branch` 会变，页面上所有用 `info.branch` 判断“当前分支”的位置（`branchPill`、`blockReason`、删除按钮禁用条件）都要重新核对。\n\n## 建议分三期做\n\n1. **先做只读 + 分支操作**：分支清单升级（远端/标签/upstream ahead-behind）、提交图与提交详情、新建/切换/重命名/删除。这一期不碰暂存区。\n2. **做工作区更改面板**：暂存/取消暂存/丢弃/提交、stash 列表与操作。\n3. **做远端同步与历史改写**：fetch/pull/push、标签管理、cherry-pick/revert/reset，这些必须带二次确认。\n\n## 几个容易踩的坑\n\n- **切分支与现有架构冲突**：主工作区一直假设在 main 上，合并、预检、删除都围绕它转。允许切换后，合并目标要从“主分支”改成显式的“合并到当前分支”，同时 `detect_main` 的返回值要固定为仓库主分支而不是当前分支。\n- **worktree 占用的分支不能切**：`task/...` 分支已被任务 worktree 占用，`git switch` 会直接报错。这里应该提示“已在 worktree 中检出”，并给“打开该 worktree”而不是硬切。\n- **脏工作区**：切换、合并、拉取前都要检查 `dirty_entries`，沿用 `docs/git-dirty-and-conflict-handling.md` 的原则：不替用户提交或丢弃，只对真正冲突的文件让用户选。现有 `MergeDirtyDialog.vue` 可复用为通用的脏改动处理弹窗。\n- **冲突不在主工作区制造**：现在冲突解决走隔离 worktree，这个原则建议保留，切分支后的 pull 冲突也尽量引导到 worktree 处理。\n- **远端网络操作**：没配凭据时 git 会等待输入，必须非交互并给明确报错；耗时操作要给 loading 态。\n- **运行中的任务**：删除或切换正在执行任务的 `task/...` 分支仍需保持现有的 `running` 拦截。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「我想让分支页像vscode一样管理所有分支和版本管理，需要怎…」完成：我想让分支页像vscode一样管理所有分支和版本管理，需要怎么修改？",
+      "kind": "norm",
+      "at": 1797826822
+    }
+  },
+  {
     "id": "t-96bb6902",
     "title": "按照引用内容做",
     "goal": "按照引用内容做",

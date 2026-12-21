@@ -3246,7 +3246,6 @@ onUnmounted(() => {
 .detail-head h3 {
   margin: 0;
   min-width: 0;
-  font-size: 22px;
   line-height: 28px;
   font-weight: 500;
   overflow-wrap: anywhere;

@@ -26,6 +26,6 @@
   "ask_timeout_secs": null,
   "sector_mode": "agent",
   "unattended": true,
-  "branch_filter": null,
-  "updated_at": 1797825227
+  "branch_filter": "all",
+  "updated_at": 1797828139
 }

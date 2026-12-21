@@ -3742,8 +3742,7 @@ watch(
 
 .detail-head h3 {
   margin: 0;
-  font-size: 20px;
-  line-height: 26px;
+  line-height: 28px;
   font-weight: 500;
   word-break: break-all;
 }
