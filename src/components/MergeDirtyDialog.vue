@@ -158,6 +158,12 @@ function confirm() {
   user-select: text;
 }
 
+.md-files li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
 .md-note {
   margin: 0;
   font-size: 12px;

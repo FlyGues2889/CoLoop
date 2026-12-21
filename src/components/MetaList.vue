@@ -26,7 +26,7 @@ defineProps({
 
 .meta-row {
   display: grid;
-  grid-template-columns: var(--m3-kv-label, 78px) 1fr;
+  grid-template-columns: var(--m3-kv-label, 78px) minmax(0, 1fr);
   gap: 10px;
   align-items: start;
 }

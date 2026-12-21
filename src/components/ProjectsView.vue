@@ -1146,7 +1146,7 @@ function staleHint() {
               >
                 {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
               </StatusChip>
-              <span class="mono bname">{{ b.name }}</span>
+              <span class="mono bname" :title="b.name">{{ b.name }}</span>
               <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
               <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
               <span class="bsub grow">{{ b.subject || "无提交" }}</span>
@@ -1426,6 +1426,10 @@ function staleHint() {
 }
 
 .grp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
@@ -1617,6 +1621,7 @@ function staleHint() {
   align-items: center;
   gap: 8px;
   width: 100%;
+  min-width: 0;
   height: 40px;
   padding: 0 8px;
   border: none;
@@ -1630,10 +1635,23 @@ function staleHint() {
   background: var(--surface-container-high);
 }
 
+.brow .status-chip {
+  flex: none;
+}
+
+.brow > .tiny {
+  flex: none;
+  white-space: nowrap;
+}
+
 .bname {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 13px;
   line-height: 20px;
-  flex: none;
 }
 
 .bsub {

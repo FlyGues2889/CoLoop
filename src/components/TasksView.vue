@@ -3245,9 +3245,11 @@ onUnmounted(() => {
 
 .detail-head h3 {
   margin: 0;
+  min-width: 0;
   font-size: 22px;
   line-height: 28px;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .goal {
@@ -3476,6 +3478,9 @@ onUnmounted(() => {
 }
 
 .ref-menu {
+  /* 菜单宽度必须显式给定：m3e 菜单项内部的 .wrapper 是 min-width:auto 的 flex 项，
+     若只给 max-width，长标题会把 .wrapper 撑出菜单表面，导致文字溢出 */
+  width: min(420px, calc(100vw - 48px));
   --m3e-menu-container-min-width: 280px;
   --m3e-menu-container-max-width: min(420px, calc(100vw - 48px));
   --m3e-menu-container-max-height: min(360px, calc(100vh - 160px));
@@ -3483,7 +3488,8 @@ onUnmounted(() => {
 
 .ref-menu-main {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
+  width: 0;
   flex-direction: column;
   gap: 2px;
   min-width: 0;

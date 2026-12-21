@@ -357,6 +357,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   align-self: flex-start;
+  max-width: 100%;
   padding: 4px 10px;
   border-radius: var(--r-full);
   background: var(--primary-container);
@@ -364,6 +365,7 @@ onUnmounted(() => {
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .act-sector-chip .material-symbols-rounded {

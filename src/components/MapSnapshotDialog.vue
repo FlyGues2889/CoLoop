@@ -200,8 +200,10 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
 }
 
 .item {
+  min-width: 0;
   font-size: 13px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .item i {
@@ -214,6 +216,15 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
   display: flex;
   justify-content: space-between;
   gap: 10px;
+}
+
+.item.change > span:first-child {
+  min-width: 0;
+}
+
+.item.change .delta {
+  flex: none;
+  white-space: nowrap;
 }
 
 .delta.up {

@@ -464,17 +464,19 @@ function size(b) {
   background: var(--surface-container);
   font-size: 14px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .charter-line .material-symbols-rounded {
   font-size: 16px;
+  flex: none;
   color: var(--primary);
   margin-top: 2px;
 }
 
 .kv {
   display: grid;
-  grid-template-columns: 72px 1fr;
+  grid-template-columns: 72px minmax(0, 1fr);
   gap: 10px;
   align-items: start;
 }
@@ -485,19 +487,27 @@ function size(b) {
   color: var(--on-surface-variant);
 }
 
+.kv .v {
+  min-width: 0;
+}
+
 .agents-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 12px;
   align-items: center;
+  min-width: 0;
 }
 
 .ag-chip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 14px;
   line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .ag-chip.past {
@@ -514,6 +524,8 @@ function size(b) {
 
 .path-chip {
   display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 3px 10px;
   margin: 0 6px 4px 0;
   border-radius: var(--r-sm);
@@ -521,6 +533,8 @@ function size(b) {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 16px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: text;
 }
 
@@ -549,6 +563,7 @@ function size(b) {
   list-style: none;
   margin: 0;
   padding: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -558,11 +573,14 @@ function size(b) {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 6px 12px;
   border-radius: var(--r-sm);
   background: var(--surface-container-lowest);
   font-size: 12px;
   line-height: 16px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: text;
 }
 
@@ -578,21 +596,25 @@ function size(b) {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
 }
 
 .task {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   padding: 12px 14px;
   border-radius: var(--r-lg);
   background: var(--surface-container-lowest);
 }
 
 .branch {
+  min-width: 0;
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -600,6 +622,7 @@ function size(b) {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
 }
 
 .task-file {
@@ -613,6 +636,7 @@ function size(b) {
 }
 
 .task-chip {
+  max-width: 100%;
   padding: 4px 10px;
   margin: -4px 0;
   border: none;
@@ -822,12 +846,15 @@ function size(b) {
   font-size: 11px;
   line-height: 16px;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
 }
 
 .tl-file {
   font-size: 11px;
   line-height: 15px;
   color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+  word-break: break-all;
   user-select: text;
 }
 
