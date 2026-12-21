@@ -17,13 +17,13 @@
       "raw": "[]",
       "at": 1797825215
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797825206,
-    "updated_at": 1797826163,
+    "updated_at": 1797826232,
     "session_id": "a5d413be-8795-4533-a428-c44eb83d1ce3",
     "branch": "task/general/t-96bb6902",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96bb6902",
-    "note": "已提交 11 个改动文件到 task/general/t-96bb6902；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96bb6902",
+    "note": "已合并 task/general/t-96bb6902 到 main（23050e3）",
     "last_reply": "接下来我会写入共享 Cargo target 的 `.cargo/config.toml`，并给核心、CLI 和 Tauri 三个 Cargo.toml 加上 dev profile 瘦身配置；后台清理构建产物的任务仍在运行。我已按引用方案完成。E 盘这次共腾出约 30 GB。\n\n- **立即回收**：删除主仓库的 `src-tauri/target`、`crates/coloop-core/target`、`crates/coloop-cli/target` 和 `probe` 下两份 target 目录后，主仓库从 30.5 GB 降到 383 MB；先用 `rmdir` 摘掉 `t-92880acc` 的 node_modules 联接，再连同 `t-93903486`、`t-93999a79` 三个残留 worktree 一起删掉，主仓库的 node_modules 仍完好；`%LOCALAPPDATA%\\CoLoop\\backups` 的旧测试备份也清掉了，共 281 MB。\n- **共享构建缓存**：新增 `.cargo/config.toml`，把 `target-dir` 指向 `E:/demo/tauri/Coloop.target`，三个 Cargo.toml 的 `[profile.dev]` 改为 `debug = \"line-tables-only\"`、依赖 `debug = 0`。\n- **门禁调整**：`gate.rs` 让门禁命令带 `CARGO_INCREMENTAL=0` 执行，单条超时从 300 秒改为 900 秒。\n- **worktree 瘦身与清理**：`gitops.rs` 在创建或复用任务 worktree 时，如果依赖清单与主工作区一致，就创建 `node_modules` 目录联接；清理前先摘掉联接，删不掉目录时清掉本地 `target` 与 `node_modules` 再摘离分支；`project_open` 时清理 `.worktrees` 下未登记的残留，跳过执行中的任务及 `_managed` / `_probe` / `_check`。\n- **文档**：同步更新了 README、`docs/task-control-and-gates.md` 和 CHANGELOG。\n\n验证结果：`coloop-core` 27 个单元测试全过；`src-tauri` 10 个测试全过，`cargo check` 冷检查 2 分 04 秒通过。共享 target 经过检查和测试后共 2.97 GB，任务 worktree 只有 2.5 MB。引用里标为最低优先级的 `audit.db` 清理未动。",
     "last_error": null,
     "changed_files": [

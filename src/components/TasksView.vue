@@ -2383,19 +2383,19 @@ onUnmounted(() => {
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
                     继续会话
                   </m3e-button>
-                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="standard" aria-label="提交"
-                    :title="isCommitting(sel.id) ? '提交中' : '提交'"
-                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
-                    @click="commitTask(sel)">
-                    <span class="material-symbols-rounded" :class="{ spin: isCommitting(sel.id) }" aria-hidden="true">{{
-                      isCommitting(sel.id) ? "progress_activity" : "commit" }}</span>
-                  </m3e-icon-button>
                   <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
                     :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
                     :disabled="isMerging(sel.id) || isCommitting(sel.id) || isDispatching(sel.id)"
                     @click="mergeTask(sel)">
                     <span class="material-symbols-rounded" :class="{ spin: isMerging(sel.id) }" aria-hidden="true">{{
                       isMerging(sel.id) ? "progress_activity" : "merge" }}</span>
+                  </m3e-icon-button>
+                  <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="standard" aria-label="提交"
+                    :title="isCommitting(sel.id) ? '提交中' : '提交'"
+                    :disabled="isCommitting(sel.id) || isMerging(sel.id) || isDispatching(sel.id)"
+                    @click="commitTask(sel)">
+                    <span class="material-symbols-rounded" :class="{ spin: isCommitting(sel.id) }" aria-hidden="true">{{
+                      isCommitting(sel.id) ? "progress_activity" : "commit" }}</span>
                   </m3e-icon-button>
                   <m3e-icon-button v-if="canMarkComplete(sel.status) && !isDispatching(sel.id)" variant="standard"
                     aria-label="标记完成" title="标记完成" :disabled="isCompleting(sel.id) || isDispatching(sel.id)"
@@ -3225,8 +3225,8 @@ onUnmounted(() => {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px 8px;
+  gap: 4px;
+  padding: 18px 20px 0;
 }
 
 .detail-panel {

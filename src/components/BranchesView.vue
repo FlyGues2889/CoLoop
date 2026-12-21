@@ -1725,8 +1725,8 @@ function pathSegs(p) {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 18px 20px 8px;
+  gap: 4px;
+  padding: 18px 20px 0;
 }
 
 .detail-panel {
