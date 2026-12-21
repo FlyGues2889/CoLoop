@@ -18,7 +18,6 @@ import { sectorLabel } from "../sectorLayout.js";
 import { summarize } from "../eventFormat.js";
 import {
   FOCUS_FILTERS,
-  WIDTH_MODES,
   STALE_SECS,
   taskSectorIds,
   relInDir,
@@ -59,7 +58,6 @@ const snapOpen = ref(false);
 const focusSel = ref([]);
 const showCoupling = ref(false);
 const showHeat = ref(false);
-const widthMode = ref("files");
 const zoom = ref([]);
 const hoverId = ref("");
 const lineData = ref([]);
@@ -198,10 +196,6 @@ function onLayerChange(e) {
   const layer = e.target?.dataset?.layer;
   if (layer === "coupling") showCoupling.value = !showCoupling.value;
   else if (layer === "heat") showHeat.value = !showHeat.value;
-}
-function onWidthChange(e) {
-  const id = e.target?.dataset?.width;
-  if (id) widthMode.value = id;
 }
 
 /* 焦点模式 / 实时施工 */
@@ -379,21 +373,15 @@ function isHighlight(s) {
 }
 
 /* ---- 卡片尺寸 / 热度 ---- */
-const maxima = computed(() => {
-  let files = 0;
-  let bytes = 0;
-  let activity = 0;
-  for (const s of mainSectors.value) {
-    files = Math.max(files, s.files || 0);
-    bytes = Math.max(bytes, s.bytes || 0);
-    activity = Math.max(activity, (s.commits7 || 0) * 2 + (s.commits30 || 0));
-  }
-  return { files, bytes, activity };
-});
-const maxActive = computed(() => maxima.value.activity);
+const maxFiles = computed(() =>
+  mainSectors.value.reduce((m, s) => Math.max(m, s.files || 0), 0)
+);
+const maxActive = computed(() =>
+  mainSectors.value.reduce((m, s) => Math.max(m, (s.commits7 || 0) * 2 + (s.commits30 || 0)), 0)
+);
 
 function cardWidthOf(s) {
-  return cardWidth(s, widthMode.value, maxima.value);
+  return cardWidth(s, maxFiles.value);
 }
 function cardHeat(s) {
   if (!showHeat.value) return "";
@@ -904,7 +892,7 @@ function staleHint() {
             @change="onLayerChange"
           >
             <m3e-button
-              variant="tonal"
+              :variant="showCoupling ? 'tonal' : 'text'"
               size="extra-small"
               toggle
               data-layer="coupling"
@@ -915,7 +903,7 @@ function staleHint() {
               关联
             </m3e-button>
             <m3e-button
-              variant="tonal"
+              :variant="showHeat ? 'tonal' : 'text'"
               size="extra-small"
               toggle
               data-layer="heat"
@@ -924,26 +912,6 @@ function staleHint() {
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">local_fire_department</span>
               活跃度
-            </m3e-button>
-          </m3e-button-group>
-          <m3e-button-group
-            class="width-group"
-            variant="connected"
-            size="extra-small"
-            aria-label="卡片宽度编码"
-            @change="onWidthChange"
-          >
-            <m3e-button
-              v-for="m in WIDTH_MODES"
-              :key="m.id"
-              variant="tonal"
-              size="extra-small"
-              toggle
-              :data-width="m.id"
-              :selected="widthMode === m.id"
-              :title="`卡片宽度按${m.label}编码`"
-            >
-              {{ m.label }}
             </m3e-button>
           </m3e-button-group>
           <span class="grow"></span>
@@ -1146,22 +1114,24 @@ function staleHint() {
           </template>
         </SectionLabel>
         <m3e-card>
-          <m3e-list variant="segmented" class="branches">
-            <m3e-list-item v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
-              <span class="brow-line">
-                <StatusChip
-                  :tone="b.name === info.branch ? 'accent' : b.name.startsWith('task/') ? 'ok' : 'neutral'"
-                >
-                  {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
-                </StatusChip>
-                <span class="mono bname" :title="b.name">{{ b.name }}</span>
+          <m3e-action-list variant="segmented" class="branches" aria-label="项目分支">
+            <m3e-list-action v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
+              <StatusChip
+                slot="leading"
+                class="brow-state"
+                :tone="b.name === info.branch ? 'accent' : b.name.startsWith('task/') ? 'ok' : 'neutral'"
+              >
+                {{ b.name === info.branch ? "当前" : b.name.startsWith("task/") ? "任务" : "分支" }}
+              </StatusChip>
+              <span class="mono bname" :title="b.name">{{ b.name }}</span>
+              <span slot="supporting-text" class="bsub">{{ b.subject || "无提交" }}</span>
+              <span slot="trailing" class="brow-trail">
                 <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
                 <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
-                <span class="bsub grow">{{ b.subject || "无提交" }}</span>
                 <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
               </span>
-            </m3e-list-item>
-          </m3e-list>
+            </m3e-list-action>
+          </m3e-action-list>
         </m3e-card>
       </template>
     </template>
@@ -1258,8 +1228,7 @@ function staleHint() {
 }
 
 .focus-group,
-.layer-group,
-.width-group {
+.layer-group {
   --m3e-button-extra-small-container-height: 32px;
   --m3e-button-extra-small-leading-space: 8px;
   --m3e-button-extra-small-trailing-space: 8px;
@@ -1627,11 +1596,13 @@ function staleHint() {
   overflow: visible;
   --m3e-segmented-list-segment-gap: 2px;
   --m3e-segmented-list-item-container-color: transparent;
-  --m3e-list-item-leading-space: 8px;
-  --m3e-list-item-trailing-space: 8px;
-  --m3e-list-item-one-line-top-space: 0px;
-  --m3e-list-item-one-line-bottom-space: 0px;
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
   --m3e-list-item-one-line-height: 40px;
+  --m3e-list-item-two-line-top-space: 8px;
+  --m3e-list-item-two-line-bottom-space: 8px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-between-space: 10px;
 }
 
 .brow {
@@ -1640,25 +1611,12 @@ function staleHint() {
   --m3e-list-item-line-height: 20px;
 }
 
-.brow-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  width: 100%;
-}
-
 .brow .status-chip {
   flex: none;
 }
 
-.brow .tiny {
-  flex: none;
-  white-space: nowrap;
-}
-
 .bname {
-  flex: 0 1 auto;
+  display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1668,11 +1626,28 @@ function staleHint() {
 }
 
 .bsub {
+  display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  line-height: 20px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.brow-trail {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.brow-trail .tiny {
   color: var(--on-surface-variant);
 }
 

@@ -411,7 +411,6 @@ const SORTERS = {
 };
 
 const sectorBlocks = computed(() => buildSectorBlocks(info.value?.sectors || []));
-const sectorChipOptions = computed(() => sectorBlocks.value.flatMap((b) => b.kids || []));
 
 function isSectorOn(id) {
   return (editing.value?.sectors || []).includes(id);
@@ -530,8 +529,6 @@ const selWorkMeta = computed(() => {
   const t = sel.value;
   if (!t) return [];
   const rows = [];
-  if (t.branch) rows.push({ k: "分支", v: t.branch, mono: true });
-  if (t.worktree) rows.push({ k: "Worktree", v: t.worktree, mono: true });
   if (t.changed_files?.length) rows.push({ k: "改动", v: `${t.changed_files.length} 个文件` });
   if (t.gate_result) {
     rows.push({
@@ -1890,14 +1887,13 @@ onUnmounted(() => {
                       <h3 id="task-cat-label" class="fl-title">分类</h3>
                     </div>
                     <div class="form-card-body">
-                      <div class="form-select-wrap">
-                        <select class="form-select" aria-label="分类" :value="categorySelectValue"
-                          @change="onCategoryChange">
-                          <option v-for="c in CATEGORIES" :key="c" :value="c">{{ c }}</option>
-                          <option value="__custom__">自定义分类</option>
-                        </select>
-                        <span class="material-symbols-rounded form-select-caret" aria-hidden="true">expand_more</span>
-                      </div>
+                      <m3e-dropdown class="cat-select" label="分类" hide-label hide-subscript="always"
+                        :value="categorySelectValue" @change="onCategoryChange">
+                        <template v-if="editDdReady">
+                          <m3e-option v-for="c in CATEGORIES" :key="c" :value="c">{{ c }}</m3e-option>
+                          <m3e-option value="__custom__">自定义分类</m3e-option>
+                        </template>
+                      </m3e-dropdown>
                       <input v-if="!editing.category || editCustomCategory" class="form-input" type="text"
                         aria-label="自定义分类" autocomplete="off" spellcheck="false"
                         :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
@@ -2063,14 +2059,22 @@ onUnmounted(() => {
                         </m3e-button-group>
                         <span v-if="editing.sectorMode === 'fixed'" class="fl-hint">不选 = 整个项目</span>
                         <div v-if="editing.sectorMode === 'fixed'" class="sector-atlas">
-                          <m3e-filter-chip-set multi class="chips sector-chips" aria-label="板块">
-                            <m3e-filter-chip v-for="k in sectorChipOptions" :key="k.s.id" :value="k.s.id"
-                              :selected="isSectorOn(k.s.id)" :title="k.label"
-                              @change="toggleSector(k.s.id)">
-                              {{ k.label }}
-                              <span class="sector-chip-meta">{{ k.s.files }} 文件</span>
-                            </m3e-filter-chip>
-                          </m3e-filter-chip-set>
+                          <div v-for="blk in sectorBlocks" :key="blk.key || 'singles'" class="sector-folder">
+                            <div class="sector-folder-head">
+                              <span class="material-symbols-rounded" aria-hidden="true">{{ blk.type === 'group' ? 'folder' : 'folder_open' }}</span>
+                              <span class="sector-folder-name">{{ blk.type === 'group' ? blk.name : '独立板块' }}</span>
+                              <span class="sector-folder-count">{{ blk.kids.length }}</span>
+                            </div>
+                            <m3e-filter-chip-set multi class="chips sector-chips"
+                              :aria-label="blk.type === 'group' ? `${blk.name} 文件夹板块` : '独立板块'">
+                              <m3e-filter-chip v-for="k in blk.kids" :key="k.s.id" :value="k.s.id"
+                                :selected="isSectorOn(k.s.id)" :title="k.s.dir === '.' ? '根目录' : k.s.dir"
+                                @change="toggleSector(k.s.id)">
+                                {{ k.label }}
+                                <span class="sector-chip-meta">{{ k.s.files }} 文件</span>
+                              </m3e-filter-chip>
+                            </m3e-filter-chip-set>
+                          </div>
                         </div>
                       </span>
                     </m3e-list-item>
@@ -2326,7 +2330,7 @@ onUnmounted(() => {
               <m3e-button
                 v-for="o in SORT_OPTIONS"
                 :key="o.value"
-                variant="tonal"
+                :variant="sortBy === o.value ? 'tonal' : 'text'"
                 size="extra-small"
                 toggle
                 :data-sort="o.value"
@@ -2677,6 +2681,25 @@ onUnmounted(() => {
                         }}
                       </span>
                     </div>
+                    <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented"
+                      class="task-branch-list" aria-label="分支与工作区">
+                      <m3e-list-item v-if="sel.branch" class="task-branch-item">
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">call_split</span>
+                        <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
+                        <span slot="supporting-text" class="task-branch-label">分支</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.worktree" class="task-branch-item">
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">folder_open</span>
+                        <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
+                        <span slot="supporting-text" class="task-branch-label">Worktree</span>
+                      </m3e-list-item>
+                      <m3e-list-action v-if="sel.branch" class="task-branch-item task-branch-action"
+                        @click="go('branches')">
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">alt_route</span>
+                        在分支页查看
+                        <span slot="trailing" class="material-symbols-rounded task-branch-go" aria-hidden="true">arrow_forward</span>
+                      </m3e-list-action>
+                    </m3e-action-list>
                     <MetaList :items="selWorkMeta" label-width="72px" />
 
                     <Transition name="expand">
@@ -3078,6 +3101,57 @@ onUnmounted(() => {
   padding: 0;
 }
 
+/* 任务详情：分支信息使用 list-item 展示、查看分支用 list-action */
+.task-branch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: visible;
+  --m3e-segmented-list-segment-gap: 2px;
+  --m3e-segmented-list-item-container-color: var(--surface-container-lowest);
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+  --m3e-list-item-one-line-top-space: 8px;
+  --m3e-list-item-one-line-bottom-space: 8px;
+  --m3e-list-item-two-line-top-space: 8px;
+  --m3e-list-item-two-line-bottom-space: 8px;
+  --m3e-list-item-one-line-height: 0px;
+  --m3e-list-item-two-line-height: 0px;
+  --m3e-list-item-font-size: 13px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-icon-size: 18px;
+  --m3e-list-item-between-space: 8px;
+}
+
+.task-branch-item {
+  min-width: 0;
+}
+
+.task-branch-ic {
+  font-size: 18px;
+  color: var(--on-surface-variant);
+}
+
+.task-branch-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.task-branch-label {
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.task-branch-go {
+  font-size: 18px;
+  color: var(--on-surface-variant);
+}
+
 .proposal-actions {
   flex-wrap: wrap;
   gap: 8px;
@@ -3097,11 +3171,49 @@ onUnmounted(() => {
   gap: 14px;
 }
 
-/* 新建任务弹窗：板块 chip 直接按正常流式并列排布 */
+/* 新建任务弹窗：板块按文件夹分组，组内 chip 正常横向换行 */
 .sector-atlas {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 0;
   border-radius: 0;
   background: transparent;
+}
+
+.sector-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sector-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--on-surface-variant);
+}
+
+.sector-folder-head .material-symbols-rounded {
+  font-size: 14px;
+}
+
+.sector-folder-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sector-folder-count {
+  margin-left: 2px;
+  opacity: 0.72;
 }
 
 .sector-chips {
@@ -3590,8 +3702,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   caret-color: var(--primary);
 }
 
-.form-input,
-.form-select {
+.form-input {
   display: block;
   width: 100%;
   min-width: 0;
@@ -3614,8 +3725,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .form-ta:focus-visible,
-.form-input:focus-visible,
-.form-select:focus-visible {
+.form-input:focus-visible {
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 
@@ -3732,25 +3842,11 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
 }
 
-.form-select-wrap {
-  position: relative;
+.cat-select {
+  display: block;
+  width: 100%;
   min-width: 0;
-}
-
-.form-select {
-  appearance: none;
-  padding-right: 42px;
-  cursor: pointer;
-}
-
-.form-select-caret {
-  position: absolute;
-  top: 50%;
-  right: 14px;
-  font-size: 20px;
-  color: var(--on-surface-variant);
-  transform: translateY(-50%);
-  pointer-events: none;
+  --m3e-form-field-width: 100%;
 }
 
 .cat-note {
