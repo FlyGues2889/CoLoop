@@ -60,40 +60,24 @@ function confirm() {
         其他未提交改动不受影响（{{ otherDirty.length }} 个）：{{ otherDirty.slice(0, 4).join("、") }}<template v-if="otherDirty.length > 4"> 等</template>
       </p>
 
-      <div class="md-options" role="radiogroup" aria-label="处理方式">
-        <button
-          type="button"
-          class="md-option"
-          role="radio"
-          :aria-checked="action === 'stash'"
-          :class="{ on: action === 'stash' }"
-          @click="action = 'stash'"
-        >
-          <span class="material-symbols-rounded" aria-hidden="true">{{
-            action === "stash" ? "radio_button_checked" : "radio_button_unchecked"
-          }}</span>
-          <span class="md-option-text">
-            <b>暂存这些改动，合并后自动恢复</b>
-            <span class="tiny">用 git stash 暂存，合并完成后恢复；恢复冲突时会保留在 stash@{0}，到主工作区手动解决</span>
-          </span>
-        </button>
+      <m3e-selection-list
+        class="md-options"
+        variant="segmented"
+        hide-selection-indicator
+        aria-label="处理方式"
+        @change="action = $event.target.value"
+      >
+        <m3e-list-option value="stash" :selected="action === 'stash'">
+          <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">inventory_2</span>
+          <span class="md-option-title">暂存这些改动，合并后自动恢复</span>
+          <span slot="supporting-text" class="tiny">用 git stash 暂存，合并完成后恢复；恢复冲突时会保留在 stash@{0}，到主工作区手动解决</span>
+        </m3e-list-option>
 
-        <button
-          type="button"
-          class="md-option"
-          role="radio"
-          :aria-checked="action === 'commit'"
-          :class="{ on: action === 'commit' }"
-          @click="action = 'commit'"
-        >
-          <span class="material-symbols-rounded" aria-hidden="true">{{
-            action === "commit" ? "radio_button_checked" : "radio_button_unchecked"
-          }}</span>
-          <span class="md-option-text">
-            <b>只提交这些文件，再合并</b>
-            <span class="tiny">只把重叠文件提交到主分支，不代你提交其他未提交改动</span>
-          </span>
-        </button>
+        <m3e-list-option value="commit" :selected="action === 'commit'">
+          <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">commit</span>
+          <span class="md-option-title">只提交这些文件，再合并</span>
+          <span slot="supporting-text" class="tiny">只把重叠文件提交到主分支，不代你提交其他未提交改动</span>
+        </m3e-list-option>
 
         <m3e-text-field
           v-if="action === 'commit'"
@@ -105,7 +89,7 @@ function confirm() {
           placeholder="填写提交说明"
           @input="commitMessage = $event.target.value"
         ></m3e-text-field>
-      </div>
+      </m3e-selection-list>
     </div>
 
     <template #actions>
@@ -177,56 +161,43 @@ function confirm() {
   flex-direction: column;
   gap: 8px;
   margin-top: 2px;
+  overflow: visible;
+  --m3e-segmented-list-segment-gap: 8px;
+  --m3e-segmented-list-item-container-color: transparent;
+  --m3e-list-item-selected-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-label-text-color: var(--on-surface);
+  --m3e-list-item-selected-supporting-text-color: var(--on-surface-variant);
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+  --m3e-list-item-between-space: 10px;
+  --m3e-list-item-one-line-height: 20px;
+  --m3e-list-item-two-line-height: 16px;
+  --m3e-list-item-three-line-height: 16px;
+  --m3e-list-item-one-line-top-space: 10px;
+  --m3e-list-item-one-line-bottom-space: 10px;
+  --m3e-list-item-two-line-top-space: 10px;
+  --m3e-list-item-two-line-bottom-space: 10px;
+  --m3e-list-item-three-line-top-space: 10px;
+  --m3e-list-item-three-line-bottom-space: 10px;
 }
 
-.md-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 12px;
+.md-options m3e-list-option {
   border: 1px solid var(--outline-variant);
   border-radius: var(--r-md);
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-  font: inherit;
 }
 
-.md-option.on {
+.md-options m3e-list-option[selected] {
   border-color: var(--primary);
-  background: var(--surface-container-low);
 }
 
-.md-option .material-symbols-rounded {
-  flex: none;
+.md-option-ic {
   font-size: 20px;
   line-height: 24px;
   color: var(--on-surface-variant);
 }
 
-.md-option.on .material-symbols-rounded {
-  color: var(--primary);
-}
-
-.md-option-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.md-option-text b {
-  font-size: 14px;
-  line-height: 20px;
+.md-option-title {
   font-weight: 500;
-}
-
-.md-option-text .tiny {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
 }
 
 .spin {

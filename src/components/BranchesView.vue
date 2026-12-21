@@ -74,6 +74,7 @@ const loading = ref(false);
 const refreshing = ref(false);
 const selectedKey = ref("");
 const filter = ref("all");
+const sortBy = ref("updated");
 const search = ref("");
 const collapsed = ref({});
 
@@ -128,6 +129,12 @@ function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral", icon: "help" };
 }
 
+function taskTitle(t) {
+  const title = String(t?.title || "").trim();
+  if (title && title !== "未命名任务") return title;
+  return `${t?.category || "任务"}#${t?.id ?? ""}`;
+}
+
 /* ---------- 搜索 / 筛选 / 分组 ---------- */
 const FILTERS = [
   { id: "all", label: "全部", icon: "apps" },
@@ -143,10 +150,19 @@ function normFilter(id) {
   return FILTERS.some((f) => f.id === id) ? id : "all";
 }
 
+const SORTS = [
+  { id: "updated", label: "最近更新", icon: "schedule" },
+  { id: "name", label: "按名称", icon: "sort_by_alpha" },
+];
+
 function pickFilter(id) {
   const next = normFilter(id);
   filter.value = next;
   saveMemory({ branch_filter: next });
+}
+
+function pickSort(id) {
+  if (SORTS.some((s) => s.id === id)) sortBy.value = id;
 }
 
 const taskBranches = computed(() => localBranches.value.filter((b) => b.isTask));
@@ -169,7 +185,7 @@ function branchPill(b) {
 
 function branchItem(b) {
   const t = taskFor(b.name);
-  const goal = t ? t.title : b.subject || (b.hash ? shortHash(b.hash) : "无提交");
+  const goal = t ? taskTitle(t) : b.subject || (b.hash ? shortHash(b.hash) : "无提交");
   return {
     key: `b:${b.name}`,
     kind: "branch",
@@ -248,7 +264,7 @@ const sections = computed(() => {
       branchName: t.branch,
       task: t,
       label: t.branch || t.id,
-      goal: markdownToPlain((t.goal || "").trim()) || t.title || t.branch || "无说明",
+      goal: markdownToPlain((t.goal || "").trim()) || taskTitle(t) || t.branch || "无说明",
       pill: {
         cls: statusOf(t.status).cls,
         text: statusOf(t.status).label,
@@ -277,11 +293,17 @@ function searchTextOf(it) {
 
 const visibleSections = computed(() => {
   const q = search.value.trim().toLowerCase();
+  const sorted = (items) =>
+    items.slice().sort((a, b) =>
+      sortBy.value === "name"
+        ? String(a.label || "").localeCompare(String(b.label || ""), "zh-Hans-CN")
+        : (b.time || 0) - (a.time || 0)
+    );
   return sections.value
     .filter((sec) => filter.value === "all" || sec.filterId === filter.value)
     .map((sec) => ({
       ...sec,
-      items: q ? sec.items.filter((it) => searchTextOf(it).includes(q)) : sec.items,
+      items: sorted(q ? sec.items.filter((it) => searchTextOf(it).includes(q)) : sec.items),
     }))
     .filter((sec) => sec.items.length > 0);
 });
@@ -297,8 +319,9 @@ function menuId(it) {
   return `br-menu-${String(it.key).replace(/[^a-zA-Z0-9_-]/g, (c) => `_${c.charCodeAt(0)}_`)}`;
 }
 
-function toggleGroup(id) {
-  collapsed.value = { ...collapsed.value, [id]: !collapsed.value[id] };
+function setCollapsed(id, value) {
+  if (!!collapsed.value[id] === value) return;
+  collapsed.value = { ...collapsed.value, [id]: value };
 }
 
 /* ---------- 选中项 ---------- */
@@ -936,7 +959,7 @@ async function markCompleteTask(t) {
   setCompleting(t.id, true);
   try {
     const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
-    showSnackbar(`「${res.title || t.title}」已标记完成`);
+    showSnackbar(`「${res.title || taskTitle(t)}」已标记完成`);
     await refresh({ recheck: true });
   } catch (e) {
     showError(e);
@@ -980,11 +1003,11 @@ const selTabs = computed(() => {
   const s = sel.value;
   if (!s) return [];
   const tabs = [
-    { id: "overview", label: "概览", icon: "info" },
-    { id: "graph", label: "提交图", icon: "account_tree" },
+    { id: "overview", label: "概览" },
+    { id: "graph", label: "提交图" },
   ];
   if (s.kind === "branch" || s.kind === "history") {
-    tabs.push({ id: "changes", label: "更改", icon: "difference" });
+    tabs.push({ id: "changes", label: "更改" });
   }
   return tabs;
 });
@@ -2201,42 +2224,68 @@ watch(
                   @input="search = $event.target.value"
                 />
               </m3e-search-bar>
-              <m3e-filter-chip-set
-                class="side-chips"
-                aria-label="按类别筛选引用"
-                @change="pickFilter($event.target.value || filter)"
-              >
-                <m3e-filter-chip
-                  v-for="f in FILTERS"
-                  :key="f.id"
-                  :value="f.id"
-                  :selected="filter === f.id"
+              <div class="side-filter-row" role="toolbar" aria-label="筛选与排序">
+                <m3e-button-group
+                  class="filter-group"
+                  variant="connected"
+                  size="extra-small"
+                  aria-label="按类别筛选引用"
+                  @change="pickFilter($event.target.dataset.filter || filter)"
                 >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
-                  {{ f.label }} · {{ filterCount(f.id) }}
-                </m3e-filter-chip>
-              </m3e-filter-chip-set>
+                  <m3e-button
+                    v-for="f in FILTERS"
+                    :key="f.id"
+                    variant="tonal"
+                    size="extra-small"
+                    toggle
+                    :data-filter="f.id"
+                    :selected="filter === f.id"
+                    :aria-label="`${f.label} · ${filterCount(f.id)}`"
+                    :title="`${f.label} · ${filterCount(f.id)}`"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+                  </m3e-button>
+                </m3e-button-group>
+                <span class="grow"></span>
+                <m3e-button-group
+                  class="sort-group"
+                  variant="connected"
+                  size="extra-small"
+                  aria-label="排序方式"
+                  @change="pickSort($event.target.dataset.sort || sortBy)"
+                >
+                  <m3e-button
+                    v-for="s in SORTS"
+                    :key="s.id"
+                    variant="tonal"
+                    size="extra-small"
+                    toggle
+                    :data-sort="s.id"
+                    :selected="sortBy === s.id"
+                    :aria-label="s.label"
+                    :title="s.label"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ s.icon }}</span>
+                  </m3e-button>
+                </m3e-button-group>
+              </div>
             </div>
 
             <div class="side-groups scroll-y">
-              <template v-if="visibleSections.length">
-                <div v-for="sec in visibleSections" :key="sec.id" class="side-group">
-                  <m3e-button
-                    variant="text"
-                    size="extra-small"
-                    class="group-toggle"
-                    :aria-expanded="!collapsed[sec.id]"
-                    :aria-controls="`br-sec-${sec.id}`"
-                    @click="toggleGroup(sec.id)"
-                  >
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
-                      collapsed[sec.id] ? "chevron_right" : "expand_more"
-                    }}</span>
-                    {{ sec.label }}
+              <m3e-accordion v-if="visibleSections.length" multi class="side-accordion">
+                <m3e-expansion-panel
+                  v-for="sec in visibleSections"
+                  :key="sec.id"
+                  class="side-panel"
+                  :open="!collapsed[sec.id]"
+                  @opened="setCollapsed(sec.id, false)"
+                  @closed="setCollapsed(sec.id, true)"
+                >
+                  <span slot="header" class="group-head">
+                    <span class="group-label">{{ sec.label }}</span>
                     <span class="group-count">{{ sec.items.length }}</span>
-                  </m3e-button>
+                  </span>
                   <m3e-selection-list
-                    v-if="!collapsed[sec.id]"
                     :id="`br-sec-${sec.id}`"
                     variant="segmented"
                     hide-selection-indicator
@@ -2295,8 +2344,8 @@ watch(
                       </span>
                     </m3e-list-option>
                   </m3e-selection-list>
-                </div>
-              </template>
+                </m3e-expansion-panel>
+              </m3e-accordion>
               <EmptyState
                 v-else
                 :icon="search.trim() ? 'search_off' : filter === 'history' ? 'history' : filter === 'tag' ? 'label' : filter === 'remote' ? 'cloud' : 'call_split'"
@@ -2312,7 +2361,7 @@ watch(
                 <div class="detail-head">
                   <span class="detail-kind material-symbols-rounded" aria-hidden="true">{{ selTitleIcon }}</span>
                   <div class="grow detail-title-box">
-                    <h3 :class="{ mono: sel.kind !== 'history' }">{{ sel.kind === "history" ? sel.task.title : sel.ref.name }}</h3>
+                    <h3 :class="{ mono: sel.kind !== 'history' }">{{ sel.kind === "history" ? taskTitle(sel.task) : sel.ref.name }}</h3>
                     <span v-if="selSubline" class="tiny detail-sub" :title="selSubline">{{ selSubline }}</span>
                   </div>
                   <StatusChip
@@ -2520,7 +2569,6 @@ watch(
                   :selected="activeTab === t.id"
                   @click="setTab(t.id)"
                 >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
                   {{ t.label }}
                 </m3e-tab>
 
@@ -2589,7 +2637,7 @@ watch(
                           :title="statusOf(sel.task.status).label"
                           :aria-label="statusOf(sel.task.status).label"
                         />
-                        <b>{{ sel.task.title }}</b>
+                        <b>{{ taskTitle(sel.task) }}</b>
                       </div>
                       <div class="gates">
                         <div v-for="g in selGates" :key="g.key" class="gate">
@@ -3518,18 +3566,22 @@ watch(
   color: var(--on-surface-variant);
 }
 
-.side-chips {
+.side-filter-row {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
   min-width: 0;
-  max-height: 112px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
-.side-chips m3e-filter-chip {
-  --md-sys-density-scale: -3;
+.side-filter-row m3e-button {
+  --m3e-button-height: 32px;
+  --m3e-button-padding-inline-start: 6px;
+  --m3e-button-padding-inline-end: 6px;
+  --m3e-button-hero-icon-size: 18px;
+}
+
+.side-filter-row m3e-button .material-symbols-rounded {
+  font-size: 18px;
 }
 
 .side-groups {
@@ -3543,25 +3595,49 @@ watch(
   gap: 4px;
 }
 
-.side-group {
+.side-accordion {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-width: 0;
 }
 
-.group-toggle {
-  align-self: flex-start;
-  --m3e-button-height: 26px;
-  --m3e-button-padding-inline-start: 4px;
-  --m3e-button-padding-inline-end: 6px;
-  --m3e-button-label-text-size: 12px;
-  --m3e-button-label-text-color: var(--on-surface-variant);
-  color: var(--on-surface-variant);
+.side-panel {
+  --m3e-expansion-panel-container-color: transparent;
+  --m3e-expansion-panel-text-color: var(--on-surface-variant);
+  --m3e-expansion-panel-elevation: 0;
+  --m3e-expansion-panel-open-elevation: 0;
+  --m3e-expansion-panel-shape: 0;
+  --m3e-expansion-panel-open-shape: 0;
+  --m3e-expansion-panel-content-padding: 0;
+  --m3e-expansion-header-collapsed-height: 30px;
+  --m3e-expansion-header-expanded-height: 30px;
+  --m3e-expansion-header-padding-left: 4px;
+  --m3e-expansion-header-padding-right: 4px;
+  --m3e-expansion-header-spacing: 4px;
+  --m3e-expansion-header-font-size: 12px;
+  --m3e-expansion-header-font-weight: 600;
+  --m3e-expansion-header-line-height: 16px;
+  --m3e-expansion-header-toggle-icon-size: 18px;
+}
+
+.group-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.group-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .group-count {
-  margin-left: 6px;
+  flex: none;
   padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--surface-container-highest);
@@ -3674,10 +3750,22 @@ watch(
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 11px;
   line-height: 15px;
   color: var(--on-surface-variant);
   opacity: 0.86;
+}
+
+.br-sub > span {
+  flex: none;
+  min-width: 0;
+}
+
+.br-sub > span:first-child {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---------- 详情 ---------- */

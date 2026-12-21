@@ -267,8 +267,19 @@ onMounted(() => refresh());
         :variant="openId === s.id ? 'elevated' : 'filled'"
       >
 <div class="agent-card">
-        <div class="agent-row">
-          <button class="agent-main grow" :aria-expanded="openId === s.id" @click="toggle(s.id)">
+        <!-- 重要警告：即使收起也显示（例如豆包桌面端冲突） -->
+        <div v-if="s.warnings?.length" class="warn-strip">
+          <span class="material-symbols-rounded" aria-hidden="true">warning</span>
+          <span class="grow">{{ s.warnings[0] }}</span>
+        </div>
+
+        <m3e-expansion-panel
+          class="agent-panel"
+          :open="openId === s.id || !!running[s.id]"
+          @opening="openId = s.id"
+          @closing="openId === s.id && (openId = null)"
+        >
+          <span slot="header" class="agent-main grow">
             <span class="glyph" aria-hidden="true"><AgentLogo :agent="s.id" :size="26" /></span>
             <span class="meta grow">
               <span class="name-row">
@@ -298,44 +309,33 @@ onMounted(() => refresh());
               </span>
               <span class="tiny mono path" :title="s.bin">{{ s.bin }}</span>
             </span>
-          </button>
 
-          <StatusChip :tone="primaryState(s, running[s.id]).tone">
-            <span v-if="running[s.id]" class="dot accent pulse" aria-hidden="true"></span>
-            {{ primaryState(s, running[s.id]).text }}
-          </StatusChip>
+            <StatusChip
+              :tone="primaryState(s, running[s.id]).tone"
+              @click.stop
+            >
+              <span v-if="running[s.id]" class="dot accent pulse" aria-hidden="true"></span>
+              {{ primaryState(s, running[s.id]).text }}
+            </StatusChip>
 
-          <m3e-button
-            variant="filled"
-            size="extra-small"
-            :disabled="running[s.id] || !s.exists"
-            :title="s.exists ? '运行权限回调 / 防篡改 / 绕过三项探测' : '未安装 CLI，无法自检'"
-            @click="runOne(s)"
-          >
-            <span
-              class="material-symbols-rounded"
-              slot="icon"
-              :class="{ spin: running[s.id] }"
-              aria-hidden="true"
-            >{{ running[s.id] ? "progress_activity" : "fact_check" }}</span>
-            {{ running[s.id] ? "自检中" : "自检" }}
-          </m3e-button>
-          <m3e-icon-button
-            variant="standard"
-            :aria-label="openId === s.id ? `收起 ${s.display} 详情` : `展开 ${s.display} 详情`"
-            @click="toggle(s.id)"
-          >
-            <span class="material-symbols-rounded" aria-hidden="true">{{ openId === s.id ? "close" : "expand_more" }}</span>
-          </m3e-icon-button>
-        </div>
+            <m3e-button
+              variant="filled"
+              size="extra-small"
+              :disabled="running[s.id] || !s.exists"
+              :title="s.exists ? '运行权限回调 / 防篡改 / 绕过三项探测' : '未安装 CLI，无法自检'"
+              @click.stop="runOne(s)"
+            >
+              <span
+                class="material-symbols-rounded"
+                slot="icon"
+                :class="{ spin: running[s.id] }"
+                aria-hidden="true"
+              >{{ running[s.id] ? "progress_activity" : "fact_check" }}</span>
+              {{ running[s.id] ? "自检中" : "自检" }}
+            </m3e-button>
+          </span>
 
-        <!-- 重要警告：即使收起也显示（例如豆包桌面端冲突） -->
-        <div v-if="s.warnings?.length" class="warn-strip">
-          <span class="material-symbols-rounded" aria-hidden="true">warning</span>
-          <span class="grow">{{ s.warnings[0] }}</span>
-        </div>
-
-        <div v-if="openId === s.id || running[s.id]" class="detail-body">
+          <div v-if="openId === s.id || running[s.id]" class="detail-body">
           <p v-if="running[s.id]" class="probing">
             <span class="dot accent pulse" aria-hidden="true"></span>
             正在自检…（首次约 1–2 分钟）
@@ -496,7 +496,8 @@ onMounted(() => refresh());
           <p v-else-if="!running[s.id] && s.problem !== 'unchecked' && s.problem !== 'ok'" class="quiet">
             还没有自检记录
           </p>
-        </div>
+          </div>
+        </m3e-expansion-panel>
       </div></m3e-card>
     </div>
 
@@ -697,24 +698,31 @@ onMounted(() => refresh());
   padding: 10px 14px 10px 12px;
 }
 
-.agent-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+.agent-panel {
+  --m3e-expansion-panel-container-color: transparent;
+  --m3e-expansion-panel-text-color: var(--on-surface);
+  --m3e-expansion-panel-elevation: 0;
+  --m3e-expansion-panel-open-elevation: 0;
+  --m3e-expansion-panel-shape: 0;
+  --m3e-expansion-panel-open-shape: 0;
+  --m3e-expansion-panel-content-padding: 0;
+  --m3e-expansion-header-collapsed-height: 56px;
+  --m3e-expansion-header-expanded-height: 56px;
+  --m3e-expansion-header-padding-left: 0px;
+  --m3e-expansion-header-padding-right: 0px;
+  --m3e-expansion-header-spacing: 8px;
+  --m3e-expansion-header-toggle-icon-size: 22px;
 }
 
 .agent-main {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 4px 6px;
-  border: none;
-  border-radius: var(--r-lg);
-  background: transparent;
+  gap: 10px;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
   text-align: left;
-  min-width: 220px;
-  max-width: 100%;
+  overflow: hidden;
 }
 
 .glyph {
@@ -733,12 +741,15 @@ onMounted(() => refresh());
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .name-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 6px 8px;
   min-width: 0;
 }
@@ -766,7 +777,7 @@ onMounted(() => refresh());
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  margin: 8px 4px 0;
+  margin: 0 4px 8px;
   padding: 8px 12px;
   border-radius: var(--r-md);
   background: var(--warn-container);

@@ -355,41 +355,50 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           </m3e-search-bar>
         </div>
 
-        <div class="filter-rows">
-          <div class="chip-row">
-            <m3e-filter-chip-set
-              class="chips"
-              aria-label="按类型筛选知识库"
-              @change="filter = $event.target.value || filter"
+        <div class="filter-row" role="toolbar" aria-label="知识库筛选与排序">
+          <m3e-button-group
+            class="filter-group"
+            variant="connected"
+            size="extra-small"
+            aria-label="按类型筛选知识库"
+            @change="filter = $event.target.dataset.filter || filter"
+          >
+            <m3e-button
+              v-for="f in FILTERS"
+              :key="f.id"
+              variant="tonal"
+              size="extra-small"
+              toggle
+              :data-filter="f.id"
+              :selected="filter === f.id"
+              :aria-label="`${f.label} · ${counts[f.id]}`"
+              :title="`${f.label} · ${counts[f.id]}`"
             >
-              <m3e-filter-chip
-                v-for="f in FILTERS"
-                :key="f.id"
-                :value="f.id"
-                :selected="filter === f.id"
-              >
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
-                {{ f.label }} · {{ counts[f.id] }}
-              </m3e-filter-chip>
-            </m3e-filter-chip-set>
-          </div>
-          <div class="chip-row">
-            <m3e-filter-chip-set
-              class="chips"
-              aria-label="知识库排序"
-              @change="sortBy = $event.target.value || sortBy"
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
+            </m3e-button>
+          </m3e-button-group>
+          <span class="grow"></span>
+          <m3e-button-group
+            class="sort-group"
+            variant="connected"
+            size="extra-small"
+            aria-label="知识库排序"
+            @change="sortBy = $event.target.dataset.sort || sortBy"
+          >
+            <m3e-button
+              v-for="o in SORTS"
+              :key="o.id"
+              variant="tonal"
+              size="extra-small"
+              toggle
+              :data-sort="o.id"
+              :selected="sortBy === o.id"
+              :aria-label="o.label"
+              :title="o.label"
             >
-              <m3e-filter-chip
-                v-for="o in SORTS"
-                :key="o.id"
-                :value="o.id"
-                :selected="sortBy === o.id"
-              >
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
-                {{ o.label }}
-              </m3e-filter-chip>
-            </m3e-filter-chip-set>
-          </div>
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ o.icon }}</span>
+            </m3e-button>
+          </m3e-button-group>
         </div>
       </div>
 
@@ -524,20 +533,26 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         <div class="dlg-title">{{ editor?.base ? "编辑知识条目" : "添加知识条目" }}</div>
       </template>
       <div v-if="editor" class="kb-form">
-        <m3e-filter-chip-set
+        <m3e-button-group
+          class="kb-kind-group"
+          variant="connected"
+          size="small"
           aria-label="条目分类"
-          @change="editor.kind = $event.target.value || editor.kind"
+          @change="editor.kind = $event.target.dataset.kind || editor.kind"
         >
-          <m3e-filter-chip
+          <m3e-button
             v-for="k in ['norm', 'consensus']"
             :key="k"
-            :value="k"
+            variant="tonal"
+            size="small"
+            toggle
+            :data-kind="k"
             :selected="editor.kind === k"
           >
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ KINDS[k].icon }}</span>
             {{ KINDS[k].label }}
-          </m3e-filter-chip>
-        </m3e-filter-chip-set>
+          </m3e-button>
+        </m3e-button-group>
         <m3e-textarea
           class="kb-form-text"
           label="条目内容"
@@ -550,15 +565,22 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
           placeholder="例如：提交前先跑一遍测试"
           @input="editor.text = $event.target.value"
         ></m3e-textarea>
-        <label class="kb-sector-field">
-          <span class="kb-sector-label">所属板块（派发时只注入通用约定 + 所选板块的约定）</span>
-          <select v-model="editor.sectorId" class="kb-select">
-            <option value="">全项目通用</option>
-            <option v-for="s in sectors" :key="s.id" :value="s.id">
-              {{ s.name }}（{{ s.dir === "." ? ".\\" : s.dir }}）
-            </option>
-          </select>
-        </label>
+        <m3e-form-field class="kb-sector-field">
+          <label slot="label" for="kb-sector-select">所属板块（派发时只注入通用约定 + 所选板块的约定）</label>
+          <m3e-select
+            id="kb-sector-select"
+            :value="editor.sectorId"
+            @change="editor.sectorId = $event.target.value"
+          >
+            <m3e-option value="" :selected="editor.sectorId === ''">全项目通用</m3e-option>
+            <m3e-option
+              v-for="s in sectors"
+              :key="s.id"
+              :value="s.id"
+              :selected="editor.sectorId === s.id"
+            >{{ s.name }}（{{ s.dir === "." ? ".\\" : s.dir }}）</m3e-option>
+          </m3e-select>
+        </m3e-form-field>
         <p v-if="editor.base" class="tiny kb-form-meta">
           来源：{{ sourceLabel(editor.base) }}<template v-if="editor.base.created_at"> · 添加于 {{ when(editor.base.created_at) }}</template>
         </p>
@@ -681,23 +703,21 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   color: var(--on-surface-variant);
 }
 
-.filter-rows {
+.filter-row {
   display: flex;
-  flex-direction: column;
+  align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.chip-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
+.filter-row m3e-button {
+  --m3e-button-height: 32px;
+  --m3e-button-padding-inline-start: 6px;
+  --m3e-button-padding-inline-end: 6px;
 }
 
-.chip-row .chips {
-  flex: 1;
-  min-width: 0;
+.filter-row m3e-button .material-symbols-rounded {
+  font-size: 18px;
 }
 
 /* 知识列表：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
@@ -822,26 +842,12 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 }
 
 .kb-sector-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  width: 100%;
+  --m3e-form-field-container-color: var(--surface-container-highest);
 }
 
-.kb-sector-label {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.kb-select {
-  height: 40px;
-  padding: 0 10px;
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--r-md);
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
-  font: inherit;
-  font-size: 14px;
+.kb-kind-group {
+  align-self: flex-start;
 }
 
 .kb-review-badge {

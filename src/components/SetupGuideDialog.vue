@@ -23,6 +23,10 @@ const emit = defineEmits(["close", "changed"]);
 const proj = inject("project", null);
 
 const step = ref(1);
+function goStep(n) {
+  if (n === 1) step.value = 1;
+  else if ((n === 2 || n === 3) && installed.value.length) step.value = n;
+}
 const items = ref([]);
 const loading = ref(false);
 const running = ref({});
@@ -240,33 +244,71 @@ watch(
     <div class="guide-body">
       <!-- 步骤条 -->
       <nav class="stepper" aria-label="配置步骤">
-        <button class="st" :class="{ on: step === 1, done: installed.length > 0 }" @click="step = 1">
-          <span class="st-no">
-            <span v-if="installed.length > 0" class="material-symbols-rounded">check</span>
-            <template v-else>1</template>
-          </span>
-          检测 CLI
-        </button>
-        <span class="st-line" aria-hidden="true"></span>
-        <button
-          class="st"
-          :class="{ on: step === 2, done: installed.length > 0 && installed.every((x) => x.auth_state === 'ok') }"
-          @click="installed.length && (step = 2)"
+        <m3e-button-group
+          class="st-group"
+          variant="connected"
+          size="small"
+          aria-label="配置步骤"
+          @change="goStep(Number($event.target.dataset.step))"
         >
-          <span class="st-no">
-            <span v-if="installed.length > 0 && installed.every((x) => x.auth_state === 'ok')" class="material-symbols-rounded">check</span>
-            <template v-else>2</template>
-          </span>
-          登录与连接
-        </button>
-        <span class="st-line" aria-hidden="true"></span>
-        <button class="st" :class="{ on: step === 3, done: readyCount > 0 }" @click="installed.length && (step = 3)">
-          <span class="st-no">
-            <span v-if="readyCount > 0" class="material-symbols-rounded">check</span>
-            <template v-else>3</template>
-          </span>
-          安全自检
-        </button>
+          <m3e-button
+            variant="tonal"
+            size="small"
+            toggle
+            data-step="1"
+            :selected="step === 1"
+            :aria-label="`第 1 步：检测 CLI${installed.length > 0 ? '（已完成）' : ''}`"
+          >
+            <span
+              slot="icon"
+              class="st-no"
+              :class="{ done: installed.length > 0 }"
+              aria-hidden="true"
+            >
+              <span v-if="installed.length > 0" class="material-symbols-rounded">check</span>
+              <template v-else>1</template>
+            </span>
+            检测 CLI
+          </m3e-button>
+          <m3e-button
+            variant="tonal"
+            size="small"
+            toggle
+            data-step="2"
+            :selected="step === 2"
+            :disabled="!installed.length"
+            :aria-label="`第 2 步：登录与连接${installed.length > 0 && installed.every((x) => x.auth_state === 'ok') ? '（已完成）' : ''}`"
+          >
+            <span
+              slot="icon"
+              class="st-no"
+              :class="{ done: installed.length > 0 && installed.every((x) => x.auth_state === 'ok') }"
+              aria-hidden="true"
+            >
+              <span
+                v-if="installed.length > 0 && installed.every((x) => x.auth_state === 'ok')"
+                class="material-symbols-rounded"
+              >check</span>
+              <template v-else>2</template>
+            </span>
+            登录与连接
+          </m3e-button>
+          <m3e-button
+            variant="tonal"
+            size="small"
+            toggle
+            data-step="3"
+            :selected="step === 3"
+            :disabled="!installed.length"
+            :aria-label="`第 3 步：安全自检${readyCount > 0 ? '（已完成）' : ''}`"
+          >
+            <span slot="icon" class="st-no" :class="{ done: readyCount > 0 }" aria-hidden="true">
+              <span v-if="readyCount > 0" class="material-symbols-rounded">check</span>
+              <template v-else>3</template>
+            </span>
+            安全自检
+          </m3e-button>
+        </m3e-button-group>
       </nav>
 
       <p v-if="loading" class="quiet">正在检查本机 CLI…</p>
@@ -569,34 +611,18 @@ watch(
 .stepper {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-wrap: nowrap;
+  min-width: 0;
 }
 
-.st {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: none;
-  background: transparent;
-  padding: 4px 8px;
-  border-radius: var(--r-full);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  color: var(--on-surface-variant);
-  white-space: nowrap;
-}
-
-.st.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-  font-weight: 600;
-}
-
-.st.done .st-no {
-  background: var(--primary);
-  color: var(--on-primary);
+.st-group {
+  flex: 1;
+  min-width: 0;
+  --m3e-button-height: 36px;
+  --m3e-button-label-text-size: 13px;
+  --m3e-button-label-text-line-height: 20px;
+  --m3e-button-label-text-weight: 500;
+  --m3e-button-padding-inline-start: 8px;
+  --m3e-button-padding-inline-end: 12px;
 }
 
 .st-no {
@@ -610,18 +636,16 @@ watch(
   background: var(--surface-container-highest);
   font-size: 11px;
   font-weight: 700;
+  line-height: 1;
 }
 
 .st-no .material-symbols-rounded {
   font-size: 15px;
 }
 
-.st-line {
-  flex: 1;
-  min-width: 12px;
-  height: 2px;
-  border-radius: var(--r-full);
-  background: var(--outline-variant);
+.st-no.done {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 
 .step-body {
