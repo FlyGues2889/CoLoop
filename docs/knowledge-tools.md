@@ -74,6 +74,30 @@
 - 带 MCP 创建会话失败时，退回空列表重试一次，避免任务卡死。
 - 续聊路径（`src-tauri/src/session.rs`）也创建 ACP 会话，需要与派发路径使用同一份 MCP 列表；`session/load` 不重建会话时不重复注入。
 
+## 实现落点
+
+| 位置 | 改动 |
+|---|---|
+| `crates/coloop-core/src/integrations.rs`（新增） | `detect_machine()` 扫描四家配置并按名称合并；`render_section()` 生成知识库段落；`materialize_skills()` 复制启用的 Skill（逐文件比对、幂等）；`session_mcp_servers()` 按白名单生成 ACP `McpServer`，需要 `env` 时现场读取原配置；解析失败记 warning |
+| `crates/coloop-core/src/knowledge.rs` | `write_prompt_file_for` / `render_markdown_scoped` 在规范、共识之后追加工具指向段并调用 `materialize_skills`；没有知识条目但存在工具指向时也要写出文件；函数签名不变 |
+| `crates/coloop-core/src/runner.rs` | 建会话时把启用的 MCP 放进 `NewSessionRequest.mcp_servers`；自检全拒绝模式跳过；带 MCP 建会话失败退回空列表重试一次 |
+| `src-tauri/src/session.rs` | 继续会话新建 ACP 会话时复用同一份 MCP 列表，失败回退与派发路径一致 |
+| `crates/coloop-core/src/policy.rs` | 新增 `is_tool_file` 一类的只读判定，放行 `.project-os/skills/**`；与 `knowledge.md` 混读其它 `.project-os` 文件仍拒绝 |
+| `crates/coloop-core/src/runner.rs`、`src-tauri/src/session.rs` | 板块沙箱校验对 `.project-os/skills/**` 同步例外 |
+| `crates/coloop-core/src/gitops.rs` | `EPHEMERAL_PATHS` / 临时路径规则支持前缀匹配 `.project-os/skills/`，不进提交、不算改动、清理 worktree 时移除 |
+
+复制 Skill 前校验目录名只含常规路径段，拒绝 `..`、绝对路径和符号链接逃逸；源目录缺失只记 warning。
+
+## 验收清单
+
+1. 四家配置各放一份 fixture，缺失或 JSON/YAML 损坏时其余来源仍正常解析，只出现 warning。
+2. 同名 MCP 或 Skill 合并为一条，可用 Agent 列表完整；渲染结果不含 `env`、`header` 等密钥值。
+3. 未提供 `.project-os/integrations.json` 时只生成指向说明，不复制 Skill、不注入 MCP。
+4. 开启白名单后，Skill 出现在 `.project-os/skills/<name>/`，二次渲染不重复写；知识库无规范/共识时仍写出文件。
+5. Agent 只读访问 `.project-os/skills/**` 放行，读取 `.project-os/policy.json` 仍拒绝；板块任务同样能读 Skill，但不能写 Skill 目录。
+6. `git status` 不把复制的 Skill 和 `knowledge.md` 当成任务改动。
+7. 白名单为空或自检模式下 `mcp_servers` 为空；带 MCP 建会话失败时以空列表重试成功。
+
 ## 测试要点
 
 配置解析用临时目录 fixture，不依赖真实 home：
