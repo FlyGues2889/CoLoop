@@ -1,5 +1,96 @@
 [
   {
+    "id": "t-96bb6902",
+    "title": "按照引用内容做",
+    "goal": "按照引用内容做",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [],
+      "raw": "[]",
+      "at": 1797825215
+    },
+    "status": "running",
+    "created_at": 1797825206,
+    "updated_at": 1797825230,
+    "session_id": "a5d413be-8795-4533-a428-c44eb83d1ce3",
+    "branch": "task/general/t-96bb6902",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96bb6902",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [
+      "t-96b36d81"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-96b9c91f",
+    "title": "引用认为菜单项的文字溢出了，同时检查项目其它卡片和菜单，一并…",
+    "goal": "引用认为菜单项的文字溢出了，同时检查项目其它卡片和菜单，一并修复",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "src-assets",
+    "sectors": [
+      "src-assets",
+      "src-components"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "src-assets",
+        "src-components"
+      ],
+      "raw": "[\"src-assets\",\"src-components\"]",
+      "at": 1797825146
+    },
+    "status": "review",
+    "created_at": 1797825138,
+    "updated_at": 1797825838,
+    "session_id": "60e41f8d-00b9-406e-827a-f8bc37acaa13",
+    "branch": "task/src-assets/t-96b9c91f",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96b9c91f",
+    "note": "已提交 12 个改动文件到 task/src-assets/t-96b9c91f；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96b9c91f",
+    "last_reply": "修好了。\n\n引用任务菜单文字溢出的原因是：m3e 菜单项的 `.wrapper` 宽度默认是 `auto`，长标题会把整个菜单项撑出菜单边界，导致 `.ref-menu-title` 无法出现省略号。现在为菜单显式指定宽度，并把 `.ref-menu-main` 改为可收缩的 `flex: 1 1 0; width: 0; min-width: 0`，标题会正常显示省略号。\n\n同时检查并修复了其它几处同类隐患：\n- 项目页分支列表的行内元素在窄宽度下会挤压、溢出，已把分支名改为可省略并在 hover 显示全名；分组名也同样处理。\n- 板块详情弹窗的路径、未提交文件、任务分支名、时间线文件改为可断行，键值网格改为 `minmax(0, 1fr)` 防止长路径撑破弹窗。\n- Agent 卡片诊断文案、引导弹窗里的登录命令和路径、合并冲突弹窗的文件列表、快照对比条目、设置页元信息、AppDialog 标题和副标题均增加长文本换行和省略保护。\n- 地图板块卡片元信息文字溢出时改为显示省略号，活动页板块标签限制最大宽度。",
+    "last_error": null,
+    "changed_files": [
+      ".project-os/policy.json",
+      "src/components/ActivityView.vue",
+      "src/components/AgentsView.vue",
+      "src/components/AppDialog.vue",
+      "src/components/MapSnapshotDialog.vue",
+      "src/components/MergeDirtyDialog.vue",
+      "src/components/MetaList.vue",
+      "src/components/ProjectsView.vue",
+      "src/components/SectorCard.vue",
+      "src/components/SectorDetailDialog.vue",
+      "src/components/SetupGuideDialog.vue",
+      "src/components/TasksView.vue"
+    ],
+    "refs": [
+      "t-96b028c9"
+    ],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「引用认为菜单项的文字溢出了，同时检查项目其它卡片和菜单，一并…」完成：引用认为菜单项的文字溢出了，同时检查项目其它卡片和菜单，一并修复",
+      "kind": "norm",
+      "at": 1797825838
+    }
+  },
+  {
     "id": "t-96b36d81",
     "title": "目前任务分支的存储占用成本过高，有什么办法能在保证工作效率的…",
     "goal": "目前任务分支的存储占用成本过高，有什么办法能在保证工作效率的情况下极大减少存储？",
@@ -13,19 +104,23 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "running",
+    "status": "completed",
     "created_at": 1797824815,
-    "updated_at": 1797824820,
+    "updated_at": 1797825181,
     "session_id": "afb8ba1c-ef34-4323-badb-60bd53685306",
     "branch": null,
     "worktree": null,
-    "note": "询问任务：只读回答，不修改文件、不涉及板块，不建任务分支",
-    "last_reply": null,
+    "note": "询问任务：只读回答，不修改文件、不涉及板块；已手动标记完成",
+    "last_reply": "先说结论：在 Coloop 的存储占用中，git 分支和 worktree 工作树本身几乎不占空间；占用最大的是 Rust 的 `target` 构建产物。实测项目目录 30.5 GB 中约 30.1 GB（98.8%）是 5 份各自独立的 target；现在看似每个任务分支都会各存一份构建结果，这只是当前尚未发生、但随时可能出现的问题。\n\n**实测占用**\n\n| 位置 | 大小 | 说明 |\n|---|---:|---|\n| `src-tauri\\target` | 23.6 GB | debug 21.2（incremental 9.6、deps 8.2、build 1.2）；release 2.5 |\n| `crates\\coloop-core\\target` | 2.1 GB | 与 src-tauri 各自编译同一批依赖 |\n| `crates\\coloop-cli\\target` | 2.0 GB | 同上，第三份 |\n| `probe` | 2.6 GB | 两个 target 2.3 GB，`.gitignore` 里标注为一次性探针、可删 |\n| `node_modules`、`dist`、`.git` | 0.14、0.007、0.005 GB | 可以忽略 |\n| `Coloop.worktrees` | 约 2 MB | 仅 `t-96b028c9` 登记在工作树；`t-92880acc` 只剩一个指向主仓库 `node_modules` 的 junction，另有两个空目录 |\n\n另外，`%LOCALAPPDATA%\\CoLoop` 占用 0.4 GB（旧备份 281 MB、`audit.db` 122 MB）；`E:\\.pnpm-store` 占用 4.1 GB，是跨项目共享的 pnpm 仓库。\n\n**为什么会觉得任务分支占用高**\n- 每个任务 worktree 只从主仓库检出约 2 MB 源码，`target`、`node_modules` 都在忽略列表里，不会被继承。\n- 一旦有人在某个 worktree 里运行 `cargo build / tauri dev / cargo test`，cargo 会在该 worktree 下新建一份 target；debug 那一份就是 21 GB 级别，几个任务并行运行时占用会直接翻倍。\n- 前端依赖相对便宜：pnpm store 在 `E:\\.pnpm-store`，和 worktree 同在 E 盘，`pnpm install` 走硬链接，实际新增磁盘占用很小；也可以像 `t-92880acc` 那样直接给 worktree 建 `node_modules` junction（目录联接），使其指向主仓库。\n- Windows 上 `git worktree remove` 被占用时会删不掉，代码里是“摘离分支、保留目录”，残留的 `t-92880acc`、`t-93903486`、`t-93999a79` 就是这样来的。\n\n**立刻能回收（不改工作流，约 30 GB）**\n\n```powershell\nRemove-Item -Recurse -Force E:\\demo\\tauri\\Coloop\\src-tauri\\target\nRemove-Item -Recurse -Force E:\\demo\\tauri\\Coloop\\crates\\coloop-core\\target\nRemove-Item -Recurse -Force E:\\demo\\tauri\\Coloop\\crates\\coloop-cli\\target\nRemove-Item -Recurse -Force E:\\demo\\tauri\\Coloop\\probe\\mxc-rs\\target, E:\\demo\\tauri\\Coloop\\probe\\p1-acp\\target\n\n# 先只删 junction 本身，避免递归误伤主仓库 node_modules\ncmd /c rmdir \"E:\\demo\\tauri\\Coloop.worktrees\\t-92880acc\\node_modules\"\nRemove-Item -Recurse -Force E:\\demo\\tauri\\Coloop.worktrees\\t-92880acc, E:\\demo\\tauri\\Coloop.worktrees\\t-93903486, E:\\demo\\tauri\\Coloop.worktrees\\t-93999a79\n\n# 可选\nRemove-Item -Recurse -Force \"$env:LOCALAPPDATA\\CoLoop\\backups\"\n```\n\n删完之后仓库里只剩约 160 MB（node_modules 加源码）；代价只是下一次构建时冷编译一次。E 盘剩余空间会从 45 GB 回到 75 GB 左右。\n\n**长期方案：让主仓库和所有任务分支共用一份构建缓存**\n\n1. **共享 Cargo target 目录**。在仓库根目录提交 `.cargo/config.toml`，worktree 会自动继承，主仓库、三个 crate、所有任务分支共用同一份依赖编译结果：\n   ```toml\n   [build]\n   target-dir = \"E:/demo/tauri/Coloop.target\"\n   ```\n   同时给三个 Cargo 清单共用这一份 target 后，`coloop-core`、`coloop-cli`、`src-tauri` 就不必各自再编译一遍相同的依赖。\n2. **缩小单份 target 体积**。目前 `debug` 占 21.2 GB，很大一部分来自全量调试信息和 incremental。可以加以下配置：\n   ```toml\n   [profile.dev]\n   debug = \"line-tables-only\"\n\n   [profile.dev.package.\"*\"]\n   debug = 0\n   ```\n   任务分支的门禁和测试命令加上 `CARGO_INCREMENTAL=0`（主仓库手动开发时仍可保留 incremental），并定期清掉 `target\\debug\\incremental` 里积累的旧会话（现在有 12 个以上、共 9.6 GB）。release 只在打包时生成，打包完就删。\n3. **前端依赖不复制**。worktree 里如果没改 `package.json` 或 `pnpm-lock.yaml`，建一个 `node_modules` junction 指向主仓库（零磁盘占用），必要时 `pnpm install --offline` 走 E 盘 pnpm store 的硬链接，实际增量很小。清理 worktree 时记得先用 `rmdir` 删 junction 本身。\n4. **清理残留目录**。合并、取消、终止之后，如果目录删不掉，也要把里面的产物清掉；应用启动时可以扫描一次 `<仓库>.worktrees` 下未登记在 `git worktree list` 的目录（现在已有 3 个残留）连同孤立的 junction 一起移除。共享 target 放在 worktree 外面之后，删 worktree 自然不会再留大文件。\n5. **两个小提醒**：共享 target 时，多个任务同时运行 `cargo` 会在目录锁上排队，而门禁命令超时目前是 300 秒，冷编译时可能不够，建议适当调大；`audit.db` 也可以加个按时间清理加 VACUUM，不过它只有 122 MB，优先级最低。\n\n这么做的预期是：仓库稳定在个位数 GB（主要取决于共享 target 保留调试信息多少），每个新任务分支的边际磁盘成本约为 2 MB 源码加硬链接，构建速度只受第一次冷编译影响，之后所有任务共享依赖缓存。以上都是只读检查，没有改动任何文件。",
     "last_error": null,
     "changed_files": [],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「目前任务分支的存储占用成本过高，有什么办法能在保证工作效率的…」完成：目前任务分支的存储占用成本过高，有什么办法能在保证工作效率的情况下极大减少存储？",
+      "kind": "norm",
+      "at": 1797825181
+    }
   },
   {
     "id": "t-96b028c9",
@@ -41,13 +136,13 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "review",
+    "status": "merged",
     "created_at": 1797824463,
-    "updated_at": 1797825034,
+    "updated_at": 1797825066,
     "session_id": "d266cb0f-8d0e-4d9e-92e6-576298849321",
     "branch": "task/general/t-96b028c9",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-96b028c9",
-    "note": "已提交 2 个改动文件到 task/general/t-96b028c9；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-96b028c9",
+    "note": "已合并 task/general/t-96b028c9 到 main（42c6d09）",
     "last_reply": "改好了。\n\n- 我查看了主分支，发现弹窗左列的 segmented 列表项用的是 `--surface`，右列 `.form-card` 用的是 `--surface-container`，所以两边颜色不一致；现在已把右列卡片背景改成 `var(--surface)`，新建和编辑弹窗现在共用这套样式。\n- “引用之前的任务”菜单里，原来显示的任务状态文字已去掉，改成 `StatusChip` 状态图标，大小 16px，放在菜单项的 `trailing-icon` 插槽里，颜色沿用各状态的语义色，悬停时仍可看到状态名称。\n- 另外给 `.ref-menu-main` 补了 `flex: 1 1 auto`，确保状态图标固定靠右对齐。\n\n已用 Vite 构建验证通过，临时目录和目录联接已清理。",
     "last_error": null,
     "changed_files": [
