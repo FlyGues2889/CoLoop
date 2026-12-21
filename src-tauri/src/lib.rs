@@ -22,6 +22,7 @@ use coloop_core::gitops::{
     worktree_remove_force, CommitOutcome, MergePlan, MergeResult, PrecheckResult, StashOutcome,
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
+use coloop_core::integrations;
 use coloop_core::memory::{self, MemoryPatch, ProjectMemory};
 use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
@@ -472,6 +473,11 @@ async fn dispatch_to_agent(
             ask_handler: Some(ask_handler),
             on_event,
             sector_scopes,
+            mcp_servers: if read_only {
+                Vec::new()
+            } else {
+                integrations::session_mcp_servers(policy_root)
+            },
         },
         resume,
         cancel,
@@ -1396,6 +1402,7 @@ async fn task_propose(
         ask_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        mcp_servers: vec![],
     })
     .await;
     let raw = outcome.assistant_text.trim().to_string();

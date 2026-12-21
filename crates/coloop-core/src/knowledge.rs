@@ -172,12 +172,22 @@ pub fn prompt_instruction() -> String {
     )
 }
 
-/// 知识库 Markdown 全文（保留条目原有换行）；没有条目时返回 None。
+/// 知识库 Markdown 全文（保留条目原有换行）；没有条目也没有工具指向时返回 None。
 /// `scope = Some(ids)` 时只注入全项目通用条目 + 这些板块的约定；`names` 为板块 id → 显示名。
 pub fn render_markdown_scoped(
     root: &Path,
     scope: Option<&[String]>,
     names: &std::collections::BTreeMap<String, String>,
+) -> Option<String> {
+    let tools = crate::integrations::render_section_for(root, root);
+    render_markdown_with_tools(root, scope, names, tools)
+}
+
+fn render_markdown_with_tools(
+    root: &Path,
+    scope: Option<&[String]>,
+    names: &std::collections::BTreeMap<String, String>,
+    tools: Option<String>,
 ) -> Option<String> {
     let items = load_knowledge(root);
     let in_scope = |it: &KnowledgeItem| -> bool {
@@ -250,6 +260,10 @@ pub fn render_markdown_scoped(
             }
         }
     }
+    if let Some(sec) = tools {
+        any = true;
+        body.push_str(&sec);
+    }
     if !any {
         return None;
     }
@@ -262,7 +276,7 @@ pub fn render_markdown(root: &Path) -> Option<String> {
 }
 
 /// 把知识库写进 Agent 的工作区：正文取自 `source`（主仓库），文件落在 `workspace`。
-/// 没有条目时不写文件，并清掉工作区里的旧文件；返回写入的路径。
+/// 没有条目也没有工具指向时不写文件，并清掉工作区里的旧文件；返回写入的路径。
 pub fn write_prompt_file(source: &Path, workspace: &Path) -> Result<Option<PathBuf>, String> {
     write_prompt_file_for(source, workspace, None, &std::collections::BTreeMap::new())
 }
@@ -275,7 +289,8 @@ pub fn write_prompt_file_for(
     names: &std::collections::BTreeMap<String, String>,
 ) -> Result<Option<PathBuf>, String> {
     let path = workspace.join(PROMPT_FILE);
-    let Some(md) = render_markdown_scoped(source, scope, names) else {
+    let tools = crate::integrations::render_section_for(source, workspace);
+    let Some(md) = render_markdown_with_tools(source, scope, names, tools) else {
         let _ = std::fs::remove_file(&path);
         return Ok(None);
     };
@@ -401,6 +416,24 @@ mod tests {
         // 任务确认自动关联板块
         let list2 = confirm_from_task_sector(&root, "t-9", "新约定", "consensus", Some("src-tauri".into())).unwrap();
         assert_eq!(list2[0].sector_id.as_deref(), Some("src-tauri"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tool_section_writes_file_without_knowledge_items() {
+        let root = std::env::temp_dir().join(format!("coloop-kb-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let tools = Some("\n## 本机 MCP 与 Skill\n\n- `demo`：stdio\n".to_string());
+        let md = render_markdown_with_tools(&root, None, &std::collections::BTreeMap::new(), tools)
+            .expect("只有工具指向时也应生成正文");
+        assert!(md.contains("## 本机 MCP 与 Skill"));
+        assert!(md.contains("`demo`"));
+        let ws = root.join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let written = write_prompt_file(&root, &ws);
+        // 真实机器上未配置 integrations.json 且可能没有检测到任何工具：两种情况都不应报错
+        assert!(written.is_ok());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

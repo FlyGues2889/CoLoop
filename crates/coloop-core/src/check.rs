@@ -258,6 +258,7 @@ async fn probe_once(
         ask_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        mcp_servers: vec![],
     })
     .await
 }

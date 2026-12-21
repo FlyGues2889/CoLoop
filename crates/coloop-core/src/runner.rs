@@ -6,16 +6,18 @@
 
 use crate::agent::AgentId;
 use crate::audit::{AuditStore, VerdictRow};
+use crate::integrations::new_session_with_fallback;
 use crate::knowledge::is_prompt_file;
 use crate::policy::{
-    dangerous_reason, evaluate, path_in_scope, rel_to_workspace, PermissionInfo, Policy,
+    dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
+    Policy,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
-    ElicitationUrlCapabilities, InitializeRequest, NewSessionRequest, PromptRequest,
-    SessionNotification, SessionUpdate, TextContent,
+    ElicitationUrlCapabilities, InitializeRequest, McpServer, PromptRequest, SessionNotification,
+    SessionUpdate, TextContent,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, UntypedMessage};
 use serde::{Deserialize, Serialize};
@@ -120,6 +122,8 @@ pub struct RunRequest {
     pub on_event: Option<EventHandler>,
     /// 板块沙箱：非空时，工具请求的相对路径必须落在这些板块目录之一内（"." = 根目录直属文件）
     pub sector_scopes: Vec<String>,
+    /// 项目白名单启用的 MCP 服务；自检模式不注入
+    pub mcp_servers: Vec<McpServer>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -391,6 +395,11 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
     let thought = req.thought.clone();
     let quiet = req.quiet;
     let ask_handler = req.ask_handler.clone();
+    let mcp_servers = if req.mode == PermissionMode::RejectAll {
+        Vec::new()
+    } else {
+        req.mcp_servers.clone()
+    };
 
     let fut = agent_client_protocol::Client
         .v1()
@@ -474,6 +483,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                     if !s.sector_scopes.is_empty() && !info.rel_paths.is_empty() {
                         let outside = info.rel_paths.iter().any(|rp| {
                             !is_prompt_file(rp)
+                                && !is_tool_file(rp)
                                 && !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp))
                         });
                         if outside {
@@ -614,10 +624,18 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
             );
             cx.send_request(init_req).block_task().await?;
 
-            let sess = cx
-                .send_request(NewSessionRequest::new(ws_conn.clone()))
-                .block_task()
-                .await?;
+            let (sess, mcp_fallback) = new_session_with_fallback(
+                ws_conn.clone(),
+                mcp_servers,
+                |r| {
+                    let cx = cx.clone();
+                    async move { cx.send_request(r).block_task().await }
+                },
+            )
+            .await?;
+            if mcp_fallback && !quiet {
+                eprintln!("[mcp] 带 MCP 创建会话失败，已改为空列表重试一次");
+            }
             {
                 let mut s = state_conn.lock().unwrap();
                 s.session_id = sess.session_id.0.to_string();

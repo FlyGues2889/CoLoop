@@ -261,7 +261,7 @@ fn collect_target_dirs(dir: &Path, depth: u32, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 清掉 worktree 里可再生的构建产物（本地 target 目录与 node_modules 联接），目录本身保留
+/// 清掉 worktree 里可再生的构建产物（本地 target 目录与 node_modules 联接）和任务临时文件，目录本身保留
 pub fn purge_worktree_artifacts(wt: &Path) -> bool {
     let mut changed = false;
     let nm = wt.join("node_modules");
@@ -274,6 +274,18 @@ pub fn purge_worktree_artifacts(wt: &Path) -> bool {
     collect_target_dirs(wt, 1, &mut targets);
     for t in targets {
         changed |= std::fs::remove_dir_all(&t).is_ok();
+    }
+    for rel in EPHEMERAL_PATHS {
+        let p = wt.join(rel);
+        if p.is_file() {
+            changed |= std::fs::remove_file(&p).is_ok();
+        }
+    }
+    for rel in EPHEMERAL_PREFIXES {
+        let p = wt.join(rel.trim_end_matches('/'));
+        if p.is_dir() {
+            changed |= std::fs::remove_dir_all(&p).is_ok();
+        }
     }
     changed
 }
@@ -332,10 +344,24 @@ pub struct CommitOutcome {
 
 /// CoLoop 自己生成的临时文件：只给 Agent 阅读，不进版本库，也不算改动
 pub const EPHEMERAL_PATHS: &[&str] = &[".project-os/knowledge.md"];
+/// 临时目录前缀：匹配前缀下的所有文件（复制的 Skill）
+pub const EPHEMERAL_PREFIXES: &[&str] = &[".project-os/skills/"];
 
 pub fn is_ephemeral(path: &str) -> bool {
     let n = norm_path(path).to_lowercase();
     EPHEMERAL_PATHS.iter().any(|e| n == *e)
+        || EPHEMERAL_PREFIXES.iter().any(|p| n.starts_with(p))
+}
+
+fn ephemeral_excludes() -> Vec<String> {
+    let mut out = Vec::new();
+    for e in EPHEMERAL_PATHS {
+        out.push(format!(":(exclude){e}"));
+    }
+    for p in EPHEMERAL_PREFIXES {
+        out.push(format!(":(exclude){}**", p));
+    }
+    out
 }
 
 /// 工作区未提交改动（相对路径）
@@ -519,9 +545,7 @@ pub fn rev_parse(root: &Path, rev: &str) -> Option<String> {
     if changed > 0 {
         // 临时文件留在工作区给 Agent 读，不提交进任务分支
         let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
-        for e in EPHEMERAL_PATHS {
-            add.push(format!(":(exclude){e}"));
-        }
+        add.extend(ephemeral_excludes());
         let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
         git_run(&wt, &add_refs)?;
         git_run(
@@ -658,9 +682,7 @@ pub fn abort_worktree_merge(wt: &Path) -> Result<(), String> {
 pub fn finalize_worktree_merge(wt: &Path) -> Result<(), String> {
     let wt = clean_root(wt);
     let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
-    for e in EPHEMERAL_PATHS {
-        add.push(format!(":(exclude){e}"));
-    }
+    add.extend(ephemeral_excludes());
     let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
     git_run(&wt, &add_refs)?;
     git_run(
@@ -1202,15 +1224,19 @@ mod tests {
         assert_eq!(branch_a, "task/src-web/t-aaaa");
         assert!(wt_a.exists());
         std::fs::write(wt_a.join("src/web/app.js"), "v2 by task a").unwrap();
-        // 派发时写给 Agent 的知识库文件：留在工作区，不进版本库
+        // 派发时写给 Agent 的知识库文件与复制的 Skill：留在工作区，不进版本库
         std::fs::create_dir_all(wt_a.join(".project-os")).unwrap();
         std::fs::write(wt_a.join(".project-os/knowledge.md"), "# 项目知识库").unwrap();
+        std::fs::create_dir_all(wt_a.join(".project-os/skills/demo")).unwrap();
+        std::fs::write(wt_a.join(".project-os/skills/demo/SKILL.md"), "demo skill").unwrap();
         let c = commit_task_worktree(&repo, &wt_a, &branch_a, "task a").unwrap();
         assert!(c.committed);
         assert_eq!(c.changed_files, 1);
         assert_eq!(c.ahead, 1);
         assert!(!c.files.iter().any(|f| f.contains("knowledge.md")));
+        assert!(!c.files.iter().any(|f| f.contains(".project-os/skills")));
         assert!(wt_a.join(".project-os/knowledge.md").exists());
+        assert!(wt_a.join(".project-os/skills/demo/SKILL.md").exists());
 
         // 任务 B：改 docs（与 A 不冲突）
         let (branch_b, wt_b) =
@@ -1347,6 +1373,8 @@ mod tests {
         std::fs::write(repo.join("newdir/sub/x.txt"), "x").unwrap();
         std::fs::create_dir_all(repo.join(".project-os")).unwrap();
         std::fs::write(repo.join(".project-os/knowledge.md"), "# 知识库").unwrap();
+        std::fs::create_dir_all(repo.join(".project-os/skills/demo")).unwrap();
+        std::fs::write(repo.join(".project-os/skills/demo/SKILL.md"), "demo").unwrap();
 
         let mut entries = dirty_entries(&repo);
         entries.sort_by(|a, b| a.path.cmp(&b.path));
@@ -1369,6 +1397,19 @@ mod tests {
         assert!(dirty_entries(&repo).is_empty(), "entries: {:?}", dirty_entries(&repo));
         assert!(dirty_paths(&repo).is_empty());
         assert!(is_clean(&repo));
+
+        assert!(!is_ephemeral(".project-os/skills"));
+        assert!(!is_ephemeral(".project-os/skills-evil/a.md"));
+        assert!(!is_ephemeral(".project-os/integrations.json"));
+        assert!(is_ephemeral(".project-os/skills/demo/SKILL.md"));
+        assert!(is_ephemeral(".project-os\\skills\\demo\\SKILL.md"));
+
+        // 清理 worktree 时一并移除临时文件，但保留 .project-os 其它文件
+        std::fs::write(repo.join(".project-os/policy.json"), "{}").unwrap();
+        assert!(purge_worktree_artifacts(&repo));
+        assert!(!repo.join(".project-os/knowledge.md").exists());
+        assert!(!repo.join(".project-os/skills").exists());
+        assert!(repo.join(".project-os/policy.json").exists());
 
         let _ = std::fs::remove_dir_all(repo.parent().unwrap());
     }
