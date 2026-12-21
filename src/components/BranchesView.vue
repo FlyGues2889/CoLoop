@@ -187,7 +187,7 @@ function branchItem(b) {
     goal,
     pill: branchPill(b),
     showPill: !!(b.current || b.isTask || t),
-    icon: b.current ? "radio_button_checked" : b.isTask ? "call_split" : "alt_route",
+    icon: b.current ? "done_all" : b.isTask ? "call_split" : "alt_route",
     time: b.time || t?.updated_at || 0,
     ahead: b.ahead || 0,
   };
@@ -356,7 +356,7 @@ const selBadge = computed(() => {
 const selTitleIcon = computed(() => {
   const s = sel.value;
   if (!s) return "alt_route";
-  if (s.kind === "branch") return s.ref.current ? "radio_button_checked" : s.ref.isTask ? "call_split" : "alt_route";
+  if (s.kind === "branch") return s.ref.current ? "done_all" : s.ref.isTask ? "call_split" : "alt_route";
   if (s.kind === "remote") return "cloud";
   if (s.kind === "tag") return "label";
   return statusOf(s.task.status).icon;
@@ -2125,7 +2125,6 @@ watch(
               syncBusy === "push" ? "progress_activity" : "arrow_upward"
             }}</span>
           </m3e-icon-button>
-          <span class="hdr-sep" aria-hidden="true"></span>
           <m3e-button
             variant="tonal"
             size="small"
@@ -2282,7 +2281,7 @@ watch(
                             title="更多操作"
                           >
                             <m3e-menu-trigger :for="menuId(it)">
-                              <span class="material-symbols-rounded" aria-hidden="true">more_horiz</span>
+                              <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
                             </m3e-menu-trigger>
                           </m3e-icon-button>
                         </span>

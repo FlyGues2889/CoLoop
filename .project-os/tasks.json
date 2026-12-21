@@ -1,5 +1,39 @@
 [
   {
+    "id": "t-97f9c1f7",
+    "title": "1. 关于新建和编辑任务弹窗： - 分类改为选择下拉菜单并入…",
+    "goal": "1. 关于新建和编辑任务弹窗：\n- 分类改为选择下拉菜单并入内容板块\n- 标题也改为html自制文本框\n- stepper上方的流程图标太大了，变小一点\n2. 筛选条件的按钮组中按钮改为未选中时候是text变体，选中状态改为tonal",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": null,
+    "sectors": [],
+    "sector_mode": "agent",
+    "sector_approved": false,
+    "proposal": {
+      "sectors": [
+        "src-components"
+      ],
+      "raw": "[\"src-components\"]",
+      "at": 1797847857
+    },
+    "status": "awaiting_approval",
+    "created_at": 1797846567,
+    "updated_at": 1797847857,
+    "session_id": null,
+    "branch": null,
+    "worktree": null,
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
     "id": "t-97d7eeef",
     "title": "我希望这个筛选按钮组和官方的原本样式一样，只是改一下选中颜色…",
     "goal": "我希望这个筛选按钮组和官方的原本样式一样，只是改一下选中颜色，不是你这样做",
@@ -116,13 +150,13 @@
       "raw": "[\"src-components\"]",
       "at": 1797842969
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797842947,
-    "updated_at": 1797844515,
+    "updated_at": 1797844569,
     "session_id": "24ec327e-f39f-4562-9fe7-ee8e6ff11064",
     "branch": "task/src-components/t-97c7cf21",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-97c7cf21",
-    "note": "已提交 3 个改动文件到 task/src-components/t-97c7cf21；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-97c7cf21",
+    "note": "已合并 task/src-components/t-97c7cf21 到 main（92e2e77）",
     "last_reply": "6 项都改完了，改动只涉及 `src/components/TasksView.vue` 和 `src/components/AppDialog.vue`。\n\n1. 分类步骤初次打开时看不到按钮组：根因是 `m3e-stepper` 在面板还没绑定时就完成了第一步选择；给 4 个 `m3e-step-panel` 绑上 `:active=\"taskStep === N\"` 后，面板初次打开就能正常显示。\n2. 弹窗宽高跳动：`AppDialog` 新增 `width`、`height` 强制固定尺寸，任务弹窗固定为 760×760，正文区在该尺寸内滚动。\n3. 标题改为 HTML 原生标签：弹窗标题用 `h2`，内容步骤和各分区的「标题 / 任务说明 / 验收标准 / 引用之前的任务 / 执行 Agent / 模型 / 思考强度 / 板块」改为 `h3`，并重置默认边距和字体。\n4. 自定义分类、板块切换时弹窗高度不再变化。\n5. 板块 chip 去掉分组底色块和自定义密度样式，平铺成一个正常横向换行视图。\n6. 分类图标字号从默认 24px 调到 18px。\n\n验证用的是无头 mock 跑真实页面，没有操作你的桌面鼠标：初始分类按钮组可见，各步骤弹窗均为 760×760，控制台无报错；临时探针文件和探针服务已清理。",
     "last_error": null,
     "changed_files": [
