@@ -6,13 +6,119 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" type="image/png" href="/appIcon.png" />
     <title>CoLoop</title>
+    <style>
+      /* 首帧加载器：内联在 HTML 里，不依赖任何 JS/CSS 模块；配色对齐 m3e-theme(#3f6e91) 生成的 surface / primary */
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: #f8f9fd;
+      }
+      .boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        /* 与 Vue 接管后的布局对齐：标题栏 40px + 侧栏 236px，加载器位置不跳动 */
+        box-sizing: border-box;
+        padding: 40px 0 0 236px;
+        background: #f8f9fd;
+      }
+      .boot-spinner {
+        width: 38px;
+        height: 38px;
+        border-radius: 14px;
+        background: #356385;
+        animation: boot-spin 2600ms linear infinite;
+      }
+      .boot-text {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+        font-size: 14px;
+        line-height: 20px;
+        letter-spacing: 0.02em;
+        color: #596067;
+        user-select: none;
+      }
+      @keyframes boot-spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-color-scheme: dark) {
+        html,
+        body,
+        .boot {
+          background: #0b0f11;
+        }
+        .boot-spinner {
+          background: #a9cae8;
+        }
+        .boot-text {
+          color: #a5acb3;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .boot-spinner {
+          animation-duration: 5200ms;
+        }
+      }
+    </style>
   </head>
 
   <body>
     <!-- 主题直接挂在 body 下：m3e-theme 会把背景与滚动条颜色写回 body -->
     <m3e-theme id="theme" color="#3f6e91">
-      <div id="app"></div>
+      <div id="app">
+        <div class="boot" role="status" aria-live="polite" aria-label="正在加载项目…">
+          <div class="boot-spinner" aria-hidden="true"></div>
+          <p class="boot-text">正在加载项目…</p>
+        </div>
+      </div>
     </m3e-theme>
+    <script>
+      /* 窗口以隐藏状态创建：这里同步唤出，不等 rAF / 定时器（隐藏窗口里它们可能被挂起）；
+         此时加载器 DOM 与内联样式已解析完，窗口亮起第一眼就是加载器 */
+      (function () {
+        var shown = false;
+        var timer = 0;
+        function reveal() {
+          if (shown) return true;
+          var internals = window.__TAURI_INTERNALS__;
+          if (!internals || typeof internals.invoke !== "function") return false;
+          shown = true;
+          try {
+            internals.invoke("app_ready").catch(function () {
+              shown = false;
+              retry();
+            });
+          } catch (_) {
+            shown = false;
+            return false;
+          }
+          return true;
+        }
+        function retry() {
+          if (timer) return;
+          var left = 120;
+          timer = setInterval(function () {
+            if (reveal() || --left <= 0) {
+              clearInterval(timer);
+              timer = 0;
+            }
+          }, 16);
+        }
+        if (!reveal()) retry();
+      })();
+    </script>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
