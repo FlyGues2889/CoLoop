@@ -2212,6 +2212,7 @@ watch(
               <div class="side-filter-row" role="toolbar" aria-label="筛选与排序">
                 <m3e-button-group
                   class="filter-group"
+                  variant="connected"
                   size="extra-small"
                   aria-label="按类别筛选引用"
                   @change="pickFilter($event.target.dataset.filter || filter)"
@@ -3540,6 +3541,18 @@ watch(
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
   --m3e-button-hero-icon-size: 18px;
+  --m3e-button-selected-container-color: var(--primary);
+  --m3e-button-selected-label-text-color: var(--on-primary);
+  --m3e-button-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-label-text-color: var(--on-primary);
+  --m3e-button-hover-selected-icon-color: var(--on-primary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
+  --m3e-button-focus-selected-label-text-color: var(--on-primary);
+  --m3e-button-focus-selected-icon-color: var(--on-primary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
+  --m3e-button-pressed-selected-icon-color: var(--on-primary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
 .side-filter-row m3e-button .material-symbols-rounded {
