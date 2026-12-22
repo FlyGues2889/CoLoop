@@ -651,15 +651,28 @@ fn handle_scope_request(
         .map(PathBuf::from)
         .filter(|w| w.is_dir())
         .unwrap_or_else(|| root.clone());
-    let paths = match scope_mcp::normalize_scope_request(&workspace, &req.paths) {
-        Ok(p) => p,
-        Err(e) => return scope_control_reply(false, e, &cancel.scopes()),
-    };
     let current = cancel.scopes();
+    let normalized = scope_mcp::normalize_scope_request(&workspace, &req.paths);
+    let paths = normalized.paths;
+    let rejected = normalized.rejected;
+    if paths.is_empty() {
+        let msg = if rejected.is_empty() {
+            "未提供有效的路径（paths 需要相对工作区根目录的目录或文件路径）".to_string()
+        } else {
+            format!("以下路径无法申请：{}", rejected.join("；"))
+        };
+        return scope_control_reply(false, msg, &current);
+    }
+    // 本次被忽略的申请（受保护路径 / 工作区外路径）：不影响有效路径继续走审批，同时告知 AI 和用户
+    let rejected_note = if rejected.is_empty() {
+        String::new()
+    } else {
+        format!("（以下路径不能申请，已忽略：{}）", rejected.join("；"))
+    };
     if current.is_empty() {
         return scope_control_reply(
             true,
-            "当前任务没有板块修改范围限制，不需要额外申请，可以直接在项目内工作。",
+            format!("当前任务没有板块修改范围限制，不需要额外申请，可以直接在项目内工作。{rejected_note}"),
             &current,
         );
     }
@@ -671,7 +684,7 @@ fn handle_scope_request(
         return scope_control_reply(
             true,
             format!(
-                "申请的路径已在当前允许修改范围内，无需额外申请。当前允许范围：{}。",
+                "申请的路径已在当前允许修改范围内，无需额外申请。当前允许范围：{}。{rejected_note}",
                 current.join("、")
             ),
             &current,
@@ -694,7 +707,7 @@ fn handle_scope_request(
         return scope_control_reply(
             true,
             format!(
-                "{}，本会话内可以直接修改这些路径，无需额外申请（本次不会改动任务的允许修改范围）。",
+                "{}，本会话内可以直接修改这些路径，无需额外申请（本次不会改动任务的允许修改范围）。{rejected_note}",
                 reason
             ),
             &current,
@@ -737,6 +750,7 @@ fn handle_scope_request(
         "taskId": req.task_id,
         "taskTitle": taskmeta::display_title(&task),
         "paths": needed,
+        "rejected": rejected,
         "reason": reason,
         "currentScopes": current,
         "timeoutSecs": timeout_secs,
@@ -776,7 +790,7 @@ fn handle_scope_request(
             scope_control_reply(
                 true,
                 format!(
-                    "用户已批准额外修改范围：{}。这些路径已加入本任务的允许修改范围（后续继续会话同样有效），当前允许范围：{}。现在可以继续修改这些路径。",
+                    "用户已批准额外修改范围：{}。这些路径已加入本任务的允许修改范围（后续继续会话同样有效），当前允许范围：{}。现在可以继续修改这些路径。{rejected_note}",
                     needed.join("、"),
                     all.join("、")
                 ),
@@ -787,7 +801,7 @@ fn handle_scope_request(
             gate.lock().unwrap().scope_pending.remove(&req_id);
             scope_control_reply(
                 false,
-                "用户拒绝了额外修改范围申请。请不要修改当前范围外的文件；继续在现有范围内完成，或向用户说明为什么需要这些路径后再次申请。",
+                format!("用户拒绝了额外修改范围申请。请不要修改当前范围外的文件；继续在现有范围内完成，或向用户说明为什么需要这些路径后再次申请。{rejected_note}"),
                 &current,
             )
         }
@@ -796,7 +810,7 @@ fn handle_scope_request(
             scope_control_reply(
                 false,
                 format!(
-                    "{} 秒内未收到用户决定，已自动拒绝额外修改范围申请。请不要修改当前范围外的文件。",
+                    "{} 秒内未收到用户决定，已自动拒绝额外修改范围申请。请不要修改当前范围外的文件。{rejected_note}",
                     timeout_secs
                 ),
                 &current,
@@ -804,7 +818,7 @@ fn handle_scope_request(
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             gate.lock().unwrap().scope_pending.remove(&req_id);
-            scope_control_reply(false, "申请已取消", &current)
+            scope_control_reply(false, format!("申请已取消{rejected_note}"), &current)
         }
     }
 }

@@ -70,6 +70,10 @@ function iconOf(p) {
         <span class="k">当前</span>
         <span class="v muted">{{ currentScopes.join("、") }}</span>
       </div>
+      <div v-if="req.rejected && req.rejected.length" class="line">
+        <span class="k">忽略</span>
+        <span class="v muted">{{ req.rejected.join("；") }}</span>
+      </div>
     </div>
 
     <template #actions>

@@ -63,18 +63,36 @@ pub fn server(
     control_token: &str,
     ask_timeout_secs: u64,
 ) -> McpServer {
-    let env = vec![
+    let mut env = vec![
         EnvVariable::new(ENV_CONTROL_ADDR, control_addr),
         EnvVariable::new(ENV_CONTROL_TOKEN, control_token),
         EnvVariable::new(ENV_PROJECT_ROOT, project_root.to_string_lossy().to_string()),
         EnvVariable::new(ENV_TASK_ID, task_id),
         EnvVariable::new(ENV_ASK_TIMEOUT, ask_timeout_secs.to_string()),
     ];
+    // 部分 Agent（如豆包 CLI）拉起 MCP 子进程时只传这里列出的环境变量，不继承父进程环境；
+    // Windows 缺 SystemRoot 时 Winsock 初始化失败（os error 10106），控制通道连不上、弹窗无法触发
+    for key in system_env_keys() {
+        if let Ok(v) = std::env::var(key) {
+            if !v.trim().is_empty() {
+                env.push(EnvVariable::new(*key, v));
+            }
+        }
+    }
     McpServer::Stdio(
         McpServerStdio::new(SERVER_NAME, exe)
             .args(vec![MCP_FLAG.to_string()])
             .env(env),
     )
+}
+
+/// 需要透传给 MCP 子进程的系统环境变量
+fn system_env_keys() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["SystemRoot", "windir", "SystemDrive"]
+    } else {
+        &[]
+    }
 }
 
 /// 任务书里的范围说明与申请方式
@@ -91,13 +109,19 @@ pub fn prompt_note(scopes: &[String]) -> String {
         .collect();
     format!(
         "注意：当前只允许修改这些范围内的文件：{}；范围外的访问会被拦截。\n\
-         如果完成任务确实需要修改范围外的文件，请调用 `{SERVER_NAME}` MCP 服务提供的 `{TOOL_NAME}` 工具申请额外修改范围：paths 传相对工作区根目录的目录或文件路径，reason 说明原因。用户批准后这些路径会加入本任务的允许修改范围，再继续修改；审批前不要直接尝试修改范围外的文件。",
+         如果完成任务确实需要修改范围外的文件，请调用 `{SERVER_NAME}` MCP 服务提供的 `{TOOL_NAME}` 工具申请额外修改范围：paths 传相对工作区根目录的目录或文件路径，reason 说明原因；`.project-os`、`.git`、`.codebuddy` 等受保护路径不能申请。用户批准后这些路径会加入本任务的允许修改范围，再继续修改；审批前不要直接尝试修改范围外的文件。",
         list.join("、")
     )
 }
 
-/// 把 AI 申请的路径规范化为相对工作区的范围项；拒绝工作区外路径与受保护目录
-pub fn normalize_scope_request(workspace: &Path, raw_paths: &[String]) -> Result<Vec<String>, String> {
+/// 规范化后的范围申请：可提交审批的路径，以及被忽略的路径（含原因）
+pub struct ScopeNormalizeResult {
+    pub paths: Vec<String>,
+    pub rejected: Vec<String>,
+}
+
+/// 把 AI 申请的路径规范化为相对工作区的范围项；工作区外路径与受保护目录记入 rejected，不进入申请列表
+pub fn normalize_scope_request(workspace: &Path, raw_paths: &[String]) -> ScopeNormalizeResult {
     let mut out: Vec<String> = Vec::new();
     let mut bad: Vec<String> = Vec::new();
     for raw in raw_paths {
@@ -129,13 +153,10 @@ pub fn normalize_scope_request(workspace: &Path, raw_paths: &[String]) -> Result
             out.push(rel);
         }
     }
-    if !bad.is_empty() {
-        return Err(format!("以下路径无法申请：{}", bad.join("；")));
+    ScopeNormalizeResult {
+        paths: out,
+        rejected: bad,
     }
-    if out.is_empty() {
-        return Err("未提供有效的路径（paths 需要相对工作区根目录的目录或文件路径）".to_string());
-    }
-    Ok(out)
 }
 
 /// 相对工作区路径（保留大小写以便展示）；工作区外返回 None
@@ -261,7 +282,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Value {
 pub fn tool_definition() -> Value {
     json!({
         "name": TOOL_NAME,
-        "description": "当前任务的允许修改范围之外还需要修改文件时，调用本工具向用户申请额外修改范围。用户批准后，申请的路径会加入本任务（含后续继续会话）的允许修改范围。审批通过前不要直接修改范围外的文件。",
+        "description": "当前任务的允许修改范围之外还需要修改文件时，调用本工具向用户申请额外修改范围。用户批准后，申请的路径会加入本任务（含后续继续会话）的允许修改范围。审批通过前不要直接修改范围外的文件。`.project-os`、`.git`、`.codebuddy` 等受保护路径不能申请（会被忽略）。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -374,15 +395,39 @@ mod tests {
                 "docs".to_string(),
                 ws.join("docs").to_string_lossy().to_string(),
             ],
-        )
-        .unwrap();
-        assert_eq!(ok, vec!["docs".to_string(), "README.md".to_string()]);
-        assert!(normalize_scope_request(&ws, &["../outside".to_string()]).is_err());
-        assert!(normalize_scope_request(&ws, &[".project-os".to_string()]).is_err());
-        assert!(normalize_scope_request(&ws, &[".git/config".to_string()]).is_err());
-        assert!(normalize_scope_request(&ws, &["  ".to_string()]).is_err());
-        assert_eq!(normalize_scope_request(&ws, &[".".to_string()]).unwrap(), vec![".".to_string()]);
+        );
+        assert_eq!(ok.paths, vec!["docs".to_string(), "README.md".to_string()]);
+        assert!(ok.rejected.is_empty());
+        let outside = normalize_scope_request(&ws, &["../outside".to_string()]);
+        assert!(outside.paths.is_empty());
+        assert_eq!(outside.rejected.len(), 1);
+        let protected = normalize_scope_request(&ws, &[".project-os".to_string()]);
+        assert!(protected.paths.is_empty());
+        assert!(protected.rejected[0].contains("受保护"));
+        assert!(normalize_scope_request(&ws, &[".git/config".to_string()]).paths.is_empty());
+        assert!(normalize_scope_request(&ws, &["  ".to_string()]).paths.is_empty());
+        assert_eq!(normalize_scope_request(&ws, &[".".to_string()]).paths, vec![".".to_string()]);
+        // 混合申请：有效路径继续走审批，受保护路径只记入忽略列表
+        let mixed = normalize_scope_request(&ws, &[".".to_string(), ".project-os".to_string()]);
+        assert_eq!(mixed.paths, vec![".".to_string()]);
+        assert_eq!(mixed.rejected.len(), 1);
         let _ = std::fs::remove_dir_all(&ws);
+    }
+
+    #[test]
+    fn server_passes_system_env_for_mcp_helper() {
+        let exe = std::env::current_exe().unwrap();
+        let root = std::env::temp_dir();
+        let srv = server(&exe, &root, "t-1", "127.0.0.1:1", "tok", 30);
+        let McpServer::Stdio(stdio) = srv else {
+            panic!("expected stdio server");
+        };
+        let keys: Vec<String> = stdio.env.iter().map(|e| e.name.clone()).collect();
+        assert!(keys.iter().any(|k| k == ENV_CONTROL_ADDR));
+        if cfg!(windows) {
+            // MCP 运行时可能不继承父进程环境；缺 SystemRoot 时 Winsock 初始化失败（os error 10106）
+            assert!(keys.iter().any(|k| k.eq_ignore_ascii_case("SystemRoot")));
+        }
     }
 
     #[test]
