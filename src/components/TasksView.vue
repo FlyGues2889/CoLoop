@@ -1871,8 +1871,8 @@ onUnmounted(() => {
           <div v-if="editing" class="task-form">
             <m3e-stepper class="task-stepper" :aria-label="editing._mode === 'edit' ? '编辑任务' : '新建任务'"
               @change.self="onTaskStepChange">
-              <m3e-step v-for="(s, i) in taskSteps" :key="s.id" :for="`task-step-${s.id}`"
-                :selected="taskStep === i" :completed="i < taskStep">
+              <m3e-step v-for="(s, i) in taskSteps" :key="s.id" :for="`task-step-${s.id}`" :selected="taskStep === i"
+                :completed="i < taskStep">
                 <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
                 {{ s.label }}
               </m3e-step>
@@ -1914,8 +1914,7 @@ onUnmounted(() => {
                     </div>
                     <div class="form-card-body">
                       <input class="form-input" type="text" aria-label="任务标题" autocomplete="off" spellcheck="false"
-                        :value="editing.title" placeholder="一句话说清要改什么"
-                        @input="editing.title = $event.target.value">
+                        :value="editing.title" placeholder="一句话说清要改什么" @input="editing.title = $event.target.value">
                       <span v-if="!(editing.title || '').trim()" class="fl-hint">留空时显示为 分类#ID</span>
                     </div>
                   </section>
@@ -2000,8 +1999,8 @@ onUnmounted(() => {
                       </span>
                       <h3 class="fl-title">模型</h3>
                       <span slot="supporting-text" class="fl-body">
-                        <m3e-dropdown label="模型" hide-label hide-subscript="always" :value="editing.model || DEFAULT_OPT"
-                          @change="setEditModel($event.target.value)">
+                        <m3e-dropdown label="模型" hide-label hide-subscript="always"
+                          :value="editing.model || DEFAULT_OPT" @change="setEditModel($event.target.value)">
                           <template v-if="editDdReady">
                             <m3e-option v-for="o in modelSelectOptions(editing.agent)" :key="o.value" :value="o.value"
                               :disabled="o.disabled">
@@ -2061,7 +2060,9 @@ onUnmounted(() => {
                         <div v-if="editing.sectorMode === 'fixed'" class="sector-atlas">
                           <div v-for="blk in sectorBlocks" :key="blk.key || 'singles'" class="sector-folder">
                             <div class="sector-folder-head">
-                              <span class="material-symbols-rounded" aria-hidden="true">{{ blk.type === 'group' ? 'folder' : 'folder_open' }}</span>
+                              <span class="material-symbols-rounded" aria-hidden="true">{{ blk.type === 'group' ?
+                                'folder' :
+                                'folder_open' }}</span>
                               <span class="sector-folder-name">{{ blk.type === 'group' ? blk.name : '独立板块' }}</span>
                               <span class="sector-folder-count">{{ blk.kids.length }}</span>
                             </div>
@@ -2282,57 +2283,25 @@ onUnmounted(() => {
           </div>
 
           <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
-            <m3e-button-group
-              class="filter-group"
-              variant="connected"
-              size="extra-small"
-              aria-label="按状态筛选任务"
-              @change="setFilter($event.target.dataset.filter || filter)"
-            >
-              <m3e-button
-                v-for="f in FILTERS"
-                :key="f"
-                :variant="filter === f ? 'tonal' : 'text'"
-                size="extra-small"
-                toggle
-                :data-filter="f"
-                :selected="filter === f"
-                :aria-label="`${filterLabel(f)} · ${countOf(f)}`"
-                :title="`${filterLabel(f)} · ${countOf(f)}`"
-              >
+            <m3e-button-group class="filter-group" variant="connected" size="extra-small" aria-label="按状态筛选任务"
+              @change="setFilter($event.target.dataset.filter || filter)">
+              <m3e-button v-for="f in FILTERS" :key="f" :variant="filter === f ? 'tonal' : 'text'" size="extra-small"
+                toggle :data-filter="f" :selected="filter === f" :aria-label="`${filterLabel(f)} · ${countOf(f)}`"
+                :title="`${filterLabel(f)} · ${countOf(f)}`">
                 <span class="material-symbols-rounded" aria-hidden="true">{{ filterIcon(f) }}</span>
               </m3e-button>
             </m3e-button-group>
-            <m3e-input-chip
-              v-if="sectorFilter"
-              class="sector-filter-chip"
-              variant="tonal"
-              removable
-              remove-label="清除板块筛选"
-              @remove="sectorFilter = ''; ensureSelectedVisible()"
-            >
+            <m3e-input-chip v-if="sectorFilter" class="sector-filter-chip" variant="tonal" removable
+              remove-label="清除板块筛选" @remove="sectorFilter = ''; ensureSelectedVisible()">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
               板块：{{ sectorName(sectorFilter) }}
             </m3e-input-chip>
             <span class="grow"></span>
-            <m3e-button-group
-              class="sort-group"
-              variant="connected"
-              size="extra-small"
-              aria-label="任务排序"
-              @change="setSort($event.target.dataset.sort || sortBy)"
-            >
-              <m3e-button
-                v-for="o in SORT_OPTIONS"
-                :key="o.value"
-                :variant="sortBy === o.value ? 'tonal' : 'text'"
-                size="extra-small"
-                toggle
-                :data-sort="o.value"
-                :selected="sortBy === o.value"
-                :aria-label="o.label"
-                :title="o.label"
-              >
+            <m3e-button-group class="sort-group" variant="connected" size="extra-small" aria-label="任务排序"
+              @change="setSort($event.target.dataset.sort || sortBy)">
+              <m3e-button v-for="o in SORT_OPTIONS" :key="o.value" :variant="sortBy === o.value ? 'tonal' : 'text'"
+                size="extra-small" toggle :data-sort="o.value" :selected="sortBy === o.value" :aria-label="o.label"
+                :title="o.label">
                 <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
               </m3e-button>
             </m3e-button-group>
@@ -2524,20 +2493,26 @@ onUnmounted(() => {
 
                 <!-- 概览：提示词 + Agent 信息 -->
                 <m3e-tab-panel id="task-tab-overview" class="detail-panel scroll-y">
-                  <div class="sec">
-                    <div class="flabel">提示词</div>
-                    <MarkdownView class="goal" :source="sel.goal" />
-                  </div>
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>
+                      提示词
+                    </m3e-list-item>
+                    <m3e-list-item>
+                      <MarkdownView class="goal" :source="sel.goal" />
+                    </m3e-list-item>
+                  </m3e-list>
 
-                  <div v-if="sel.acceptance.length" class="sec">
-                    <div class="flabel">验收标准</div>
-                    <label v-for="(a, i) in sel.acceptance" :key="i" class="acc-row" :class="{ done: a.done }"
+                  <m3e-list variant="segmented" v-if="sel.acceptance.length">
+                    <m3e-list-item>
+                      验收标准
+                    </m3e-list-item>
+                    <m3e-list-item v-for="(a, i) in sel.acceptance" :key="i" class="acc-row" :class="{ done: a.done }"
                       @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
                       <m3e-checkbox :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
                         @change="toggleAcceptance(sel, i)"></m3e-checkbox>
                       <MarkdownView class="atext" :source="a.text" inline :links="false" />
-                    </label>
-                  </div>
+                    </m3e-list-item>
+                  </m3e-list>
 
                   <div v-if="selRefs.length" class="sec">
                     <div class="flabel">引用任务（本任务完成后一并完成）</div>
@@ -2558,8 +2533,7 @@ onUnmounted(() => {
                       <span v-if="sel.resolved_by" class="rel-note">
                         已由任务 <span class="mono">#{{ sel.resolved_by }}</span> 一并完成
                       </span>
-                      <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
-                        @click="openTask(r)">
+                      <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item" @click="openTask(r)">
                         <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label" />
@@ -2675,23 +2649,27 @@ onUnmounted(() => {
                         }}
                       </span>
                     </div>
-                    <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented"
-                      class="task-branch-list" aria-label="分支与工作区">
+                    <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented" class="task-branch-list"
+                      aria-label="分支与工作区">
                       <m3e-list-item v-if="sel.branch" class="task-branch-item">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">call_split</span>
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                          aria-hidden="true">call_split</span>
                         <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
                         <span slot="supporting-text" class="task-branch-label">分支</span>
                       </m3e-list-item>
                       <m3e-list-item v-if="sel.worktree" class="task-branch-item">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">folder_open</span>
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                          aria-hidden="true">folder_open</span>
                         <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
                         <span slot="supporting-text" class="task-branch-label">Worktree</span>
                       </m3e-list-item>
                       <m3e-list-action v-if="sel.branch" class="task-branch-item task-branch-action"
                         @click="go('branches')">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">alt_route</span>
+                        <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                          aria-hidden="true">alt_route</span>
                         在分支页查看
-                        <span slot="trailing" class="material-symbols-rounded task-branch-go" aria-hidden="true">arrow_forward</span>
+                        <span slot="trailing" class="material-symbols-rounded task-branch-go"
+                          aria-hidden="true">arrow_forward</span>
                       </m3e-list-action>
                     </m3e-action-list>
                     <MetaList :items="selWorkMeta" label-width="72px" />
@@ -2785,11 +2763,8 @@ onUnmounted(() => {
                       <p v-if="selResult.outcome.error" class="err" style="margin: 0">
                         {{ selResult.outcome.error }}
                       </p>
-                      <MarkdownView
-                        v-if="selResult.outcome.assistant_text"
-                        class="answer"
-                        :source="selResult.outcome.assistant_text"
-                      />
+                      <MarkdownView v-if="selResult.outcome.assistant_text" class="answer"
+                        :source="selResult.outcome.assistant_text" />
                       <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
                       <div v-if="selResult.outcome.perms?.length" class="verdicts">
                         <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
@@ -3056,7 +3031,7 @@ onUnmounted(() => {
 .action-row {
   flex-wrap: wrap;
   gap: 8px;
-  margin:0.5rem 0;
+  margin: 0.5rem 0;
 }
 
 .answer.big {
@@ -4026,6 +4001,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   user-select: none;
   transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
 }
+
 .agent-radio-name {
   min-width: 0;
   overflow: hidden;
@@ -4297,7 +4273,7 @@ h3 .tk-cat .material-symbols-rounded {
   white-space: nowrap;
 }
 
-.tk-meta-line > span {
+.tk-meta-line>span {
   white-space: nowrap;
 }
 
