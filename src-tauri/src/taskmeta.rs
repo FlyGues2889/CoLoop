@@ -242,10 +242,20 @@ pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
         .collect()
 }
 
-/// 合并前的测试门禁检查：未配置、未运行、未通过或结果对应旧提交时都返回拒绝原因
-pub fn gate_block_reason(root: &Path, task: &Task, branch: &str) -> Option<String> {
+/// 合并前的测试门禁检查：
+/// - 未配置检查 / 测试命令时，`allow_unconfigured` 为 false 则拒绝（前端展示警告弹窗后可为 true 放行）；
+/// - 已配置命令时，未运行、未通过或结果对应旧提交一律拒绝，不受 `allow_unconfigured` 影响。
+pub fn gate_block_reason(
+    root: &Path,
+    task: &Task,
+    branch: &str,
+    allow_unconfigured: bool,
+) -> Option<String> {
     let cfg = gate::load_config(root);
     if !cfg.is_configured() {
+        if allow_unconfigured {
+            return None;
+        }
         return Some(
             "测试门禁未配置：请先在分支详情配置检查 / 测试命令，运行通过后再合并".to_string(),
         );
@@ -398,8 +408,23 @@ mod tests {
             title: "x".into(),
             ..Default::default()
         };
-        let reason = gate_block_reason(&root, &t, "main").expect("未配置门禁应拒绝合并");
+        let reason = gate_block_reason(&root, &t, "main", false).expect("未配置且未确认应拒绝合并");
         assert!(reason.contains("未配置"), "reason: {reason}");
+        assert!(
+            gate_block_reason(&root, &t, "main", true).is_none(),
+            "用户确认后未配置应允许合并"
+        );
+
+        // 已配置命令后：即使确认跳过“未配置”，也必须在合并前运行并通过门禁
+        std::fs::create_dir_all(root.join(".project-os")).unwrap();
+        std::fs::write(
+            root.join(".project-os").join("gates.json"),
+            r#"{"test_command":"echo ok","lint_command":""}"#,
+        )
+        .unwrap();
+        let reason =
+            gate_block_reason(&root, &t, "main", true).expect("已配置但未运行时即使确认也应拒绝");
+        assert!(reason.contains("尚未运行"), "reason: {reason}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

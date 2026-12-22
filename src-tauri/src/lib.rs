@@ -2540,6 +2540,9 @@ struct MergeOpt {
     dirty_action: Option<String>,
     #[serde(default)]
     commit_message: Option<String>,
+    /// 未配置测试门禁时，用户已在警告弹窗确认“仍然合并”
+    #[serde(default)]
+    allow_unconfigured_gate: bool,
 }
 
 /// 主工作区脏改动与分支改动重叠时的结构化阻断信息
@@ -2684,10 +2687,13 @@ async fn task_merge(
         if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, &t) {
             return Err(reason.into());
         }
-        // 测试门禁：未配置、未运行、未通过或结果过期一律拒绝合并（无改动分支同样要过门禁）
-        if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
+        // 测试门禁：未配置时须前端确认（allow_unconfigured_gate）后才放行；已配置时未运行、未通过或过期一律拒绝
+        if let Some(reason) =
+            taskmeta::gate_block_reason(&root_p, &t, &branch, opt.allow_unconfigured_gate)
+        {
             return Err(reason.into());
         }
+        let skipped_gate = !gate::load_config(&root_p).is_configured();
 
         // 合并前先把 CoLoop 自己的状态文件提交掉
         let _left = commit_state_files(&root_p, &t.id)?;
@@ -2701,6 +2707,9 @@ async fn task_merge(
         let cleanup_note = cleanup_merged_branch(&root_p, &branch);
         if (m.already_merged || cleanup_note.contains("未能")) && !cleanup_note.is_empty() {
             m.message = format!("{}；{}", m.message, cleanup_note);
+        }
+        if skipped_gate {
+            m.message = format!("{}（测试门禁未配置，已确认跳过）", m.message);
         }
         t.status = "merged".to_string();
         t.worktree = None;
@@ -2826,11 +2835,18 @@ async fn branch_merge_run(
             if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, task) {
                 return Err(reason.into());
             }
-            // 测试门禁：未配置、未运行、未通过或结果过期一律拒绝合并
-            if let Some(reason) = taskmeta::gate_block_reason(&root_p, task, &branch) {
+            // 测试门禁：未配置时须前端确认（allow_unconfigured_gate）后才放行；已配置时未运行、未通过或过期一律拒绝
+            if let Some(reason) = taskmeta::gate_block_reason(
+                &root_p,
+                task,
+                &branch,
+                opt.allow_unconfigured_gate,
+            ) {
                 return Err(reason.into());
             }
         }
+        let skipped_gate =
+            branch_task.is_some() && !gate::load_config(&root_p).is_configured();
         let _left = commit_state_files(&root_p, &branch)?;
         let mut m = apply_merge_opt(&root_p, &branch, &format!("merge {branch}"), &opt)?;
 
@@ -2843,6 +2859,9 @@ async fn branch_merge_run(
         };
         if (m.already_merged || cleanup_note.contains("未能")) && !cleanup_note.is_empty() {
             m.message = format!("{}；{}", m.message, cleanup_note);
+        }
+        if skipped_gate {
+            m.message = format!("{}（测试门禁未配置，已确认跳过）", m.message);
         }
 
         let mut t = branch_task;

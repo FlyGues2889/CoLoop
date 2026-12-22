@@ -64,6 +64,8 @@ const merging = ref(null);
 const deleting = ref(null);
 const agents = ref([]);
 const mergeDlg = ref(null);
+/* 未配置测试门禁时合并前的警告确认 */
+const gateWarn = ref(null);
 const resolveStates = ref({});
 const resolveBusy = ref(false);
 const resolvePending = {};
@@ -858,11 +860,25 @@ async function refresh({ manual = false, recheck = false } = {}) {
 }
 
 /* ---------- 合并 / 删除 / 标记完成（原有后端命令） ---------- */
+async function gateConfiguredNow() {
+  try {
+    const c = await invoke("gate_config_get", { root: proj.root });
+    return !!(String(c?.test_command || "").trim() || String(c?.lint_command || "").trim());
+  } catch (_) {
+    return false;
+  }
+}
+
 async function mergeBranch(branch, opt = null) {
   if (merging.value || deleting.value) return;
   const reason = mergeBlockReason(branch);
   if (reason) {
     showError(reason);
+    return;
+  }
+  // 任务分支未配置验证命令：先弹警告确认，用户确认后带 allow_unconfigured_gate 继续
+  if (!opt?.allow_unconfigured_gate && taskFor(branch) && !(await gateConfiguredNow())) {
+    gateWarn.value = { branch, opt };
     return;
   }
   merging.value = branch;
@@ -887,6 +903,7 @@ async function mergeBranch(branch, opt = null) {
         branch,
         overlap: plan.overlap,
         other_dirty: otherDirtyOfPlan(plan),
+        allow_unconfigured_gate: !!opt?.allow_unconfigured_gate,
       };
       return;
     }
@@ -908,6 +925,7 @@ async function mergeBranch(branch, opt = null) {
         branch,
         overlap: block.overlap,
         other_dirty: block.other_dirty || [],
+        allow_unconfigured_gate: !!opt?.allow_unconfigured_gate,
       };
       if (opt) showError("主工作区改动有变化，请重新选择处理方式");
     } else {
@@ -922,7 +940,16 @@ function confirmMergeDirty(payload) {
   const dlg = mergeDlg.value;
   if (!dlg) return;
   mergeDlg.value = null;
-  mergeBranch(dlg.branch, payload);
+  const next = { ...(payload || {}) };
+  if (dlg.allow_unconfigured_gate) next.allow_unconfigured_gate = true;
+  mergeBranch(dlg.branch, next);
+}
+
+function confirmGateWarn() {
+  const w = gateWarn.value;
+  if (!w) return;
+  gateWarn.value = null;
+  mergeBranch(w.branch, { ...(w.opt || {}), allow_unconfigured_gate: true });
 }
 
 async function markCompleteBranch(branch) {
@@ -3372,6 +3399,33 @@ watch(
         <m3e-button variant="filled" :disabled="!resetDlg || resetDlg.busy || !isExtended" @click="submitReset">{{
           resetDlg?.busy ? "重置中…" : "Reset"
         }}</m3e-button>
+      </template>
+    </AppDialog>
+
+    <!-- 未配置测试门禁：警告确认后仍可合并 -->
+    <AppDialog
+      :open="!!gateWarn"
+      alert
+      dismissible
+      max-width="480px"
+      @close="gateWarn = null"
+    >
+      <template #header>
+        <div class="dlg-title">未配置测试门禁</div>
+        <div class="dlg-sub">{{ gateWarn?.branch || "" }}</div>
+      </template>
+      <p class="del-text">
+        当前项目尚未配置检查 / 测试命令，合并前不会自动运行验证。仍要合并到
+        {{ mainBranchName }} 吗？
+      </p>
+      <template #actions>
+        <m3e-button variant="text" @click="gateWarn = null">
+          <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+        </m3e-button>
+        <m3e-button variant="filled" @click="confirmGateWarn">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">merge</span>
+          <m3e-dialog-action return-value="merge">仍然合并</m3e-dialog-action>
+        </m3e-button>
       </template>
     </AppDialog>
 
