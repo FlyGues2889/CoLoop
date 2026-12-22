@@ -374,7 +374,7 @@ function sizeText(b) {
 }
 
 .sec-live {
-  color: var(--on-tertiary);
+  color: var(--tertiary);
   font-size: 11px;
   line-height: 18px;
 }
