@@ -2106,24 +2106,19 @@ onUnmounted(() => {
           <template #actions>
             <div class="dlg-foot-left grow">
               <label class="unattended-toggle" :class="{ on: !!(editing && editing.unattended) }">
-                <m3e-switch :checked="!!(editing && editing.unattended)" :disabled="savingNew" aria-label="无人值守模式"
-                  @change="toggleUnattended($event.target.checked)"></m3e-switch>
                 <span class="unattended-copy">
                   <span class="unattended-title">无人值守模式</span>
                   <span class="unattended-info material-symbols-rounded" role="img" aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
                     title="执行中默认允许所有操作，不再询问，直到任务完成">info</span>
                 </span>
+                <m3e-switch :checked="!!(editing && editing.unattended)" :disabled="savingNew" aria-label="无人值守模式"
+                  @change="toggleUnattended($event.target.checked)"></m3e-switch>
               </label>
               <span v-if="autosaveNote" class="tiny">{{ autosaveNote }}</span>
             </div>
-            <m3e-button variant="text" @click="cancelEdit">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
-              {{ editing && editing._mode === "edit" ? "取消" : "关闭" }}
-            </m3e-button>
-            <m3e-button v-if="taskStep > 0" variant="outlined" @click="setTaskStep(taskStep - 1)">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_back</span>
-              上一步
-            </m3e-button>
+            <m3e-icon-button v-if="taskStep > 0" variant="tonal" @click="setTaskStep(taskStep - 1)">
+              <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
+            </m3e-icon-button>
             <m3e-button v-if="taskStep < taskSteps.length - 1" variant="filled" @click="setTaskStep(taskStep + 1)">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
               下一步
@@ -3890,14 +3885,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .unattended-title {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
   color: var(--on-surface);
-}
-
-.unattended-toggle.on .unattended-title {
-  color: var(--primary);
 }
 
 .unattended-info {
