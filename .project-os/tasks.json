@@ -13,21 +13,30 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "running",
+    "status": "review",
     "created_at": 1797905891,
-    "updated_at": 1797905898,
+    "updated_at": 1797906735,
     "session_id": "9791cacf-ce85-44b6-a22a-413505b2398e",
     "branch": "task/general/t-9b8a1c7b",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b8a1c7b",
-    "note": null,
-    "last_reply": null,
+    "note": "已提交 4 个改动文件到 task/general/t-9b8a1c7b；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9b8a1c7b",
+    "last_reply": "问题根因已经定位并修复，代码在工作区，合并后重启应用即可生效。\n\n**根因：请求从未到达桌面端。** 豆包 CLI 拉起内置 MCP 子进程（`coloop --coloop-mcp`）时只传入 ACP 里声明的 `COLOOP_*` 几个环境变量，不继承父进程环境；Windows 缺 `SystemRoot` 导致 Winsock 初始化失败，`TcpStream::connect` 报 `os error 10106`（“连接 CoLoop 失败：无法加载或初始化请求的服务提供程序”），工具直接返回错误，弹窗自然不出现。审计库里有当时 AI 的调用记录可以对照，我也用同样的环境单独复现了 10106，加上 `SystemRoot` 后立即连通。\n\n**改动：**\n- `crates/coloop-core/src/scope_mcp.rs`：`server()` 额外透传 `SystemRoot`、`windir`、`SystemDrive`；说明文字补上受保护路径不可申请。\n- `src-tauri/src/lib.rs`：修掉同一现场暴露的第二个问题——AI 那次同时申请了 `.` 和 `.project-os`，旧逻辑因受保护路径把整次申请驳回、同样弹不出窗；现在有效路径照常弹窗，受保护/工作区外路径记入 `rejected` 并附在回复里。\n- `src/components/ScopeRequestDialog.vue`：弹窗里多一行“忽略”，展示被忽略的路径。\n\n**验证：** 新编译的 `coloop.exe --coloop-mcp` 仅带 `COLOOP_*` 时仍报 10106，加上 `server()` 现在下发的系统变量后成功连上控制通道并返回应答；`cargo test -p coloop-core scope_mcp` 4 项通过（含新增的环境变量与混合路径用例）；`cargo build --manifest-path src-tauri/Cargo.toml --bin coloop` 通过；两个 Vue 文件模板编译通过。",
     "last_error": null,
-    "changed_files": [],
+    "changed_files": [
+      ".project-os/policy.json",
+      "crates/coloop-core/src/scope_mcp.rs",
+      "src-tauri/src/lib.rs",
+      "src/components/ScopeRequestDialog.vue"
+    ],
     "refs": [
       "t-9b6dfdf1"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「该申请弹窗不可用，ai调用了无法弹出」完成：该申请弹窗不可用，ai调用了无法弹出",
+      "kind": "norm",
+      "at": 1797906735
+    }
   },
   {
     "id": "t-9b85664f",
@@ -163,13 +172,13 @@
       "raw": "[\"root\",\"docs\",\"src-tauri\"]",
       "at": 1797903947
     },
-    "status": "failed",
+    "status": "merged",
     "created_at": 1797903939,
-    "updated_at": 1797904821,
+    "updated_at": 1797906576,
     "session_id": "b9912b34-a148-4860-bf78-13f420ca4917",
     "branch": "task/general/t-9b6cd7df",
-    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b6cd7df",
-    "note": null,
+    "worktree": null,
+    "note": "task/general/t-9b6cd7df 已包含在 main 中，没有新提交可合并（e7c9318）；已移除 worktree E:/demo/tauri/Coloop.worktrees/t-9b6cd7df；已删除分支 task/general/t-9b6cd7df",
     "last_reply": null,
     "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
     "changed_files": [],
