@@ -53,7 +53,7 @@ Agent 的可执行文件与参数可用 `COLOOP_<ID>_BIN`、`COLOOP_<ID>_ARGS` �
 ## 本地数据
 
 - 应用数据：`%LOCALAPPDATA%\CoLoop\`（`audit.db`、`checks/`、`worktrees/`、`managed/`、`models/`、`_probe/`、`_check/`）
-- 项目内：`.project-os/tasks.json`、`.project-os/knowledge.json`、`.project-os/policy.json`，随 Git 版本化
-- 项目内（本机运行状态，建议加入 `.gitignore`）：`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果）、`.project-os/gates.json`（测试门禁命令）
+- 项目内：`.project-os/tasks.json`、`.project-os/knowledge.json`、`.project-os/memory.json`、`.project-os/policy.json`，随 Git 版本化
+- 项目内（本机运行状态，已加入 `.gitignore`）：`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果）、`.project-os/gates.json`（测试门禁命令）、`.project-os/unattended.json`（无人值守放行的任务）、`.project-os/map-snapshots.json`（地图扫描快照）
 
 数据格式与规则见 [docs/task-control-and-gates.md](docs/task-control-and-gates.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
