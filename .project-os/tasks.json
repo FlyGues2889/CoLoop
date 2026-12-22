@@ -1,8 +1,8 @@
 [
   {
     "id": "t-9b59efc9",
-    "title": "修复",
-    "goal": "",
+    "title": "rc/gitRepo.js 调用了约 24 个后端命令（re…",
+    "goal": "rc/gitRepo.js 调用了约 24 个后端命令（repo_refs、repo_state、commit_graph、commit_detail、file_diff、stage_paths、commit_staged、branch_create/switch/rename、git_fetch/pull/push、tag_*、stash_*、cherry_pick、revert、git_reset 等），crates/ 与 src-tauri 里都没有实现；BranchesView.vue 因此在概览里显示「基础模式 · 只读增强」，这些操作点击只会报「当前后端未提供 … 命令」。请补齐后端。",
     "acceptance": [],
     "agent": "doubao",
     "model": null,
@@ -14,8 +14,8 @@
     "sector_approved": false,
     "proposal": null,
     "status": "draft",
-    "created_at": 1797903175,
-    "updated_at": 1797903175,
+    "created_at": 1797903274,
+    "updated_at": 1797903274,
     "session_id": null,
     "branch": null,
     "worktree": null,

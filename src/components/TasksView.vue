@@ -3984,10 +3984,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   color: var(--on-surface-variant);
 }
 
-.fl-ic .material-symbols-rounded {
-  font-size: 20px;
-}
-
 .fl-title {
   display: block;
   margin: 0;
@@ -4021,7 +4017,8 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 
 .agent-radios {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-direction: column;
   gap: 6px;
   --m3e-radio-container-size: 28px;
   --m3e-radio-icon-size: 18px;
@@ -4034,7 +4031,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-height: 32px;
   padding: 0 10px 0 1px;
   border-radius: var(--r-full);
-  background: var(--surface-container-lowest);
   color: var(--on-surface);
   font-size: 13px;
   line-height: 18px;
@@ -4042,25 +4038,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   user-select: none;
   transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
 }
-
-.agent-radio:hover {
-  background: var(--surface-container-high);
-}
-
-.agent-radio.on {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.agent-radio.off {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.agent-radio.off:hover {
-  background: var(--surface-container-lowest);
-}
-
 .agent-radio-name {
   min-width: 0;
   overflow: hidden;
