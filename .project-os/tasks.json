@@ -13,14 +13,14 @@
     "sector_mode": "fixed",
     "sector_approved": false,
     "proposal": null,
-    "status": "running",
+    "status": "review",
     "created_at": 1797906864,
-    "updated_at": 1797907074,
+    "updated_at": 1797908342,
     "session_id": "1323b28b-7afc-4e59-8890-cdb3d2bb74d4",
     "branch": "task/general/t-9b98f8fa",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b98f8fa",
-    "note": null,
-    "last_reply": "结论：**只有「额外范围申请链路」已解决，其余 4 项都没有解决；其中运行态文件入库只完成了一半。**\n\n**已解决**\n- 范围申请：`t-9b8a1c7b` 的修复已并入 main（`b9677fd`）。`scope_mcp.rs` 现在会向 MCP 子进程透传 `SystemRoot/windir/SystemDrive`，`lib.rs` 的 `handle_scope_request` 会把受保护或越界路径记入 `rejected`，不再因此驳回整次申请，弹窗也加了「忽略」行。\n\n**没解决**\n1. **运行态文件入库**：`task-meta.json / unattended.json / map-snapshots.json` 已在 main 取消跟踪并加入 `.gitignore`（`2ae2c6b`）。但 `tasks.json` 和 `memory.json` 仍被跟踪，仍在 `task_commit`、`commit_state_files` 里自动提交；main 当前就挂着 `M memory.json`、`M tasks.json`。`project_open` 只做 `recover_orphans` 和 `prune_stale_worktrees`，没有对旧仓库自动取消跟踪的迁移。\n2. **任务依赖无前置约束**：`refs` 只在派发时拼进任务书（`lib.rs:2048`）和完成后级联标记完成（`task.rs` `cascade_refs`），派发前不查依赖状态，合并前也不查。\n3. **门禁未配置即放行**：`taskmeta.rs:215-219` 里 `if !cfg.is_configured() { return None; }`，而 main 的 `.project-os/gates.json` 目前确实不存在。`task_commit` 后没有自动同步 main 或自动重跑预检，预检只在手动合并时才触发。\n4. **残留状态与 worktree**：旧 worktree 目录已被清掉（现在只剩 `t-9b98f8fa`），但代码里失败、终止或已完成的任务没有 worktree 清理路径，`task_delete/task_delete_many` 只删任务记录，`prune_stale_worktrees` 只清未登记的目录。当前 worktree 里也仍有未跟踪的 `.project-os/knowledge.md`（`git status` 显示 `??`，只是被 `EPHEMERAL_PATHS` 从改动列表里过滤掉了）。",
+    "note": "提交改动失败：The following paths are ignored by one of your .gitignore files:\n.project-os/knowledge.md\nhint: Use -f if you really want to add them.\nhint: Disable this message with \"git config set advice.addIgnoredFile false\"",
+    "last_reply": "结论：**只有「额外范围申请链路」已解决，其余 4 项都没有解决；其中运行态文件入库只完成了一半。**\n\n**已解决**\n- 范围申请：`t-9b8a1c7b` 的修复已并入 main（`b9677fd`）。`scope_mcp.rs` 现在会向 MCP 子进程透传 `SystemRoot/windir/SystemDrive`，`lib.rs` 的 `handle_scope_request` 会把受保护或越界路径记入 `rejected`，不再因此驳回整次申请，弹窗也加了「忽略」行。\n\n**没解决**\n1. **运行态文件入库**：`task-meta.json / unattended.json / map-snapshots.json` 已在 main 取消跟踪并加入 `.gitignore`（`2ae2c6b`）。但 `tasks.json` 和 `memory.json` 仍被跟踪，仍在 `task_commit`、`commit_state_files` 里自动提交；main 当前就挂着 `M memory.json`、`M tasks.json`。`project_open` 只做 `recover_orphans` 和 `prune_stale_worktrees`，没有对旧仓库自动取消跟踪的迁移。\n2. **任务依赖无前置约束**：`refs` 只在派发时拼进任务书（`lib.rs:2048`）和完成后级联标记完成（`task.rs` `cascade_refs`），派发前不查依赖状态，合并前也不查。\n3. **门禁未配置即放行**：`taskmeta.rs:215-219` 里 `if !cfg.is_configured() { return None; }`，而 main 的 `.project-os/gates.json` 目前确实不存在。`task_commit` 后没有自动同步 main 或自动重跑预检，预检只在手动合并时才触发。\n4. **残留状态与 worktree**：旧 worktree 目录已被清掉（现在只剩 `t-9b98f8fa`），但代码里失败、终止或已完成的任务没有 worktree 清理路径，`task_delete/task_delete_many` 只删任务记录，`prune_stale_worktrees` 只清未登记的目录。当前 worktree 里也仍有未跟踪的 `.project-os/knowledge.md`（`git status` 显示 `??`，只是被 `EPHEMERAL_PATHS` 从改动列表里过滤掉了）。这 4 项都改完了，测试和前端构建都过了。\n\n**1. 运行态文件移出版本控制（含旧仓库自动迁移）**\n- `tasks.json`、`memory.json`、`knowledge.md` 加入 `.gitignore`，和 `task-meta/gates/unattended/map-snapshots` 一起归为只留本地的运行态文件。\n- 提交任务改动、解决冲突收尾时会把这类文件从暂存区剔除，不会再把它们提交进任务分支；合并和提交时也不再自动提交状态文件。\n- 打开项目、以及合并完成后会自动执行迁移：把仍被 Git 跟踪的这类文件从索引移除（工作区文件和内容保留），补齐 `.gitignore`，用临时索引只提交这次迁移，不会带上用户其它暂存改动。\n\n**2. 前置任务约束**\n- 任务引用的 `refs` 必须全部是「已合并 / 已完成」，才允许新派发、重新派发和合并（任务合并与分支合并都查）；询问类任务和「继续会话」不拦截。\n- 前端派发按钮、合并按钮会直接提示哪些前置任务未完成，任务表单文案改成「前置任务（须先完成）」。\n\n**3. 合并门禁默认拦截 + 提交后自动同步**\n- `gates.json` 未配置时直接拒绝合并，不再默认放行；界面显示「未配置（禁止合并）」并禁用合并按钮。\n- 任务执行结束提交或点「提交改动」后，如果任务分支落后主分支，会自动并入最新主分支并刷新冲突预检；有冲突会回滚本次合并并提示冲突文件。\n- 门禁结果对应旧 HEAD 时提示「结果已过期」；文档和 CHANGELOG 同步更新。\n\n**4. 残留 worktree 清理**\n- 失败、已终止、已完成、已合并、级联完成及删除任务的 worktree 会自动清理（保留分支，续聊时会按需重建）；有未提交改动、未解决冲突或冲突解决中的不清理。\n- 打开项目时的清理也覆盖历史遗留的这些任务 worktree。\n\n验证：`coloop-core` 45 个测试全过（新增迁移、自动同步、worktree 清理用例）；`src-tauri` 11 个测试全过；`pnpm build` 通过。",
     "last_error": null,
     "changed_files": [],
     "refs": [
@@ -30,7 +30,11 @@
       "t-9b59efc9"
     ],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「下面哪些没解决？ 运行态文件被纳入版本控制是设计问题：tas…」完成：下面哪些没解决？  运行态文件被纳入版本控制是设计问题：task-meta 等由 CoLoop 自身反复改写，却放进仓库并被自动提交；只修任务分支、主分支不迁移，冲突就会随着主分支继续前进而复发。应在打开项目时自动对旧仓库执行取消跟踪迁移，",
+      "kind": "norm",
+      "at": 1797908342
+    }
   },
   {
     "id": "t-9b8a1c7b",
