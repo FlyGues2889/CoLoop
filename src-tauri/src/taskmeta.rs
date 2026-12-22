@@ -6,7 +6,35 @@
 //! 读出时拆成 `category` + 由任务说明派生的标题。
 
 use crate::gate::{self, GateResult};
-use coloop_core::task::Task;
+use coloop_core::gitops::PrecheckResult;
+use coloop_core::task::{self, Task};
+
+/// 任务分支最近一次合并预检结果（存进 task-meta.json）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct PrecheckInfo {
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub clean: bool,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    #[serde(default)]
+    pub message: String,
+}
+
+impl From<PrecheckResult> for PrecheckInfo {
+    fn from(p: PrecheckResult) -> Self {
+        Self {
+            branch: p.branch,
+            target: p.target,
+            clean: p.clean,
+            conflicts: p.conflicts,
+            message: p.message,
+        }
+    }
+}
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -57,6 +85,9 @@ pub struct TaskMeta {
     /// 用户在任务执行中额外批准的修改范围（相对工作区根目录；目录或具体文件）
     #[serde(default)]
     pub extra_scopes: Vec<String>,
+    /// 最近一次自动预检（提交后同步主分支时刷新）
+    #[serde(default)]
+    pub precheck: Option<PrecheckInfo>,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -211,11 +242,13 @@ pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
         .collect()
 }
 
-/// 合并前的测试门禁检查：未配置返回 None；已配置但未运行 / 未通过 / 结果对应旧提交时返回原因
+/// 合并前的测试门禁检查：未配置、未运行、未通过或结果对应旧提交时都返回拒绝原因
 pub fn gate_block_reason(root: &Path, task: &Task, branch: &str) -> Option<String> {
     let cfg = gate::load_config(root);
     if !cfg.is_configured() {
-        return None;
+        return Some(
+            "测试门禁未配置：请先在分支详情配置检查 / 测试命令，运行通过后再合并".to_string(),
+        );
     }
     let meta = get(root, &task.id);
     let Some(res) = meta.gate_result else {
@@ -230,11 +263,39 @@ pub fn gate_block_reason(root: &Path, task: &Task, branch: &str) -> Option<Strin
         ));
     }
     if let Some(head) = gate::rev_parse(root, branch) {
-        if !res.head.is_empty() && res.head != head {
+        if res.head.is_empty() || res.head != head {
             return Some("测试门禁结果已过期：测试之后任务分支又有新提交，请重新运行测试".to_string());
         }
     }
     None
+}
+
+/// 合并与派发前的前置任务校验：引用的任务必须全部已合并或已完成
+pub fn refs_block_reason(tasks: &[Task], task: &Task) -> Option<String> {
+    if task.refs.is_empty() {
+        return None;
+    }
+    let mut pending: Vec<String> = Vec::new();
+    for rid in &task.refs {
+        match tasks.iter().find(|t| &t.id == rid) {
+            Some(r) if task::is_done_status(&r.status) => {}
+            Some(r) => pending.push(format!(
+                "{}「{}」（{}）",
+                r.id,
+                display_title(r),
+                task::status_label(r.status.trim())
+            )),
+            None => pending.push(format!("{rid}（不存在）")),
+        }
+    }
+    if pending.is_empty() {
+        None
+    } else {
+        Some(format!(
+            "前置任务未完成：{}。请先完成或合并前置任务后再继续",
+            pending.join("、")
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -325,5 +386,45 @@ mod tests {
         update(&root, "t-9", |m| m.merge_state = None).unwrap();
         assert!(get(&root, "t-9").merge_state.is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn gate_blocks_when_unconfigured() {
+        let root = std::env::temp_dir().join(format!("coloop-gate-block-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let t = Task {
+            id: "t-g".into(),
+            title: "x".into(),
+            ..Default::default()
+        };
+        let reason = gate_block_reason(&root, &t, "main").expect("未配置门禁应拒绝合并");
+        assert!(reason.contains("未配置"), "reason: {reason}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refs_must_be_done_before_dispatch_or_merge() {
+        let mk = |id: &str, status: &str| Task {
+            id: id.into(),
+            title: format!("任务 {id}"),
+            status: status.into(),
+            ..Default::default()
+        };
+        let mut task = mk("t-new", "draft");
+        task.refs = vec!["t-old".into()];
+        let mut tasks = vec![mk("t-old", "review"), task.clone()];
+        let reason = refs_block_reason(&tasks, &task).expect("前置任务未完成应拒绝");
+        assert!(reason.contains("前置任务未完成") && reason.contains("t-old"), "{reason}");
+
+        tasks[0].status = "merged".into();
+        assert!(refs_block_reason(&tasks, &task).is_none());
+
+        tasks[0].status = "completed".into();
+        assert!(refs_block_reason(&tasks, &task).is_none());
+
+        task.refs = vec!["t-missing".into()];
+        let reason = refs_block_reason(&tasks, &task).expect("缺失的前置任务应拒绝");
+        assert!(reason.contains("不存在"), "{reason}");
     }
 }

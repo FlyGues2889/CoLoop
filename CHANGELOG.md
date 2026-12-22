@@ -1,5 +1,25 @@
 # 更新日志
 
+## 0.3.0 — 2026-12-22
+
+### 新变化
+
+- **Git 工作台**：分支页从只读分支列表升级为完整 Git 工作台。支持提交图与提交详情、分支与标签引用、工作区状态与文件差异；可暂存 / 取消暂存 / 丢弃改动、提交、Stash、新建 / 切换 / 重命名 / 删除分支、创建与删除标签、拉取 / 推送远端，以及 cherry-pick、revert、reset。合并前先出合并计划（分支改动、主工作区脏文件、重叠与冲突），重叠时支持提交 / 暂存 / 放弃；冲突分支可在隔离 worktree 中手动解决，或交给原任务 Agent 解决，主工作区保持干净。
+- **额外修改范围申请（MCP）**：每个非只读任务会带一个仅监听本机的内置 scope MCP 服务。Agent 需要改动任务范围外的文件时，可调用 `request_extra_scope` 发起申请，桌面端弹窗由用户批准或拒绝；批准后的路径加入本任务及后续继续会话的允许范围，受保护路径（`.project-os`、`.git`、`.codebuddy` 等）不可申请。
+- **知识库联动本机 MCP 与 Skill**：知识库可扫描各 Agent 已配置的 MCP 与 Skill，汇总成「本机 MCP 与 Skill」段写进 `.project-os/knowledge.md`；项目可用 `.project-os/integrations.json` 复制 Skill 到任务工作区，并按白名单把 MCP 注入任务会话，凭据字段不落盘。
+- **运行态文件移出版本控制**：`tasks.json`、`memory.json`、`knowledge.json`、`knowledge.md`、`task-meta.json`、`gates.json`、`unattended.json`、`map-snapshots.json`、`skills/`、`exports/`、`audit/` 统一加入 `.gitignore`，不再随任务提交产生自动提交。打开旧仓库时自动执行迁移：`git rm --cached` 取消跟踪、补全 `.gitignore` 规则并提交一次，本地文件原样保留。
+- **合并门禁与前置任务校验（后端强制）**：`gates.json` 缺失或检查 / 测试命令为空时明确拒绝合并，不再默认放行；配置后必须运行通过，且结果对应的提交就是任务分支当前 HEAD。任务引用的前置任务（`refs`）必须全部已合并或已完成，否则派发与合并都会被后端拒绝。
+- **提交后自动同步主分支并刷新预检**：任务执行结束自动提交或手动提交后，后端自动把最新主分支并入任务分支，刷新冲突预检并自动重跑已配置的测试门禁；并入出现冲突时放弃合并、记录 `merge_state` 与冲突文件，交给「让 Agent 解决冲突」流程。
+- **终态任务 worktree 清理**：已合并、已完成、已终止、失败的任务在任务结束或下次打开项目时自动清理 worktree；未落盘的改动先落到任务分支，分支保留，冲突解决中的任务不清理。
+
+### 文档与配置
+
+- 桌面端、前端包与 `src-tauri` 版本升至 0.3.0；`Cargo.toml`、`package.json` 补充 MIT 许可证声明，仓库新增 `LICENSE`。
+- `tauri.conf.json` 启用 `bundle.active`，补齐生产 / 开发环境 CSP（不再为 `null`），并补充应用分类与描述。
+- README 覆盖 Git 工作台、内置 MCP 申请、知识库 MCP / Skill 联动、合并门禁与运行态文件规则；[docs/task-control-and-gates.md](docs/task-control-and-gates.md) 同步更新门禁判定、前置任务、自动同步与清理规则。
+
+> Rust 侧 `cargo test --lib`（含运行态迁移、自动同步 / 重跑门禁、冲突记录、终态清理测试）已通过；前端未改动，桌面窗口内的界面交互未重新做人工回归。
+
 ## 0.2.0
 
 ### 新变化
