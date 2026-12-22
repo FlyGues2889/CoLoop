@@ -54,6 +54,9 @@ pub struct TaskMeta {
     pub gate_result: Option<GateResult>,
     #[serde(default)]
     pub merge_state: Option<MergeState>,
+    /// 用户在任务执行中额外批准的修改范围（相对工作区根目录；目录或具体文件）
+    #[serde(default)]
+    pub extra_scopes: Vec<String>,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
