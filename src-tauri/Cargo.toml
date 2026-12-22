@@ -1,9 +1,10 @@
 [package]
 name = "coloop"
-version = "0.2.0"
-description = "A Tauri App"
-authors = ["you"]
+version = "0.3.0"
+description = "CoLoop 桌面端：本地优先的个人多 Agent 协作应用"
+authors = ["FlyGues"]
 edition = "2024"
+license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 

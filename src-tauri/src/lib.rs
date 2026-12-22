@@ -1,6 +1,7 @@
 //! CoLoop Tauri 外壳：把 coloop-core 的能力暴露给前端。
 
 mod gate;
+mod gitmaint;
 mod session;
 mod sysnotify;
 mod taskmeta;
@@ -13,7 +14,7 @@ use coloop_core::check::{
 use coloop_core::cli::{self, CliStatus, ResetReport};
 use coloop_core::gitops;
 use coloop_core::gitops::{
-    abort_worktree_merge, branch_ahead, branch_exists, branch_merge, branch_precheck,
+    abort_worktree_merge, branch_exists, branch_merge, branch_precheck,
     cleanup_merged_branch, commit_paths, commit_paths_as_user, commit_task_worktree,
     current_branch, delete_branch, dirty_paths, ensure_task_worktree,
     finalize_worktree_merge, has_unmerged_conflicts, is_git_repo, isolation_dir, isolation_root,
@@ -1244,6 +1245,17 @@ async fn project_open(
         let info_root = std::path::PathBuf::from(&info.root);
         let tasks = task::load_tasks(&info_root);
         if is_git_repo(&info_root) {
+            // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
+            let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
+            // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
+            for t in &tasks {
+                if matches!(
+                    t.status.as_str(),
+                    "merged" | "completed" | "terminated" | "failed"
+                ) {
+                    let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
+                }
+            }
             // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
             let mut keep = active;
             for t in &tasks {
@@ -1486,6 +1498,9 @@ fn recover_orphans(
         }
         let _ = taskmeta::update(root_p, &t.id, |m| m.ended_at = now);
         clear_unattended(root_p, &t.id);
+        if let Some(cur) = task::get_task(root_p, &t.id) {
+            let _ = gitmaint::cleanup_terminal_task_worktree(root_p, &cur);
+        }
         let Some(sid) = t
             .session_id
             .as_deref()
@@ -1570,6 +1585,9 @@ fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<S
     })?;
     taskmeta::update(&root_p, &id, |m| m.ended_at = now)?;
     clear_unattended(&root_p, &id);
+    if let Some(cur) = task::get_task(&root_p, &id) {
+        let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &cur);
+    }
     Ok("已终止孤立任务".to_string())
 }
 
@@ -1879,6 +1897,13 @@ async fn task_dispatch_impl(
 
     // 询问分类：只读回答，不修改文件、不涉及板块、不建分支
     let inquiry = taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category);
+    // 前置任务校验：引用的任务必须全部已合并或已完成，才允许派发（继续会话不受限，便于处理遗留问题）
+    if !inquiry && !resume_mode {
+        let all = task::load_tasks(&root_p);
+        if let Some(reason) = taskmeta::refs_block_reason(&all, &t) {
+            return Err(reason);
+        }
+    }
 
     // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
     let info = scan_project(&root_p);
@@ -2196,12 +2221,14 @@ async fn task_dispatch_impl(
     if !git && !inquiry {
         note_parts.push("非 Git 仓库：未建任务分支".to_string());
     }
+    let mut committed_ok = false;
     if resolve_error.is_none() && !inquiry {
         if let (Some(b), Some(wt)) = (&branch, &worktree) {
             match commit_task_worktree(&root_p, wt, b, &format!("task({}): {}", t.id, t.title)) {
                 Ok(CommitOutcome {
                     note, files, ..
                 }) => {
+                    committed_ok = true;
                     changed_files = files;
                     note_parts.push(note);
                     if let Some(w) = &t.worktree {
@@ -2221,6 +2248,28 @@ async fn task_dispatch_impl(
     } else {
         "review"
     };
+
+    // 提交后自动并入最新主分支并刷新预检（冲突则记录 merge_state 等 Agent 解决）
+    if next_status == "review" && committed_ok {
+        if let (Some(b), Some(wt)) = (&branch, &worktree) {
+            let sync_res = {
+                let _git_guard = MAIN_GIT_LOCK.lock().await;
+                let root_s = root_p.clone();
+                let b_s = b.clone();
+                let wt_s = wt.clone();
+                let t_s = t.clone();
+                tokio::task::spawn_blocking(move || {
+                    gitmaint::sync_task_branch_with_main(&root_s, &t_s, &b_s, &wt_s)
+                })
+                .await
+            };
+            match sync_res {
+                Ok(sync) if !sync.note.is_empty() => note_parts.push(sync.note),
+                Err(e) => note_parts.push(format!("自动同步主分支失败：{e}")),
+                _ => {}
+            }
+        }
+    }
 
     if next_status == "review" && !inquiry {
         t.knowledge_candidate = Some(task::make_knowledge_candidate(&t.title, &t.goal));
@@ -2324,6 +2373,11 @@ async fn task_dispatch_impl(
             notify_cascaded(&app, &cascaded);
         }
     }
+    // 终态任务顺手清理 worktree（改动先落到任务分支，分支保留；冲突解决中跳过）
+    if !inquiry && matches!(saved.status.as_str(), "failed" | "terminated" | "completed") {
+        let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
+    }
+    let saved = task::get_task(&root_p, &id).unwrap_or(saved);
     notify_status(&app, &saved);
 
     Ok(serde_json::json!({
@@ -2380,7 +2434,9 @@ fn task_mark_complete(
     for c in &cascaded {
         clear_unattended(&root_p, &c.id);
     }
+    let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     notify_cascaded(&app, &cascaded);
+    let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
@@ -2401,6 +2457,7 @@ async fn task_commit(root: String, id: String) -> Result<serde_json::Value, Stri
         let mut parts: Vec<String> = Vec::new();
 
         // 1) 任务分支 worktree：把 Agent 改动落到任务分支
+        let mut branch_wt: Option<(String, PathBuf)> = None;
         if let (Some(branch), Some(wt)) = (t.branch.clone(), t.worktree.clone()) {
             if Path::new(&wt).is_dir() {
                 let c = commit_task_worktree(
@@ -2411,23 +2468,34 @@ async fn task_commit(root: String, id: String) -> Result<serde_json::Value, Stri
                 )?;
                 files.extend(c.files.clone());
                 parts.push(c.note);
+                branch_wt = Some((branch, PathBuf::from(wt)));
             }
         }
 
-        // 2) 主工作区：提交项目状态文件，避免「主工作区脏 → 无法合并」
+        // 2) 主工作区：只提交项目配置文件（运行态文件已忽略，不再产生自动提交）
         let dirty = dirty_paths(&root_p);
         let state_files: Vec<String> = dirty
             .iter()
-            .filter(|p| p.starts_with(".project-os/"))
+            .filter(|p| p.starts_with(".project-os/") && !gitmaint::is_runtime_state_path(p))
             .cloned()
             .collect();
         if !state_files.is_empty() {
             let done = commit_paths(
                 &root_p,
                 &state_files,
-                &format!("chore(coloop): 保存任务状态（{}）", t.id),
+                &format!("chore(coloop): 保存项目配置（{}）", t.id),
             )?;
-            parts.push(format!("已提交 {} 个项目状态文件", done.len()));
+            parts.push(format!("已提交 {} 个项目配置文件", done.len()));
+        }
+
+        // 3) 提交后自动并入最新主分支并刷新预检（冲突解决中不自动改分支）
+        if let Some((branch, wt)) = &branch_wt {
+            if taskmeta::get(&root_p, &id).merge_state.is_none() {
+                let out = gitmaint::sync_task_branch_with_main(&root_p, &t, branch, wt);
+                if !out.note.is_empty() {
+                    parts.push(out.note);
+                }
+            }
         }
 
         files.sort();
@@ -2611,11 +2679,14 @@ async fn task_merge(
         if taskmeta::get(&root_p, &id).merge_state.is_some() {
             return Err("任务正在解决合并冲突，请先完成或放弃冲突解决".to_string().into());
         }
-        // 没有领先主分支的提交（已包含/无改动）时直接清理，不再跑测试门禁
-        if branch_ahead(&root_p, &branch) > 0 {
-            if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
-                return Err(reason.into());
-            }
+        // 前置任务校验：引用的任务必须全部已合并或已完成
+        let all_tasks = task::load_tasks(&root_p);
+        if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, &t) {
+            return Err(reason.into());
+        }
+        // 测试门禁：未配置、未运行、未通过或结果过期一律拒绝合并（无改动分支同样要过门禁）
+        if let Some(reason) = taskmeta::gate_block_reason(&root_p, &t, &branch) {
+            return Err(reason.into());
         }
 
         // 合并前先把 CoLoop 自己的状态文件提交掉
@@ -2632,6 +2703,7 @@ async fn task_merge(
             m.message = format!("{}；{}", m.message, cleanup_note);
         }
         t.status = "merged".to_string();
+        t.worktree = None;
         t.note = Some(m.message.clone());
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
@@ -2666,19 +2738,19 @@ struct BranchOpResult {
     cascaded: Vec<Task>,
 }
 
-/// 合并/删除前把 CoLoop 自己的状态文件提交掉，返回仍然脏着的文件
+/// 合并/删除前把 CoLoop 自己的项目配置提交掉（运行态文件不在此列），返回仍然脏着的文件
 fn commit_state_files(root: &Path, label: &str) -> Result<Vec<String>, String> {
     let dirty = dirty_paths(root);
     let state_files: Vec<String> = dirty
         .iter()
-        .filter(|p| p.starts_with(".project-os/"))
+        .filter(|p| p.starts_with(".project-os/") && !gitmaint::is_runtime_state_path(p))
         .cloned()
         .collect();
     if !state_files.is_empty() {
         commit_paths(
             root,
             &state_files,
-            &format!("chore(coloop): 保存任务状态（{label}）"),
+            &format!("chore(coloop): 保存项目配置（{label}）"),
         )?;
     }
     Ok(dirty_paths(root))
@@ -2746,11 +2818,17 @@ async fn branch_merge_run(
             if task.status == "running" || running.lock().unwrap().contains_key(&task.id) {
                 return Err("任务正在执行中，等执行结束再合并".to_string().into());
             }
-            // 不领先主分支（已包含/无改动）的分支合并即清理，不再要求重跑测试门禁
-            if branch_ahead(&root_p, &branch) > 0 {
-                if let Some(reason) = taskmeta::gate_block_reason(&root_p, task, &branch) {
-                    return Err(reason.into());
-                }
+            if taskmeta::get(&root_p, &task.id).merge_state.is_some() {
+                return Err("任务正在解决合并冲突，请先完成或放弃冲突解决".to_string().into());
+            }
+            // 前置任务校验：引用的任务必须全部已合并或已完成
+            let all_tasks = task::load_tasks(&root_p);
+            if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, task) {
+                return Err(reason.into());
+            }
+            // 测试门禁：未配置、未运行、未通过或结果过期一律拒绝合并
+            if let Some(reason) = taskmeta::gate_block_reason(&root_p, task, &branch) {
+                return Err(reason.into());
             }
         }
         let _left = commit_state_files(&root_p, &branch)?;
@@ -3244,6 +3322,8 @@ fn branch_mark_complete(
     for c in &cascaded {
         clear_unattended(&root_p, &c.id);
     }
+    let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
+    let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
     notify_cascaded(&app, &cascaded);
     Ok(branch_op_json(
         &root_p,
