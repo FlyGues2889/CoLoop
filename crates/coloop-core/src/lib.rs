@@ -1,4 +1,4 @@
-//! CoLoop 本地核心。
+//! CoLoop 本地核心（含内置 MCP 服务）。
 
 pub mod agent;
 pub mod audit;
@@ -12,6 +12,7 @@ pub mod models;
 pub mod policy;
 pub mod project;
 pub mod runner;
+pub mod scope_mcp;
 pub mod task;
 
 pub use agent::AgentId;

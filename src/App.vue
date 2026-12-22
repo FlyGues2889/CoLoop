@@ -19,6 +19,7 @@ import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
+import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import AppDialog from "./components/AppDialog.vue";
 import LoadingOverlay from "./components/LoadingOverlay.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
@@ -37,7 +38,11 @@ const guideOpen = ref(false);
 /* 并行任务可能同时请求权限：按到达顺序排队，一次显示一个 */
 const permQueue = ref([]);
 const perm = computed(() => permQueue.value[0] || null);
+/* AI 申请额外修改范围：按到达顺序排队，一次显示一个 */
+const scopeQueue = ref([]);
+const scopeReq = computed(() => scopeQueue.value[0] || null);
 let unlisten = null;
+let unlistenScope = null;
 let unWinState = null;
 
 /* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
@@ -324,12 +329,30 @@ async function answer(allow, remember = false) {
   }
 }
 
+/* ---- 申请额外修改范围弹窗 ---- */
+async function answerScope(allow) {
+  const req = scopeQueue.value[0];
+  if (!req) return;
+  scopeQueue.value = scopeQueue.value.slice(1);
+  try {
+    await invoke("answer_scope_request", { id: req.id, allow });
+  } catch (e) {
+    console.error("answer_scope_request failed", e);
+  }
+}
+
 onMounted(async () => {
   unlisten = await listen("permission-request", (event) => {
     const p = event.payload;
     if (!p || !p.id) return;
     if (permQueue.value.some((x) => x.id === p.id)) return;
     permQueue.value = [...permQueue.value, p];
+  });
+  unlistenScope = await listen("scope-request", (event) => {
+    const p = event.payload;
+    if (!p || !p.id) return;
+    if (scopeQueue.value.some((x) => x.id === p.id)) return;
+    scopeQueue.value = [...scopeQueue.value, p];
   });
   if (appWindow) {
     try {
@@ -369,6 +392,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (unlisten) unlisten();
+  if (unlistenScope) unlistenScope();
   if (unWinState) unWinState();
   stopProjectPoller();
 });
@@ -472,6 +496,7 @@ onUnmounted(() => {
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
+    <ScopeRequestDialog v-if="scopeReq" :key="scopeReq.id" :req="scopeReq" @answer="answerScope" />
     <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 移除项目确认：只移出列表，不动本机文件 -->

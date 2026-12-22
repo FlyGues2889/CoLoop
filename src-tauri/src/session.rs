@@ -42,10 +42,13 @@ struct CancelInner {
     interjects: Mutex<VecDeque<String>>,
     interject_seq: AtomicU64,
     interject_notify: tokio::sync::Notify,
+    /// 当前任务允许访问的路径范围（含运行中经用户批准追加的额外范围）
+    scopes: Mutex<Vec<String>>,
 }
 
 /// 取消令牌：同一任务在运行期间持有，`cancel()` 可重复调用；
-/// `interject()` 用于执行中插话——取消当前回合，并让会话在同一上下文里继续处理补充指令
+/// `interject()` 用于执行中插话——取消当前回合，并让会话在同一上下文里继续处理补充指令；
+/// `add_scopes()` 用于运行中批准额外修改范围，后续权限裁决立即生效。
 #[derive(Clone, Default)]
 pub struct CancelToken {
     inner: Arc<CancelInner>,
@@ -54,6 +57,28 @@ pub struct CancelToken {
 impl CancelToken {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn with_scopes(scopes: Vec<String>) -> Self {
+        let t = Self::default();
+        *t.inner.scopes.lock().unwrap() = scopes;
+        t
+    }
+
+    pub fn scopes(&self) -> Vec<String> {
+        self.inner.scopes.lock().unwrap().clone()
+    }
+
+    /// 追加允许范围（去重、忽略大小写），返回追加后的完整范围
+    pub fn add_scopes(&self, paths: &[String]) -> Vec<String> {
+        let mut g = self.inner.scopes.lock().unwrap();
+        for p in paths {
+            let p = p.trim();
+            if !p.is_empty() && !g.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                g.push(p.to_string());
+            }
+        }
+        g.clone()
     }
 
     pub fn cancel(&self) {
@@ -203,12 +228,12 @@ impl ConnectionHandle {
         *self.0.last_activity.lock().unwrap() = Some(std::time::Instant::now());
     }
 
-    fn begin_wait_input(&self) {
+    pub(crate) fn begin_wait_input(&self) {
         self.0.waiting_input.fetch_add(1, Ordering::SeqCst);
         self.touch();
     }
 
-    fn end_wait_input(&self) {
+    pub(crate) fn end_wait_input(&self) {
         let _ = self
             .0
             .waiting_input
@@ -803,7 +828,10 @@ async fn run_once(
         stop_reason: String::new(),
         audit: req.audit.clone(),
         on_event: req.on_event.clone(),
-        sector_scopes: req.sector_scopes.clone(),
+        sector_scopes: cancel
+            .as_ref()
+            .map(|t| t.scopes())
+            .unwrap_or_else(|| req.sector_scopes.clone()),
         allow_all: false,
         last_activity: std::time::Instant::now(),
         pending_asks: 0,
@@ -845,6 +873,7 @@ async fn run_once(
     };
     let agent_label = req.agent.display().to_string();
     let cancel_conn = cancel.clone();
+    let cancel_perm = cancel.clone();
 
     let fut = agent_client_protocol::Client
         .v1()
@@ -927,18 +956,23 @@ async fn run_once(
                     }
                     // 板块沙箱：路径超出所选板块范围时不再直接拒绝，改为弹窗让用户确认是否允许跨出；
                     // 策略本身拒绝（如 .project-os 禁止写入）或自检模式保持拒绝。
+                    // 允许范围：以取消令牌里的实时范围为准（运行中批准额外范围后立即生效）
+                    let scopes_now = cancel_perm
+                        .as_ref()
+                        .map(|t| t.scopes())
+                        .unwrap_or_else(|| s.sector_scopes.clone());
                     let mut sector_scopes: Vec<String> = Vec::new();
-                    if !s.sector_scopes.is_empty()
+                    if !scopes_now.is_empty()
                         && !info.rel_paths.is_empty()
                         && decision != "deny"
                     {
                         let outside = info.rel_paths.iter().any(|rp| {
                             !is_prompt_file(rp)
                                 && !is_tool_file(rp)
-                                && !s.sector_scopes.iter().any(|sc| path_in_scope(sc, rp))
+                                && !scopes_now.iter().any(|sc| path_in_scope(sc, rp))
                         });
                         if outside {
-                            sector_scopes = s.sector_scopes.clone();
+                            sector_scopes = scopes_now.clone();
                             if s.allow_all && danger.is_none() {
                                 decision = "allow".to_string();
                                 reason = format!(
@@ -1112,15 +1146,37 @@ async fn run_once(
                     ));
                     return Ok(());
                 }
-                match cx
-                    .send_request(LoadSessionRequest::new(
+                let load = || {
+                    let mut r = LoadSessionRequest::new(
                         SessionId::new(prev.clone()),
                         ws_conn.clone(),
-                    ))
-                    .block_task()
-                    .await
-                {
+                    );
+                    if !mcp_servers.is_empty() {
+                        r = r.mcp_servers(mcp_servers.clone());
+                    }
+                    r
+                };
+                match cx.send_request(load()).block_task().await {
                     Ok(_) => {}
+                    Err(e) if !mcp_servers.is_empty() => {
+                        // 部分 Agent 的 session/load 不接受 MCP 列表：去掉后重试，保证继续会话可用
+                        if !quiet {
+                            eprintln!("[mcp] 载入会话附带 MCP 失败，改为不带 MCP 重试: {e:?}");
+                        }
+                        let mut r = LoadSessionRequest::new(
+                            SessionId::new(prev.clone()),
+                            ws_conn.clone(),
+                        );
+                        r = r.mcp_servers(Vec::new());
+                        match cx.send_request(r).block_task().await {
+                            Ok(_) => {}
+                            Err(e2) => {
+                                state_conn.lock().unwrap().fatal =
+                                    Some(format!("{agent_label} 载入历史会话失败：{e2:?}"));
+                                return Ok(());
+                            }
+                        }
+                    }
                     Err(e) => {
                         state_conn.lock().unwrap().fatal =
                             Some(format!("{agent_label} 载入历史会话失败：{e:?}"));

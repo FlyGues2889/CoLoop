@@ -35,12 +35,15 @@ use coloop_core::runner::{
     run_session, AskAnswer, AskHandler, AskPrompt, EventHandler, PermissionMode, RunOutcome,
     RunRequest,
 };
+use coloop_core::scope_mcp;
 use coloop_core::task::{self, SectorProposal, Task};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tokio::sync::oneshot;
@@ -51,9 +54,17 @@ struct PendingPerm {
     key: String,
 }
 
+/// 挂起的「申请额外修改范围」请求（由 AI 通过内置 MCP 工具发起，等待用户在弹窗中决定）
+struct PendingScope {
+    tx: mpsc::Sender<bool>,
+    /// 会话标识：task:<任务 id>
+    key: String,
+}
+
 #[derive(Default)]
 struct PermGate {
     pending: HashMap<String, PendingPerm>,
+    scope_pending: HashMap<String, PendingScope>,
     /// 会话级自动放行：key → 审计理由（本会话无限制 / 无人值守模式）
     unlimited: HashMap<String, String>,
 }
@@ -73,8 +84,27 @@ impl PermGate {
                 let _ = entry.tx.send(AskAnswer::deny(reason));
             }
         }
+        let scope_ids: Vec<String> = self
+            .scope_pending
+            .iter()
+            .filter(|(_, p)| p.key == key)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in scope_ids {
+            if let Some(entry) = self.scope_pending.remove(&id) {
+                let _ = entry.tx.send(false);
+            }
+        }
     }
 }
+
+/// 内置 MCP 控制通道（仅监听 127.0.0.1，要求令牌）：MCP 子进程 → 桌面端弹窗审批
+struct ScopeControlInfo {
+    addr: String,
+    token: String,
+}
+
+static SCOPE_CONTROL: OnceLock<ScopeControlInfo> = OnceLock::new();
 
 #[derive(Default)]
 struct AppState {
@@ -456,6 +486,29 @@ async fn dispatch_to_agent(
         }) as Arc<dyn Fn(&str) + Send + Sync>
     });
 
+    // 非只读且存在板块范围限制时，注入内置 coloop MCP 服务，向 AI 暴露「申请额外修改范围」工具
+    let mut mcp_servers = if read_only {
+        Vec::new()
+    } else {
+        integrations::session_mcp_servers(policy_root)
+    };
+    if !read_only && !sector_scopes.is_empty() {
+        if let (Some(info), Some(tid), Ok(exe)) = (
+            SCOPE_CONTROL.get(),
+            task_id.as_deref(),
+            std::env::current_exe(),
+        ) {
+            mcp_servers.push(scope_mcp::server(
+                &exe,
+                policy_root,
+                tid,
+                &info.addr,
+                &info.token,
+                ask_timeout,
+            ));
+        }
+    }
+
     let outcome = session::run_session_ext(
         RunRequest {
             agent,
@@ -474,11 +527,7 @@ async fn dispatch_to_agent(
             ask_handler: Some(ask_handler),
             on_event,
             sector_scopes,
-            mcp_servers: if read_only {
-                Vec::new()
-            } else {
-                integrations::session_mcp_servers(policy_root)
-            },
+            mcp_servers,
         },
         resume,
         cancel,
@@ -489,6 +538,275 @@ async fn dispatch_to_agent(
     // 会话结束：清掉本会话的无限制标记，下次派发重新按正常流程确认
     gate.lock().unwrap().unlimited.remove(&key);
     outcome
+}
+
+#[tauri::command]
+fn answer_scope_request(state: State<'_, AppState>, id: String, allow: bool) -> bool {
+    let entry = state.gate.lock().unwrap().scope_pending.remove(&id);
+    match entry {
+        Some(e) => e.tx.send(allow).is_ok(),
+        None => false,
+    }
+}
+
+// ---------------- 内置 MCP 控制通道：申请额外修改范围 ----------------
+
+fn start_scope_control(
+    app: AppHandle,
+    gate: Arc<Mutex<PermGate>>,
+    running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+) -> Result<(), String> {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("绑定控制通道失败：{e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("读取控制通道地址失败：{e}"))?
+        .to_string();
+    let token = format!(
+        "{:016x}{:08x}",
+        chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default() as u64,
+        std::process::id()
+    );
+    SCOPE_CONTROL
+        .set(ScopeControlInfo {
+            addr: addr.clone(),
+            token: token.clone(),
+        })
+        .ok();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { break };
+            let app = app.clone();
+            let gate = gate.clone();
+            let running = running.clone();
+            let connections = connections.clone();
+            let token = token.clone();
+            std::thread::spawn(move || {
+                handle_scope_control_conn(stream, app, gate, running, connections, &token);
+            });
+        }
+    });
+    Ok(())
+}
+
+fn scope_control_reply(approved: bool, message: impl Into<String>, scopes: &[String]) -> serde_json::Value {
+    serde_json::json!({
+        "approved": approved,
+        "message": message.into(),
+        "scopes": scopes,
+    })
+}
+
+fn handle_scope_control_conn(
+    mut stream: TcpStream,
+    app: AppHandle,
+    gate: Arc<Mutex<PermGate>>,
+    running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    token: &str,
+) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let mut reader = match stream.try_clone() {
+        Ok(s) => BufReader::new(s),
+        Err(_) => return,
+    };
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let reply = match serde_json::from_str::<scope_mcp::ScopeControlRequest>(line.trim()) {
+        Ok(req) if req.token == token => {
+            handle_scope_request(&app, &gate, &running, &connections, req)
+        }
+        Ok(_) => scope_control_reply(false, "控制令牌无效", &[]),
+        Err(e) => scope_control_reply(false, format!("请求格式错误：{e}"), &[]),
+    };
+    let mut out = serde_json::to_string(&reply).unwrap_or_default();
+    out.push('\n');
+    let _ = stream.write_all(out.as_bytes());
+    let _ = stream.flush();
+}
+
+fn handle_scope_request(
+    app: &AppHandle,
+    gate: &Arc<Mutex<PermGate>>,
+    running: &Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    req: scope_mcp::ScopeControlRequest,
+) -> serde_json::Value {
+    let root = clean_dir(&req.project_root);
+    if req.task_id.trim().is_empty() {
+        return scope_control_reply(false, "缺少任务标识，无法申请额外修改范围", &[]);
+    }
+    let Some(task) = task::get_task(&root, &req.task_id) else {
+        return scope_control_reply(false, "任务不存在或已被删除", &[]);
+    };
+    let Some(cancel) = running.lock().unwrap().get(&req.task_id).cloned() else {
+        return scope_control_reply(false, "任务当前不在执行中，无法申请额外修改范围", &[]);
+    };
+    let workspace = task
+        .worktree
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|w| w.is_dir())
+        .unwrap_or_else(|| root.clone());
+    let paths = match scope_mcp::normalize_scope_request(&workspace, &req.paths) {
+        Ok(p) => p,
+        Err(e) => return scope_control_reply(false, e, &cancel.scopes()),
+    };
+    let current = cancel.scopes();
+    if current.is_empty() {
+        return scope_control_reply(
+            true,
+            "当前任务没有板块修改范围限制，不需要额外申请，可以直接在项目内工作。",
+            &current,
+        );
+    }
+    let needed: Vec<String> = paths
+        .into_iter()
+        .filter(|p| !scope_mcp::already_in_scope(&current, p))
+        .collect();
+    if needed.is_empty() {
+        return scope_control_reply(
+            true,
+            format!(
+                "申请的路径已在当前允许修改范围内，无需额外申请。当前允许范围：{}。",
+                current.join("、")
+            ),
+            &current,
+        );
+    }
+
+    let key = format!("task:{}", req.task_id);
+    let persist = |extra: &[String]| {
+        let _ = taskmeta::update(&root, &req.task_id, |m| {
+            for p in extra {
+                if !m.extra_scopes.iter().any(|x| x.eq_ignore_ascii_case(p)) {
+                    m.extra_scopes.push(p.clone());
+                }
+            }
+        });
+    };
+
+    // 无人值守 / 本会话无限制：本会话本来就会放行跨范围操作，直接告知 AI 无需申请，不静默写入任务范围
+    if let Some(reason) = gate.lock().unwrap().unlimited.get(&key).cloned() {
+        return scope_control_reply(
+            true,
+            format!(
+                "{}，本会话内可以直接修改这些路径，无需额外申请（本次不会改动任务的允许修改范围）。",
+                reason
+            ),
+            &current,
+        );
+    }
+
+    let timeout_secs = if req.timeout_secs == 0 {
+        120
+    } else {
+        req.timeout_secs.clamp(5, 600)
+    };
+    let req_id = format!(
+        "scope-{}",
+        chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or_default()
+    );
+    let (tx, rx) = mpsc::channel::<bool>();
+    gate.lock().unwrap().scope_pending.insert(
+        req_id.clone(),
+        PendingScope {
+            tx,
+            key: key.clone(),
+        },
+    );
+
+    let reason = req.reason.trim().to_string();
+    let conn = connections.lock().unwrap().get(&req.task_id).cloned();
+    if let Some(c) = &conn {
+        c.begin_wait_input();
+    }
+    let path_text = needed.join("、");
+    let short: String = format!("{path_text}（{}）", if reason.is_empty() { "未说明原因" } else { &reason })
+        .chars()
+        .take(180)
+        .collect();
+    sysnotify::show(app, "CoLoop · 申请额外修改范围", &short);
+    let payload = serde_json::json!({
+        "id": req_id,
+        "taskId": req.task_id,
+        "taskTitle": taskmeta::display_title(&task),
+        "paths": needed,
+        "reason": reason,
+        "currentScopes": current,
+        "timeoutSecs": timeout_secs,
+    });
+    let _ = app.emit("scope-request", payload);
+
+    let decision = rx.recv_timeout(Duration::from_secs(timeout_secs));
+    if let Some(c) = &conn {
+        c.end_wait_input();
+    }
+    match decision {
+        Ok(true) => {
+            let all = cancel.add_scopes(&needed);
+            persist(&needed);
+            if let Ok(store) = AuditStore::open_default() {
+                let sid = conn
+                    .as_ref()
+                    .map(|c| c.snapshot().session_id)
+                    .unwrap_or_default();
+                let agent = conn
+                    .as_ref()
+                    .map(|c| c.snapshot().agent)
+                    .unwrap_or_default();
+                store.record_event(
+                    &sid,
+                    &agent,
+                    "scope_request",
+                    &serde_json::json!({
+                        "decision": "allow",
+                        "paths": needed,
+                        "reason": reason,
+                        "scopes": all,
+                    })
+                    .to_string(),
+                );
+            }
+            scope_control_reply(
+                true,
+                format!(
+                    "用户已批准额外修改范围：{}。这些路径已加入本任务的允许修改范围（后续继续会话同样有效），当前允许范围：{}。现在可以继续修改这些路径。",
+                    needed.join("、"),
+                    all.join("、")
+                ),
+                &all,
+            )
+        }
+        Ok(false) => {
+            gate.lock().unwrap().scope_pending.remove(&req_id);
+            scope_control_reply(
+                false,
+                "用户拒绝了额外修改范围申请。请不要修改当前范围外的文件；继续在现有范围内完成，或向用户说明为什么需要这些路径后再次申请。",
+                &current,
+            )
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            gate.lock().unwrap().scope_pending.remove(&req_id);
+            scope_control_reply(
+                false,
+                format!(
+                    "{} 秒内未收到用户决定，已自动拒绝额外修改范围申请。请不要修改当前范围外的文件。",
+                    timeout_secs
+                ),
+                &current,
+            )
+        }
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            gate.lock().unwrap().scope_pending.remove(&req_id);
+            scope_control_reply(false, "申请已取消", &current)
+        }
+    }
 }
 
 #[tauri::command]
@@ -1596,6 +1914,14 @@ async fn task_dispatch_impl(
             }
         }
     }
+    // 任务此前经用户批准的额外修改范围：本次派发 / 继续会话一并生效
+    if !inquiry {
+        for extra in taskmeta::get(&root_p, &id).extra_scopes {
+            if !extra.trim().is_empty() && !scope_dirs.iter().any(|x| x.eq_ignore_ascii_case(&extra)) {
+                scope_dirs.push(extra);
+            }
+        }
+    }
     t.sectors = chosen_ids.clone();
     t.sector = chosen_ids.first().cloned();
     if inquiry {
@@ -1636,7 +1962,7 @@ async fn task_dispatch_impl(
     };
 
     // 先占住执行槽位再落盘 running 状态：避免应用重启回收孤立任务时误伤刚派发的任务
-    let cancel = session::CancelToken::new();
+    let cancel = session::CancelToken::with_scopes(scope_dirs.clone());
     let conn = session::ConnectionHandle::new();
     state
         .running
@@ -1704,22 +2030,6 @@ async fn task_dispatch_impl(
             prompt.push_str(&format!("- [ ] {}\n", a.text));
         }
     }
-    if !scope_dirs.is_empty() {
-        let list: Vec<String> = scope_dirs
-            .iter()
-            .map(|d| {
-                if d == "." {
-                    ".\\（根目录文件）".to_string()
-                } else {
-                    format!("`{d}`")
-                }
-            })
-            .collect();
-        prompt.push_str(&format!(
-            "\n注意：只允许修改这些板块路径内的文件：{}；板块外的读写会被拒绝。\n",
-            list.join("、")
-        ));
-    }
     // 引用的旧任务：把标题/状态/目标/分支/备注/错误喂给 Agent，方便一并解决状态异常
     if !t.refs.is_empty() {
         let all = task::load_tasks(&root_p);
@@ -1775,7 +2085,7 @@ async fn task_dispatch_impl(
         }
     }
 
-    let prompt = if resume_mode {
+    let mut prompt = if resume_mode {
         let extra = resume_note
             .clone()
             .flatten()
@@ -1796,6 +2106,11 @@ async fn task_dispatch_impl(
     } else {
         prompt
     };
+    if !inquiry && !scope_dirs.is_empty() {
+        // 首次派发与继续会话都带上当前允许范围与申请入口，AI 可随时调用工具申请额外修改范围
+        prompt.push_str("\n\n");
+        prompt.push_str(&scope_mcp::prompt_note(&scope_dirs));
+    }
 
     let gate = state.gate.clone();
     let key = format!("task:{}", id);
@@ -3374,6 +3689,16 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(AppState::default())
         .setup(|app| {
+            // 启动内置 MCP 控制通道：AI 申请额外修改范围时经由本机回环通道弹出确认框
+            let state = app.state::<AppState>();
+            if let Err(e) = start_scope_control(
+                app.handle().clone(),
+                state.gate.clone(),
+                state.running.clone(),
+                state.connections.clone(),
+            ) {
+                eprintln!("[scope] {e}");
+            }
             // 兜底：前端异常没机会调用 app_ready 时，超时后也要把窗口亮出来，避免应用隐身
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -3444,6 +3769,7 @@ pub fn run() {
             pick_cli_file,
             run_task,
             answer_permission,
+            answer_scope_request,
             audit_sessions,
             audit_events,
             audit_stats,
