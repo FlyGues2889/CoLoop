@@ -152,99 +152,116 @@ function size(b) {
 
       <!-- 概览 -->
       <template v-if="tab === 'overview'">
-        <div v-if="sector.desc" class="charter-line">
-          <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-          <MarkdownView class="charter-text" :source="sector.desc" />
-        </div>
-
-        <div class="kv">
-          <span class="k">绑定路径</span>
-          <span class="v">
-            <code v-for="p in sector.paths" :key="p" class="path-chip">{{ p }}</code>
-          </span>
-        </div>
-
-        <div v-if="related.length" class="kv">
-          <span class="k">常一起改</span>
-          <span class="v agents-row">
-            <span v-for="r in related" :key="r.other" class="ag-chip rel-chip">
-              {{ r.otherName || r.other }}
-              <span class="muted">
-                <template v-if="r.count">同改 {{ r.count }} 次</template>
-                <template v-if="r.count && r.refs"> · </template>
-                <template v-if="r.refs">引用 {{ r.refs }}</template>
-              </span>
-            </span>
-          </span>
-        </div>
-
-        <div v-if="agents.length" class="kv">
-          <span class="k">经手 AI</span>
-          <span class="v agents-row">
-            <span
-              v-for="a in agents"
-              :key="a.agent"
-              class="ag-chip"
-              :class="a.active ? 'active' : 'past'"
-            >
-              <AgentLogo :agent="a.agent" :size="18" />
-              {{ agentName(a.agent) }}
-            </span>
-          </span>
-        </div>
-
-        <div v-if="tasks.length" class="kv">
-          <span class="k">任务</span>
-          <span class="v agents-row">
-            <m3e-button
-              v-for="t in tasks"
-              :key="t.id"
-              variant="tonal"
-              size="extra-small"
-              class="task-chip"
-              :title="`在任务页打开：${taskTitle(t)}`"
-              @click="$emit('open-task', t.id)"
-            >
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
-              {{ taskTitle(t) }}
-              <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
-            </m3e-button>
-          </span>
-        </div>
-
-        <div v-if="(sector.langs || []).length" class="kv">
-          <span class="k">构成</span>
-          <span class="v langs">
-            <span v-for="l in sector.langs" :key="l.name" class="lang">
-              <i :style="{ background: colorFor(l.name) }"></i>
-              {{ l.name }}
-              <span class="muted">{{ Math.round(l.share * 100) }}%</span>
-            </span>
-          </span>
-        </div>
-
-        <div v-if="(sector.dirty || []).length" class="kv">
-          <span class="k">未提交</span>
-          <ul class="files">
-            <li v-for="f in sector.dirty" :key="f" class="mono">
-              <span class="wdot" aria-hidden="true"></span>{{ f }}
-            </li>
-          </ul>
-        </div>
-
-        <div v-if="(sector.tasks || []).length" class="kv">
-          <span class="k">任务分支</span>
-          <div class="tasks">
-            <div v-for="t in sector.tasks" :key="t.branch" class="task">
-              <div class="row">
-                <span class="mono branch">{{ t.branch }}</span>
-                <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
+        <m3e-list variant="segmented">
+          <template v-if="sector.desc">
+            <m3e-list-item>职责</m3e-list-item>
+            <m3e-list-item>
+              <div class="charter-line">
+                <span class="material-symbols-rounded" aria-hidden="true">flag</span>
+                <MarkdownView class="charter-text" :source="sector.desc" />
               </div>
-              <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
-              <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+            </m3e-list-item>
+          </template>
+
+          <m3e-list-item>绑定路径</m3e-list-item>
+          <m3e-list-item>
+            <div class="path-list">
+              <code v-for="p in sector.paths" :key="p" class="path-chip">{{ p }}</code>
             </div>
-          </div>
-        </div>
+          </m3e-list-item>
+
+          <template v-if="related.length">
+            <m3e-list-item>常一起改</m3e-list-item>
+            <m3e-list-item>
+              <div class="agents-row">
+                <span v-for="r in related" :key="r.other" class="ag-chip rel-chip">
+                  {{ r.otherName || r.other }}
+                  <span class="muted">
+                    <template v-if="r.count">同改 {{ r.count }} 次</template>
+                    <template v-if="r.count && r.refs"> · </template>
+                    <template v-if="r.refs">引用 {{ r.refs }}</template>
+                  </span>
+                </span>
+              </div>
+            </m3e-list-item>
+          </template>
+
+          <template v-if="agents.length">
+            <m3e-list-item>经手 AI</m3e-list-item>
+            <m3e-list-item>
+              <div class="agents-row">
+                <span
+                  v-for="a in agents"
+                  :key="a.agent"
+                  class="ag-chip"
+                  :class="a.active ? 'active' : 'past'"
+                >
+                  <AgentLogo :agent="a.agent" :size="18" />
+                  {{ agentName(a.agent) }}
+                </span>
+              </div>
+            </m3e-list-item>
+          </template>
+
+          <template v-if="tasks.length">
+            <m3e-list-item>任务</m3e-list-item>
+            <m3e-list-item>
+              <div class="agents-row">
+                <m3e-button
+                  v-for="t in tasks"
+                  :key="t.id"
+                  variant="tonal"
+                  size="extra-small"
+                  class="task-chip"
+                  :title="`在任务页打开：${taskTitle(t)}`"
+                  @click="$emit('open-task', t.id)"
+                >
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
+                  {{ taskTitle(t) }}
+                  <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
+                </m3e-button>
+              </div>
+            </m3e-list-item>
+          </template>
+
+          <template v-if="(sector.langs || []).length">
+            <m3e-list-item>构成</m3e-list-item>
+            <m3e-list-item>
+              <div class="langs">
+                <span v-for="l in sector.langs" :key="l.name" class="lang">
+                  <i :style="{ background: colorFor(l.name) }"></i>
+                  {{ l.name }}
+                  <span class="muted">{{ Math.round(l.share * 100) }}%</span>
+                </span>
+              </div>
+            </m3e-list-item>
+          </template>
+
+          <template v-if="(sector.dirty || []).length">
+            <m3e-list-item>未提交</m3e-list-item>
+            <m3e-list-item>
+              <ul class="files">
+                <li v-for="f in sector.dirty" :key="f" class="mono">
+                  <span class="wdot" aria-hidden="true"></span>{{ f }}
+                </li>
+              </ul>
+            </m3e-list-item>
+          </template>
+
+          <template v-if="(sector.tasks || []).length">
+            <m3e-list-item>任务分支</m3e-list-item>
+            <m3e-list-item v-for="t in sector.tasks" :key="t.branch">
+              <div class="task">
+                <div class="row">
+                  <span class="mono branch">{{ t.branch }}</span>
+                  <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
+                </div>
+                <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
+                <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+              </div>
+            </m3e-list-item>
+          </template>
+        </m3e-list>
 
         <p
           v-if="!(sector.dirty || []).length && !(sector.tasks || []).length && !agents.length && !sector.desc"
@@ -256,56 +273,61 @@ function size(b) {
 
       <!-- 职责卡 -->
       <template v-else-if="tab === 'charter'">
-        <div class="charter-grid">
-          <m3e-textarea
-            class="field"
-            label="职责（一句话）"
-            variant="filled"
-            :rows="2"
-            autosize
-            :max-rows="5"
-            placeholder="这个板块负责什么？"
-            :value="charter.desc"
-            @input="charter.desc = $event.target.value"
-          ></m3e-textarea>
-          <m3e-textarea
-            class="field"
-            label="边界"
-            variant="filled"
-            :rows="2"
-            autosize
-            :max-rows="5"
-            placeholder="允许改什么、和谁协作？"
-            :value="charter.boundary"
-            @input="charter.boundary = $event.target.value"
-          ></m3e-textarea>
-          <m3e-textarea
-            class="field"
-            label="禁区"
-            variant="filled"
-            :rows="2"
-            autosize
-            :max-rows="5"
-            placeholder="哪些东西不能动？"
-            :value="charter.forbidden"
-            @input="charter.forbidden = $event.target.value"
-          ></m3e-textarea>
-        </div>
-        <div class="row">
-          <m3e-button variant="tonal" size="small" @click="saveCharter">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
-            保存职责卡
-          </m3e-button>
-          <span class="tiny">职责卡随 .project-os/sectors.json 版本化</span>
-        </div>
+        <m3e-list variant="segmented">
+          <m3e-list-item>职责卡</m3e-list-item>
+          <m3e-list-item>
+            <div class="tab-block">
+              <div class="charter-grid">
+                <m3e-textarea
+                  class="field"
+                  label="职责（一句话）"
+                  variant="filled"
+                  :rows="2"
+                  autosize
+                  :max-rows="5"
+                  placeholder="这个板块负责什么？"
+                  :value="charter.desc"
+                  @input="charter.desc = $event.target.value"
+                ></m3e-textarea>
+                <m3e-textarea
+                  class="field"
+                  label="边界"
+                  variant="filled"
+                  :rows="2"
+                  autosize
+                  :max-rows="5"
+                  placeholder="允许改什么、和谁协作？"
+                  :value="charter.boundary"
+                  @input="charter.boundary = $event.target.value"
+                ></m3e-textarea>
+                <m3e-textarea
+                  class="field"
+                  label="禁区"
+                  variant="filled"
+                  :rows="2"
+                  autosize
+                  :max-rows="5"
+                  placeholder="哪些东西不能动？"
+                  :value="charter.forbidden"
+                  @input="charter.forbidden = $event.target.value"
+                ></m3e-textarea>
+              </div>
+              <div class="row">
+                <m3e-button variant="tonal" size="small" @click="saveCharter">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
+                  保存职责卡
+                </m3e-button>
+                <span class="tiny">职责卡随 .project-os/sectors.json 版本化</span>
+              </div>
+            </div>
+          </m3e-list-item>
 
-        <div class="sect">
-          <div class="sect-head">
-            <b>约定 {{ knowledgeCount }} 条</b>
-            <span v-if="pendingReview" class="review-note">{{ pendingReview }} 条待复核</span>
-          </div>
-          <div v-if="knowledgeCount" class="kb-list">
-            <div v-for="k in knowledge" :key="k.id" class="kb-item" :class="{ review: k.needs_review }">
+          <m3e-list-item>
+            约定 {{ knowledgeCount }} 条
+            <span v-if="pendingReview" slot="trailing" class="review-note">{{ pendingReview }} 条待复核</span>
+          </m3e-list-item>
+          <m3e-list-item v-for="k in knowledge" :key="k.id" class="kb-item" :class="{ review: k.needs_review }">
+            <div class="tab-block">
               <span class="kchips">
                 <span class="kchip" :class="k.kind === 'consensus' ? 'consensus' : 'norm'">
                   {{ k.kind === "consensus" ? "共识" : "规范" }}
@@ -315,76 +337,87 @@ function size(b) {
               <MarkdownView class="ktxt" :source="k.text" />
               <MarkdownView v-if="k.needs_review && k.review_note" class="ktiny" :source="k.review_note" inline />
             </div>
-          </div>
-          <p v-else class="quiet">这个板块还没有专属约定（全项目通用约定对所有板块生效）</p>
-          <m3e-button variant="text" size="small" @click="$emit('open-knowledge')">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">library_books</span>
-            去知识库管理
-          </m3e-button>
-        </div>
+          </m3e-list-item>
+          <m3e-list-item v-if="!knowledgeCount">
+            <p class="quiet">这个板块还没有专属约定（全项目通用约定对所有板块生效）</p>
+          </m3e-list-item>
+          <m3e-list-item>
+            <m3e-button variant="text" size="small" @click="$emit('open-knowledge')">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">library_books</span>
+              去知识库管理
+            </m3e-button>
+          </m3e-list-item>
+        </m3e-list>
 
-        <div class="sect">
-          <div class="sect-head"><b>自定义板块</b></div>
-          <div class="meta-grid">
-            <m3e-text-field
-              class="field"
-              label="名称"
-              variant="outlined"
-              :value="meta.name"
-              @input="meta.name = $event.target.value"
-            ></m3e-text-field>
-            <m3e-text-field
-              class="field short"
-              label="图标"
-              variant="outlined"
-              placeholder="widgets"
-              :value="meta.icon"
-              @input="meta.icon = $event.target.value"
-            ></m3e-text-field>
-            <m3e-form-field class="field short" variant="outlined">
-              <label slot="label" for="sector-color-input">颜色</label>
-              <input
-                id="sector-color-input"
-                v-model="meta.color"
-                class="inp color-inp"
-                type="color"
-              />
-            </m3e-form-field>
-          </div>
-          <div class="row">
-            <label class="pin-check">
-              <m3e-checkbox
-                :checked="meta.pinned"
-                @change="meta.pinned = $event.target.checked"
-              ></m3e-checkbox>
-              置顶
-            </label>
-            <m3e-button variant="tonal" size="small" @click="saveMeta">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
-              保存外观
-            </m3e-button>
-            <m3e-button v-if="sector.inferred" variant="text" size="small" @click="$emit('ignore')">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">visibility_off</span>
-              忽略此板块
-            </m3e-button>
-            <m3e-button v-else variant="text" size="small" @click="$emit('restore')">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
-              恢复默认
-            </m3e-button>
-          </div>
-          <p class="tiny">
-            合并多个目录或跨目录虚拟板块（如把测试、文档、配置归为「工程基建」）：在项目
-            <code>.project-os/sectors.json</code> 的 <code>custom</code> 中声明 id、name、dirs 即可。
-          </p>
-        </div>
+        <m3e-list variant="segmented">
+          <m3e-list-item>自定义板块</m3e-list-item>
+          <m3e-list-item>
+            <div class="tab-block">
+              <div class="meta-grid">
+                <m3e-text-field
+                  class="field"
+                  label="名称"
+                  variant="outlined"
+                  :value="meta.name"
+                  @input="meta.name = $event.target.value"
+                ></m3e-text-field>
+                <m3e-text-field
+                  class="field short"
+                  label="图标"
+                  variant="outlined"
+                  placeholder="widgets"
+                  :value="meta.icon"
+                  @input="meta.icon = $event.target.value"
+                ></m3e-text-field>
+                <m3e-form-field class="field short" variant="outlined">
+                  <label slot="label" for="sector-color-input">颜色</label>
+                  <input
+                    id="sector-color-input"
+                    v-model="meta.color"
+                    class="inp color-inp"
+                    type="color"
+                  />
+                </m3e-form-field>
+              </div>
+              <div class="row">
+                <label class="pin-check">
+                  <m3e-checkbox
+                    :checked="meta.pinned"
+                    @change="meta.pinned = $event.target.checked"
+                  ></m3e-checkbox>
+                  置顶
+                </label>
+                <m3e-button variant="tonal" size="small" @click="saveMeta">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
+                  保存外观
+                </m3e-button>
+                <m3e-button v-if="sector.inferred" variant="text" size="small" @click="$emit('ignore')">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">visibility_off</span>
+                  忽略此板块
+                </m3e-button>
+                <m3e-button v-else variant="text" size="small" @click="$emit('restore')">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+                  恢复默认
+                </m3e-button>
+              </div>
+              <p class="tiny">
+                合并多个目录或跨目录虚拟板块（如把测试、文档、配置归为「工程基建」）：在项目
+                <code>.project-os/sectors.json</code> 的 <code>custom</code> 中声明 id、name、dirs 即可。
+              </p>
+            </div>
+          </m3e-list-item>
+        </m3e-list>
       </template>
 
       <!-- 历史 -->
       <template v-else>
-        <div v-if="!timeline.length" class="quiet">还没有历史记录</div>
-        <div v-else class="timeline">
-          <div v-for="(it, i) in timeline" :key="i" class="tl-item" :class="it.kind">
-            <span class="tl-dot material-symbols-rounded" aria-hidden="true">
+        <m3e-list variant="segmented">
+          <m3e-list-item>历史</m3e-list-item>
+          <m3e-list-item v-if="!timeline.length">
+            <p class="quiet">还没有历史记录</p>
+          </m3e-list-item>
+          <m3e-list-item v-for="(it, i) in timeline" :key="i" class="tl-item" :class="it.kind">
+            <span slot="leading" class="tl-dot material-symbols-rounded" aria-hidden="true">
               {{ it.kind === "task" ? "checklist" : it.kind === "commit" ? "commit" : "menu_book" }}
             </span>
             <div class="tl-main">
@@ -414,8 +447,8 @@ function size(b) {
               </template>
               <span class="tl-time" :title="fullTime(it.ts)">{{ ago(it.ts) }}</span>
             </div>
-          </div>
-        </div>
+          </m3e-list-item>
+        </m3e-list>
       </template>
     </div>
 
@@ -448,6 +481,11 @@ function size(b) {
   overflow-y: auto;
 }
 
+.dlg-body > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
 .dlg-title {
   display: flex;
   align-items: center;
@@ -464,13 +502,18 @@ function size(b) {
   --m3e-tabs-container-color: transparent;
 }
 
+.tab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
 .charter-line {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container);
   font-size: 14px;
   line-height: 20px;
   overflow-wrap: anywhere;
@@ -488,21 +531,10 @@ function size(b) {
   min-width: 0;
 }
 
-.kv {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  gap: 10px;
-  align-items: start;
-}
-
-.kv .k {
-  font-size: 12px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-}
-
-.kv .v {
-  min-width: 0;
+.path-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .agents-row {
@@ -588,9 +620,6 @@ function size(b) {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 6px 12px;
-  border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
   font-size: 12px;
   line-height: 16px;
   overflow-wrap: anywhere;
@@ -606,21 +635,12 @@ function size(b) {
   flex: none;
 }
 
-.tasks {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
 .task {
   display: flex;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  width: 100%;
 }
 
 .branch {
@@ -729,45 +749,9 @@ function size(b) {
   cursor: pointer;
 }
 
-.sect {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--outline-variant);
-}
-
-.sect-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
-}
-
 .review-note {
   font-size: 12px;
   color: var(--warn);
-}
-
-.kb-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.kb-item {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.kb-item.review {
-  background: color-mix(in srgb, var(--warn-container) 45%, var(--surface-container-lowest));
 }
 
 .kchips {
@@ -803,25 +787,9 @@ function size(b) {
   color: var(--on-surface-variant);
 }
 
-.timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.tl-item {
-  display: flex;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
-}
-
 .tl-dot {
   font-size: 16px;
   color: var(--on-surface-variant);
-  flex: none;
-  margin-top: 1px;
 }
 
 .tl-main {
