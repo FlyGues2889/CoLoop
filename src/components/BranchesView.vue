@@ -2552,60 +2552,59 @@ watch(
 
                   <!-- 本地分支概览 -->
                   <template v-if="sel.kind === 'branch'">
-                    <div class="meta-grid">
-                      <div>
-                        <span class="mk">当前状态</span>
-                        <span class="mv">{{ sel.ref.current || sel.ref.name === currentBranchName ? "当前所在分支" : "本地分支" }}</span>
-                      </div>
-                      <div v-if="sel.ref.ahead">
-                        <span class="mk">领先 {{ sel.ref.aheadBase || mainBranchName }}</span>
-                        <span class="mv">{{ sel.ref.ahead }} 提交</span>
-                      </div>
-                      <div v-if="sel.ref.behind">
-                        <span class="mk">落后上游</span>
-                        <span class="mv">{{ sel.ref.behind }} 提交</span>
-                      </div>
-                      <div v-if="sel.ref.upstream">
-                        <span class="mk">上游</span>
-                        <span class="mv mono">{{ sel.ref.upstream }}</span>
-                      </div>
-                      <div v-if="sel.ref.changed">
-                        <span class="mk">改动文件</span>
-                        <span class="mv">{{ sel.ref.changed }}</span>
-                      </div>
-                      <div v-if="sel.ref.hash">
-                        <span class="mk">HEAD</span>
-                        <span class="mv mono">{{ shortHash(sel.ref.hash) }}</span>
-                      </div>
-                      <div>
-                        <span class="mk">最近提交</span>
-                        <span class="mv">{{ sel.ref.subject || "无提交" }}</span>
-                      </div>
-                      <div>
-                        <span class="mk">时间</span>
-                        <span class="mv" :title="sel.ref.time ? fullTime(sel.ref.time) : ''">{{ sel.ref.time ? ago(sel.ref.time) : "—" }}</span>
-                      </div>
-                      <div v-if="sel.ref.worktree" class="span-2">
-                        <span class="mk">Worktree</span>
-                        <span class="mv mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.ref.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
-                      </div>
-                    </div>
+                    <m3e-list variant="segmented">
+                      <m3e-list-item>当前状态</m3e-list-item>
+                      <m3e-list-item>{{ sel.ref.current || sel.ref.name === currentBranchName ? "当前所在分支" : "本地分支" }}</m3e-list-item>
+                      <template v-if="sel.ref.ahead">
+                        <m3e-list-item>领先 {{ sel.ref.aheadBase || mainBranchName }}</m3e-list-item>
+                        <m3e-list-item>{{ sel.ref.ahead }} 提交</m3e-list-item>
+                      </template>
+                      <template v-if="sel.ref.behind">
+                        <m3e-list-item>落后上游</m3e-list-item>
+                        <m3e-list-item>{{ sel.ref.behind }} 提交</m3e-list-item>
+                      </template>
+                      <template v-if="sel.ref.upstream">
+                        <m3e-list-item>上游</m3e-list-item>
+                        <m3e-list-item class="mono">{{ sel.ref.upstream }}</m3e-list-item>
+                      </template>
+                      <template v-if="sel.ref.changed">
+                        <m3e-list-item>改动文件</m3e-list-item>
+                        <m3e-list-item>{{ sel.ref.changed }}</m3e-list-item>
+                      </template>
+                      <template v-if="sel.ref.hash">
+                        <m3e-list-item>HEAD</m3e-list-item>
+                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
+                      </template>
+                      <m3e-list-item>最近提交</m3e-list-item>
+                      <m3e-list-item>{{ sel.ref.subject || "无提交" }}</m3e-list-item>
+                      <m3e-list-item>时间</m3e-list-item>
+                      <m3e-list-item :title="sel.ref.time ? fullTime(sel.ref.time) : ''">{{ sel.ref.time ? ago(sel.ref.time) : "—" }}</m3e-list-item>
+                      <template v-if="sel.ref.worktree">
+                        <m3e-list-item>Worktree</m3e-list-item>
+                        <m3e-list-item>
+                          <span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.ref.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
+                        </m3e-list-item>
+                      </template>
+                    </m3e-list>
 
-                    <template v-if="sel.task">
-                      <div class="task-line">
-                        <StatusChip
-                          plain
-                          :tone="statusOf(sel.task.status).cls"
-                          :icon="statusOf(sel.task.status).icon"
-                          :title="statusOf(sel.task.status).label"
-                          :aria-label="statusOf(sel.task.status).label"
-                        />
-                        <b>{{ taskTitle(sel.task) }}</b>
-                      </div>
-                      <div class="gates">
-                        <div v-for="g in selGates" :key="g.key" class="gate">
-                          <span class="gk">{{ g.label }}</span>
-                          <span class="gate-val">
+                    <m3e-list v-if="sel.task" variant="segmented">
+                      <m3e-list-item>关联任务</m3e-list-item>
+                      <m3e-list-item>
+                        <div class="task-line">
+                          <StatusChip
+                            plain
+                            :tone="statusOf(sel.task.status).cls"
+                            :icon="statusOf(sel.task.status).icon"
+                            :title="statusOf(sel.task.status).label"
+                            :aria-label="statusOf(sel.task.status).label"
+                          />
+                          <b>{{ taskTitle(sel.task) }}</b>
+                        </div>
+                      </m3e-list-item>
+                      <template v-for="g in selGates" :key="g.key">
+                        <m3e-list-item>{{ g.label }}</m3e-list-item>
+                        <m3e-list-item>
+                          <div class="gate-val">
                             <StatusChip
                               plain
                               :tone="g.cls"
@@ -2614,155 +2613,162 @@ watch(
                               :aria-label="g.text"
                             />
                             <span class="gtext">{{ g.text }}</span>
+                          </div>
+                        </m3e-list-item>
+                      </template>
+                      <m3e-list-item>
+                        <div class="gate-tools">
+                          <m3e-button
+                            variant="tonal"
+                            size="small"
+                            :disabled="selGateRunning || sel.task.status === 'running' || !!merging || !!deleting"
+                            :title="sel.task.status === 'running' ? '任务执行中，等它结束再运行测试' : '在任务工作区执行已配置的检查 / 测试命令'"
+                            @click="runGates(sel.task)"
+                          >
+                            <span
+                              class="material-symbols-rounded"
+                              slot="icon"
+                              :class="{ spin: selGateRunning }"
+                              aria-hidden="true"
+                            >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
+                            {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
+                          </m3e-button>
+                          <m3e-button variant="outlined" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
+                            配置命令
+                          </m3e-button>
+                          <span
+                            v-if="sel.task.gate_result"
+                            class="tiny gate-time"
+                            :title="fullTime(sel.task.gate_result.ran_at)"
+                          >
+                            {{ ago(sel.task.gate_result.ran_at) }}运行
+                            <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
                           </span>
                         </div>
-                      </div>
-                      <div class="gate-tools">
-                        <m3e-button
-                          variant="tonal"
-                          size="small"
-                          :disabled="selGateRunning || sel.task.status === 'running' || !!merging || !!deleting"
-                          :title="sel.task.status === 'running' ? '任务执行中，等它结束再运行测试' : '在任务工作区执行已配置的检查 / 测试命令'"
-                          @click="runGates(sel.task)"
-                        >
-                          <span
-                            class="material-symbols-rounded"
-                            slot="icon"
-                            :class="{ spin: selGateRunning }"
-                            aria-hidden="true"
-                          >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
-                          {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
-                        </m3e-button>
-                        <m3e-button variant="outlined" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
-                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
-                          配置命令
-                        </m3e-button>
-                        <span
-                          v-if="sel.task.gate_result"
-                          class="tiny gate-time"
-                          :title="fullTime(sel.task.gate_result.ran_at)"
-                        >
-                          {{ ago(sel.task.gate_result.ran_at) }}运行
-                          <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
-                        </span>
-                      </div>
-                      <MarkdownView
-                        v-if="sel.task.gate_result && !sel.task.gate_result.passed"
-                        class="tiny op-hint"
-                        :source="sel.task.gate_result.note"
-                      />
-                      <div v-if="selGateRuns.length" class="gate-runs">
-                        <div v-for="run in selGateRuns" :key="run.key" class="gate-run">
-                          <div class="gate-run-head">
-                            <span class="gk">{{ run.label }}</span>
-                            <StatusChip
-                              plain
-                              :tone="run.passed ? 'ok' : 'bad'"
-                              :icon="run.passed ? 'check_circle' : 'error'"
-                            >{{ run.passed ? "通过" : run.timed_out ? "超时" : "失败" }}</StatusChip>
-                            <span class="mono gate-cmd grow" :title="run.command">{{ run.command }}</span>
-                            <span class="tiny">{{ run.exit_code ?? "—" }} · {{ run.duration_ms }}ms</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.task.gate_result && !sel.task.gate_result.passed">
+                        <MarkdownView class="tiny op-hint" :source="sel.task.gate_result.note" />
+                      </m3e-list-item>
+                      <template v-if="selGateRuns.length">
+                        <m3e-list-item>运行记录</m3e-list-item>
+                        <m3e-list-item v-for="run in selGateRuns" :key="run.key">
+                          <div class="gate-run">
+                            <div class="gate-run-head">
+                              <span class="gk">{{ run.label }}</span>
+                              <StatusChip
+                                plain
+                                :tone="run.passed ? 'ok' : 'bad'"
+                                :icon="run.passed ? 'check_circle' : 'error'"
+                              >{{ run.passed ? "通过" : run.timed_out ? "超时" : "失败" }}</StatusChip>
+                              <span class="mono gate-cmd grow" :title="run.command">{{ run.command }}</span>
+                              <span class="tiny">{{ run.exit_code ?? "—" }} · {{ run.duration_ms }}ms</span>
+                            </div>
+                            <pre v-if="run.output" class="gate-out scroll-y">{{ run.output }}</pre>
                           </div>
-                          <pre v-if="run.output" class="gate-out scroll-y">{{ run.output }}</pre>
-                        </div>
-                      </div>
-                    </template>
+                        </m3e-list-item>
+                      </template>
+                    </m3e-list>
 
-                    <div v-if="selResolve?.in_progress || selResolve?.path || selConflictFiles.length" class="resolve-box">
-                      <div class="resolve-head">
-                        <span class="material-symbols-rounded" aria-hidden="true">call_merge</span>
-                        <b>合并冲突</b>
+                    <m3e-list v-if="selResolve?.in_progress || selResolve?.path || selConflictFiles.length" variant="segmented">
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">call_merge</span>
+                        合并冲突
                         <StatusChip
                           v-if="selResolve?.in_progress"
+                          slot="trailing"
                           plain
                           tone="warn"
                           icon="progress_activity"
                           title="解决冲突中"
                           aria-label="解决冲突中"
                         />
-                      </div>
+                      </m3e-list-item>
+                      <m3e-list-item>
+                        <div class="resolve-box">
+                          <template v-if="selResolve?.in_progress">
+                            <p class="tiny resolve-line">
+                              解决冲突中（已解决 {{ resolvedCount(selResolve) }} / {{ (selResolve.conflicts || []).length }}）<span v-if="selResolve.pending"> · 正在准备</span>
+                            </p>
+                            <ul class="conflict-list">
+                              <li v-for="f in (selResolve.conflicts || [])" :key="f">
+                                <span
+                                  class="material-symbols-rounded"
+                                  :class="(selResolve.unresolved || []).includes(f) ? 'cf-open' : 'cf-done'"
+                                  aria-hidden="true"
+                                >{{ (selResolve.unresolved || []).includes(f) ? "error" : "check_circle" }}</span>
+                                <span class="mono">{{ f }}</span>
+                              </li>
+                            </ul>
+                            <div v-if="sel.task" class="resolve-ops">
+                              <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="abortResolve(sel.task)">
+                                <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
+                                  resolveBusy ? "progress_activity" : "undo" }}</span>
+                                {{ resolveBusy ? "放弃中…" : "放弃解决" }}
+                              </m3e-button>
+                              <span class="tiny">放弃后任务分支回到合并前状态</span>
+                            </div>
+                          </template>
 
-                      <template v-if="selResolve?.in_progress">
-                        <p class="tiny resolve-line">
-                          解决冲突中（已解决 {{ resolvedCount(selResolve) }} / {{ (selResolve.conflicts || []).length }}）<span v-if="selResolve.pending"> · 正在准备</span>
-                        </p>
-                        <ul class="conflict-list">
-                          <li v-for="f in (selResolve.conflicts || [])" :key="f">
-                            <span
-                              class="material-symbols-rounded"
-                              :class="(selResolve.unresolved || []).includes(f) ? 'cf-open' : 'cf-done'"
-                              aria-hidden="true"
-                            >{{ (selResolve.unresolved || []).includes(f) ? "error" : "check_circle" }}</span>
-                            <span class="mono">{{ f }}</span>
-                          </li>
-                        </ul>
-                        <div v-if="sel.task" class="resolve-ops">
-                          <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="abortResolve(sel.task)">
-                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
-                              resolveBusy ? "progress_activity" : "undo" }}</span>
-                            {{ resolveBusy ? "放弃中…" : "放弃解决" }}
-                          </m3e-button>
-                          <span class="tiny">放弃后任务分支回到合并前状态</span>
+                          <template v-else>
+                            <ul v-if="selConflictFiles.length" class="conflict-list">
+                              <li v-for="f in selConflictFiles" :key="f">
+                                <span class="material-symbols-rounded cf-open" aria-hidden="true">error</span>
+                                <span class="mono">{{ f }}</span>
+                              </li>
+                            </ul>
+
+                            <template v-if="sel.task">
+                              <div v-if="canAgentResolve(sel.task)" class="resolve-ops">
+                                <m3e-button
+                                  variant="filled"
+                                  size="small"
+                                  :disabled="resolveBusy || !!merging || !!deleting || !agentReady(sel.task)"
+                                  :title="!agentReady(sel.task) ? 'Agent 自检不可用，请先完成自检' : '在任务 worktree 里合并主分支，由原会话 Agent 解决冲突并提交'"
+                                  @click="resolveWithAgent(sel)"
+                                >
+                                  <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
+                                    resolveBusy ? "progress_activity" : "auto_fix_high" }}</span>
+                                  {{ resolveBusy ? "准备中…" : "让 Agent 解决冲突" }}
+                                </m3e-button>
+                                <span class="tiny">{{ agentReady(sel.task) ? "Agent 会沿用原会话解决并提交，完成后需重新运行测试" : "Agent 自检不可用，请先到设置里完成自检" }}</span>
+                              </div>
+                              <p v-else class="tiny resolve-line">
+                                当前任务状态（{{ statusOf(sel.task.status).label }}）暂时不能让 Agent 解决冲突。
+                              </p>
+                            </template>
+
+                            <div v-else-if="selConflictFiles.length" class="resolve-ops">
+                              <m3e-button
+                                variant="filled"
+                                size="small"
+                                :disabled="resolveBusy || !!merging || !!deleting"
+                                @click="openTempResolve(sel.ref.name)"
+                              >
+                                <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
+                                  resolveBusy ? "progress_activity" : "folder_open" }}</span>
+                                {{ resolveBusy ? "准备中…" : "在临时 worktree 中手动解决" }}
+                              </m3e-button>
+                                <span class="tiny">不改主工作区，在独立目录里合并主分支并留下冲突</span>
+                            </div>
+
+                            <template v-if="selResolve?.path">
+                              <p class="tiny resolve-line resolve-path">
+                                临时 worktree：<span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(selResolve.path)" :key="i" class="pseg">{{ seg }}</span></span>
+                              </p>
+                              <p class="tiny resolve-line">
+                                未解决：{{ (selResolve.unresolved || []).join("、") || "无（解决并提交后即可合并）" }}
+                              </p>
+                              <div class="resolve-ops">
+                                <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="closeTempResolve(sel.ref.name)">
+                                  关闭临时 worktree
+                                </m3e-button>
+                              </div>
+                            </template>
+                          </template>
                         </div>
-                      </template>
-
-                      <template v-else>
-                        <ul v-if="selConflictFiles.length" class="conflict-list">
-                          <li v-for="f in selConflictFiles" :key="f">
-                            <span class="material-symbols-rounded cf-open" aria-hidden="true">error</span>
-                            <span class="mono">{{ f }}</span>
-                          </li>
-                        </ul>
-
-                        <template v-if="sel.task">
-                          <div v-if="canAgentResolve(sel.task)" class="resolve-ops">
-                            <m3e-button
-                              variant="filled"
-                              size="small"
-                              :disabled="resolveBusy || !!merging || !!deleting || !agentReady(sel.task)"
-                              :title="!agentReady(sel.task) ? 'Agent 自检不可用，请先完成自检' : '在任务 worktree 里合并主分支，由原会话 Agent 解决冲突并提交'"
-                              @click="resolveWithAgent(sel)"
-                            >
-                              <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
-                                resolveBusy ? "progress_activity" : "auto_fix_high" }}</span>
-                              {{ resolveBusy ? "准备中…" : "让 Agent 解决冲突" }}
-                            </m3e-button>
-                            <span class="tiny">{{ agentReady(sel.task) ? "Agent 会沿用原会话解决并提交，完成后需重新运行测试" : "Agent 自检不可用，请先到设置里完成自检" }}</span>
-                          </div>
-                          <p v-else class="tiny resolve-line">
-                            当前任务状态（{{ statusOf(sel.task.status).label }}）暂时不能让 Agent 解决冲突。
-                          </p>
-                        </template>
-
-                        <div v-else-if="selConflictFiles.length" class="resolve-ops">
-                          <m3e-button
-                            variant="filled"
-                            size="small"
-                            :disabled="resolveBusy || !!merging || !!deleting"
-                            @click="openTempResolve(sel.ref.name)"
-                          >
-                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
-                              resolveBusy ? "progress_activity" : "folder_open" }}</span>
-                            {{ resolveBusy ? "准备中…" : "在临时 worktree 中手动解决" }}
-                          </m3e-button>
-                            <span class="tiny">不改主工作区，在独立目录里合并主分支并留下冲突</span>
-                        </div>
-
-                        <template v-if="selResolve?.path">
-                          <p class="tiny resolve-line resolve-path">
-                            临时 worktree：<span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(selResolve.path)" :key="i" class="pseg">{{ seg }}</span></span>
-                          </p>
-                          <p class="tiny resolve-line">
-                            未解决：{{ (selResolve.unresolved || []).join("、") || "无（解决并提交后即可合并）" }}
-                          </p>
-                          <div class="resolve-ops">
-                            <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="closeTempResolve(sel.ref.name)">
-                              关闭临时 worktree
-                            </m3e-button>
-                          </div>
-                        </template>
-                      </template>
-                    </div>
+                      </m3e-list-item>
+                    </m3e-list>
 
                     <p class="tiny overview-tip">
                       在「提交图」查看全部提交与文件 diff，在「更改」查看工作区改动并暂存提交。
@@ -2771,28 +2777,24 @@ watch(
 
                   <!-- 远端分支概览 -->
                   <template v-else-if="sel.kind === 'remote'">
-                    <div class="meta-grid">
-                      <div class="span-2">
-                        <span class="mk">完整引用</span>
-                        <span class="mv mono">{{ sel.ref.fullName || sel.ref.name }}</span>
-                      </div>
-                      <div v-if="sel.ref.hash">
-                        <span class="mk">提交</span>
-                        <span class="mv mono">{{ shortHash(sel.ref.hash) }}</span>
-                      </div>
-                      <div v-if="sel.ref.ahead != null || sel.ref.behind != null">
-                        <span class="mk">领先 / 落后上游</span>
-                        <span class="mv">{{ sel.ref.ahead ?? 0 }} / {{ sel.ref.behind ?? 0 }} 提交</span>
-                      </div>
-                      <div>
-                        <span class="mk">最近提交</span>
-                        <span class="mv">{{ sel.ref.subject || "—" }}</span>
-                      </div>
-                      <div v-if="sel.ref.time">
-                        <span class="mk">时间</span>
-                        <span class="mv" :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</span>
-                      </div>
-                    </div>
+                    <m3e-list variant="segmented">
+                      <m3e-list-item>完整引用</m3e-list-item>
+                      <m3e-list-item class="mono">{{ sel.ref.fullName || sel.ref.name }}</m3e-list-item>
+                      <template v-if="sel.ref.hash">
+                        <m3e-list-item>提交</m3e-list-item>
+                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
+                      </template>
+                      <template v-if="sel.ref.ahead != null || sel.ref.behind != null">
+                        <m3e-list-item>领先 / 落后上游</m3e-list-item>
+                        <m3e-list-item>{{ sel.ref.ahead ?? 0 }} / {{ sel.ref.behind ?? 0 }} 提交</m3e-list-item>
+                      </template>
+                      <m3e-list-item>最近提交</m3e-list-item>
+                      <m3e-list-item>{{ sel.ref.subject || "—" }}</m3e-list-item>
+                      <template v-if="sel.ref.time">
+                        <m3e-list-item>时间</m3e-list-item>
+                        <m3e-list-item :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</m3e-list-item>
+                      </template>
+                    </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">远端分支</span>
                       远端引用只读，不会被本地提交移动；检出为本地分支后即可切换、提交与合并。
@@ -2801,24 +2803,20 @@ watch(
 
                   <!-- 标签概览 -->
                   <template v-else-if="sel.kind === 'tag'">
-                    <div class="meta-grid">
-                      <div class="span-2">
-                        <span class="mk">完整引用</span>
-                        <span class="mv mono">{{ sel.ref.fullName || sel.ref.name }}</span>
-                      </div>
-                      <div v-if="sel.ref.hash">
-                        <span class="mk">指向提交</span>
-                        <span class="mv mono">{{ shortHash(sel.ref.hash) }}</span>
-                      </div>
-                      <div>
-                        <span class="mk">提交说明</span>
-                        <span class="mv">{{ sel.ref.subject || "—" }}</span>
-                      </div>
-                      <div v-if="sel.ref.time">
-                        <span class="mk">时间</span>
-                        <span class="mv" :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</span>
-                      </div>
-                    </div>
+                    <m3e-list variant="segmented">
+                      <m3e-list-item>完整引用</m3e-list-item>
+                      <m3e-list-item class="mono">{{ sel.ref.fullName || sel.ref.name }}</m3e-list-item>
+                      <template v-if="sel.ref.hash">
+                        <m3e-list-item>指向提交</m3e-list-item>
+                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
+                      </template>
+                      <m3e-list-item>提交说明</m3e-list-item>
+                      <m3e-list-item>{{ sel.ref.subject || "—" }}</m3e-list-item>
+                      <template v-if="sel.ref.time">
+                        <m3e-list-item>时间</m3e-list-item>
+                        <m3e-list-item :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</m3e-list-item>
+                      </template>
+                    </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">标签</span>
                       标签是只读引用；可以从此标签新建分支，或在后端支持后删除标签。
@@ -2827,29 +2825,32 @@ watch(
 
                   <!-- 历史任务概览 -->
                   <template v-else-if="sel.kind === 'history'">
-                    <MarkdownView class="goal" :source="sel.task.goal || '无任务说明'" />
-                    <div class="meta-grid">
-                      <div>
-                        <span class="mk">分支</span>
-                        <span class="mv mono">{{ sel.task.branch || "—" }}</span>
-                      </div>
-                      <div v-if="sel.task.model">
-                        <span class="mk">模型</span>
-                        <span class="mv mono">{{ sel.task.model }}</span>
-                      </div>
-                      <div v-if="sel.task.worktree" class="span-2">
-                        <span class="mk">Worktree</span>
-                        <span class="mv mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.task.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
-                      </div>
-                      <div v-if="sel.task.note">
-                        <span class="mk">备注</span>
-                        <MarkdownView class="mv" :source="sel.task.note" />
-                      </div>
-                      <div>
-                        <span class="mk">更新时间</span>
-                        <span class="mv" :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</span>
-                      </div>
-                    </div>
+                    <m3e-list variant="segmented">
+                      <m3e-list-item>任务说明</m3e-list-item>
+                      <m3e-list-item>
+                        <MarkdownView class="goal" :source="sel.task.goal || '无任务说明'" />
+                      </m3e-list-item>
+                      <m3e-list-item>分支</m3e-list-item>
+                      <m3e-list-item class="mono">{{ sel.task.branch || "—" }}</m3e-list-item>
+                      <template v-if="sel.task.model">
+                        <m3e-list-item>模型</m3e-list-item>
+                        <m3e-list-item class="mono">{{ sel.task.model }}</m3e-list-item>
+                      </template>
+                      <template v-if="sel.task.worktree">
+                        <m3e-list-item>Worktree</m3e-list-item>
+                        <m3e-list-item>
+                          <span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.task.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
+                        </m3e-list-item>
+                      </template>
+                      <template v-if="sel.task.note">
+                        <m3e-list-item>备注</m3e-list-item>
+                        <m3e-list-item>
+                          <MarkdownView :source="sel.task.note" />
+                        </m3e-list-item>
+                      </template>
+                      <m3e-list-item>更新时间</m3e-list-item>
+                      <m3e-list-item :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</m3e-list-item>
+                    </m3e-list>
                     <p v-if="sel.task.branch && !findLocalBranch(sel.task.branch)" class="tiny overview-tip">
                       关联分支已清理；「提交图」只显示仍保留的提交历史。
                     </p>
@@ -3798,6 +3799,11 @@ watch(
   overscroll-behavior: contain;
 }
 
+.detail-panel > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
 .graph-panel {
   overflow: hidden;
   padding: 12px 14px 14px;
@@ -3806,39 +3812,6 @@ watch(
 .graph-panel :deep(.cg-wrap) {
   flex: 1 1 0;
   min-height: 0;
-}
-
-.meta-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
-}
-
-.meta-grid > div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-
-.meta-grid > .span-2 {
-  grid-column: 1 / -1;
-}
-
-.mk {
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.mv {
-  font-size: 12px;
-  line-height: 16px;
-  overflow-wrap: break-word;
-  min-width: 0;
 }
 
 .path-wrap {
@@ -3867,6 +3840,7 @@ watch(
   gap: 8px;
   font-size: 14px;
   line-height: 20px;
+  min-width: 0;
 }
 
 .task-line b {
@@ -3875,23 +3849,6 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.gates {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
-}
-
-.gate {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: 14px;
-  line-height: 20px;
 }
 
 .gk {
@@ -3919,7 +3876,7 @@ watch(
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 4px 0;
+  min-width: 0;
 }
 
 .gate-time {
@@ -3927,21 +3884,12 @@ watch(
   color: var(--on-surface-variant);
 }
 
-.gate-runs {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 2px;
-}
-
 .gate-run {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
   min-width: 0;
+  width: 100%;
 }
 
 .gate-run-head {
@@ -3996,29 +3944,8 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
   min-width: 0;
-}
-
-.resolve-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.resolve-head .material-symbols-rounded {
-  font-size: 18px;
-  line-height: 20px;
-  color: var(--error);
-}
-
-.resolve-head b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
+  width: 100%;
 }
 
 .resolve-line {

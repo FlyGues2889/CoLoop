@@ -2524,241 +2524,264 @@ onUnmounted(() => {
 
                 <!-- 概览：提示词 + Agent 信息 -->
                 <m3e-tab-panel id="task-tab-overview" class="detail-panel scroll-y">
-                  <div class="sec">
-                    <div class="flabel">提示词</div>
-                    <MarkdownView class="goal" :source="sel.goal" />
-                  </div>
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>提示词</m3e-list-item>
+                    <m3e-list-item>
+                      <MarkdownView class="goal" :source="sel.goal" />
+                    </m3e-list-item>
+                  </m3e-list>
 
-                  <div v-if="sel.acceptance.length" class="sec">
-                    <div class="flabel">验收标准</div>
-                    <label v-for="(a, i) in sel.acceptance" :key="i" class="acc-row" :class="{ done: a.done }"
-                      @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
-                      <m3e-checkbox :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
+                  <m3e-list v-if="sel.acceptance.length" variant="segmented">
+                    <m3e-list-item>验收标准</m3e-list-item>
+                    <m3e-list-item v-for="(a, i) in sel.acceptance" :key="i" class="acc-row"
+                      :class="{ done: a.done }" @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
+                      <m3e-checkbox slot="leading" :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
                         @change="toggleAcceptance(sel, i)"></m3e-checkbox>
                       <MarkdownView class="atext" :source="a.text" inline :links="false" />
-                    </label>
-                  </div>
+                    </m3e-list-item>
+                  </m3e-list>
 
-                  <div v-if="selRefs.length" class="sec">
-                    <div class="flabel">引用任务（本任务完成后一并完成）</div>
-                    <m3e-list v-if="selRefs.length" variant="segmented" class="ref-list">
-                      <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
-                        <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
-                          :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
-                          :aria-label="statusOf(r.status).label" />
-                        <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
-                      </m3e-list-item>
-                    </m3e-list>
-                  </div>
+                  <m3e-list v-if="selRefs.length" variant="segmented">
+                    <m3e-list-item>引用任务（本任务完成后一并完成）</m3e-list-item>
+                    <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
+                      <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
+                        :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
+                        :aria-label="statusOf(r.status).label" />
+                      <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
+                      <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                    </m3e-list-item>
+                  </m3e-list>
 
-                  <div v-if="sel.resolved_by || selReferencedBy.length" class="sec">
-                    <div class="flabel">关联任务</div>
-                    <m3e-list variant="segmented" class="ref-list">
-                      <span v-if="sel.resolved_by" class="rel-note">
-                        已由任务 <span class="mono">#{{ sel.resolved_by }}</span> 一并完成
-                      </span>
-                      <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
-                        @click="openTask(r)">
-                        <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
-                          :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
-                          :aria-label="statusOf(r.status).label" />
-                        <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
-                      </m3e-list-item>
-                    </m3e-list>
-                  </div>
+                  <m3e-list v-if="sel.resolved_by || selReferencedBy.length" variant="segmented">
+                    <m3e-list-item>关联任务</m3e-list-item>
+                    <m3e-list-item v-if="sel.resolved_by" class="rel-note">
+                      已由任务 <span class="mono">#{{ sel.resolved_by }}</span> 一并完成
+                    </m3e-list-item>
+                    <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
+                      @click="openTask(r)">
+                      <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
+                        :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
+                        :aria-label="statusOf(r.status).label" />
+                      <span class="ref-title" :title="r.goal || r.title">{{ refLabel(r) }}</span>
+                      <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                    </m3e-list-item>
+                  </m3e-list>
 
-                  <div class="sec">
-                    <div class="flabel">Agent 信息</div>
-                    <div class="two model-row">
-                      <FieldRow class="model-field" label="模型">
-                        <m3e-dropdown label="模型" hide-label :value="sel.model || DEFAULT_OPT" :disabled="taskBusy(sel.id) || sel.status === 'running' || sel.status === 'merged'
-                          " @change="setTaskModel(sel, $event.target.value)">
-                          <m3e-option v-for="o in modelSelectOptions(sel.agent)" :key="o.value" :value="o.value"
-                            :disabled="o.disabled">
-                            {{ o.label }}
-                          </m3e-option>
-                        </m3e-dropdown>
-                      </FieldRow>
-                      <FieldRow class="model-field"
-                        :label="`思考强度${thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : ''}`">
-                        <m3e-dropdown label="思考强度" hide-label :value="sel.thought_level || DEFAULT_OPT" :disabled="taskBusy(sel.id) ||
-                          sel.status === 'running' ||
-                          sel.status === 'merged' ||
-                          !thoughtOptions(sel.agent).length
-                          " @change="setTaskThought(sel, $event.target.value)">
-                          <m3e-option v-for="o in thoughtSelectOptions(sel.agent)" :key="o.value" :value="o.value"
-                            :disabled="o.disabled">
-                            {{ o.label }}
-                          </m3e-option>
-                        </m3e-dropdown>
-                      </FieldRow>
-                    </div>
-                    <MetaList :items="selAgentMeta" label-width="72px" />
-                  </div>
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>Agent 信息</m3e-list-item>
+                    <m3e-list-item>
+                      <div class="tab-block">
+                        <div class="two model-row">
+                          <FieldRow class="model-field" label="模型">
+                            <m3e-dropdown label="模型" hide-label :value="sel.model || DEFAULT_OPT" :disabled="taskBusy(sel.id) || sel.status === 'running' || sel.status === 'merged'
+                              " @change="setTaskModel(sel, $event.target.value)">
+                              <m3e-option v-for="o in modelSelectOptions(sel.agent)" :key="o.value" :value="o.value"
+                                :disabled="o.disabled">
+                                {{ o.label }}
+                              </m3e-option>
+                            </m3e-dropdown>
+                          </FieldRow>
+                          <FieldRow class="model-field"
+                            :label="`思考强度${thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : ''}`">
+                            <m3e-dropdown label="思考强度" hide-label :value="sel.thought_level || DEFAULT_OPT" :disabled="taskBusy(sel.id) ||
+                              sel.status === 'running' ||
+                              sel.status === 'merged' ||
+                              !thoughtOptions(sel.agent).length
+                              " @change="setTaskThought(sel, $event.target.value)">
+                              <m3e-option v-for="o in thoughtSelectOptions(sel.agent)" :key="o.value" :value="o.value"
+                                :disabled="o.disabled">
+                                {{ o.label }}
+                              </m3e-option>
+                            </m3e-dropdown>
+                          </FieldRow>
+                        </div>
+                        <MetaList :items="selAgentMeta" label-width="72px" />
+                      </div>
+                    </m3e-list-item>
+                  </m3e-list>
                 </m3e-tab-panel>
 
                 <!-- 工作：涉及板块 + 工作状态 -->
                 <m3e-tab-panel id="task-tab-work" class="detail-panel scroll-y">
-                  <div class="sec">
-                    <div class="flabel">涉及板块</div>
-                    <p v-if="isInquiryCategory(taskCategory(sel))" class="quiet">
-                      询问任务只回答问题，不修改文件，也不涉及板块
-                    </p>
-                    <div v-else class="chips">
-                      <StatusChip v-for="sid in taskSectors(sel)" :key="sid" tone="accent">
-                        {{ sectorName(sid) }}
-                      </StatusChip>
-                      <span v-if="!taskSectors(sel).length" class="quiet">
-                        {{ sel.sector_mode === "agent" ? "由 Agent 评估决定" : "不限（整个项目）" }}
-                      </span>
-                    </div>
-
-                    <m3e-card v-if="sel.sector_mode === 'agent' && !isInquiryCategory(taskCategory(sel))"
-                      variant="outlined">
-                      <div class="proposal-box">
-                        <div class="row">
-                          <span class="flabel grow">Agent 板块建议</span>
-                          <StatusChip plain class="status-pill" :tone="sectorApprovalMeta(sel).cls"
-                            :icon="sectorApprovalMeta(sel).icon" :title="sectorApprovalMeta(sel).label"
-                            :aria-label="sectorApprovalMeta(sel).label" />
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>涉及板块</m3e-list-item>
+                    <m3e-list-item>
+                      <div class="tab-block">
+                        <p v-if="isInquiryCategory(taskCategory(sel))" class="quiet">
+                          询问任务只回答问题，不修改文件，也不涉及板块
+                        </p>
+                        <div v-else class="chips">
+                          <StatusChip v-for="sid in taskSectors(sel)" :key="sid" tone="accent">
+                            {{ sectorName(sid) }}
+                          </StatusChip>
+                          <span v-if="!taskSectors(sel).length" class="quiet">
+                            {{ sel.sector_mode === "agent" ? "由 Agent 评估决定" : "不限（整个项目）" }}
+                          </span>
                         </div>
-                        <template v-if="sel.proposal">
-                          <div class="chips">
-                            <StatusChip v-for="sid in sel.proposal.sectors" :key="sid" tone="accent">
-                              {{ sectorName(sid) }}
-                            </StatusChip>
-                            <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
-                          </div>
-                          <MarkdownView v-if="sel.proposal.raw" class="proposal-raw tiny" :source="sel.proposal.raw" />
-                        </template>
-                        <div v-if="!sel.sector_approved" class="row proposal-actions">
-                          <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
-                            :disabled="isDispatching(sel.id)" @click="propose(sel)">
-                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
-                              aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : "psychology" }}</span>
-                            Agent 评估
+                      </div>
+                    </m3e-list-item>
+                  </m3e-list>
+
+                  <m3e-list v-if="sel.sector_mode === 'agent' && !isInquiryCategory(taskCategory(sel))"
+                    variant="segmented">
+                    <m3e-list-item>
+                      Agent 板块建议
+                      <StatusChip slot="trailing" plain class="status-pill" :tone="sectorApprovalMeta(sel).cls"
+                        :icon="sectorApprovalMeta(sel).icon" :title="sectorApprovalMeta(sel).label"
+                        :aria-label="sectorApprovalMeta(sel).label" />
+                    </m3e-list-item>
+                    <template v-if="sel.proposal">
+                      <m3e-list-item>
+                        <div class="chips">
+                          <StatusChip v-for="sid in sel.proposal.sectors" :key="sid" tone="accent">
+                            {{ sectorName(sid) }}
+                          </StatusChip>
+                          <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
+                        </div>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.proposal.raw">
+                        <MarkdownView class="proposal-raw tiny" :source="sel.proposal.raw" />
+                      </m3e-list-item>
+                    </template>
+                    <m3e-list-item v-if="!sel.sector_approved">
+                      <div class="row proposal-actions">
+                        <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
+                          :disabled="isDispatching(sel.id)" @click="propose(sel)">
+                          <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
+                            aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : "psychology" }}</span>
+                          Agent 评估
+                        </m3e-button>
+                        <template v-else>
+                          <m3e-button variant="filled" size="extra-small" :disabled="!canDispatchTask(sel)"
+                            :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
+                            <span class="material-symbols-rounded" slot="icon"
+                              :class="{ spin: isDispatching(sel.id) }" aria-hidden="true">{{ isDispatching(sel.id) ?
+                                "progress_activity" : "play_arrow" }}</span>
+                            {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
                           </m3e-button>
-                          <template v-else>
-                            <m3e-button variant="filled" size="extra-small" :disabled="!canDispatchTask(sel)"
-                              :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
-                              <span class="material-symbols-rounded" slot="icon"
-                                :class="{ spin: isDispatching(sel.id) }" aria-hidden="true">{{ isDispatching(sel.id) ?
-                                  "progress_activity" : "play_arrow" }}</span>
-                              {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
-                            </m3e-button>
-                            <m3e-button variant="outlined" size="extra-small" :disabled="!canDispatchTask(sel)"
-                              @click="propose(sel)">
-                              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
-                              重新评估
-                            </m3e-button>
-                          </template>
+                          <m3e-button variant="outlined" size="extra-small" :disabled="!canDispatchTask(sel)"
+                            @click="propose(sel)">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
+                            重新评估
+                          </m3e-button>
+                        </template>
+                      </div>
+                    </m3e-list-item>
+                  </m3e-list>
+
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>工作状态</m3e-list-item>
+                    <m3e-list-item>
+                      <div class="tab-block">
+                        <div class="row status-row">
+                          <StatusChip plain class="status-pill" :tone="statusOf(sel.status).cls"
+                            :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
+                            :aria-label="statusOf(sel.status).label" />
+                          <span class="tiny">
+                            {{
+                              sel.status === "running"
+                                ? "Agent 正在执行"
+                                : sel.updated_at
+                                  ? `最后更新 ${ago(sel.updated_at)}`
+                                  : ""
+                            }}
+                          </span>
+                        </div>
+                        <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented"
+                          class="task-branch-list" aria-label="分支与工作区">
+                          <m3e-list-item v-if="sel.branch" class="task-branch-item">
+                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                              aria-hidden="true">call_split</span>
+                            <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
+                            <span slot="supporting-text" class="task-branch-label">分支</span>
+                          </m3e-list-item>
+                          <m3e-list-item v-if="sel.worktree" class="task-branch-item">
+                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                              aria-hidden="true">folder_open</span>
+                            <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
+                            <span slot="supporting-text" class="task-branch-label">Worktree</span>
+                          </m3e-list-item>
+                          <m3e-list-action v-if="sel.branch" class="task-branch-item task-branch-action"
+                            @click="go('branches')">
+                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
+                              aria-hidden="true">alt_route</span>
+                            在分支页查看
+                            <span slot="trailing" class="material-symbols-rounded task-branch-go"
+                              aria-hidden="true">arrow_forward</span>
+                          </m3e-list-action>
+                        </m3e-action-list>
+                        <MetaList :items="selWorkMeta" label-width="72px" />
+
+                        <Transition name="expand">
+                          <div v-if="(isDispatching(sel.id) || sel.status === 'running') && selLive" class="live">
+                            <div class="row live-head">
+                              <span class="dot pulse" aria-hidden="true"></span>
+                              <span class="grow">{{ selLiveStatus }}</span>
+                              <span class="tiny">{{ agentName(sel.agent) }}</span>
+                              <span class="mono tiny">{{ selLiveElapsed }}</span>
+                            </div>
+                            <MarkdownView v-if="selLive.thought" class="live-thought" :source="selLive.thought"
+                              streaming />
+                            <MarkdownView v-if="selLive.reply" class="live-reply" :source="selLive.reply" streaming />
+                            <div v-if="selLive.interjects?.length" class="live-list">
+                              <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
+                                <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
+                                <MarkdownView class="live-text" :source="x.text" inline />
+                                <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
+                              </div>
+                            </div>
+                            <div v-if="selLive.events.length" class="live-list">
+                              <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
+                                <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
+                                </StatusChip>
+                                <span class="live-text">{{ e.text }}</span>
+                                <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
+                              </div>
+                            </div>
+                            <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length"
+                              class="quiet">
+                              暂无事件</p>
+                          </div>
+                        </Transition>
+                        <div v-if="sel.status === 'running'" class="interject">
+                          <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
+                            spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
+                            @input="interjectText = $event.target.value"
+                            @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
+                          <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
+                            :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
+                            <span class="material-symbols-rounded" :class="{ spin: sendingInterject }"
+                              aria-hidden="true">{{
+                                sendingInterject ? "progress_activity" : "send" }}</span>
+                          </m3e-icon-button>
                         </div>
                       </div>
-                    </m3e-card>
-                  </div>
-
-                  <div class="sec">
-                    <div class="flabel">工作状态</div>
-                    <div class="row status-row">
-                      <StatusChip plain class="status-pill" :tone="statusOf(sel.status).cls"
-                        :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
-                        :aria-label="statusOf(sel.status).label" />
-                      <span class="tiny">
-                        {{
-                          sel.status === "running"
-                            ? "Agent 正在执行"
-                            : sel.updated_at
-                              ? `最后更新 ${ago(sel.updated_at)}`
-                              : ""
-                        }}
-                      </span>
-                    </div>
-                    <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented"
-                      class="task-branch-list" aria-label="分支与工作区">
-                      <m3e-list-item v-if="sel.branch" class="task-branch-item">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">call_split</span>
-                        <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
-                        <span slot="supporting-text" class="task-branch-label">分支</span>
-                      </m3e-list-item>
-                      <m3e-list-item v-if="sel.worktree" class="task-branch-item">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">folder_open</span>
-                        <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
-                        <span slot="supporting-text" class="task-branch-label">Worktree</span>
-                      </m3e-list-item>
-                      <m3e-list-action v-if="sel.branch" class="task-branch-item task-branch-action"
-                        @click="go('branches')">
-                        <span slot="leading" class="material-symbols-rounded task-branch-ic" aria-hidden="true">alt_route</span>
-                        在分支页查看
-                        <span slot="trailing" class="material-symbols-rounded task-branch-go" aria-hidden="true">arrow_forward</span>
-                      </m3e-list-action>
-                    </m3e-action-list>
-                    <MetaList :items="selWorkMeta" label-width="72px" />
-
-                    <Transition name="expand">
-                      <div v-if="(isDispatching(sel.id) || sel.status === 'running') && selLive" class="live">
-                        <div class="row live-head">
-                          <span class="dot pulse" aria-hidden="true"></span>
-                          <span class="grow">{{ selLiveStatus }}</span>
-                          <span class="tiny">{{ agentName(sel.agent) }}</span>
-                          <span class="mono tiny">{{ selLiveElapsed }}</span>
-                        </div>
-                        <MarkdownView v-if="selLive.thought" class="live-thought" :source="selLive.thought" streaming />
-                        <MarkdownView v-if="selLive.reply" class="live-reply" :source="selLive.reply" streaming />
-                        <div v-if="selLive.interjects?.length" class="live-list">
-                          <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
-                            <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
-                            <MarkdownView class="live-text" :source="x.text" inline />
-                            <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
-                          </div>
-                        </div>
-                        <div v-if="selLive.events.length" class="live-list">
-                          <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
-                            <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
-                            </StatusChip>
-                            <span class="live-text">{{ e.text }}</span>
-                            <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
-                          </div>
-                        </div>
-                        <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length" class="quiet">
-                          暂无事件</p>
-                      </div>
-                    </Transition>
-                    <div v-if="sel.status === 'running'" class="interject">
-                      <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
-                        spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
-                        @input="interjectText = $event.target.value"
-                        @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
-                      <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
-                        :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
-                        <span class="material-symbols-rounded" :class="{ spin: sendingInterject }" aria-hidden="true">{{
-                          sendingInterject ? "progress_activity" : "send" }}</span>
-                      </m3e-icon-button>
-                    </div>
-                  </div>
+                    </m3e-list-item>
+                  </m3e-list>
                 </m3e-tab-panel>
 
                 <!-- 回复：最终回复 -->
                 <m3e-tab-panel v-if="hasReply" id="task-tab-reply" class="detail-panel scroll-y">
-                  <m3e-card variant="outlined">
-                    <div class="result-card">
-                      <div class="row">
-                        <span class="flabel grow">最终回复</span>
-                        <m3e-icon-button v-if="sel.last_reply" variant="standard" size="extra-small" aria-label="复制"
-                          @click="copyReply(sel)">
-                          <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
-                        </m3e-icon-button>
-                      </div>
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>
+                      最终回复
+                      <m3e-icon-button v-if="sel.last_reply" slot="trailing" variant="standard" size="extra-small"
+                        aria-label="复制" @click="copyReply(sel)">
+                        <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
+                      </m3e-icon-button>
+                    </m3e-list-item>
+                    <m3e-list-item>
                       <MarkdownView v-if="sel.last_reply" class="answer big" :source="sel.last_reply" />
                       <p v-else class="quiet">
                         {{ sel.status === "running" ? "执行中" : "暂无回复" }}
                       </p>
                       <p v-if="sel.last_error" class="err" style="margin: 0">{{ sel.last_error }}</p>
+                    </m3e-list-item>
+                  </m3e-list>
 
-                      <div class="row result-files-head">
-                        <span class="flabel grow">改动文件 · {{ sel.changed_files?.length || 0 }}</span>
-                      </div>
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>改动文件 · {{ sel.changed_files?.length || 0 }}</m3e-list-item>
+                    <m3e-list-item>
                       <div v-if="sel.changed_files?.length" class="file-strip">
                         <span v-for="f in (sel.changed_files || []).slice(0, 6)" :key="f" class="file-chip" :title="f">
                           <span class="material-symbols-rounded" aria-hidden="true">description</span>{{ baseName(f) }}
@@ -2768,74 +2791,76 @@ onUnmounted(() => {
                         </span>
                       </div>
                       <p v-else class="quiet">无改动</p>
-                    </div>
-                  </m3e-card>
+                    </m3e-list-item>
+                  </m3e-list>
 
                   <!-- 最近一次派发结果 -->
-                  <m3e-card v-if="selResult" variant="outlined">
-                    <div class="result">
-                      <div class="row">
-                        <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
-                          :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
-                          :aria-label="stopMeta(selResult.outcome).label" />
-                        <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
-                        <span class="grow"></span>
-                        <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
-                      </div>
-                      <p v-if="selResult.outcome.error" class="err" style="margin: 0">
-                        {{ selResult.outcome.error }}
-                      </p>
-                      <MarkdownView
-                        v-if="selResult.outcome.assistant_text"
-                        class="answer"
-                        :source="selResult.outcome.assistant_text"
-                      />
-                      <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
-                      <div v-if="selResult.outcome.perms?.length" class="verdicts">
-                        <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
-                          <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
-                            :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
-                            :aria-label="decisionMeta(p.decision).label" />
-                          <span class="vtext">
-                            {{ p.tool || p.kind }}
-                            <span class="muted">{{ p.title || p.command || "" }}</span>
-                          </span>
-                          <span class="tiny vreason">{{ p.reason }}</span>
+                  <m3e-list v-if="selResult" variant="segmented">
+                    <m3e-list-item>最近一次派发结果</m3e-list-item>
+                    <m3e-list-item>
+                      <div class="tab-block result">
+                        <div class="row">
+                          <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
+                            :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
+                            :aria-label="stopMeta(selResult.outcome).label" />
+                          <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
+                          <span class="grow"></span>
+                          <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
+                        </div>
+                        <p v-if="selResult.outcome.error" class="err" style="margin: 0">
+                          {{ selResult.outcome.error }}
+                        </p>
+                        <MarkdownView v-if="selResult.outcome.assistant_text" class="answer"
+                          :source="selResult.outcome.assistant_text" />
+                        <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
+                        <div v-if="selResult.outcome.perms?.length" class="verdicts">
+                          <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
+                            <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
+                              :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
+                              :aria-label="decisionMeta(p.decision).label" />
+                            <span class="vtext">
+                              {{ p.tool || p.kind }}
+                              <span class="muted">{{ p.title || p.command || "" }}</span>
+                            </span>
+                            <span class="tiny vreason">{{ p.reason }}</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </m3e-card>
+                    </m3e-list-item>
+                  </m3e-list>
 
                   <!-- 知识候选：任务完成后的通知与判断留在任务内，确认后才写入知识库 -->
-                  <m3e-card v-if="sel.knowledge_candidate" variant="outlined">
-                    <div class="kb-cand">
-                      <div class="row">
-                        <span class="material-symbols-rounded kb-cand-ico" aria-hidden="true">library_books</span>
-                        <span class="flabel grow">知识候选</span>
-                        <StatusChip plain class="status-pill" tone="warn" icon="pending_actions" title="待确认"
-                          aria-label="待确认" />
+                  <m3e-list v-if="sel.knowledge_candidate" variant="segmented">
+                    <m3e-list-item>
+                      <span slot="leading" class="material-symbols-rounded kb-cand-ico" aria-hidden="true">library_books</span>
+                      知识候选
+                      <StatusChip slot="trailing" plain class="status-pill" tone="warn" icon="pending_actions"
+                        title="待确认" aria-label="待确认" />
+                    </m3e-list-item>
+                    <m3e-list-item>
+                      <div class="tab-block kb-cand">
+                        <MarkdownView class="kb-cand-text" :source="sel.knowledge_candidate.text" />
+                        <div class="row kb-cand-actions">
+                          <m3e-button variant="filled" size="extra-small" :disabled="!!confirmingKb[sel.id]"
+                            @click="confirmCandidate(sel, 'norm')">
+                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!confirmingKb[sel.id] }"
+                              aria-hidden="true">{{ confirmingKb[sel.id] ? "progress_activity" : "rule" }}</span>
+                            存规范
+                          </m3e-button>
+                          <m3e-button variant="tonal" size="extra-small" :disabled="!!confirmingKb[sel.id]"
+                            @click="confirmCandidate(sel, 'consensus')">
+                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!confirmingKb[sel.id] }"
+                              aria-hidden="true">{{ confirmingKb[sel.id] ? "progress_activity" : "handshake" }}</span>
+                            存共识
+                          </m3e-button>
+                          <m3e-button variant="text" size="extra-small" @click="dismissCandidate(sel)">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
+                            忽略
+                          </m3e-button>
+                        </div>
                       </div>
-                      <MarkdownView class="kb-cand-text" :source="sel.knowledge_candidate.text" />
-                      <div class="row kb-cand-actions">
-                        <m3e-button variant="filled" size="extra-small" :disabled="!!confirmingKb[sel.id]"
-                          @click="confirmCandidate(sel, 'norm')">
-                          <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!confirmingKb[sel.id] }"
-                            aria-hidden="true">{{ confirmingKb[sel.id] ? "progress_activity" : "rule" }}</span>
-                          存规范
-                        </m3e-button>
-                        <m3e-button variant="tonal" size="extra-small" :disabled="!!confirmingKb[sel.id]"
-                          @click="confirmCandidate(sel, 'consensus')">
-                          <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!confirmingKb[sel.id] }"
-                            aria-hidden="true">{{ confirmingKb[sel.id] ? "progress_activity" : "handshake" }}</span>
-                          存共识
-                        </m3e-button>
-                        <m3e-button variant="text" size="extra-small" @click="dismissCandidate(sel)">
-                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
-                          忽略
-                        </m3e-button>
-                      </div>
-                    </div>
-                  </m3e-card>
+                    </m3e-list-item>
+                  </m3e-list>
 
                 </m3e-tab-panel>
               </m3e-tabs>
@@ -3045,7 +3070,7 @@ onUnmounted(() => {
 }
 
 .model-row {
-  margin: 12px 0;
+  margin: 0 0 10px;
 }
 
 .model-row .model-field {
@@ -3063,26 +3088,17 @@ onUnmounted(() => {
   max-height: none;
 }
 
-.proposal-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-}
-
 /* 详情 Tab 分区：密度只作用在 Tab 栏，面板内组件保持标准密度，避免 chip / 按钮被压扁 */
 .detail-tabs>m3e-tab {
   --md-sys-density-scale: -3;
 }
 
-.sec {
+.tab-block {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.sec .model-row {
-  margin: 0;
+  width: 100%;
+  min-width: 0;
 }
 
 .status-row {
@@ -3240,9 +3256,6 @@ onUnmounted(() => {
   line-height: 20px;
   word-break: break-word;
   user-select: text;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
 }
 
 .kb-cand-actions {
@@ -3314,6 +3327,11 @@ onUnmounted(() => {
   padding: 16px 20px 96px;
 }
 
+.detail-panel > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
 .detail-head {
   display: flex;
   align-items: flex-start;
@@ -3330,9 +3348,6 @@ onUnmounted(() => {
 
 .goal {
   margin: 0;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
   font-size: 14px;
   line-height: 20px;
   word-break: break-word;
@@ -3346,29 +3361,10 @@ onUnmounted(() => {
 }
 
 .acc-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 36px;
-  padding: 6px 12px;
-  border: none;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
-  color: var(--on-surface);
-  text-align: left;
-  font-size: 14px;
-  line-height: 20px;
   cursor: pointer;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.acc-row:hover {
-  background: var(--surface-container-high);
 }
 
 .acc-row m3e-checkbox {
-  flex: none;
-  --md-sys-density-scale: -2;
   pointer-events: auto;
 }
 
@@ -3438,20 +3434,6 @@ onUnmounted(() => {
   flex: none;
 }
 
-.result-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.result-files-head {
-  margin-top: 2px;
-}
-
-.result-link {
-  align-self: flex-start;
-}
-
 .result {
   display: flex;
   flex-direction: column;
@@ -3467,9 +3449,6 @@ onUnmounted(() => {
 
 .answer {
   margin: 0;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
   font-family: inherit;
   font-size: 14px;
   line-height: 20px;
@@ -3489,9 +3468,6 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 7px 12px;
-  border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
   font-size: 12px;
 }
 
@@ -3620,31 +3596,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   opacity: 0.82;
 }
 
-/* 详情里的引用 / 被引用任务 */
-.refs {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ref-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  --m3e-segmented-list-segment-gap: 4px;
-  --m3e-list-item-container-color: var(--surface-container-lowest);
-  --m3e-list-item-hover-state-layer-color: var(--on-surface);
-  --m3e-list-item-one-line-top-space: 7px;
-  --m3e-list-item-one-line-bottom-space: 7px;
-  --m3e-list-item-one-line-height: 20px;
-  --m3e-list-item-leading-space: 10px;
-  --m3e-list-item-trailing-space: 10px;
-  --m3e-list-item-between-space: 8px;
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-supporting-text-size: 12px;
-}
-
 .ref-item {
   min-width: 0;
 }
@@ -3664,7 +3615,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
-  padding: 2px 2px 4px;
 }
 </style>
 
@@ -3724,24 +3674,8 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   box-shadow: inset 0 0 0 2px var(--primary);
 }
 
-/* 卡片内边距：m3e-card 的表面在内部 .base 上，所以加在内容包裹层上 */
-.proposal-box,
-.kb-cand {
-  padding: 12px 14px;
-}
-
-.result-card,
-.result {
-  padding: 16px;
-}
-
 .acc-check {
   font-size: 14px;
-}
-
-.kb-cand-ico {
-  font-size: 20px;
-  color: var(--primary);
 }
 
 .file-chip .material-symbols-rounded {
