@@ -400,7 +400,7 @@ function sizeText(b) {
 .sec-agents {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.4rem;
   min-width: 0;
   height: 20px;
   margin-top: auto;
