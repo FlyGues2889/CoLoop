@@ -155,13 +155,13 @@
       "raw": "[\"crates-coloop-core\",\"src-tauri\"]",
       "at": 1797903801
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797903792,
-    "updated_at": 1797904776,
+    "updated_at": 1797905205,
     "session_id": "80ca9694-72fd-40ef-a968-b0851c166de5",
     "branch": "task/crates-coloop-core/t-9b59efc9",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b59efc9",
-    "note": "已提交 3 个改动文件到 task/crates-coloop-core/t-9b59efc9；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9b59efc9",
+    "note": "task/crates-coloop-core/t-9b59efc9 已包含在 main 中，没有新提交可合并（5a97d23）；已删除分支 task/crates-coloop-core/t-9b59efc9",
     "last_reply": "后端已补齐 `gitRepo.js` 用到的 23 个 Git 命令，分支页现在会进入扩展模式，不再显示「基础模式 · 只读增强」。\n\n改动位置：\n- `crates/coloop-core/src/gitops.rs`：实现引用/状态读取、提交图与提交详情、文件 diff、暂存区操作、分支/标签、Stash、远端同步和历史改写，并补充核心测试。\n- `src-tauri/src/lib.rs`：新增并注册对应 Tauri 命令，写操作统一走 `MAIN_GIT_LOCK`，参数与前端 `invoke` 的 camelCase 命名对齐。\n\n覆盖命令：`repo_refs`、`repo_state`、`commit_graph`、`commit_detail`、`file_diff`、`stage_paths`、`unstage_paths`、`discard_paths`、`commit_staged`、`stash_push/pop/drop`、`branch_create/switch/rename`、`tag_create/delete`、`git_fetch/pull/push`、`cherry_pick`、`revert`、`git_reset`。\n\n验证：\n- `cargo test gitops`：8 个测试全部通过，覆盖新增的引用/状态/提交图、工作区操作、分支标签、历史改写和本地远端 push/fetch/pull。\n- `src-tauri` 下 `cargo check` 通过。",
     "last_error": null,
     "changed_files": [
