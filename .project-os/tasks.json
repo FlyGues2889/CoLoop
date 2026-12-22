@@ -1,5 +1,131 @@
 [
   {
+    "id": "t-9b6dfdf1",
+    "title": "添加申请额外修改范围的弹窗并实现对应操作，让继续对话或任务中…",
+    "goal": "添加申请额外修改范围的弹窗并实现对应操作，让继续对话或任务中的AI可以进一步申请，暴露给AI",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "crates-coloop-core",
+    "sectors": [
+      "crates-coloop-core",
+      "src",
+      "src-components",
+      "src-composables",
+      "src-lib",
+      "src-tauri"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "crates-coloop-core",
+        "src",
+        "src-components",
+        "src-composables",
+        "src-lib",
+        "src-tauri"
+      ],
+      "raw": "[\"crates-coloop-core\",\"src\",\"src-components\",\"src-composables\",\"src-lib\",\"src-tauri\"]",
+      "at": 1797904071
+    },
+    "status": "running",
+    "created_at": 1797904063,
+    "updated_at": 1797904904,
+    "session_id": "b1278c02-1fe5-4afc-b377-7cbcf720b208",
+    "branch": "task/crates-coloop-core/t-9b6dfdf1",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b6dfdf1",
+    "note": null,
+    "last_reply": null,
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-9b6cd7df",
+    "title": "交付文档与配置：版本仍为 0.2.0，README/CHAN…",
+    "goal": "交付文档与配置：版本仍为 0.2.0，README/CHANGELOG 没覆盖 12-21 新增的 MCP/Skill、Git 冲突、板块洞察/快照/导出、通知、引用等；若要交付给别人，还缺 LICENSE、安装包（bundle.active: false）和 CSP（security.csp: null）。",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "root",
+    "sectors": [
+      "root",
+      "docs",
+      "src-tauri"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "root",
+        "docs",
+        "src-tauri"
+      ],
+      "raw": "[\"root\",\"docs\",\"src-tauri\"]",
+      "at": 1797903947
+    },
+    "status": "failed",
+    "created_at": 1797903939,
+    "updated_at": 1797904821,
+    "session_id": "b9912b34-a148-4860-bf78-13f420ca4917",
+    "branch": "task/general/t-9b6cd7df",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b6cd7df",
+    "note": null,
+    "last_reply": null,
+    "last_error": "应用退出或重启，执行被中断（可重新派发或继续会话）",
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": null
+  },
+  {
+    "id": "t-9b6b447b",
+    "title": "运行态文件仍被 Git 跟踪：git ls-files 显示…",
+    "goal": "运行态文件仍被 Git 跟踪：git ls-files 显示 .project-os/task-meta.json、unattended.json、map-snapshots.json 已入库，而 README 自己写着它们应加入 .gitignore。每次任务状态变化都会让工作区变脏并进入合并历史，建议移出版本控制、改成本地状态。",
+    "acceptance": [],
+    "agent": "doubao",
+    "model": null,
+    "thought_config_id": null,
+    "thought_level": null,
+    "sector": "root",
+    "sectors": [
+      "root"
+    ],
+    "sector_mode": "agent",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "root"
+      ],
+      "raw": "[\"root\"]",
+      "at": 1797903847
+    },
+    "status": "review",
+    "created_at": 1797903838,
+    "updated_at": 1797903984,
+    "session_id": "adfb452f-09da-490f-b9bd-1b70833f3a6a",
+    "branch": "task/general/t-9b6b447b",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b6b447b",
+    "note": "提交改动失败：git -c user.name=CoLoop -c user.email=coloop@local commit -m task(t-9b6b447b): 运行态文件仍被 Git 跟踪：git ls-files 显示… --quiet 失败：On branch task/general/t-9b6b447b\nUntracked files:\n  (use \"git add <file>...\" to include in what will be committed)\n\t.project-os/knowledge.md\n\nnothing added to commit but untracked files present (use \"git add\" to track)",
+    "last_reply": "**需要你留意**：`docs/task-control-and-gates.md` 第 24 行仍写着“建议加入 `.gitignore`”，但 `docs/` 不在本次可写范围内，所以我没有改它；是否要同步修改，由你决定。\n\n三个运行态文件已从版本控制中移除，并改由 Git 忽略，但本地副本仍然保留。我把这次改动提交在任务分支 `task/general/t-9b6b447b` 上，提交号为 `723dc44`，对应提交信息是 `chore(project-os): 运行态文件移出版本控制并加入 .gitignore`；目前还没有合并到 main。\n\n- `.project-os/task-meta.json`、`.project-os/unattended.json`、`.project-os/map-snapshots.json`：用 `git rm --cached` 从 Git 索引中移除，工作区里的文件保持不变（12,863 / 37 / 31,299 字节）。\n- `.gitignore`：新增了上述三个文件，另外把 `gates.json` 也一并加进去了。这个文件是门禁命令，文档同样将其视为本机状态，之前虽然没被跟踪，但保存后会被自动提交。\n- `README.md` 的「本地数据」一节：把条目分别归入「随 Git 版本化」和「本机运行状态，已加入 `.gitignore`」两类，并补上了 `memory.json`。\n\n验证结果：`git ls-tree HEAD -- .project-os` 只剩 `knowledge.json`、`memory.json`、`policy.json`、`tasks.json`；`git status --ignored` 显示三个文件为 `!!`；用 `git status --porcelain=v1 -uall` 检查时，已经看不到这三个文件。该命令与 `dirty_paths` 所用命令相同，而 `commit_state_files`、`task_commit` 都靠 `dirty_paths` 收集 `.project-os/` 下脏文件，因此后续保存状态不会再自动把它们加回暂存区。\n\n没有改动的部分：`.project-os/policy.json` 的 `M` 状态在我开始本次工作前就已存在，只是行尾差异；`knowledge.md` 是临时文件，二者都原样保留。",
+    "last_error": null,
+    "changed_files": [],
+    "refs": [],
+    "resolved_by": null,
+    "knowledge_candidate": {
+      "text": "任务「运行态文件仍被 Git 跟踪：git ls-files 显示…」完成：运行态文件仍被 Git 跟踪：git ls-files 显示 .project-os/task-meta.json、unattended.json、map-snapshots.json 已入库，而 README 自己写着它们应加入 .git",
+      "kind": "norm",
+      "at": 1797903984
+    }
+  },
+  {
     "id": "t-9b59efc9",
     "title": "rc/gitRepo.js 调用了约 24 个后端命令（re…",
     "goal": "rc/gitRepo.js 调用了约 24 个后端命令（repo_refs、repo_state、commit_graph、commit_detail、file_diff、stage_paths、commit_staged、branch_create/switch/rename、git_fetch/pull/push、tag_*、stash_*、cherry_pick、revert、git_reset 等），crates/ 与 src-tauri 里都没有实现；BranchesView.vue 因此在概览里显示「基础模式 · 只读增强」，这些操作点击只会报「当前后端未提供 … 命令」。请补齐后端。",
@@ -8,24 +134,42 @@
     "model": null,
     "thought_config_id": null,
     "thought_level": null,
-    "sector": null,
-    "sectors": [],
+    "sector": "crates-coloop-core",
+    "sectors": [
+      "crates-coloop-core",
+      "src-tauri"
+    ],
     "sector_mode": "agent",
-    "sector_approved": false,
-    "proposal": null,
-    "status": "draft",
+    "sector_approved": true,
+    "proposal": {
+      "sectors": [
+        "crates-coloop-core",
+        "src-tauri"
+      ],
+      "raw": "[\"crates-coloop-core\",\"src-tauri\"]",
+      "at": 1797903801
+    },
+    "status": "review",
     "created_at": 1797903792,
-    "updated_at": 1797903792,
-    "session_id": null,
-    "branch": null,
-    "worktree": null,
-    "note": null,
-    "last_reply": null,
+    "updated_at": 1797904776,
+    "session_id": "80ca9694-72fd-40ef-a968-b0851c166de5",
+    "branch": "task/crates-coloop-core/t-9b59efc9",
+    "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b59efc9",
+    "note": "已提交 3 个改动文件到 task/crates-coloop-core/t-9b59efc9；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9b59efc9",
+    "last_reply": "后端已补齐 `gitRepo.js` 用到的 23 个 Git 命令，分支页现在会进入扩展模式，不再显示「基础模式 · 只读增强」。\n\n改动位置：\n- `crates/coloop-core/src/gitops.rs`：实现引用/状态读取、提交图与提交详情、文件 diff、暂存区操作、分支/标签、Stash、远端同步和历史改写，并补充核心测试。\n- `src-tauri/src/lib.rs`：新增并注册对应 Tauri 命令，写操作统一走 `MAIN_GIT_LOCK`，参数与前端 `invoke` 的 camelCase 命名对齐。\n\n覆盖命令：`repo_refs`、`repo_state`、`commit_graph`、`commit_detail`、`file_diff`、`stage_paths`、`unstage_paths`、`discard_paths`、`commit_staged`、`stash_push/pop/drop`、`branch_create/switch/rename`、`tag_create/delete`、`git_fetch/pull/push`、`cherry_pick`、`revert`、`git_reset`。\n\n验证：\n- `cargo test gitops`：8 个测试全部通过，覆盖新增的引用/状态/提交图、工作区操作、分支标签、历史改写和本地远端 push/fetch/pull。\n- `src-tauri` 下 `cargo check` 通过。",
     "last_error": null,
-    "changed_files": [],
+    "changed_files": [
+      ".project-os/policy.json",
+      "crates/coloop-core/src/gitops.rs",
+      "src-tauri/src/lib.rs"
+    ],
     "refs": [],
     "resolved_by": null,
-    "knowledge_candidate": null
+    "knowledge_candidate": {
+      "text": "任务「rc/gitRepo.js 调用了约 24 个后端命令（re…」完成：rc/gitRepo.js 调用了约 24 个后端命令（repo_refs、repo_state、commit_graph、commit_detail、file_diff、stage_paths、commit_staged、branch_c",
+      "kind": "norm",
+      "at": 1797904776
+    }
   },
   {
     "id": "t-982b0762",
