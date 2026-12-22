@@ -31,13 +31,13 @@
       "raw": "[\"crates-coloop-core\",\"src\",\"src-components\",\"src-composables\",\"src-lib\",\"src-tauri\"]",
       "at": 1797904071
     },
-    "status": "review",
+    "status": "merged",
     "created_at": 1797904063,
-    "updated_at": 1797905321,
+    "updated_at": 1797905509,
     "session_id": "b1278c02-1fe5-4afc-b377-7cbcf720b208",
     "branch": "task/crates-coloop-core/t-9b6dfdf1",
     "worktree": "E:\\demo\\tauri\\Coloop.worktrees\\t-9b6dfdf1",
-    "note": "已提交 9 个改动文件到 task/crates-coloop-core/t-9b6dfdf1；worktree E:\\demo\\tauri\\Coloop.worktrees\\t-9b6dfdf1",
+    "note": "task/crates-coloop-core/t-9b6dfdf1 已包含在 main 中，没有新提交可合并（1d49ae3）；已删除分支 task/crates-coloop-core/t-9b6dfdf1",
     "last_reply": "已加上“申请额外修改范围”的完整流程：\n\n- **向 AI 提供工具入口**：内置 `coloop` MCP 服务（`coloop --coloop-mcp`），暴露 `request_extra_scope` 工具。任务首次派发和“继续会话”都会注入该服务，并在给 AI 的任务说明中写明当前允许路径和申请方式。\n- **新的申请弹窗**：`ScopeRequestDialog.vue` 展示任务、申请原因、新增路径、当前允许范围和倒计时；批准、拒绝、超时都会把明确结果回传给 AI。\n- **对应操作**：批准后路径立即加入当前运行会话的范围，后续修改直接按范围内处理，不再被范围拦截；同时写入 `.project-os/task-meta.json` 的 `extra_scopes`，继续会话或重新派发仍有效。工作区外路径以及 `.project-os`、`.codebuddy`、`.git` 等受保护路径会被拒绝；无人值守或“本会话无限制”时告知 AI 无需申请，不会静默扩大持久范围。\n- **后端通道**：本机回环控制通道加令牌校验，配套 `scope-request` 事件和 `answer_scope_request` 命令；任务取消或应用关闭时挂起申请自动拒绝。\n\n已通过 `cargo check`（coloop-core、src-tauri）、`scope_mcp` 单元测试和前端 `pnpm build`。",
     "last_error": null,
     "changed_files": [
