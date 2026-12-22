@@ -30,11 +30,15 @@ dist-ssr
 target/
 **/target/
 
-# 本地会话审计（可回放，但不入库）
-.project-os/audit/
-
-# 本机运行状态（只留本地，不入库）
+# CoLoop 运行态文件（只留本地，不入库）
+.project-os/tasks.json
+.project-os/memory.json
+.project-os/knowledge.json
+.project-os/knowledge.md
 .project-os/task-meta.json
 .project-os/gates.json
 .project-os/unattended.json
 .project-os/map-snapshots.json
+.project-os/skills/
+.project-os/exports/
+.project-os/audit/
