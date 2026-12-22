@@ -1439,7 +1439,7 @@ function staleHint() {
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
-  padding: 0 2px;
+  padding: 1rem;
 }
 
 .dir-grid {
