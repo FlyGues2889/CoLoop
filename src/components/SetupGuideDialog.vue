@@ -666,8 +666,8 @@ watch(
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
 }
 
 .row-card.missing {

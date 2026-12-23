@@ -136,7 +136,7 @@ function confirm() {
   max-height: 140px;
   overflow: auto;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-size: 12px;
   line-height: 16px;
   user-select: text;

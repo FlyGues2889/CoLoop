@@ -625,7 +625,6 @@ onMounted(() => refresh());
 
 .agents-page {
   padding-bottom: 96px;
-  max-width: 940px;
 }
 
 .agents-page :deep(.page-head) {
@@ -689,7 +688,7 @@ onMounted(() => refresh());
   align-items: center;
   justify-content: center;
   background: var(--surface-container-highest);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
 }
 
@@ -733,7 +732,7 @@ onMounted(() => refresh());
   align-items: center;
   justify-content: center;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   padding: 6px;
 }
 
@@ -808,8 +807,8 @@ onMounted(() => refresh());
 
 .cli-panel {
   padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -939,7 +938,7 @@ onMounted(() => refresh());
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
 }
 
 .probe .dot {

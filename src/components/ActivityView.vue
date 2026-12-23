@@ -288,7 +288,6 @@ onUnmounted(() => {
 }
 
 .act-page {
-  max-width: 1020px;
   padding-bottom: 96px;
 }
 
@@ -445,7 +444,7 @@ onUnmounted(() => {
   gap: 10px;
   padding: 8px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-size: 12px;
   line-height: 16px;
 }

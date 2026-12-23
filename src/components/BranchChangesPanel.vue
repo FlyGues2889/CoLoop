@@ -470,7 +470,7 @@ function isStashBusy(s) {
   border-radius: var(--r-full);
   background: var(--secondary-container);
   color: var(--on-secondary-container);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
 }
@@ -490,8 +490,8 @@ function isStashBusy(s) {
   flex-direction: column;
   gap: 8px;
   padding: 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   min-width: 0;
 }
 
@@ -528,8 +528,8 @@ function isStashBusy(s) {
   justify-content: center;
   gap: 8px;
   padding: 26px 16px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   color: var(--on-surface-variant);
   text-align: center;
 }
@@ -578,7 +578,7 @@ function isStashBusy(s) {
   border-radius: var(--r-full);
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
   text-align: center;
   font-weight: 600;
@@ -589,8 +589,8 @@ function isStashBusy(s) {
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   min-width: 0;
 }
 
@@ -655,7 +655,7 @@ function isStashBusy(s) {
   border-radius: var(--r-full);
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -666,7 +666,7 @@ function isStashBusy(s) {
   flex: none;
   display: inline-flex;
   gap: 4px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .ch-stat .add {

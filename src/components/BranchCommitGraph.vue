@@ -534,7 +534,7 @@ function emptyDiffText() {
   max-width: 150px;
   padding: 1px 6px;
   border-radius: var(--r-full);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
@@ -564,7 +564,7 @@ function emptyDiffText() {
   align-items: center;
   gap: 5px;
   min-width: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
   white-space: nowrap;
@@ -612,7 +612,7 @@ function emptyDiffText() {
   padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--surface-container-high);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
 }
 
@@ -691,7 +691,7 @@ function emptyDiffText() {
 }
 
 .cg-mk {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   color: var(--on-surface-variant);
 }
@@ -820,7 +820,7 @@ function emptyDiffText() {
   border-radius: var(--r-full);
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -831,7 +831,7 @@ function emptyDiffText() {
   flex: none;
   display: inline-flex;
   gap: 4px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .cg-quiet {

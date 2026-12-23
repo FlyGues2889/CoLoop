@@ -197,34 +197,48 @@ provide("project", proj);
 const tabs = [
   { id: "map", label: "地图", icon: "map" },
   { id: "tasks", label: "任务", icon: "checklist" },
-  { id: "agents", label: "Agent", icon: "smart_toy" },
   { id: "branches", label: "分支", icon: "call_split" },
   { id: "knowledge", label: "知识库", icon: "library_books" },
 ];
-/* 设置固定在侧边栏底部，不占用主导航分组 */
-const settingsTab = { id: "settings", label: "设置", icon: "settings" };
+/* 配置类入口沉到侧边栏底部：Agent 与设置一组 */
+const bottomTabs = [
+  { id: "agents", label: "Agent", icon: "smart_toy" },
+  { id: "settings", label: "设置", icon: "settings" },
+];
 
-/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数）
-   分支角标：所有未闭合的本地分支（主分支以外，还留在仓库里的都算） */
+/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数） */
 const unfinishedTasks = computed(() =>
   (entryOf(proj.root)?.tasks || []).filter(
     (t) => !t.archived && !["merged", "completed"].includes(t.status)
   )
 );
-const unclosedBranches = computed(() => {
-  const info = entryOf(proj.root)?.info;
+const runningCount = computed(() => {
+  const tasks = entryOf(proj.root)?.tasks || [];
+  return tasks.filter((t) => !t.archived && t.status === "running").length;
+});
+/* 分支角标只数「待处理分支」：有任务对应的按任务状态判断（已合并 / 已完成不算，
+   待审查、已终止等都算）；没有任务对应的孤立分支，只有 ahead > 0 或 changed > 0 才计数 */
+const pendingBranches = computed(() => {
+  const entry = entryOf(proj.root);
+  const info = entry?.info;
   if (!info?.is_git) return [];
-  return (info.branches || []).filter((b) => !!b.name && b.name !== info.main_branch);
+  const tasks = entry?.tasks || [];
+  return (info.branches || []).filter((b) => {
+    if (!b.name || b.name === info.main_branch) return false;
+    const t = tasks.find((x) => x.branch === b.name);
+    if (t) return !["merged", "completed"].includes(t.status);
+    return (b.ahead || 0) > 0 || (b.changed || 0) > 0;
+  });
 });
 
 function badgeOf(id) {
   if (id === "tasks") return unfinishedTasks.value.length;
-  if (id === "branches") return unclosedBranches.value.length;
+  if (id === "branches") return pendingBranches.value.length;
   return 0;
 }
 function badgeTitleOf(id) {
   if (id === "tasks") return `${badgeOf(id)} 个未完成 / 未合并的任务`;
-  if (id === "branches") return `${badgeOf(id)} 个未闭合分支`;
+  if (id === "branches") return `${badgeOf(id)} 个待处理分支`;
   return "";
 }
 
@@ -465,23 +479,26 @@ onUnmounted(() => {
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
             <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
             {{ t.label }}
-
-            <m3e-badge v-for="t in tabs.filter((x) => badgeOf(x.id))" :key="`badge-${t.id}`" :for="`nav-${t.id}`"
-              :title="badgeTitleOf(t.id)">
+            <span v-if="t.id === 'tasks' && runningCount" class="nav-run-dot" title="有任务正在执行"
+              aria-hidden="true"></span>
+            <m3e-badge v-if="badgeOf(t.id)" :for="`nav-${t.id}`" :title="badgeTitleOf(t.id)">
               {{ badgeOf(t.id) }}
             </m3e-badge>
           </m3e-nav-item>
         </m3e-nav-rail>
 
-
-        <m3e-nav-rail class="rail-nav rail-bottom" mode="expanded" aria-label="设置">
-          <m3e-nav-item :id="`nav-${settingsTab.id}`" :selected="tab === settingsTab.id" @click="tab = settingsTab.id">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ settingsTab.icon }}</span>
-            <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ settingsTab.icon
-              }}</span>
-            {{ settingsTab.label }}
-          </m3e-nav-item>
-        </m3e-nav-rail>
+        <div class="rail-bottom">
+          <m3e-divider></m3e-divider>
+          <div class="rail-subhead">配置</div>
+          <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="配置">
+            <m3e-nav-item v-for="t in bottomTabs" :id="`nav-${t.id}`" :key="t.id" :selected="tab === t.id"
+              @click="tab = t.id">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
+              <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
+              {{ t.label }}
+            </m3e-nav-item>
+          </m3e-nav-rail>
+        </div>
       </aside>
 
       <main class="stage">
@@ -737,7 +754,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface-variant);
   font-size: 12px;
   font-weight: 600;
@@ -752,9 +769,32 @@ onUnmounted(() => {
   flex: none;
 }
 
-/* 设置入口贴底：由剩余空间的自动外边距顶到侧边栏底部 */
+.nav-run-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--tertiary);
+  vertical-align: middle;
+  animation: breathe 1.4s var(--spring-effects) infinite;
+}
+
+/* 配置入口贴底：由剩余空间的自动外边距顶到侧边栏底部，divider + 小标题与主导航分隔 */
 .rail-bottom {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.rail-subhead {
+  padding: 0 12px;
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  color: var(--on-surface-variant);
 }
 
 /* 移除项目确认弹窗正文 */
@@ -783,8 +823,11 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  border-radius: 1rem;
+  border-radius: var(--r-2xl);
   margin: 0 0.5rem 0.5rem 0;
   background: var(--surface);
+  /* 页面内布局按内容区实际宽度响应（侧栏占掉宽度后窗口媒体查询不再准确） */
+  container-type: inline-size;
+  container-name: stage;
 }
 </style>

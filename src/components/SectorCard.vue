@@ -141,7 +141,8 @@ function sizeText(b) {
   padding: 10px 12px 9px;
   border: none;
   border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  background: var(--surface-container-low);
+  box-shadow: inset 0 0 0 1px var(--outline-variant);
   color: var(--on-surface);
   text-align: left;
   overflow: hidden;
@@ -199,7 +200,7 @@ function sizeText(b) {
 
 .sec.highlight {
   background: var(--surface-container-high);
-  box-shadow: 0 0 0 2px var(--primary);
+  box-shadow: inset 0 0 0 1px var(--outline-variant), 0 0 0 2px var(--primary);
 }
 
 .sec.writable {
@@ -208,7 +209,7 @@ function sizeText(b) {
 
 .sec.live {
   box-shadow: inset 0 0 0 2px var(--tertiary);
-  background: color-mix(in srgb, var(--tertiary-container) 32%, var(--surface-container-lowest));
+  background: color-mix(in srgb, var(--tertiary-container) 32%, var(--surface-container-low));
 }
 
 .sec-top {
@@ -291,7 +292,7 @@ function sizeText(b) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
   white-space: nowrap;
@@ -336,7 +337,7 @@ function sizeText(b) {
   gap: 2px;
   padding: 0 5px;
   border-radius: var(--r-full);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
   background: var(--surface-container-high);
@@ -375,7 +376,7 @@ function sizeText(b) {
 
 .sec-live {
   color: var(--tertiary);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
 }
 
@@ -394,7 +395,7 @@ function sizeText(b) {
 
 .sec-live-time {
   flex: none;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .sec-agents {
@@ -427,7 +428,7 @@ function sizeText(b) {
 
 .sec-agents .sec-agent.active {
   opacity: 1;
-  box-shadow: 0 0 0 2px var(--surface-container-lowest), 0 0 0 3.5px var(--tertiary);
+  box-shadow: 0 0 0 2px var(--surface-container-low), 0 0 0 3.5px var(--tertiary);
 }
 
 .sec-related {
@@ -435,7 +436,7 @@ function sizeText(b) {
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--primary);
 }

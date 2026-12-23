@@ -92,8 +92,8 @@ function iconOf(p) {
 <style scoped>
 .detail {
   padding: 14px 16px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   display: flex;
   flex-direction: column;
   gap: 10px;

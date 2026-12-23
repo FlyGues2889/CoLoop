@@ -375,6 +375,8 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :title="`${f.label} · ${counts[f.id]}`"
             >
               <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
+              {{ f.label }}
+              <span class="fcnt">{{ counts[f.id] }}</span>
             </m3e-button>
           </m3e-button-group>
           <span class="grow"></span>
@@ -397,6 +399,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
               :title="o.label"
             >
               <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
+              {{ o.label }}
             </m3e-button>
           </m3e-button-group>
         </div>
@@ -630,10 +633,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 </template>
 
 <style scoped>
-.kb-page {
-  max-width: 1020px;
-}
-
 /* 固定布局：页头、搜索与筛选不动，列表独立滚动（与任务页一致） */
 .kb-page.fixed-layout {
   height: 100%;
@@ -661,7 +660,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   padding-bottom: 14px;
 }
 
-@media (max-width: 820px) {
+@container stage (max-width: 620px) {
   .kb-page.fixed-layout {
     height: auto;
     display: block;
@@ -708,6 +707,31 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   align-items: center;
   gap: 6px;
   min-width: 0;
+}
+
+.filter-row m3e-button-group {
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.filter-row .fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .filter-row m3e-button {
@@ -833,8 +857,8 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 .kb-detail-text {
   margin: 0;
   padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
   font-size: 14px;
   line-height: 20px;
   word-break: break-word;
@@ -872,7 +896,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   border-radius: var(--r-full);
   background: var(--warn-container);
   color: var(--on-warn-container);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
 }

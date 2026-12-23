@@ -197,7 +197,7 @@ const rows = computed(() => {
 .diff-note {
   padding: 1px 12px;
   color: var(--on-surface-variant);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
 }
 
