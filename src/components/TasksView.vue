@@ -69,7 +69,6 @@ function armEditDd() {
     editDdReady.value = true;
   });
 }
-const savingNew = ref(false);
 const unattendedIds = ref([]);
 const activitySession = ref("");
 const activitySector = ref("");
@@ -96,10 +95,8 @@ const confirmPurge = ref(false);
 const cancelling = ref({});
 const resumeFor = ref("");
 const resumeNote = ref("");
-const resuming = ref(false);
 const redispatchFor = ref("");
 const redispatchNote = ref("");
-const redispatching = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
@@ -124,8 +121,57 @@ function setFlag(mapRef, id, on) {
   else delete next[id];
   mapRef.value = next;
 }
+
+const TASK_RUN_TIMEOUT_MS = 30 * 60 * 1000;
+const TASK_PREP_TIMEOUT_MS = 60 * 1000;
+const TASK_PROPOSE_TIMEOUT_MS = 200 * 1000;
+const TASK_ACCEPTANCE_TIMEOUT_MS = 100 * 1000;
+const TASK_SYNC_TIMEOUT_MS = 20 * 1000;
+
+function withTimeout(promise, ms, message) {
+  if (!ms || ms <= 0) return promise;
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message || "请求超时，请重试")), ms);
+  });
+  return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
+    if (timer) clearTimeout(timer);
+  });
+}
+function invokeSafe(cmd, args, timeout = TASK_PREP_TIMEOUT_MS, timeoutMessage = "") {
+  return withTimeout(invoke(cmd, args), timeout, timeoutMessage || "请求超时，请重试");
+}
+function syncTasksSafe(root) {
+  return withTimeout(syncTasks(root), TASK_SYNC_TIMEOUT_MS, "同步任务状态超时，请稍后刷新");
+}
+function rescanSafe() {
+  return withTimeout(rescan(), TASK_SYNC_TIMEOUT_MS, "刷新项目状态超时，请稍后刷新");
+}
+
+function setDispatching(id, kind) {
+  if (!id) return;
+  dispatching.value = { ...dispatching.value, [id]: kind || true };
+}
+function clearDispatching(id) {
+  if (!id || !(id in dispatching.value)) return;
+  const next = { ...dispatching.value };
+  delete next[id];
+  dispatching.value = next;
+}
+function dispatchKind(id) {
+  return dispatching.value[id] || "";
+}
 function isDispatching(id) {
   return !!dispatching.value[id];
+}
+function isPrimaryBusy(id) {
+  return ["dispatch", "approve", "propose", "save"].includes(dispatchKind(id));
+}
+function isResumeBusy(id) {
+  return dispatchKind(id) === "resume";
+}
+function isRedispatchBusy(id) {
+  return dispatchKind(id) === "redispatch";
 }
 function isMerging(id) {
   return !!merging.value[id];
@@ -178,7 +224,7 @@ async function loadUnattended(root) {
 async function setTaskUnattended(id, on, root = proj.root) {
   if (!id || !root) return;
   try {
-    const ids = await invoke("task_unattended_set", { root, id, on: !!on });
+    const ids = await invokeSafe("task_unattended_set", { root, id, on: !!on }, 15000, "同步无人值守模式超时");
     if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
   } catch (e) {
     showError(e);
@@ -1104,7 +1150,7 @@ async function confirmCandidate(t, kind) {
   if (!t || confirmingKb.value[t.id]) return;
   confirmingKb.value = { ...confirmingKb.value, [t.id]: true };
   try {
-    const updated = await invoke("task_knowledge_confirm", { root: proj.root, id: t.id, kind });
+    const updated = await invokeSafe("task_knowledge_confirm", { root: proj.root, id: t.id, kind }, TASK_PREP_TIMEOUT_MS, "确认知识库改动超时，请重试");
     setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
     showSnackbar(`已写入知识库（${kind === "consensus" ? "共识" : "规范"}）`);
   } catch (e) {
@@ -1118,7 +1164,7 @@ async function confirmCandidate(t, kind) {
 async function dismissCandidate(t) {
   if (!t) return;
   try {
-    const updated = await invoke("task_knowledge_dismiss", { root: proj.root, id: t.id });
+    const updated = await invokeSafe("task_knowledge_dismiss", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "忽略知识库改动超时，请重试");
     setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
   } catch (e) {
     showError(e);
@@ -1198,7 +1244,7 @@ let autosaveQueued = false;
 async function saveDraftNow(e, root) {
   const task = draftTask(e);
   const wasNew = !task.id;
-  const list = await invoke("task_upsert", { root, task });
+  const list = await invokeSafe("task_upsert", { root, task }, TASK_PREP_TIMEOUT_MS, "保存任务超时，请重试");
   if (wasNew && list.length) e.id = list[0].id;
   if (proj.root === root) setTasks(list);
   if (e.id) await syncUnattended(root, e.id, !!e.unattended);
@@ -1247,9 +1293,11 @@ function scheduleAutosave() {
 }
 
 async function cancelEdit() {
+  const e = editing.value;
+  if (!e) return;
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  if (editing.value && editing.value._mode !== "edit" && hasDraftContent(editing.value)) {
+  if (!e._submitting && e._mode !== "edit" && hasDraftContent(e)) {
     await requestDraftSave();
   }
   editing.value = null;
@@ -1266,8 +1314,8 @@ function setAcceptanceMode(mode) {
     void generateAcceptance();
   }
 }
-async function generateAcceptance(silent = false, target = editing.value) {
-  const e = target;
+async function generateAcceptance(silent = false, target = null) {
+  const e = target || editing.value;
   if (!e || e.acceptanceBusy) return false;
   if (!String(e.goal || "").trim() && !String(e.title || "").trim()) {
     e.acceptanceError = "请先填写标题或任务说明，再让 AI 生成验收标准";
@@ -1277,14 +1325,14 @@ async function generateAcceptance(silent = false, target = editing.value) {
   e.acceptanceBusy = true;
   e.acceptanceError = "";
   try {
-    const items = await invoke("task_acceptance_generate", {
+    const items = await invokeSafe("task_acceptance_generate", {
       root: proj.root,
       category: String(e.category || ""),
       title: String(e.title || "").trim(),
       goal: String(e.goal || "").trim(),
       sectors: (e.sectorMode || "fixed") === "agent" ? [] : e.sectors || [],
       agent: e.agent || null,
-    });
+    }, TASK_ACCEPTANCE_TIMEOUT_MS, "AI 生成验收标准超时，可切换到「手工填写」后重试");
     const lines = (Array.isArray(items) ? items : [])
       .map((x) => String(x || "").trim())
       .filter(Boolean);
@@ -1301,7 +1349,7 @@ async function generateAcceptance(silent = false, target = editing.value) {
 }
 async function ensureAiAcceptance(e) {
   if (!e || e.acceptanceMode === "manual" || String(e.acceptanceText || "").trim()) return true;
-  const ok = await generateAcceptance(true);
+  const ok = await generateAcceptance(true, e);
   if (!ok) {
     const msg = e.acceptanceError || "AI 生成验收标准失败，可切换到「手工填写」";
     showError(msg);
@@ -1310,118 +1358,119 @@ async function ensureAiAcceptance(e) {
   return true;
 }
 
-async function saveNew() {
-  if (!editingCanSave.value || savingNew.value) return;
+function closeEditing() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  const e = editing.value;
-  if (!e) return;
-  rememberChoices();
-  if (e._mode === "edit") {
-    savingNew.value = true;
-    try {
-      if (!(await ensureAiAcceptance(e))) return;
-      const task = draftTask(e);
-      const list = await invoke("task_upsert", { root: proj.root, task });
-      if (proj.root) setTasks(list);
-      editing.value = null;
-      autosaveNote.value = "";
-      selectedId.value = task.id;
-      const saved = taskById(task.id);
-      if (saved) {
-        savingNew.value = false;
-        await dispatch(saved);
-      } else {
-        showSnackbar("已保存修改");
-      }
-    } catch (err) {
-      showError(err);
-    } finally {
-      savingNew.value = false;
+  editing.value = null;
+  autosaveNote.value = "";
+}
+
+/* 弹窗只负责把任务落盘并立即关闭；AI 验收生成与派发/评估在后台继续，
+   加载态记在任务 id 上，由详情区标题栏的操作按钮展示。 */
+async function finishSubmitTask(e, id) {
+  const root = proj.root;
+  setDispatching(id, "save");
+  try {
+    const ok = await ensureAiAcceptance(e);
+    if (!ok) {
+      clearDispatching(id);
+      return;
     }
+    const list = await invokeSafe("task_upsert", { root, task: draftTask(e) }, TASK_PREP_TIMEOUT_MS, "保存任务超时，请重试");
+    if (proj.root === root) setTasks(list);
+  } catch (err) {
+    clearDispatching(id);
+    showError(err);
     return;
   }
-  /* 新建：先落盘草稿并关闭编辑区（任务立刻出现在列表），再补 AI 验收标准并派发 */
-  savingNew.value = true;
+  if (proj.root !== root) {
+    clearDispatching(id);
+    return;
+  }
+  const t = taskById(id);
+  clearDispatching(id);
+  if (!t) {
+    showError("任务保存后未找到，请重试");
+    return;
+  }
+  await dispatch(t);
+}
+
+async function saveNew() {
+  const e = editing.value;
+  if (!e || !editingCanSave.value || e._submitting) return;
+  e._submitting = true;
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  rememberChoices();
+  const isEdit = e._mode === "edit";
+  const id = isEdit ? e.id : "";
+  const newCat = String(e.category || "").trim();
   try {
-    const ok = await requestDraftSave();
-    if (!ok || editing.value !== e) return;
-    editing.value = null;
-    autosaveNote.value = "";
-    const id = e.id || tasks.value[0]?.id || "";
-    if (id) selectedId.value = id;
-    const newCat = String(e.category || "").trim();
-    if (newCat) void saveMemory({ last_category: newCat });
-    if (e.acceptanceMode !== "manual" && !String(e.acceptanceText || "").trim()) {
-      const accOk = await generateAcceptance(true, e);
-      if (!accOk) {
-        const msg = e.acceptanceError || "AI 生成验收标准失败，可切换到「手工填写」";
-        showError(msg);
-        // 草稿已创建：重新打开编辑，让用户重试或切换手工填写，不丢失已填内容
-        editing.value = e;
-        return;
-      }
-      const cur = taskById(id);
-      if (cur && e.acceptanceText.trim()) {
-        const updated = {
-          ...cur,
-          acceptance: parseAcceptance(e.acceptanceText, cur.acceptance || []),
-          acceptance_mode: "ai",
-        };
-        try {
-          setTasks(await invoke("task_upsert", { root: proj.root, task: updated }));
-        } catch (_) {}
-      }
+    if (id) setDispatching(id, "save");
+    if (isEdit) {
+      const task = draftTask(e);
+      const list = await invokeSafe("task_upsert", { root: proj.root, task }, TASK_PREP_TIMEOUT_MS, "保存修改超时，请重试");
+      if (proj.root) setTasks(list);
+    } else {
+      if (autosavePromise) await autosavePromise.catch(() => { });
+      await saveDraftNow(e, proj.root);
+      if (!e.id && !tasks.value.length) throw new Error("保存任务失败，请重试");
+      if (newCat) void saveMemory({ last_category: newCat });
     }
-    const t = id ? taskById(id) : null;
-    if (t) {
-      savingNew.value = false;
-      await dispatch(t);
-    }
-  } finally {
-    savingNew.value = false;
+    const taskId = isEdit ? id : e.id || tasks.value[0]?.id || "";
+    if (!taskId) throw new Error("保存任务失败，请重试");
+    e._submitting = false;
+    closeEditing();
+    selectedId.value = taskId;
+    void finishSubmitTask(e, taskId);
+  } catch (err) {
+    e._submitting = false;
+    if (id) clearDispatching(id);
+    showError(err);
   }
 }
 
 /* 仅保存草稿 / 修改，不派发也不评估 */
 async function saveOnly() {
-  if (!editingCanSave.value || savingNew.value) return;
+  const e = editing.value;
+  if (!e || !editingCanSave.value || e._submitting) return;
+  e._submitting = true;
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  const e = editing.value;
-  if (!e) return;
   rememberChoices();
-  savingNew.value = true;
+  const isEdit = e._mode === "edit";
+  const id = isEdit ? e.id : "";
+  const newCat = String(e.category || "").trim();
   try {
-    if (e._mode === "edit") {
+    if (id) setDispatching(id, "save");
+    if (isEdit) {
       const task = draftTask(e);
-      const list = await invoke("task_upsert", { root: proj.root, task });
+      const list = await invokeSafe("task_upsert", { root: proj.root, task }, TASK_PREP_TIMEOUT_MS, "保存修改超时，请重试");
       if (proj.root) setTasks(list);
-      editing.value = null;
-      autosaveNote.value = "";
       selectedId.value = task.id;
-      showSnackbar("已保存修改");
-      return;
+    } else {
+      if (autosavePromise) await autosavePromise.catch(() => { });
+      await saveDraftNow(e, proj.root);
+      const taskId = e.id || tasks.value[0]?.id || "";
+      if (!taskId) throw new Error("保存任务失败，请重试");
+      selectedId.value = taskId;
+      if (newCat) void saveMemory({ last_category: newCat });
     }
-    const ok = await requestDraftSave();
-    if (!ok || editing.value !== e) return;
-    editing.value = null;
-    autosaveNote.value = "";
-    const id = e.id || tasks.value[0]?.id || "";
-    if (id) selectedId.value = id;
-    const newCat = String(e.category || "").trim();
-    if (newCat) void saveMemory({ last_category: newCat });
-    showSnackbar("已保存草稿");
+    e._submitting = false;
+    closeEditing();
+    showSnackbar(isEdit ? "已保存修改" : "已保存草稿");
   } catch (err) {
+    e._submitting = false;
     showError(err);
   } finally {
-    savingNew.value = false;
+    if (id) clearDispatching(id);
   }
 }
 
 async function saveTask(t) {
   try {
-    setTasks(await invoke("task_upsert", { root: proj.root, task: t }));
+    setTasks(await invokeSafe("task_upsert", { root: proj.root, task: t }, TASK_PREP_TIMEOUT_MS, "保存任务超时，请重试"));
   } catch (e) {
     showError(e);
   }
@@ -1443,7 +1492,7 @@ async function confirmRemoveTask() {
   confirmDelete.value = null;
   if (!target) return;
   try {
-    setTasks(await invoke("task_delete", { root: proj.root, id: target.id }));
+    setTasks(await invokeSafe("task_delete", { root: proj.root, id: target.id }, TASK_PREP_TIMEOUT_MS, "删除请求超时，请重试"));
     unattendedIds.value = unattendedIds.value.filter((x) => x !== target.id);
     if (selectedId.value === target.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
@@ -1456,39 +1505,59 @@ async function confirmRemoveTask() {
 }
 
 async function propose(t) {
-  if (isDispatching(t.id)) return;
+  if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
+  const root = proj.root;
   setResult(t.id, null);
-  setFlag(dispatching, t.id, true);
+  setDispatching(t.id, "propose");
   selectedId.value = t.id;
   try {
-    await invoke("task_propose", { root: proj.root, id: t.id });
-    setTasks(await syncTasks(proj.root));
+    await invokeSafe("task_propose", { root, id: t.id }, TASK_PROPOSE_TIMEOUT_MS, "Agent 评估超时，请重试");
     showSnackbar("已生成板块建议，请确认是否批准开工");
   } catch (e) {
     showError(e);
-    try {
-      setTasks(await syncTasks(proj.root));
-    } catch (_) { }
   } finally {
-    setFlag(dispatching, t.id, false);
+    clearDispatching(t.id);
+    try {
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
+    } catch (_) { }
   }
 }
 
 async function approveAndStart(t) {
-  if (isDispatching(t.id)) return;
+  if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
+  const root = proj.root;
   setResult(t.id, null);
   selectedId.value = t.id;
   resetLive(t.id);
-  setFlag(dispatching, t.id, true);
+  setDispatching(t.id, "approve");
   try {
-    const updated = await invoke("task_approve", { root: proj.root, id: t.id, sectors: null });
-    setTasks(await syncTasks(proj.root));
-    selectedId.value = t.id;
-    await dispatch(updated, true);
+    await invokeSafe("task_approve", { root, id: t.id, sectors: null }, TASK_PREP_TIMEOUT_MS, "批准请求超时，请重试");
   } catch (e) {
-    setFlag(dispatching, t.id, false);
+    clearDispatching(t.id);
     showError(e);
+    try {
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
+    } catch (_) { }
+    return;
   }
+  try {
+    const list = await syncTasksSafe(root);
+    if (proj.root === root) setTasks(list);
+  } catch (_) { }
+  if (proj.root !== root) {
+    clearDispatching(t.id);
+    return;
+  }
+  selectedId.value = t.id;
+  const fresh = taskById(t.id);
+  if (!fresh) {
+    clearDispatching(t.id);
+    showError("任务不存在或已被删除");
+    return;
+  }
+  await dispatch({ ...fresh, sector_approved: true }, true);
 }
 
 /* 任务当前应执行的派发动作：评估 / 批准 / 派发。所有入口（详情按钮、提案卡片）都经过派发弹窗确认 */
@@ -1520,9 +1589,12 @@ function dispatchActionOf(t) {
 }
 
 function dispatchBusyLabel(t) {
-  const kind = dispatchActionOf(t).kind;
+  const kind = dispatchKind(t?.id);
   if (kind === "propose") return "评估中";
   if (kind === "approve") return "启动中";
+  if (kind === "save") return "保存中…";
+  if (kind === "resume") return "继续中…";
+  if (kind === "redispatch") return "重新派发中…";
   return "执行中";
 }
 
@@ -1549,21 +1621,37 @@ function askDispatch(t) {
   dispatchFor.value = t.id;
 }
 
-async function confirmDispatch() {
+function confirmDispatch() {
   const t = dispatchTask.value;
-  if (!t || !canDispatchTask(t)) return;
+  if (!t) {
+    dispatchFor.value = "";
+    return;
+  }
   const kind = dispatchActionOf(t).kind;
+  const blocked = dispatchBlockReason(t);
   dispatchFor.value = "";
-  if (kind === "propose") await propose(t);
-  else if (kind === "approve") await approveAndStart(t);
-  else await dispatch(t);
+  if (!canDispatchTask(t)) {
+    showError(blocked || "任务正在处理中，请稍候");
+    return;
+  }
+  if (kind === "propose") void propose(t);
+  else if (kind === "approve") void approveAndStart(t);
+  else void dispatch(t);
 }
 
-async function reproposeFromDialog() {
+function reproposeFromDialog() {
   const t = dispatchTask.value;
-  if (!t || !canDispatchTask(t)) return;
+  if (!t) {
+    dispatchFor.value = "";
+    return;
+  }
+  const blocked = dispatchBlockReason(t);
   dispatchFor.value = "";
-  await propose(t);
+  if (!canDispatchTask(t)) {
+    showError(blocked || "任务正在处理中，请稍候");
+    return;
+  }
+  void propose(t);
 }
 
 function openActivity(t) {
@@ -1572,7 +1660,8 @@ function openActivity(t) {
 }
 
 async function dispatch(t, approved = false) {
-  if (!approved && isDispatching(t.id)) return;
+  if (!t) return;
+  if (!approved && (isDispatching(t.id) || taskBusy(t.id))) return;
   if (
     !approved &&
     !isInquiryCategory(taskCategory(t)) &&
@@ -1582,8 +1671,9 @@ async function dispatch(t, approved = false) {
     await propose(t);
     return;
   }
+  const root = proj.root;
   setResult(t.id, null);
-  setFlag(dispatching, t.id, true);
+  setDispatching(t.id, "dispatch");
   quickPatchTask(t.id, { status: "running" });
   selectedId.value = t.id;
   resetLive(t.id);
@@ -1591,21 +1681,29 @@ async function dispatch(t, approved = false) {
   /* 权限确认超时跟着项目记忆走；没记住就交给后端用默认值 */
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout, note: null });
+    const res = await invokeSafe("task_dispatch", { root, id: t.id, askTimeout, note: null }, TASK_RUN_TIMEOUT_MS, "派发请求等待超时，任务可能仍在执行，请刷新确认");
     setResult(t.id, res);
-    setTasks(await syncTasks(proj.root));
-    await rescan();
+    try {
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
+    } catch (_) { }
+    if (proj.root === root) {
+      try {
+        await rescanSafe();
+      } catch (_) { }
+    }
   } catch (e) {
     showError(e);
   } finally {
-    setFlag(dispatching, t.id, false);
+    clearDispatching(t.id);
     if (cancelling.value[t.id]) {
       const next = { ...cancelling.value };
       delete next[t.id];
       cancelling.value = next;
     }
     try {
-      setTasks(await syncTasks(proj.root));
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
     } catch (_) { }
   }
 }
@@ -1616,7 +1714,7 @@ async function archiveTasks(ids, archived) {
   if (!list.length || archiveBusy.value) return;
   archiveBusy.value = true;
   try {
-    setTasks(await invoke("task_archive", { root: proj.root, ids: list, archived }));
+    setTasks(await invokeSafe("task_archive", { root: proj.root, ids: list, archived }, TASK_PREP_TIMEOUT_MS, "归档请求超时，请重试"));
     ensureSelectedVisible();
     showSnackbar(archived ? `已归档 ${list.length} 个任务` : "已取消归档");
   } catch (e) {
@@ -1630,7 +1728,7 @@ async function archiveFinished() {
   if (archiveBusy.value) return;
   archiveBusy.value = true;
   try {
-    setTasks(await invoke("task_archive_finished", { root: proj.root }));
+    setTasks(await invokeSafe("task_archive_finished", { root: proj.root }, TASK_PREP_TIMEOUT_MS, "归档请求超时，请重试"));
     ensureSelectedVisible();
     showSnackbar("已归档全部已结束任务");
   } catch (e) {
@@ -1647,7 +1745,7 @@ async function purgeArchived() {
   if (!ids.length) return;
   archiveBusy.value = true;
   try {
-    setTasks(await invoke("task_delete_many", { root: proj.root, ids }));
+    setTasks(await invokeSafe("task_delete_many", { root: proj.root, ids }, TASK_PREP_TIMEOUT_MS, "清理请求超时，请重试"));
     ensureSelectedVisible();
     showSnackbar(`已清理 ${ids.length} 个已归档任务`);
   } catch (e) {
@@ -1670,7 +1768,7 @@ async function sendInterject(t) {
   if (!t || !text || sendingInterject.value) return;
   sendingInterject.value = true;
   try {
-    await invoke("task_interject", { root: proj.root, id: t.id, text });
+    await invokeSafe("task_interject", { root: proj.root, id: t.id, text }, TASK_PREP_TIMEOUT_MS, "发送指令超时，请重试");
     interjectText.value = "";
   } catch (e) {
     showError(e);
@@ -1684,7 +1782,7 @@ async function cancelTask(t) {
   if (!t || cancelling.value[t.id]) return;
   cancelling.value = { ...cancelling.value, [t.id]: true };
   try {
-    await invoke("task_cancel", { root: proj.root, id: t.id });
+    await invokeSafe("task_cancel", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "取消请求超时，请重试");
     showSnackbar("已请求取消，正在等待 Agent 停止…");
     if (!isDispatching(t.id)) pollUntilSettled(t.id);
   } catch (e) {
@@ -1700,7 +1798,7 @@ async function pollUntilSettled(id) {
   for (let i = 0; i < 40; i++) {
     await new Promise((r) => setTimeout(r, 1500));
     try {
-      const list = await syncTasks(proj.root);
+      const list = await syncTasksSafe(proj.root);
       setTasks(list);
       const cur = list.find((x) => x.id === id);
       if (!cur || cur.status !== "running") break;
@@ -1766,67 +1864,105 @@ function askRedispatch(t) {
   redispatchFor.value = t.id;
   redispatchNote.value = "";
 }
-async function confirmRedispatch() {
+function confirmRedispatch() {
   const t = redispatchTarget.value;
-  if (!t || redispatching.value) return;
+  if (!t) {
+    redispatchFor.value = "";
+    return;
+  }
+  const note = redispatchNote.value.trim() || null;
   redispatchFor.value = "";
+  if (isDispatching(t.id) || taskBusy(t.id)) {
+    showError("任务正在处理中，请稍候");
+    return;
+  }
+  void startRedispatch(t, note);
+}
+async function startRedispatch(t, note) {
+  const root = proj.root;
   setResult(t.id, null);
-  setFlag(dispatching, t.id, true);
+  setDispatching(t.id, "redispatch");
   quickPatchTask(t.id, { status: "running" });
   selectedId.value = t.id;
   resetLive(t.id);
   rememberTask(t);
-  redispatching.value = true;
-  const note = redispatchNote.value.trim() || null;
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invoke("task_redispatch", { root: proj.root, id: t.id, askTimeout, note });
+    const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
     setResult(t.id, res);
-    setTasks(await syncTasks(proj.root));
-    await rescan();
+    try {
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
+    } catch (_) { }
+    if (proj.root === root) {
+      try {
+        await rescanSafe();
+      } catch (_) { }
+    }
     showSnackbar("已带补充说明重新派发");
   } catch (e) {
     showError(e);
   } finally {
-    redispatching.value = false;
-    setFlag(dispatching, t.id, false);
+    clearDispatching(t.id);
     const next = { ...cancelling.value };
     delete next[t.id];
     cancelling.value = next;
     try {
-      setTasks(await syncTasks(proj.root));
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
     } catch (_) { }
   }
 }
-async function confirmResume() {
+function confirmResume() {
   const t = resumeTarget.value;
-  if (!t || resuming.value || !canResumeAgent(t)) return;
+  if (!t) {
+    resumeFor.value = "";
+    return;
+  }
+  const note = resumeNote.value.trim() || null;
   resumeFor.value = "";
+  if (!canResumeAgent(t)) {
+    showError(resumeBlockReason(t) || "该 Agent 不支持继续会话");
+    return;
+  }
+  if (isDispatching(t.id) || taskBusy(t.id)) {
+    showError("任务正在处理中，请稍候");
+    return;
+  }
+  void startResume(t, note);
+}
+async function startResume(t, note) {
+  const root = proj.root;
   setResult(t.id, null);
-  setFlag(dispatching, t.id, true);
+  setDispatching(t.id, "resume");
   quickPatchTask(t.id, { status: "running" });
   selectedId.value = t.id;
   resetLive(t.id);
   rememberTask(t);
-  resuming.value = true;
-  const note = resumeNote.value.trim() || null;
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invoke("task_resume", { root: proj.root, id: t.id, askTimeout, note });
+    const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
     setResult(t.id, res);
-    setTasks(await syncTasks(proj.root));
-    await rescan();
+    try {
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
+    } catch (_) { }
+    if (proj.root === root) {
+      try {
+        await rescanSafe();
+      } catch (_) { }
+    }
     showSnackbar("已继续上次会话");
   } catch (e) {
     showError(e);
   } finally {
-    resuming.value = false;
-    setFlag(dispatching, t.id, false);
+    clearDispatching(t.id);
     const next = { ...cancelling.value };
     delete next[t.id];
     cancelling.value = next;
     try {
-      setTasks(await syncTasks(proj.root));
+      const list = await syncTasksSafe(root);
+      if (proj.root === root) setTasks(list);
     } catch (_) { }
   }
 }
@@ -1900,7 +2036,7 @@ async function abortResolve(t) {
   if (!t || abortingResolve.value[t.id]) return;
   abortingResolve.value = { ...abortingResolve.value, [t.id]: true };
   try {
-    const res = await invoke("task_abort_resolve", { root: proj.root, id: t.id });
+    const res = await invokeSafe("task_abort_resolve", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "中止解决冲突超时，请重试");
     showSnackbar(res.message || "已放弃解决冲突");
     resolveInfo.value = null;
     stopResolvePoll();
@@ -1917,7 +2053,7 @@ async function abortResolve(t) {
 
 async function gateConfiguredNow() {
   try {
-    const c = await invoke("gate_config_get", { root: proj.root });
+    const c = await invokeSafe("gate_config_get", { root: proj.root }, 15000, "读取测试门禁配置超时");
     return !!(String(c?.test_command || "").trim() || String(c?.lint_command || "").trim());
   } catch (_) {
     return false;
@@ -1934,7 +2070,7 @@ async function mergeTask(t, opt = null) {
   }
   setFlag(merging, t.id, true);
   try {
-    const plan = await invoke("branch_merge_plan", { root: proj.root, branch: t.branch });
+    const plan = await invokeSafe("branch_merge_plan", { root: proj.root, branch: t.branch }, TASK_PREP_TIMEOUT_MS, "合并预检超时，请重试");
     if ((plan.conflicts || []).length || plan.conflict_message) {
       const conflicts = (plan.conflicts || []).join("、");
       showError(`已中止合并：${plan.conflict_message || "冲突预检未通过"}${conflicts ? `（${conflicts}）` : ""}`);
@@ -1950,15 +2086,15 @@ async function mergeTask(t, opt = null) {
       };
       return;
     }
-    const res = await invoke("task_merge", {
+    const res = await invokeSafe("task_merge", {
       root: proj.root,
       id: t.id,
       opt: opt || undefined,
-    });
+    }, TASK_RUN_TIMEOUT_MS, "合并请求等待超时，请刷新确认结果");
     showSnackbar(res.merge.message);
     mergeDlg.value = null;
-    setTasks(await syncTasks(proj.root));
-    await rescan();
+    setTasks(await syncTasksSafe(proj.root));
+    await rescanSafe();
   } catch (e) {
     const block = dirtyBlockOf(e);
     if (block) {
@@ -1975,6 +2111,9 @@ async function mergeTask(t, opt = null) {
     }
   } finally {
     setFlag(merging, t.id, false);
+    try {
+      setTasks(await syncTasksSafe(proj.root));
+    } catch (_) { }
   }
 }
 
@@ -2007,13 +2146,16 @@ async function commitTask(t) {
   if (!t || isCommitting(t.id) || taskBusy(t.id)) return;
   setFlag(committing, t.id, true);
   try {
-    const res = await invoke("task_commit", { root: proj.root, id: t.id });
+    const res = await invokeSafe("task_commit", { root: proj.root, id: t.id }, TASK_RUN_TIMEOUT_MS, "提交请求等待超时，请刷新确认结果");
     showSnackbar(res.note || "已提交");
-    setTasks(await syncTasks(proj.root));
+    setTasks(await syncTasksSafe(proj.root));
   } catch (e) {
     showError(e);
   } finally {
     setFlag(committing, t.id, false);
+    try {
+      setTasks(await syncTasksSafe(proj.root));
+    } catch (_) { }
   }
 }
 
@@ -2023,10 +2165,10 @@ async function markCompleteTask(t) {
   if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return;
   setFlag(completing, t.id, true);
   try {
-    const res = await invoke("task_mark_complete", { root: proj.root, id: t.id });
+    const res = await invokeSafe("task_mark_complete", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "标记完成超时，请重试");
     showSnackbar(`「${res.title || taskTitle(t)}」已标记完成`);
-    setTasks(await syncTasks(proj.root));
-    await rescan();
+    setTasks(await syncTasksSafe(proj.root));
+    await rescanSafe();
   } catch (e) {
     showError(e);
   } finally {
@@ -2532,7 +2674,7 @@ onUnmounted(() => {
                   <span class="unattended-info material-symbols-rounded" role="img" aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
                     title="执行中默认允许所有操作，不再询问，直到任务完成">info</span>
                 </span>
-                <m3e-switch :checked="!!(editing && editing.unattended)" :disabled="savingNew" aria-label="无人值守模式"
+                <m3e-switch :checked="!!(editing && editing.unattended)" aria-label="无人值守模式"
                   @change="toggleUnattended($event.target.checked)"></m3e-switch>
               </label>
               <span v-if="autosaveNote" class="tiny">{{ autosaveNote }}</span>
@@ -2547,16 +2689,14 @@ onUnmounted(() => {
               下一步
             </m3e-button>
             <template v-else>
-              <m3e-button variant="outlined" :disabled="!editingCanSave || savingNew"
+              <m3e-button variant="outlined" :disabled="!editingCanSave"
                 :title="editingCanSave ? '仅保存，不派发' : '填写分类或标题、任务说明并选择 Agent 后继续'" @click="saveOnly">
                 <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
                 保存
               </m3e-button>
-              <m3e-button variant="filled" :disabled="!editingCanSave || savingNew"
+              <m3e-button variant="filled" :disabled="!editingCanSave"
                 :title="editingCanSave ? '' : '填写分类或标题、任务说明并选择 Agent 后继续'" @click="saveNew">
-                <span class="material-symbols-rounded" slot="icon" :class="{ spin: savingNew }" aria-hidden="true">{{
-                  savingNew ? "progress_activity" : editPrimaryAction.icon
-                }}</span>
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ editPrimaryAction.icon }}</span>
                 {{ editPrimaryAction.label }}
               </m3e-button>
             </template>
@@ -2661,9 +2801,8 @@ onUnmounted(() => {
             <m3e-button variant="text" @click="resumeFor = ''">
               <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
             </m3e-button>
-            <m3e-button variant="filled" :disabled="resuming" @click="confirmResume">
-              <span class="material-symbols-rounded" slot="icon" :class="{ spin: resuming }" aria-hidden="true">{{
-                resuming ? "progress_activity" : "history" }}</span>
+            <m3e-button variant="filled" @click="confirmResume">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">history</span>
               <m3e-dialog-action return-value="resume">继续执行</m3e-dialog-action>
             </m3e-button>
           </template>
@@ -2694,9 +2833,8 @@ onUnmounted(() => {
             <m3e-button variant="text" @click="redispatchFor = ''">
               <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
             </m3e-button>
-            <m3e-button variant="filled" :disabled="redispatching" @click="confirmRedispatch">
-              <span class="material-symbols-rounded" slot="icon" :class="{ spin: redispatching }" aria-hidden="true">{{
-                redispatching ? "progress_activity" : "restart_alt" }}</span>
+            <m3e-button variant="filled" @click="confirmRedispatch">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
               <m3e-dialog-action return-value="redispatch">重新派发</m3e-dialog-action>
             </m3e-button>
           </template>
@@ -2884,18 +3022,18 @@ onUnmounted(() => {
                     </m3e-button>
                     <m3e-button variant="tonal" :disabled="!canDispatchTask(sel)" :title="dispatchBlockReason(sel)"
                       @click="askDispatch(sel)">
-                      <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
-                        aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon
+                      <span class="material-symbols-rounded" slot="icon" :class="{ spin: isPrimaryBusy(sel.id) }"
+                        aria-hidden="true">{{ isPrimaryBusy(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon
                         }}</span>
-                      {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
+                      {{ isPrimaryBusy(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                     </m3e-button>
                   </template>
-                  <m3e-button v-else-if="showPrimaryDispatch(sel)" variant="filled" :disabled="!canDispatchTask(sel)"
-                    :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
-                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
-                      aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon
+                  <m3e-button v-else-if="showPrimaryDispatch(sel) || isPrimaryBusy(sel.id)" variant="filled"
+                    :disabled="!canDispatchTask(sel)" :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
+                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: isPrimaryBusy(sel.id) }"
+                      aria-hidden="true">{{ isPrimaryBusy(sel.id) ? "progress_activity" : dispatchActionOf(sel).icon
                       }}</span>
-                    {{ isDispatching(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
+                    {{ isPrimaryBusy(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                   </m3e-button>
                   <m3e-button v-if="sel.status === 'running'" variant="tonal" :disabled="!!cancelling[sel.id]"
                     :title="cancelling[sel.id] ? '正在停止 Agent 进程' : '中止当前执行，保留会话以便之后继续'" @click="cancelTask(sel)">
@@ -2903,15 +3041,20 @@ onUnmounted(() => {
                       aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "stop_circle" }}</span>
                     {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
                   </m3e-button>
-                  <m3e-button v-if="canResume(sel)" variant="tonal" :disabled="!canResumeAgent(sel)"
-                    :title="canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)" @click="askResume(sel)">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">resume</span>
-                    继续会话
+                  <m3e-button v-if="canResume(sel) || isResumeBusy(sel.id)" variant="tonal"
+                    :disabled="!canResumeAgent(sel) || taskBusy(sel.id)"
+                    :title="isResumeBusy(sel.id) ? '正在继续上次会话' : canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)"
+                    @click="askResume(sel)">
+                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: isResumeBusy(sel.id) }"
+                      aria-hidden="true">{{ isResumeBusy(sel.id) ? "progress_activity" : "resume" }}</span>
+                    {{ isResumeBusy(sel.id) ? "继续中…" : "继续会话" }}
                   </m3e-button>
-                  <m3e-button v-if="useRedispatchFallback(sel)" variant="tonal" :disabled="redispatching"
-                    :title="redispatchFallbackReason(sel)" @click="askRedispatch(sel)">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
-                    带补充说明重新派发
+                  <m3e-button v-if="useRedispatchFallback(sel) || isRedispatchBusy(sel.id)" variant="tonal"
+                    :disabled="taskBusy(sel.id) || (!isRedispatchBusy(sel.id) && !canRedispatch(sel))"
+                    :title="isRedispatchBusy(sel.id) ? '正在重新派发' : redispatchFallbackReason(sel)" @click="askRedispatch(sel)">
+                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: isRedispatchBusy(sel.id) }"
+                      aria-hidden="true">{{ isRedispatchBusy(sel.id) ? "progress_activity" : "restart_alt" }}</span>
+                    {{ isRedispatchBusy(sel.id) ? "重新派发中…" : "带补充说明重新派发" }}
                   </m3e-button>
                   <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
                     :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
@@ -3138,20 +3281,20 @@ onUnmounted(() => {
                         </template>
                         <div v-if="!sel.sector_approved" class="row proposal-actions">
                           <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
-                            :disabled="isDispatching(sel.id)" @click="propose(sel)">
-                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: isDispatching(sel.id) }"
-                              aria-hidden="true">{{ isDispatching(sel.id) ? "progress_activity" : "psychology" }}</span>
-                            Agent 评估
+                            :disabled="taskBusy(sel.id)" @click="propose(sel)">
+                            <span class="material-symbols-rounded" slot="icon" :class="{ spin: isPrimaryBusy(sel.id) }"
+                              aria-hidden="true">{{ isPrimaryBusy(sel.id) ? "progress_activity" : "psychology" }}</span>
+                            {{ isPrimaryBusy(sel.id) ? dispatchBusyLabel(sel) : "Agent 评估" }}
                           </m3e-button>
                           <template v-else>
                             <m3e-button variant="filled" size="extra-small" :disabled="!canDispatchTask(sel)"
                               :title="dispatchBlockReason(sel)" @click="askDispatch(sel)">
                               <span class="material-symbols-rounded" slot="icon"
-                                :class="{ spin: isDispatching(sel.id) }" aria-hidden="true">{{ isDispatching(sel.id) ?
+                                :class="{ spin: isPrimaryBusy(sel.id) }" aria-hidden="true">{{ isPrimaryBusy(sel.id) ?
                                   "progress_activity" : "play_arrow" }}</span>
-                              {{ isDispatching(sel.id) ? "启动中" : "批准开工" }}
+                              {{ isPrimaryBusy(sel.id) ? dispatchBusyLabel(sel) : "批准开工" }}
                             </m3e-button>
-                            <m3e-button variant="outlined" size="extra-small" :disabled="!canDispatchTask(sel)"
+                            <m3e-button variant="outlined" size="extra-small" :disabled="taskBusy(sel.id)"
                               @click="propose(sel)">
                               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
                               重新评估
@@ -3687,10 +3830,10 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* 状态图标：无底色，只留着色图标；固定占位保证列表 / 详情各行对齐 */
+/* 状态徽标：无底色、图标+文字，按内容自适应宽度；仅图标时仍由 min-width 保持 24px 占位对齐 */
 .status-pill {
   justify-content: center;
-  width: 24px;
+  min-width: 24px;
   padding: 0;
 }
 
