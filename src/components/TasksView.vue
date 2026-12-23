@@ -3667,10 +3667,10 @@ onUnmounted(() => {
   gap: 8px;
 }
 
-/* 状态图标：无底色，只留着色图标；固定占位保证列表 / 详情各行对齐 */
+/* 状态徽标：无底色、图标+文字，按内容自适应宽度；仅图标时仍由 min-width 保持 24px 占位对齐 */
 .status-pill {
   justify-content: center;
-  width: 24px;
+  min-width: 24px;
   padding: 0;
 }
 
