@@ -2935,29 +2935,25 @@ onUnmounted(() => {
                             }}
                           </span>
                         </div>
-                        <m3e-action-list v-if="sel.branch || sel.worktree" variant="segmented"
-                          class="task-branch-list" aria-label="分支与工作区">
-                          <m3e-list-item v-if="sel.branch" class="task-branch-item">
-                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
-                              aria-hidden="true">call_split</span>
+                        <div v-if="sel.branch || sel.worktree" class="task-branch-list"
+                          role="group" aria-label="分支与工作区">
+                          <div v-if="sel.branch" class="task-branch-item">
+                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">call_split</span>
                             <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
-                            <span slot="supporting-text" class="task-branch-label">分支</span>
-                          </m3e-list-item>
-                          <m3e-list-item v-if="sel.worktree" class="task-branch-item">
-                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
-                              aria-hidden="true">folder_open</span>
+                            <span class="task-branch-label">分支</span>
+                          </div>
+                          <div v-if="sel.worktree" class="task-branch-item">
+                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">folder_open</span>
                             <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
-                            <span slot="supporting-text" class="task-branch-label">Worktree</span>
-                          </m3e-list-item>
-                          <m3e-list-action v-if="sel.branch" class="task-branch-item task-branch-action"
+                            <span class="task-branch-label">Worktree</span>
+                          </div>
+                          <button v-if="sel.branch" type="button" class="task-branch-item task-branch-action"
                             @click="go('branches')">
-                            <span slot="leading" class="material-symbols-rounded task-branch-ic"
-                              aria-hidden="true">alt_route</span>
-                            在分支页查看
-                            <span slot="trailing" class="material-symbols-rounded task-branch-go"
-                              aria-hidden="true">arrow_forward</span>
-                          </m3e-list-action>
-                        </m3e-action-list>
+                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">alt_route</span>
+                            <span class="task-branch-action-text">在分支页查看</span>
+                            <span class="material-symbols-rounded task-branch-go" aria-hidden="true">arrow_forward</span>
+                          </button>
+                        </div>
                         <MetaList :items="selWorkMeta" label-width="72px" />
 
                         <Transition name="expand">
@@ -3383,53 +3379,66 @@ onUnmounted(() => {
   padding: 0;
 }
 
-/* 任务详情：分支信息使用 list-item 展示、查看分支用 list-action */
+/* 任务详情：分支与 worktree 在 supporting-text 插槽内用普通行展示 */
 .task-branch-list {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  overflow: visible;
-  --m3e-segmented-list-segment-gap: 2px;
-  --m3e-segmented-list-item-container-color: var(--surface-container-lowest);
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 12px;
-  --m3e-list-item-one-line-top-space: 8px;
-  --m3e-list-item-one-line-bottom-space: 8px;
-  --m3e-list-item-two-line-top-space: 8px;
-  --m3e-list-item-two-line-bottom-space: 8px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-font-size: 13px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-icon-size: 18px;
-  --m3e-list-item-between-space: 8px;
-}
-
-.task-branch-item {
   min-width: 0;
 }
 
+.task-branch-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: none;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-lowest);
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+}
+
+.task-branch-action {
+  cursor: pointer;
+  transition: background var(--dur-effects) var(--ease-effects);
+}
+
+.task-branch-action:hover {
+  background: var(--surface-container-high);
+}
+
 .task-branch-ic {
+  flex: none;
   font-size: 18px;
   color: var(--on-surface-variant);
 }
 
 .task-branch-name {
-  display: block;
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 13px;
-  line-height: 20px;
 }
 
 .task-branch-label {
+  flex: none;
   font-size: 11px;
   line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.task-branch-action-text {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .task-branch-go {
+  flex: none;
   font-size: 18px;
   color: var(--on-surface-variant);
 }
