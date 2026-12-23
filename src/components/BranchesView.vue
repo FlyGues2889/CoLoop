@@ -106,7 +106,7 @@ const hasRemote = computed(() => !!info.value?.remote || remoteBranches.value.le
 const STATUS = {
   draft: { label: "草稿", cls: "neutral", icon: "draft" },
   awaiting_approval: { label: "待审批", cls: "warn", icon: "pending_actions" },
-  running: { label: "执行中", cls: "accent", icon: "progress_activity" },
+  running: { label: "执行中", cls: "accent", icon: "hourglass_top" },
   review: { label: "待审查", cls: "warn", icon: "rate_review" },
   merged: { label: "已合并", cls: "ok", icon: "merge" },
   completed: { label: "已完成", cls: "ok", icon: "task_alt" },
@@ -130,10 +130,14 @@ function statusOf(s) {
   return STATUS[s] || { label: s || "未知", cls: "neutral", icon: "help" };
 }
 
+const LEGACY_TASK_TITLES = ["修复", "新增", "增加功能", "删除", "优化", "重构", "文档", "询问", "未命名任务"];
+
 function taskTitle(t) {
   const title = String(t?.title || "").trim();
-  if (title && title !== "未命名任务") return title;
-  return `${t?.category || "任务"}#${t?.id ?? ""}`;
+  if (title && !LEGACY_TASK_TITLES.includes(title)) return title;
+  if (t?.display_title) return t.display_title;
+  const category = String(t?.category || "").trim() || (LEGACY_TASK_TITLES.includes(title) && title !== "未命名任务" ? title : "");
+  return `${category || "任务"}#${t?.id ?? ""}`;
 }
 
 /* ---------- 搜索 / 筛选 / 分组 ---------- */
@@ -169,7 +173,28 @@ function taskFor(branch) {
   return tasks.value.find((t) => t.branch === branch) || null;
 }
 
+function refsOf(t) {
+  const ids = Array.isArray(t?.refs) ? t.refs : [];
+  return ids.map((id) => tasks.value.find((x) => x.id === id) || {
+    id,
+    title: "已删除任务",
+    status: "",
+    goal: "",
+    category: "",
+  });
+}
+
+function referencedByOf(t) {
+  if (!t?.id) return [];
+  return tasks.value.filter((x) => x && x.id !== t.id && Array.isArray(x.refs) && x.refs.includes(t.id));
+}
+
 function branchPill(b) {
+  const t = taskFor(b.name);
+  if (t) {
+    const st = statusOf(t.status);
+    return { cls: st.cls, text: st.label, icon: st.icon };
+  }
   if (b.current || b.name === currentBranchName.value) return { cls: "ok", text: "当前分支", icon: "check_circle" };
   if (b.isTask || b.name.startsWith("task/")) return { cls: "accent", text: "任务分支", icon: "call_split" };
   return { cls: "neutral", text: "分支", icon: "alt_route" };
@@ -345,6 +370,10 @@ const selBadge = computed(() => {
   const s = sel.value;
   if (!s) return { cls: "neutral", icon: "alt_route", label: "分支" };
   if (s.kind === "branch") {
+    if (s.task) {
+      const st = statusOf(s.task.status);
+      return { cls: st.cls, icon: st.icon, label: st.label };
+    }
     if (s.ref.current || s.ref.name === currentBranchName.value) return { cls: "ok", icon: "check_circle", label: "当前分支" };
     if (s.ref.isTask || s.ref.name.startsWith("task/")) return { cls: "accent", icon: "call_split", label: "任务分支" };
     return { cls: "neutral", icon: "alt_route", label: "分支" };
@@ -358,7 +387,10 @@ const selBadge = computed(() => {
 const selTitleIcon = computed(() => {
   const s = sel.value;
   if (!s) return "alt_route";
-  if (s.kind === "branch") return s.ref.current ? "done_all" : s.ref.isTask ? "call_split" : "alt_route";
+  if (s.kind === "branch") {
+    if (s.task) return statusOf(s.task.status).icon;
+    return s.ref.current ? "done_all" : s.ref.isTask ? "call_split" : "alt_route";
+  }
   if (s.kind === "remote") return "cloud";
   if (s.kind === "tag") return "label";
   return statusOf(s.task.status).icon;
@@ -412,7 +444,7 @@ function gateAcceptance(branch) {
 const gateCfg = ref({ test_command: "", lint_command: "" });
 const gateRunning = ref({});
 const gateDlg = ref(false);
-const gateForm = ref({ test_command: "", lint_command: "" });
+const gateForm = ref({ mode: "ai", test_command: "", lint_command: "", busy: false, error: "" });
 const gateSaving = ref(false);
 const gateRunAfter = ref("");
 
@@ -482,8 +514,60 @@ const selGateRunning = computed(() => {
 
 function openGateDlg(runFor = "") {
   gateRunAfter.value = runFor || "";
-  gateForm.value = { ...gateCfg.value };
+  const hasCfg = !!(gateCfg.value.test_command.trim() || gateCfg.value.lint_command.trim());
+  gateForm.value = {
+    mode: "ai",
+    ...gateCfg.value,
+    busy: false,
+    error: "",
+  };
   gateDlg.value = true;
+  /* 默认 AI 生成：尚未配置命令时打开即自动生成一次 */
+  if (!hasCfg) generateGateCfg(true);
+}
+
+function setGateMode(mode) {
+  if (gateForm.value.mode === mode || gateForm.value.busy) return;
+  gateForm.value.mode = mode;
+  gateForm.value.error = "";
+  if (mode === "ai" && !gateForm.value.lint_command.trim() && !gateForm.value.test_command.trim()) {
+    generateGateCfg(true);
+  }
+}
+
+function gateHelperAgent() {
+  const targetId = gateRunAfter.value || sel.value?.task?.id || "";
+  const targetTask = targetId ? tasks.value.find((t) => t.id === targetId) : null;
+  const ready = agents.value.find((a) => a.exists && a.ok);
+  return targetTask?.agent || ready?.id || agents.value[0]?.id || "";
+}
+
+async function generateGateCfg(silent = false) {
+  if (!proj.root || gateForm.value.busy) return;
+  gateForm.value.busy = true;
+  gateForm.value.error = "";
+  try {
+    const res = await invoke("gate_config_generate", {
+      root: proj.root,
+      agent: gateHelperAgent(),
+      taskId: gateRunAfter.value || sel.value?.task?.id || "",
+    });
+    const lint = String(res?.lint_command || "").trim();
+    const test = String(res?.test_command || "").trim();
+    gateForm.value.lint_command = lint;
+    gateForm.value.test_command = test;
+    if (!lint && !test) {
+      gateForm.value.error = "未识别到可用的检查 / 测试命令，请手工填写或留空不启用";
+    } else if (!silent) {
+      showSnackbar("已生成检查 / 测试命令，可继续修改");
+    }
+  } catch (e) {
+    const msg = typeof e === "string" ? e : e?.message || String(e);
+    gateForm.value.error = `AI 生成失败：${msg}`;
+    if (!silent) showError(gateForm.value.error);
+  } finally {
+    gateForm.value.busy = false;
+  }
 }
 
 function setTaskLocal(updated) {
@@ -515,7 +599,7 @@ async function runGates(t) {
 }
 
 async function saveGateCfg(runAfter = false) {
-  if (gateSaving.value) return;
+  if (gateSaving.value || gateForm.value.busy) return;
   gateSaving.value = true;
   try {
     const cfg = {
@@ -558,8 +642,15 @@ function mergeBlockReason(branch) {
   const b = findLocalBranch(branch);
   const base = blockReason(branch);
   if (base) return base;
+  const t = taskFor(branch);
+  if (t) {
+    if (t.merge_state) return "分支正在解决合并冲突：先完成或放弃冲突解决";
+    if (t.status !== "review") {
+      if (t.status === "merged" || t.status === "completed") return "关联任务已结束，无需再次合并";
+      return `关联任务当前为「${statusOf(t.status).label}」，仅待审查的任务分支可以合并`;
+    }
+  }
   if (b?.ahead && gateConfigured.value) {
-    const t = taskFor(branch);
     if (t && !t.gate_result) return "测试门禁尚未运行：先在下方点「运行测试」";
     if (t && !t.gate_result.passed) return "测试门禁未通过：修复后重新运行测试";
   }
@@ -2363,6 +2454,29 @@ watch(
                   />
                 </div>
 
+                <div
+                  v-if="sel.task && (sel.task.last_error || ['failed', 'terminated'].includes(sel.task.status))"
+                  class="detail-alert"
+                  :class="{ bad: !!sel.task.last_error || sel.task.status === 'failed' }"
+                  role="status"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">{{
+                    sel.task.last_error || sel.task.status === "failed" ? "error" : "warning"
+                  }}</span>
+                  <div class="grow detail-alert-text">
+                    <b>{{
+                      sel.task.last_error
+                        ? sel.task.status === "failed"
+                          ? "任务执行失败"
+                          : "最近一次错误"
+                        : "任务执行已中断"
+                    }}</b>
+                    <span class="tiny">{{
+                      sel.task.last_error || "上一次执行被中断或取消，请到任务页继续会话或重新派发。"
+                    }}</span>
+                  </div>
+                </div>
+
                 <div class="row ops">
                   <template v-if="sel.kind === 'branch'">
                     <m3e-button
@@ -2580,57 +2694,76 @@ watch(
                   <!-- 本地分支概览 -->
                   <template v-if="sel.kind === 'branch'">
                     <m3e-list variant="segmented">
-                      <m3e-list-item>当前状态</m3e-list-item>
-                      <m3e-list-item>{{ sel.ref.current || sel.ref.name === currentBranchName ? "当前所在分支" : "本地分支" }}</m3e-list-item>
-                      <template v-if="sel.ref.ahead">
-                        <m3e-list-item>领先 {{ sel.ref.aheadBase || mainBranchName }}</m3e-list-item>
-                        <m3e-list-item>{{ sel.ref.ahead }} 提交</m3e-list-item>
-                      </template>
-                      <template v-if="sel.ref.behind">
-                        <m3e-list-item>落后上游</m3e-list-item>
-                        <m3e-list-item>{{ sel.ref.behind }} 提交</m3e-list-item>
-                      </template>
-                      <template v-if="sel.ref.upstream">
-                        <m3e-list-item>上游</m3e-list-item>
-                        <m3e-list-item class="mono">{{ sel.ref.upstream }}</m3e-list-item>
-                      </template>
-                      <template v-if="sel.ref.changed">
-                        <m3e-list-item>改动文件</m3e-list-item>
-                        <m3e-list-item>{{ sel.ref.changed }}</m3e-list-item>
-                      </template>
-                      <template v-if="sel.ref.hash">
-                        <m3e-list-item>HEAD</m3e-list-item>
-                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
-                      </template>
-                      <m3e-list-item>最近提交</m3e-list-item>
-                      <m3e-list-item>{{ sel.ref.subject || "无提交" }}</m3e-list-item>
-                      <m3e-list-item>时间</m3e-list-item>
-                      <m3e-list-item :title="sel.ref.time ? fullTime(sel.ref.time) : ''">{{ sel.ref.time ? ago(sel.ref.time) : "—" }}</m3e-list-item>
-                      <template v-if="sel.ref.worktree">
-                        <m3e-list-item>Worktree</m3e-list-item>
-                        <m3e-list-item>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">info</span>
+                        当前状态
+                        <span slot="supporting-text">{{ sel.ref.current || sel.ref.name === currentBranchName ? "当前所在分支" : "本地分支" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.ahead">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">trending_up</span>
+                        领先 {{ sel.ref.aheadBase || mainBranchName }}
+                        <span slot="supporting-text">{{ sel.ref.ahead }} 提交</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.behind">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">trending_down</span>
+                        落后上游
+                        <span slot="supporting-text">{{ sel.ref.behind }} 提交</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.upstream">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">cloud</span>
+                        上游
+                        <span slot="supporting-text" class="mono">{{ sel.ref.upstream }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.changed">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">difference</span>
+                        改动文件
+                        <span slot="supporting-text">{{ sel.ref.changed }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.hash">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">commit</span>
+                        HEAD
+                        <span slot="supporting-text" class="mono">{{ shortHash(sel.ref.hash) }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">notes</span>
+                        最近提交
+                        <span slot="supporting-text">{{ sel.ref.subject || "无提交" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item :title="sel.ref.time ? fullTime(sel.ref.time) : ''">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                        时间
+                        <span slot="supporting-text">{{ sel.ref.time ? ago(sel.ref.time) : "—" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.worktree">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+                        Worktree
+                        <div slot="supporting-text" class="tab-block">
                           <span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.ref.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
-                        </m3e-list-item>
-                      </template>
+                        </div>
+                      </m3e-list-item>
                     </m3e-list>
 
                     <m3e-list v-if="sel.task" variant="segmented">
-                      <m3e-list-item>关联任务</m3e-list-item>
                       <m3e-list-item>
-                        <div class="task-line">
-                          <StatusChip
-                            plain
-                            :tone="statusOf(sel.task.status).cls"
-                            :icon="statusOf(sel.task.status).icon"
-                            :title="statusOf(sel.task.status).label"
-                            :aria-label="statusOf(sel.task.status).label"
-                          />
-                          <b>{{ taskTitle(sel.task) }}</b>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">assignment</span>
+                        关联任务
+                        <div slot="supporting-text" class="tab-block">
+                          <div class="task-line">
+                            <StatusChip
+                              plain
+                              :tone="statusOf(sel.task.status).cls"
+                              :icon="statusOf(sel.task.status).icon"
+                              :title="statusOf(sel.task.status).label"
+                              :aria-label="statusOf(sel.task.status).label"
+                            />
+                            <b>{{ taskTitle(sel.task) }}</b>
+                          </div>
                         </div>
                       </m3e-list-item>
-                      <template v-for="g in selGates" :key="g.key">
-                        <m3e-list-item>{{ g.label }}</m3e-list-item>
-                        <m3e-list-item>
+                      <m3e-list-item v-for="g in selGates" :key="g.key">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
+                        {{ g.label }}
+                        <div slot="supporting-text" class="tab-block">
                           <div class="gate-val">
                             <StatusChip
                               plain
@@ -2641,60 +2774,126 @@ watch(
                             />
                             <span class="gtext">{{ g.text }}</span>
                           </div>
-                        </m3e-list-item>
-                      </template>
+                        </div>
+                      </m3e-list-item>
                       <m3e-list-item>
-                        <div class="gate-tools">
-                          <m3e-button
-                            variant="tonal"
-                            size="small"
-                            :disabled="selGateRunning || sel.task.status === 'running' || !!merging || !!deleting"
-                            :title="sel.task.status === 'running' ? '任务执行中，等它结束再运行测试' : '在任务工作区执行已配置的检查 / 测试命令'"
-                            @click="runGates(sel.task)"
-                          >
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">science</span>
+                        测试门禁
+                        <div slot="supporting-text" class="tab-block">
+                          <div class="gate-tools">
+                            <m3e-button
+                              variant="tonal"
+                              size="small"
+                              :disabled="selGateRunning || sel.task.status === 'running' || !!merging || !!deleting"
+                              :title="sel.task.status === 'running' ? '任务执行中，等它结束再运行测试' : '在任务工作区执行已配置的检查 / 测试命令'"
+                              @click="runGates(sel.task)"
+                            >
+                              <span
+                                class="material-symbols-rounded"
+                                slot="icon"
+                                :class="{ spin: selGateRunning }"
+                                aria-hidden="true"
+                              >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
+                              {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
+                            </m3e-button>
+                            <m3e-button variant="outlined" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
+                              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
+                              配置命令
+                            </m3e-button>
                             <span
-                              class="material-symbols-rounded"
-                              slot="icon"
-                              :class="{ spin: selGateRunning }"
-                              aria-hidden="true"
-                            >{{ selGateRunning ? "progress_activity" : "play_arrow" }}</span>
-                            {{ selGateRunning ? "运行中…" : gateConfigured ? "运行测试" : "配置并运行" }}
-                          </m3e-button>
-                          <m3e-button variant="outlined" size="small" :disabled="selGateRunning" @click="openGateDlg('')">
-                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">tune</span>
-                            配置命令
-                          </m3e-button>
-                          <span
-                            v-if="sel.task.gate_result"
-                            class="tiny gate-time"
-                            :title="fullTime(sel.task.gate_result.ran_at)"
-                          >
-                            {{ ago(sel.task.gate_result.ran_at) }}运行
-                            <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
-                          </span>
+                              v-if="sel.task.gate_result"
+                              class="tiny gate-time"
+                              :title="fullTime(sel.task.gate_result.ran_at)"
+                            >
+                              {{ ago(sel.task.gate_result.ran_at) }}运行
+                              <template v-if="sel.task.gate_result.head"> · HEAD {{ sel.task.gate_result.head.slice(0, 8) }}</template>
+                            </span>
+                          </div>
                         </div>
                       </m3e-list-item>
                       <m3e-list-item v-if="sel.task.gate_result && !sel.task.gate_result.passed">
-                        <MarkdownView class="tiny op-hint" :source="sel.task.gate_result.note" />
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">error</span>
+                        失败输出
+                        <div slot="supporting-text" class="tab-block">
+                          <MarkdownView class="tiny op-hint" :source="sel.task.gate_result.note" />
+                        </div>
                       </m3e-list-item>
-                      <template v-if="selGateRuns.length">
-                        <m3e-list-item>运行记录</m3e-list-item>
-                        <m3e-list-item v-for="run in selGateRuns" :key="run.key">
-                          <div class="gate-run">
-                            <div class="gate-run-head">
-                              <span class="gk">{{ run.label }}</span>
-                              <StatusChip
-                                plain
-                                :tone="run.passed ? 'ok' : 'bad'"
-                                :icon="run.passed ? 'check_circle' : 'error'"
-                              >{{ run.passed ? "通过" : run.timed_out ? "超时" : "失败" }}</StatusChip>
-                              <span class="mono gate-cmd grow" :title="run.command">{{ run.command }}</span>
-                              <span class="tiny">{{ run.exit_code ?? "—" }} · {{ run.duration_ms }}ms</span>
-                            </div>
-                            <pre v-if="run.output" class="gate-out scroll-y">{{ run.output }}</pre>
+                      <m3e-list-item v-if="selGateRuns.length">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">history</span>
+                        运行记录
+                        <span slot="trailing" class="tiny">{{ selGateRuns.length }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-for="run in selGateRuns" :key="run.key">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">terminal</span>
+                        <div class="gate-run">
+                          <div class="gate-run-head">
+                            <span class="gk">{{ run.label }}</span>
+                            <StatusChip
+                              plain
+                              :tone="run.passed ? 'ok' : 'bad'"
+                              :icon="run.passed ? 'check_circle' : 'error'"
+                            >{{ run.passed ? "通过" : run.timed_out ? "超时" : "失败" }}</StatusChip>
+                            <span class="mono gate-cmd grow" :title="run.command">{{ run.command }}</span>
+                            <span class="tiny">{{ run.exit_code ?? "—" }} · {{ run.duration_ms }}ms</span>
                           </div>
-                        </m3e-list-item>
-                      </template>
+                          <pre v-if="run.output" class="gate-out scroll-y">{{ run.output }}</pre>
+                        </div>
+                      </m3e-list-item>
+                    </m3e-list>
+
+                    <!-- 关联任务的引用关系 -->
+                    <m3e-list
+                      v-if="sel.task && (refsOf(sel.task).length || referencedByOf(sel.task).length)"
+                      variant="segmented"
+                    >
+                      <m3e-list-item v-if="refsOf(sel.task).length">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
+                        引用任务（本任务完成后一并完成）
+                        <span slot="trailing" class="tiny">{{ refsOf(sel.task).length }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item
+                        v-for="r in refsOf(sel.task)"
+                        :key="`ref-${r.id}`"
+                        class="ref-item"
+                        :title="taskTitle(r)"
+                        @click="openTask(r.id)"
+                      >
+                        <StatusChip
+                          slot="leading"
+                          plain
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        />
+                        <span class="ref-title">{{ taskTitle(r) }}</span>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="referencedByOf(sel.task).length">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
+                        被其他任务引用
+                        <span slot="trailing" class="tiny">{{ referencedByOf(sel.task).length }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item
+                        v-for="r in referencedByOf(sel.task)"
+                        :key="`refby-${r.id}`"
+                        class="ref-item"
+                        :title="taskTitle(r)"
+                        @click="openTask(r.id)"
+                      >
+                        <StatusChip
+                          slot="leading"
+                          plain
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        />
+                        <span class="ref-title">{{ taskTitle(r) }}</span>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
                     </m3e-list>
 
                     <m3e-list v-if="selResolve?.in_progress || selResolve?.path || selConflictFiles.length" variant="segmented">
@@ -2706,13 +2905,12 @@ watch(
                           slot="trailing"
                           plain
                           tone="warn"
-                          icon="progress_activity"
+                          icon="hourglass_top"
                           title="解决冲突中"
                           aria-label="解决冲突中"
                         />
-                      </m3e-list-item>
-                      <m3e-list-item>
-                        <div class="resolve-box">
+                        <div slot="supporting-text" class="tab-block">
+                          <div class="resolve-box">
                           <template v-if="selResolve?.in_progress">
                             <p class="tiny resolve-line">
                               解决冲突中（已解决 {{ resolvedCount(selResolve) }} / {{ (selResolve.conflicts || []).length }}）<span v-if="selResolve.pending"> · 正在准备</span>
@@ -2793,6 +2991,7 @@ watch(
                               </div>
                             </template>
                           </template>
+                          </div>
                         </div>
                       </m3e-list-item>
                     </m3e-list>
@@ -2805,22 +3004,31 @@ watch(
                   <!-- 远端分支概览 -->
                   <template v-else-if="sel.kind === 'remote'">
                     <m3e-list variant="segmented">
-                      <m3e-list-item>完整引用</m3e-list-item>
-                      <m3e-list-item class="mono">{{ sel.ref.fullName || sel.ref.name }}</m3e-list-item>
-                      <template v-if="sel.ref.hash">
-                        <m3e-list-item>提交</m3e-list-item>
-                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
-                      </template>
-                      <template v-if="sel.ref.ahead != null || sel.ref.behind != null">
-                        <m3e-list-item>领先 / 落后上游</m3e-list-item>
-                        <m3e-list-item>{{ sel.ref.ahead ?? 0 }} / {{ sel.ref.behind ?? 0 }} 提交</m3e-list-item>
-                      </template>
-                      <m3e-list-item>最近提交</m3e-list-item>
-                      <m3e-list-item>{{ sel.ref.subject || "—" }}</m3e-list-item>
-                      <template v-if="sel.ref.time">
-                        <m3e-list-item>时间</m3e-list-item>
-                        <m3e-list-item :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</m3e-list-item>
-                      </template>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
+                        完整引用
+                        <span slot="supporting-text" class="mono">{{ sel.ref.fullName || sel.ref.name }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.hash">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">commit</span>
+                        提交
+                        <span slot="supporting-text" class="mono">{{ shortHash(sel.ref.hash) }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.ahead != null || sel.ref.behind != null">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">swap_vert</span>
+                        领先 / 落后上游
+                        <span slot="supporting-text">{{ sel.ref.ahead ?? 0 }} / {{ sel.ref.behind ?? 0 }} 提交</span>
+                      </m3e-list-item>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">notes</span>
+                        最近提交
+                        <span slot="supporting-text">{{ sel.ref.subject || "—" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.time" :title="fullTime(sel.ref.time)">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                        时间
+                        <span slot="supporting-text">{{ ago(sel.ref.time) }}</span>
+                      </m3e-list-item>
                     </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">远端分支</span>
@@ -2831,18 +3039,26 @@ watch(
                   <!-- 标签概览 -->
                   <template v-else-if="sel.kind === 'tag'">
                     <m3e-list variant="segmented">
-                      <m3e-list-item>完整引用</m3e-list-item>
-                      <m3e-list-item class="mono">{{ sel.ref.fullName || sel.ref.name }}</m3e-list-item>
-                      <template v-if="sel.ref.hash">
-                        <m3e-list-item>指向提交</m3e-list-item>
-                        <m3e-list-item class="mono">{{ shortHash(sel.ref.hash) }}</m3e-list-item>
-                      </template>
-                      <m3e-list-item>提交说明</m3e-list-item>
-                      <m3e-list-item>{{ sel.ref.subject || "—" }}</m3e-list-item>
-                      <template v-if="sel.ref.time">
-                        <m3e-list-item>时间</m3e-list-item>
-                        <m3e-list-item :title="fullTime(sel.ref.time)">{{ ago(sel.ref.time) }}</m3e-list-item>
-                      </template>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
+                        完整引用
+                        <span slot="supporting-text" class="mono">{{ sel.ref.fullName || sel.ref.name }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.hash">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">commit</span>
+                        指向提交
+                        <span slot="supporting-text" class="mono">{{ shortHash(sel.ref.hash) }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">notes</span>
+                        提交说明
+                        <span slot="supporting-text">{{ sel.ref.subject || "—" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.ref.time" :title="fullTime(sel.ref.time)">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                        时间
+                        <span slot="supporting-text">{{ ago(sel.ref.time) }}</span>
+                      </m3e-list-item>
                     </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">标签</span>
@@ -2853,30 +3069,96 @@ watch(
                   <!-- 历史任务概览 -->
                   <template v-else-if="sel.kind === 'history'">
                     <m3e-list variant="segmented">
-                      <m3e-list-item>任务说明</m3e-list-item>
                       <m3e-list-item>
-                        <MarkdownView class="goal" :source="sel.task.goal || '无任务说明'" />
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">subject</span>
+                        任务说明
+                        <div slot="supporting-text" class="tab-block">
+                          <MarkdownView class="goal" :source="sel.task.goal || '无任务说明'" />
+                        </div>
                       </m3e-list-item>
-                      <m3e-list-item>分支</m3e-list-item>
-                      <m3e-list-item class="mono">{{ sel.task.branch || "—" }}</m3e-list-item>
-                      <template v-if="sel.task.model">
-                        <m3e-list-item>模型</m3e-list-item>
-                        <m3e-list-item class="mono">{{ sel.task.model }}</m3e-list-item>
-                      </template>
-                      <template v-if="sel.task.worktree">
-                        <m3e-list-item>Worktree</m3e-list-item>
-                        <m3e-list-item>
+                      <m3e-list-item>
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">call_split</span>
+                        分支
+                        <span slot="supporting-text" class="mono">{{ sel.task.branch || "—" }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.task.model">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                        模型
+                        <span slot="supporting-text" class="mono">{{ sel.task.model }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.task.worktree">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+                        Worktree
+                        <div slot="supporting-text" class="tab-block">
                           <span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(sel.task.worktree)" :key="i" class="pseg">{{ seg }}</span></span>
-                        </m3e-list-item>
-                      </template>
-                      <template v-if="sel.task.note">
-                        <m3e-list-item>备注</m3e-list-item>
-                        <m3e-list-item>
+                        </div>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="sel.task.note">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">sticky_note_2</span>
+                        备注
+                        <div slot="supporting-text" class="tab-block">
                           <MarkdownView :source="sel.task.note" />
-                        </m3e-list-item>
-                      </template>
-                      <m3e-list-item>更新时间</m3e-list-item>
-                      <m3e-list-item :title="fullTime(sel.task.updated_at)">{{ ago(sel.task.updated_at) }}</m3e-list-item>
+                        </div>
+                      </m3e-list-item>
+                      <m3e-list-item :title="fullTime(sel.task.updated_at)">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">schedule</span>
+                        更新时间
+                        <span slot="supporting-text">{{ ago(sel.task.updated_at) }}</span>
+                      </m3e-list-item>
+                    </m3e-list>
+
+                    <m3e-list
+                      v-if="refsOf(sel.task).length || referencedByOf(sel.task).length"
+                      variant="segmented"
+                    >
+                      <m3e-list-item v-if="refsOf(sel.task).length">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
+                        引用任务（本任务完成后一并完成）
+                        <span slot="trailing" class="tiny">{{ refsOf(sel.task).length }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item
+                        v-for="r in refsOf(sel.task)"
+                        :key="`href-${r.id}`"
+                        class="ref-item"
+                        :title="taskTitle(r)"
+                        @click="openTask(r.id)"
+                      >
+                        <StatusChip
+                          slot="leading"
+                          plain
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        />
+                        <span class="ref-title">{{ taskTitle(r) }}</span>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item v-if="referencedByOf(sel.task).length">
+                        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
+                        被其他任务引用
+                        <span slot="trailing" class="tiny">{{ referencedByOf(sel.task).length }}</span>
+                      </m3e-list-item>
+                      <m3e-list-item
+                        v-for="r in referencedByOf(sel.task)"
+                        :key="`hrefby-${r.id}`"
+                        class="ref-item"
+                        :title="taskTitle(r)"
+                        @click="openTask(r.id)"
+                      >
+                        <StatusChip
+                          slot="leading"
+                          plain
+                          class="status-pill"
+                          :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon"
+                          :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label"
+                        />
+                        <span class="ref-title">{{ taskTitle(r) }}</span>
+                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      </m3e-list-item>
                     </m3e-list>
                     <p v-if="sel.task.branch && !findLocalBranch(sel.task.branch)" class="tiny overview-tip">
                       关联分支已清理；「提交图」只显示仍保留的提交历史。
@@ -3085,7 +3367,7 @@ watch(
 
       <p v-if="confirmDel" class="del-text">
         <template v-if="taskFor(confirmDel.branch)">
-          关联任务「{{ taskFor(confirmDel.branch).title }}」会标记为已终止。
+          关联任务「{{ taskTitle(taskFor(confirmDel.branch)) }}」会标记为已终止。
         </template>
         强制删除会丢失未合并的提交。
       </p>
@@ -3116,12 +3398,53 @@ watch(
       </template>
 
       <div class="gate-form">
+        <div class="gate-mode">
+          <span class="tiny">验证标准生成方式</span>
+          <div class="row">
+            <m3e-button
+              :variant="gateForm.mode === 'ai' ? 'filled' : 'outlined'"
+              size="small"
+              :disabled="gateForm.busy || gateSaving"
+              @click="setGateMode('ai')"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">auto_awesome</span>
+              AI 生成
+            </m3e-button>
+            <m3e-button
+              :variant="gateForm.mode === 'manual' ? 'filled' : 'outlined'"
+              size="small"
+              :disabled="gateForm.busy || gateSaving"
+              @click="setGateMode('manual')"
+            >
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
+              手工填写
+            </m3e-button>
+          </div>
+          <div v-if="gateForm.mode === 'ai'" class="gate-ai-row">
+            <span class="tiny">AI 会根据项目语言、脚本和现有配置生成下方命令，生成后仍可继续修改。</span>
+            <m3e-button
+              variant="tonal"
+              size="small"
+              :disabled="gateForm.busy || gateSaving"
+              @click="generateGateCfg(false)"
+            >
+              <span
+                class="material-symbols-rounded"
+                slot="icon"
+                :class="{ spin: gateForm.busy }"
+                aria-hidden="true"
+              >{{ gateForm.busy ? "progress_activity" : "auto_awesome" }}</span>
+              {{ gateForm.busy ? "生成中…" : (gateForm.lint_command || gateForm.test_command ? "重新生成" : "AI 生成") }}
+            </m3e-button>
+          </div>
+        </div>
         <m3e-text-field
           label="检查命令（lint，可选）"
           variant="filled"
           autocomplete="off"
           spellcheck="false"
           :value="gateForm.lint_command"
+          :disabled="gateForm.busy"
           placeholder="例如：npm run lint"
           @input="gateForm.lint_command = $event.target.value"
         ></m3e-text-field>
@@ -3131,16 +3454,20 @@ watch(
           autocomplete="off"
           spellcheck="false"
           :value="gateForm.test_command"
+          :disabled="gateForm.busy"
           placeholder="例如：cargo test 或 npm test"
           @input="gateForm.test_command = $event.target.value"
         ></m3e-text-field>
+        <p v-if="gateForm.error" class="tiny gate-form-error">{{ gateForm.error }}</p>
         <p class="tiny gate-form-hint">两项都留空即不启用</p>
       </div>
 
       <template #actions>
-        <m3e-button variant="text" @click="gateDlg = false">取消</m3e-button>
-        <m3e-button :variant="gateRunAfter ? 'tonal' : 'filled'" :disabled="gateSaving" @click="saveGateCfg(false)">保存</m3e-button>
-        <m3e-button v-if="gateRunAfter" variant="filled" :disabled="gateSaving" @click="saveGateCfg(true)">
+        <m3e-button variant="text" :disabled="gateSaving" @click="gateDlg = false">取消</m3e-button>
+        <m3e-button :variant="gateRunAfter ? 'tonal' : 'filled'" :disabled="gateSaving || gateForm.busy" @click="saveGateCfg(false)">
+          {{ gateSaving ? "保存中…" : "保存" }}
+        </m3e-button>
+        <m3e-button v-if="gateRunAfter" variant="filled" :disabled="gateSaving || gateForm.busy" @click="saveGateCfg(true)">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">play_arrow</span>
           保存并运行
         </m3e-button>
@@ -3991,6 +4318,97 @@ watch(
 .gate-form-hint {
   margin: 0;
   color: var(--on-surface-variant);
+}
+
+.gate-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gate-ai-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.gate-ai-row .tiny {
+  flex: 1 1 220px;
+  color: var(--on-surface-variant);
+}
+
+.gate-form-error {
+  margin: 0;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.detail-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  min-width: 0;
+}
+
+.detail-alert > .material-symbols-rounded {
+  flex: none;
+  font-size: 20px;
+  line-height: 24px;
+  color: var(--tertiary, #7a5900);
+}
+
+.detail-alert.bad > .material-symbols-rounded {
+  color: var(--error);
+}
+
+.detail-alert-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.detail-alert-text b {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.detail-alert-text .tiny {
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.tab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ref-item {
+  cursor: pointer;
+}
+
+.ref-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
 }
 
 /* 合并冲突面板 */

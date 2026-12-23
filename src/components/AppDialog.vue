@@ -1,5 +1,10 @@
+<script>
+/* 所有弹窗共用的打开栈：回车只作用于最顶层的弹窗 */
+const openDialogStack = [];
+</script>
+
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /* m3e-dialog 的 open 属性只做状态标记，真正的开合要走 show() / hide()。
    这里把外部的 v-model:open 翻译成命令式调用，并把组件自己的关闭（ESC、遮罩、关闭按钮）回传出去。 */
@@ -49,9 +54,97 @@ async function apply(open) {
 }
 
 watch(() => props.open, apply);
-onMounted(() => apply(props.open));
+
+/* 弹窗打开时入栈，关闭或卸载时出栈 */
+const dialogEntry = {
+  root: () => dlg.value?.$el || dlg.value || null,
+};
+
+function stackPush() {
+  stackRemove();
+  openDialogStack.push(dialogEntry);
+}
+
+function stackRemove() {
+  const i = openDialogStack.indexOf(dialogEntry);
+  if (i >= 0) openDialogStack.splice(i, 1);
+}
+
+/* 输入框 / 下拉 / 可选控件 / 按钮自身获得焦点时不抢回车 */
+function isTypingTarget(el) {
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag === "INPUT") {
+    const type = (el.getAttribute?.("type") || "text").toLowerCase();
+    if (!["text", "search", "email", "url", "tel", "password", "number", ""].includes(type)) return true;
+  }
+  if (el.isContentEditable) return true;
+  if (el.closest?.("m3e-dropdown, m3e-select, m3e-menu, m3e-option, m3e-switch, m3e-checkbox, m3e-radio, m3e-filter-chip")) {
+    return true;
+  }
+  if (el.getAttribute?.("aria-expanded") === "true" || el.closest?.('[aria-expanded="true"]')) return true;
+  return false;
+}
+
+function isUsableButton(btn) {
+  if (!btn) return false;
+  if (btn.disabled || btn.hasAttribute?.("disabled")) return false;
+  if (btn.getAttribute?.("aria-disabled") === "true") return false;
+  if (btn.hidden || btn.offsetParent === null) return false;
+  return true;
+}
+
+function pickPrimaryButton(actions) {
+  const buttons = Array.from(actions.querySelectorAll("m3e-button, button"));
+  const variantOf = (b) => b.variant || b.getAttribute?.("variant") || "";
+  const usable = buttons.filter(isUsableButton);
+  const filled = usable.filter((b) => variantOf(b) === "filled");
+  if (filled.length) return filled[filled.length - 1];
+  const nonText = usable.filter((b) => variantOf(b) !== "text");
+  if (nonText.length) return nonText[nonText.length - 1];
+  return usable[usable.length - 1] || null;
+}
+
+function onDocKeydown(e) {
+  if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.defaultPrevented || e.isComposing) return;
+  if (openDialogStack[openDialogStack.length - 1] !== dialogEntry) return;
+  const root = dialogEntry.root();
+  if (!root) return;
+  const actions = root.querySelector(".dlg-actions");
+  if (!actions) return;
+  const active = document.activeElement;
+  if (isTypingTarget(active)) return;
+  if (active && active.closest?.("button, m3e-button, m3e-icon-button, [role='button']")) return;
+  const primary = pickPrimaryButton(actions);
+  if (!primary) return;
+  e.preventDefault();
+  primary.click();
+}
+
+function syncStack(open) {
+  if (open) stackPush();
+  else stackRemove();
+}
+
+onMounted(() => {
+  apply(props.open);
+  if (props.open) stackPush();
+  document.addEventListener("keydown", onDocKeydown);
+});
+
+onBeforeUnmount(() => {
+  stackRemove();
+  document.removeEventListener("keydown", onDocKeydown);
+});
+
+watch(() => props.open, (open) => {
+  syncStack(open);
+});
 
 function onClosed() {
+  stackRemove();
   emit("update:open", false);
   emit("close");
 }

@@ -153,26 +153,28 @@ function size(b) {
       <!-- 概览 -->
       <template v-if="tab === 'overview'">
         <m3e-list variant="segmented">
-          <template v-if="sector.desc">
-            <m3e-list-item>职责</m3e-list-item>
-            <m3e-list-item>
-              <div class="charter-line">
-                <span class="material-symbols-rounded" aria-hidden="true">flag</span>
-                <MarkdownView class="charter-text" :source="sector.desc" />
-              </div>
-            </m3e-list-item>
-          </template>
-
-          <m3e-list-item>绑定路径</m3e-list-item>
-          <m3e-list-item>
-            <div class="path-list">
-              <code v-for="p in sector.paths" :key="p" class="path-chip">{{ p }}</code>
+          <m3e-list-item v-if="sector.desc">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">flag</span>
+            职责
+            <div slot="supporting-text" class="tab-block">
+              <MarkdownView class="charter-text" :source="sector.desc" />
             </div>
           </m3e-list-item>
 
-          <template v-if="related.length">
-            <m3e-list-item>常一起改</m3e-list-item>
-            <m3e-list-item>
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+            绑定路径
+            <div slot="supporting-text" class="tab-block">
+              <div class="path-list">
+                <code v-for="p in sector.paths" :key="p" class="path-chip">{{ p }}</code>
+              </div>
+            </div>
+          </m3e-list-item>
+
+          <m3e-list-item v-if="related.length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">conversion_path</span>
+            常一起改
+            <div slot="supporting-text" class="tab-block">
               <div class="agents-row">
                 <span v-for="r in related" :key="r.other" class="ag-chip rel-chip">
                   {{ r.otherName || r.other }}
@@ -183,12 +185,13 @@ function size(b) {
                   </span>
                 </span>
               </div>
-            </m3e-list-item>
-          </template>
+            </div>
+          </m3e-list-item>
 
-          <template v-if="agents.length">
-            <m3e-list-item>经手 AI</m3e-list-item>
-            <m3e-list-item>
+          <m3e-list-item v-if="agents.length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+            经手 AI
+            <div slot="supporting-text" class="tab-block">
               <div class="agents-row">
                 <span
                   v-for="a in agents"
@@ -200,12 +203,13 @@ function size(b) {
                   {{ agentName(a.agent) }}
                 </span>
               </div>
-            </m3e-list-item>
-          </template>
+            </div>
+          </m3e-list-item>
 
-          <template v-if="tasks.length">
-            <m3e-list-item>任务</m3e-list-item>
-            <m3e-list-item>
+          <m3e-list-item v-if="tasks.length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">checklist</span>
+            任务
+            <div slot="supporting-text" class="tab-block">
               <div class="agents-row">
                 <m3e-button
                   v-for="t in tasks"
@@ -221,12 +225,13 @@ function size(b) {
                   <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
                 </m3e-button>
               </div>
-            </m3e-list-item>
-          </template>
+            </div>
+          </m3e-list-item>
 
-          <template v-if="(sector.langs || []).length">
-            <m3e-list-item>构成</m3e-list-item>
-            <m3e-list-item>
+          <m3e-list-item v-if="(sector.langs || []).length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">pie_chart</span>
+            构成
+            <div slot="supporting-text" class="tab-block">
               <div class="langs">
                 <span v-for="l in sector.langs" :key="l.name" class="lang">
                   <i :style="{ background: colorFor(l.name) }"></i>
@@ -234,33 +239,37 @@ function size(b) {
                   <span class="muted">{{ Math.round(l.share * 100) }}%</span>
                 </span>
               </div>
-            </m3e-list-item>
-          </template>
+            </div>
+          </m3e-list-item>
 
-          <template v-if="(sector.dirty || []).length">
-            <m3e-list-item>未提交</m3e-list-item>
-            <m3e-list-item>
+          <m3e-list-item v-if="(sector.dirty || []).length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+            未提交
+            <div slot="supporting-text" class="tab-block">
               <ul class="files">
                 <li v-for="f in sector.dirty" :key="f" class="mono">
                   <span class="wdot" aria-hidden="true"></span>{{ f }}
                 </li>
               </ul>
-            </m3e-list-item>
-          </template>
+            </div>
+          </m3e-list-item>
 
-          <template v-if="(sector.tasks || []).length">
-            <m3e-list-item>任务分支</m3e-list-item>
-            <m3e-list-item v-for="t in sector.tasks" :key="t.branch">
-              <div class="task">
-                <div class="row">
-                  <span class="mono branch">{{ t.branch }}</span>
-                  <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
-                </div>
-                <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
-                <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+          <m3e-list-item v-if="(sector.tasks || []).length">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">call_split</span>
+            任务分支
+            <span slot="trailing" class="tiny">{{ sector.tasks.length }}</span>
+          </m3e-list-item>
+          <m3e-list-item v-for="t in sector.tasks" :key="t.branch">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">account_tree</span>
+            <div class="task">
+              <div class="row">
+                <span class="mono branch">{{ t.branch }}</span>
+                <StatusChip tone="accent">领先 {{ t.ahead }}</StatusChip>
               </div>
-            </m3e-list-item>
-          </template>
+              <div class="task-sub" :title="fullTime(t.time)">{{ t.subject }} · {{ ago(t.time) }}</div>
+              <div v-for="f in t.files" :key="f" class="task-file mono">{{ f }}</div>
+            </div>
+          </m3e-list-item>
         </m3e-list>
 
         <p
@@ -274,9 +283,10 @@ function size(b) {
       <!-- 职责卡 -->
       <template v-else-if="tab === 'charter'">
         <m3e-list variant="segmented">
-          <m3e-list-item>职责卡</m3e-list-item>
           <m3e-list-item>
-            <div class="tab-block">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">assignment</span>
+            职责卡
+            <div slot="supporting-text" class="tab-block">
               <div class="charter-grid">
                 <m3e-textarea
                   class="field"
@@ -323,10 +333,12 @@ function size(b) {
           </m3e-list-item>
 
           <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">library_books</span>
             约定 {{ knowledgeCount }} 条
             <span v-if="pendingReview" slot="trailing" class="review-note">{{ pendingReview }} 条待复核</span>
           </m3e-list-item>
           <m3e-list-item v-for="k in knowledge" :key="k.id" class="kb-item" :class="{ review: k.needs_review }">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">menu_book</span>
             <div class="tab-block">
               <span class="kchips">
                 <span class="kchip" :class="k.kind === 'consensus' ? 'consensus' : 'norm'">
@@ -350,9 +362,10 @@ function size(b) {
         </m3e-list>
 
         <m3e-list variant="segmented">
-          <m3e-list-item>自定义板块</m3e-list-item>
           <m3e-list-item>
-            <div class="tab-block">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">tune</span>
+            自定义板块
+            <div slot="supporting-text" class="tab-block">
               <div class="meta-grid">
                 <m3e-text-field
                   class="field"
@@ -412,7 +425,11 @@ function size(b) {
       <!-- 历史 -->
       <template v-else>
         <m3e-list variant="segmented">
-          <m3e-list-item>历史</m3e-list-item>
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">history</span>
+            历史
+            <span v-if="timeline.length" slot="trailing" class="tiny">{{ timeline.length }}</span>
+          </m3e-list-item>
           <m3e-list-item v-if="!timeline.length">
             <p class="quiet">还没有历史记录</p>
           </m3e-list-item>
@@ -477,8 +494,6 @@ function size(b) {
   gap: 12px;
   min-width: 0;
   padding: 2px 2px 4px;
-  max-height: 62vh;
-  overflow-y: auto;
 }
 
 .dlg-body > m3e-list {

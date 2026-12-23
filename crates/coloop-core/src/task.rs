@@ -46,6 +46,9 @@ pub struct AcceptanceItem {
     pub text: String,
     #[serde(default)]
     pub done: bool,
+    /// AI 逐条验收后的说明（可选）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Agent 提出的板块建议（需人工审批后才允许开工）
@@ -88,6 +91,9 @@ pub struct Task {
     pub goal: String,
     #[serde(default)]
     pub acceptance: Vec<AcceptanceItem>,
+    /// 验收标准来源：ai（AI 生成）| manual（手工填写）
+    #[serde(default)]
+    pub acceptance_mode: String,
     /// Agent id：opencode / workbuddy / dsh
     #[serde(default)]
     pub agent: String,
@@ -161,11 +167,57 @@ pub fn new_task_id() -> String {
     )
 }
 
+/// 归一化引用任务 id 列表：去除空白与重复、剔除自引用，并兼容旧数据里被按字符拆开的 id 数组
+pub fn normalize_refs(raw: &[String], self_id: Option<&str>) -> Vec<String> {
+    let parts: Vec<String> = raw
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut out: Vec<String> = if !parts.is_empty() && parts.iter().all(|x| x.chars().count() <= 1) {
+        let joined = parts.concat();
+        let mut ids = Vec::new();
+        let mut cur = String::new();
+        for ch in joined.chars() {
+            if ch == 't' && !cur.is_empty() && (cur.starts_with("t-") || cur.len() > 2) {
+                ids.push(cur);
+                cur = ch.to_string();
+            } else {
+                cur.push(ch);
+            }
+        }
+        if !cur.is_empty() {
+            ids.push(cur);
+        }
+        if ids.is_empty() {
+            vec![joined]
+        } else {
+            ids
+        }
+    } else {
+        parts
+    };
+    let mut dedup: Vec<String> = Vec::new();
+    for id in out.drain(..) {
+        if self_id.map(|s| s == id).unwrap_or(false) {
+            continue;
+        }
+        if !dedup.contains(&id) {
+            dedup.push(id);
+        }
+    }
+    dedup
+}
+
 pub fn load_tasks(root: &Path) -> Vec<Task> {
-    std::fs::read_to_string(tasks_path(root))
+    let mut list = std::fs::read_to_string(tasks_path(root))
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<Task>>(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for t in &mut list {
+        t.refs = normalize_refs(&t.refs, Some(&t.id));
+    }
+    list
 }
 
 pub fn save_tasks(root: &Path, tasks: &[Task]) -> Result<(), String> {
@@ -183,6 +235,13 @@ pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
     let mut tasks = load_tasks(root);
     let now = chrono::Utc::now().timestamp();
     let mut t = task.clone();
+    if t.acceptance_mode.trim().is_empty() {
+        t.acceptance_mode = if t.acceptance.is_empty() {
+            "ai".to_string()
+        } else {
+            "manual".to_string()
+        };
+    }
     if t.id.trim().is_empty() {
         // 并行新建可能落在同一毫秒：顺延毫秒位直到 id 唯一
         let mut millis = chrono::Utc::now().timestamp_millis() as u64;
@@ -199,9 +258,11 @@ pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
             t.status = "draft".to_string();
         }
         t.updated_at = now;
+        t.refs = normalize_refs(&t.refs, Some(&t.id));
         tasks.insert(0, t);
     } else {
         t.updated_at = now;
+        t.refs = normalize_refs(&t.refs, Some(&t.id));
         if t.created_at == 0 {
             t.created_at = now;
         }
@@ -289,9 +350,14 @@ fn cascade_refs(tasks: &mut Vec<Task>, source_id: &str, now: i64) -> Vec<Task> {
         if !is_done_status(&src.status) {
             continue;
         }
-        let refs = src.refs.clone();
+        let refs = normalize_refs(&src.refs, Some(&src.id));
+        let src_raw = src.title.trim();
         let src_title = if origin_title.is_empty() {
-            src.title.clone()
+            if src_raw.is_empty() {
+                src.id.clone()
+            } else {
+                src_raw.to_string()
+            }
         } else {
             origin_title
         };
@@ -387,6 +453,7 @@ mod tests {
             acceptance: vec![AcceptanceItem {
                 text: "文件存在".into(),
                 done: false,
+                ..Default::default()
             }],
             ..Default::default()
         };
@@ -423,6 +490,7 @@ mod tests {
             acceptance: vec![AcceptanceItem {
                 text: "a".into(),
                 done: false,
+                ..Default::default()
             }],
             refs,
             ..Default::default()

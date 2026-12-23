@@ -171,9 +171,11 @@ fn clear_unattended(root: &Path, id: &str) {
 static MAIN_GIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 被引用并随本任务一并完成的任务：发系统通知
-fn notify_cascaded(app: &AppHandle, tasks: &[Task]) {
+fn notify_cascaded(app: &AppHandle, root: &Path, tasks: &[Task]) {
+    let meta = taskmeta::load_all(root);
     for t in tasks {
-        let body = format!("「{}」已随关联任务完成", taskmeta::display_title(t));
+        let m = meta.get(&t.id).cloned().unwrap_or_default();
+        let body = format!("「{}」已随关联任务完成", taskmeta::display_title_with(t, &m));
         let short: String = body.chars().take(180).collect();
         sysnotify::show(app, "CoLoop · 关联任务完成", &short);
     }
@@ -202,9 +204,10 @@ fn status_notice(status: &str, title: &str, last_error: Option<&str>) -> Option<
 }
 
 /// 发系统通知（失败静默，不阻断主流程）
-fn notify_status(app: &AppHandle, t: &Task) {
+fn notify_status(app: &AppHandle, root: &Path, t: &Task) {
+    let display = taskmeta::display_title_with(t, &taskmeta::get(root, &t.id));
     if let Some((title, body)) =
-        status_notice(&t.status, &taskmeta::display_title(t), t.last_error.as_deref())
+        status_notice(&t.status, &display, t.last_error.as_deref())
     {
         let short: String = body.chars().take(180).collect();
         sysnotify::show(app, &title, &short);
@@ -1362,7 +1365,9 @@ fn task_upsert(
             t.title.trim().to_string()
         };
     }
+    // 标题允许留空：空标题 / 旧数据里的分类标题都存为空串，展示时回退为「分类#ID」
     t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
+    t.refs = task::normalize_refs(&t.refs, None);
     if taskmeta::is_inquiry_category(&category) {
         // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
         t.sectors.clear();
@@ -1700,6 +1705,427 @@ fn extract_json_array(text: &str) -> Option<Vec<String>> {
     serde_json::from_str::<Vec<String>>(&text[start..=end]).ok()
 }
 
+/// 解析模型回复里的 JSON 字符串数组（兼容 markdown 代码块与对象数组）
+fn parse_string_array(raw: &str) -> Option<Vec<String>> {
+    let start = raw.find('[')?;
+    let end = raw.rfind(']')?;
+    if end < start {
+        return None;
+    }
+    let slice = &raw[start..=end];
+    if let Ok(v) = serde_json::from_str::<Vec<String>>(slice) {
+        return Some(v);
+    }
+    if let Ok(v) = serde_json::from_str::<Vec<serde_json::Value>>(slice) {
+        let out: Vec<String> = v
+            .iter()
+            .filter_map(|x| {
+                x.as_str()
+                    .map(|s| s.to_string())
+                    .or_else(|| x.get("text").and_then(|t| t.as_str()).map(|s| s.to_string()))
+            })
+            .collect();
+        if !out.is_empty() {
+            return Some(out);
+        }
+    }
+    None
+}
+
+/// 选一个可用于只读辅助生成（验收标准 / 门禁命令）的 Agent：优先指定 Agent，否则第一个已就绪的
+fn pick_helper_agent(root: &Path, preferred: Option<&str>) -> Option<AgentId> {
+    if let Some(id) = preferred.and_then(AgentId::parse) {
+        if id.exists() && ensure_agent_ready(id).is_ok() && workbuddy_guard(id, root).is_ok() {
+            return Some(id);
+        }
+    }
+    AgentId::all().into_iter().find(|a| {
+        a.exists() && ensure_agent_ready(*a).is_ok() && workbuddy_guard(*a, root).is_ok()
+    })
+}
+
+async fn run_helper_prompt(
+    root: &Path,
+    agent: AgentId,
+    workspace: &Path,
+    prompt: String,
+    timeout_secs: u64,
+) -> Result<String, String> {
+    let managed = isolation_dir(Some(root), "_managed");
+    let _ = std::fs::create_dir_all(&managed);
+    let env = setup_env(agent, &managed);
+    let outcome = run_session(RunRequest {
+        agent,
+        workspace: workspace.to_path_buf(),
+        prompt,
+        policy: Policy::builtin(),
+        mode: PermissionMode::RejectAll,
+        timeout_secs,
+        model: agent.default_model(),
+        thought: None,
+        env,
+        audit: None,
+        quiet: true,
+        ask_handler: None,
+        on_event: None,
+        sector_scopes: vec![],
+        mcp_servers: vec![],
+    })
+    .await;
+    let text = outcome.assistant_text.trim().to_string();
+    if text.is_empty() {
+        Err(outcome
+            .error
+            .filter(|e| !e.trim().is_empty())
+            .unwrap_or_else(|| "AI 没有返回内容".to_string()))
+    } else {
+        Ok(text)
+    }
+}
+
+fn fallback_acceptance(category: &str, title: &str, goal: &str) -> Vec<String> {
+    let summary = taskmeta::goal_summary(goal, 42);
+    let subject = if !summary.is_empty() {
+        summary.clone()
+    } else if !title.trim().is_empty() {
+        title.trim().to_string()
+    } else {
+        "任务说明中的全部要求".to_string()
+    };
+    let mut out: Vec<String> = Vec::new();
+    match category.trim() {
+        "修复" => out.push("原问题不再复现，相关行为恢复正常".to_string()),
+        "新增" => out.push("新增功能按任务说明可用，且不影响既有功能".to_string()),
+        "删除" => out.push("待删除内容已彻底移除，无残留引用或死代码".to_string()),
+        "优化" => out.push("优化目标达成，原有行为保持兼容".to_string()),
+        "重构" => out.push("重构后外部行为等价，接口与约定保持不变".to_string()),
+        "文档" => out.push("文档内容与当前实现一致，表述清晰完整".to_string()),
+        _ => out.push(format!("完成：{subject}")),
+    }
+    if !out[0].contains(&subject) && !summary.is_empty() {
+        out.insert(0, format!("完成：{subject}"));
+    }
+    out.push("改动范围与任务说明一致，未引入无关修改".to_string());
+    out.push("相关检查或测试通过，无新增明显问题".to_string());
+    out
+}
+
+/// 让 AI 生成任务验收标准（默认用于新建任务；无可用 Agent 时退回本地模板）
+#[tauri::command]
+async fn task_acceptance_generate(
+    root: String,
+    category: String,
+    title: String,
+    goal: String,
+    sectors: Option<Vec<String>>,
+    agent: Option<String>,
+) -> Result<Vec<String>, String> {
+    let root_p = clean_dir(&root);
+    if goal.trim().is_empty() && title.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let info = scan_project(&root_p);
+    let sector_names: Vec<String> = sectors
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| info.sectors.iter().find(|s| &s.id == id).map(|s| s.name.clone()))
+        .collect();
+    let prompt = format!(
+        "你是任务验收标准生成助手。请根据下面的任务信息，写出 3-6 条可以逐条验证、简洁明确的验收标准（每条一句话，避免空话）。\n项目：{}\n分类：{}\n标题：{}\n任务说明：\n{}\n涉及板块：{}\n只输出一个 JSON 字符串数组，例如 [\"...\",\"...\"]，不要输出其他文字。",
+        info.name,
+        category.trim(),
+        title.trim(),
+        goal.trim(),
+        if sector_names.is_empty() { "整个项目".to_string() } else { sector_names.join("、") }
+    );
+    let mut items: Vec<String> = Vec::new();
+    if let Some(ag) = pick_helper_agent(&root_p, agent.as_deref()) {
+        if let Ok(raw) = run_helper_prompt(&root_p, ag, &root_p, prompt, 90).await {
+            if let Some(arr) = parse_string_array(&raw) {
+                for x in arr {
+                    let t = x.trim().trim_start_matches(['-', '*', '•', ' ']).trim().to_string();
+                    if t.chars().count() >= 2 && !items.contains(&t) && items.len() < 6 {
+                        items.push(t);
+                    }
+                }
+            } else {
+                for line in raw.lines() {
+                    let t = line
+                        .trim()
+                        .trim_start_matches(['-', '*', '•', ' '])
+                        .split_once('、')
+                        .map(|(_, b)| b.trim().to_string())
+                        .unwrap_or_else(|| {
+                            line.trim()
+                                .trim_start_matches(['-', '*', '•', ' '])
+                                .to_string()
+                        });
+                    let t = t
+                        .trim_start_matches(|c: char| c.is_ascii_digit())
+                        .trim_start_matches(['.', '、', ')', '）', ' '])
+                        .trim()
+                        .to_string();
+                    if t.chars().count() >= 4 && !items.contains(&t) && items.len() < 6 {
+                        items.push(t);
+                    }
+                }
+            }
+        }
+    }
+    if items.is_empty() {
+        items = fallback_acceptance(&category, &title, &goal);
+    }
+    Ok(items)
+}
+
+fn fallback_gate_config(root: &Path) -> gate::GateConfig {
+    let mut cfg = gate::GateConfig::default();
+    let pm = if root.join("pnpm-lock.yaml").exists() {
+        "pnpm"
+    } else if root.join("yarn.lock").exists() {
+        "yarn"
+    } else if root.join("bun.lockb").exists() || root.join("bun.lock").exists() {
+        "bun"
+    } else {
+        "npm"
+    };
+    if let Ok(text) = std::fs::read_to_string(root.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(scripts) = v.get("scripts").and_then(|s| s.as_object()) {
+                for key in ["lint", "check", "typecheck", "format:check"] {
+                    if scripts.contains_key(key) {
+                        cfg.lint_command = format!("{pm} run {key}");
+                        break;
+                    }
+                }
+                for key in ["test", "test:unit", "test:ci"] {
+                    if scripts.contains_key(key) {
+                        cfg.test_command = format!("{pm} run {key}");
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if root.join("Cargo.toml").exists() {
+        if cfg.test_command.trim().is_empty() {
+            cfg.test_command = "cargo test".to_string();
+        }
+        if cfg.lint_command.trim().is_empty() {
+            cfg.lint_command = "cargo clippy --all-targets -- -D warnings".to_string();
+        }
+    }
+    if cfg.test_command.trim().is_empty()
+        && (root.join("pyproject.toml").exists()
+            || root.join("pytest.ini").exists()
+            || root.join("tests").is_dir())
+    {
+        cfg.test_command = "pytest".to_string();
+        if cfg.lint_command.trim().is_empty() && root.join("pyproject.toml").exists() {
+            cfg.lint_command = "ruff check .".to_string();
+        }
+    }
+    if cfg.test_command.trim().is_empty() && root.join("go.mod").exists() {
+        cfg.test_command = "go test ./...".to_string();
+        if cfg.lint_command.trim().is_empty() {
+            cfg.lint_command = "go vet ./...".to_string();
+        }
+    }
+    cfg
+}
+
+/// 让 AI 根据项目结构生成分支验证命令（lint / test），默认用于门禁配置
+#[tauri::command]
+async fn gate_config_generate(
+    root: String,
+    agent: Option<String>,
+    task_id: Option<String>,
+) -> Result<gate::GateConfig, String> {
+    let root_p = clean_dir(&root);
+    let fallback = fallback_gate_config(&root_p);
+    let mut desc = String::new();
+    if let Ok(rd) = std::fs::read_dir(&root_p) {
+        let mut names: Vec<String> = rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| !n.starts_with('.') && n != "node_modules" && n != "target")
+            .collect();
+        names.sort();
+        names.truncate(24);
+        desc.push_str(&format!("根目录文件：{}\n", names.join("、")));
+    }
+    if let Ok(text) = std::fs::read_to_string(root_p.join("package.json")) {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(scripts) = v.get("scripts").and_then(|s| s.as_object()) {
+                let list: Vec<String> = scripts
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {}", v.as_str().unwrap_or("")))
+                    .collect();
+                desc.push_str(&format!("package.json scripts：{}\n", list.join("；")));
+            }
+        }
+    }
+    for f in ["Cargo.toml", "pyproject.toml", "Makefile", "go.mod", "pnpm-lock.yaml", "package-lock.json", "yarn.lock"] {
+        if root_p.join(f).exists() {
+            desc.push_str(&format!("存在 {f}\n"));
+        }
+    }
+    let preferred = agent
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| {
+            task_id
+                .and_then(|id| task::get_task(&root_p, &id))
+                .map(|t| t.agent)
+                .filter(|s| !s.trim().is_empty())
+        });
+    let mut cfg = gate::GateConfig::default();
+    if let Some(ag) = pick_helper_agent(&root_p, preferred.as_deref()) {
+        let prompt = format!(
+            "你是项目构建验证助手。根据下面的项目信息，推荐可直接在项目根目录执行的 lint 命令与 test 命令（只给单条命令，不要解释）。\n{}\n只输出一个 JSON 对象，例如 {{\"lint_command\":\"npm run lint\",\"test_command\":\"npm test\"}}；没有合适命令的字段填空字符串。不要输出其他文字。",
+            desc
+        );
+        if let Ok(raw) = run_helper_prompt(&root_p, ag, &root_p, prompt, 60).await {
+            if let (Some(s), Some(e)) = (raw.find('{'), raw.rfind('}')) {
+                if e > s {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw[s..=e]) {
+                        cfg.lint_command = v
+                            .get("lint_command")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        cfg.test_command = v
+                            .get("test_command")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                    }
+                }
+            }
+        }
+    }
+    if cfg.lint_command.trim().is_empty() && cfg.test_command.trim().is_empty() {
+        cfg = fallback;
+    } else {
+        if cfg.lint_command.trim().is_empty() {
+            cfg.lint_command = fallback.lint_command.clone();
+        }
+        if cfg.test_command.trim().is_empty() {
+            cfg.test_command = fallback.test_command.clone();
+        }
+    }
+    Ok(cfg)
+}
+
+fn parse_acceptance_verdicts(raw: &str, len: usize) -> Option<Vec<(bool, Option<String>)>> {
+    let start = raw.find('[')?;
+    let end = raw.rfind(']')?;
+    if end < start {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(&raw[start..=end]).ok()?;
+    let arr = v.as_array()?;
+    let mut slots: Vec<Option<(bool, Option<String>)>> = vec![None; len];
+    for (i, item) in arr.iter().enumerate() {
+        let idx = item
+            .get("index")
+            .and_then(|x| x.as_u64())
+            .map(|n| n.saturating_sub(1) as usize)
+            .unwrap_or(i);
+        let passed = item
+            .get("passed")
+            .or_else(|| item.get("done"))
+            .or_else(|| item.get("ok"))
+            .and_then(|x| x.as_bool())?;
+        let note = item
+            .get("reason")
+            .or_else(|| item.get("note"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.trim().chars().take(140).collect::<String>())
+            .filter(|s| !s.is_empty());
+        if idx < len {
+            slots[idx] = Some((passed, note));
+        }
+    }
+    if slots.iter().any(|x| x.is_none()) {
+        return None;
+    }
+    Some(slots.into_iter().map(|x| x.unwrap()).collect())
+}
+
+/// 让 AI 逐条验证验收标准并返回打勾结果（只读检查工作区，不改文件）
+async fn verify_acceptance_with_ai(
+    root: &Path,
+    agent: AgentId,
+    workspace: &Path,
+    scopes: Vec<String>,
+    model: Option<String>,
+    task: &Task,
+    changed_files: &[String],
+    last_reply: &str,
+) -> Result<Vec<task::AcceptanceItem>, String> {
+    let mut list = String::new();
+    for (i, a) in task.acceptance.iter().enumerate() {
+        list.push_str(&format!("{}. {}\n", i + 1, a.text));
+    }
+    let files = if changed_files.is_empty() {
+        "（无改动文件记录）".to_string()
+    } else {
+        changed_files.join("、")
+    };
+    let reply_brief: String = last_reply.trim().chars().take(1200).collect();
+    let prompt = format!(
+        "你是验收审查助手。请只读检查当前工作区的实际改动，严格逐条核验下列验收标准是否已经满足；不要修改任何文件。\n任务标题：{}\n任务说明：\n{}\n改动文件：{}\n执行时最终回复：\n{}\n验收标准（共 {} 条）：\n{}\n请逐条给出是否通过及简短依据。只输出一个 JSON 数组，每个元素格式 {{\"index\":1,\"passed\":true,\"reason\":\"...\"}}，index 从 1 开始，不要输出其他文字。",
+        if task.title.trim().is_empty() { task.id.as_str() } else { task.title.trim() },
+        task.goal.trim(),
+        files,
+        reply_brief,
+        task.acceptance.len(),
+        list
+    );
+    let managed = isolation_dir(Some(root), "_managed");
+    let _ = std::fs::create_dir_all(&managed);
+    let env = setup_env(agent, &managed);
+    let outcome = run_session(RunRequest {
+        agent,
+        workspace: workspace.to_path_buf(),
+        prompt,
+        policy: Policy::builtin(),
+        mode: PermissionMode::RejectAll,
+        timeout_secs: 120,
+        model,
+        thought: None,
+        env,
+        audit: None,
+        quiet: true,
+        ask_handler: None,
+        on_event: None,
+        sector_scopes: scopes,
+        mcp_servers: vec![],
+    })
+    .await;
+    let raw = outcome.assistant_text.trim().to_string();
+    if raw.is_empty() {
+        return Err(outcome
+            .error
+            .filter(|e| !e.trim().is_empty())
+            .unwrap_or_else(|| "AI 没有返回验收结果".to_string()));
+    }
+    let verdicts = parse_acceptance_verdicts(&raw, task.acceptance.len())
+        .ok_or_else(|| "AI 返回的验收结果无法解析".to_string())?;
+    Ok(task
+        .acceptance
+        .iter()
+        .zip(verdicts)
+        .map(|(a, (passed, note))| task::AcceptanceItem {
+            text: a.text.clone(),
+            done: passed,
+            note,
+        })
+        .collect())
+}
+
 /// 让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件
 #[tauri::command]
 async fn task_propose(
@@ -1790,7 +2216,7 @@ async fn task_propose(
         cur.sector_approved = false;
     })?
     .ok_or_else(|| format!("任务不存在：{id}"))?;
-    notify_status(&app, &saved);
+    notify_status(&app, &root_p, &saved);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
@@ -2163,6 +2589,9 @@ async fn task_dispatch_impl(
     };
     let ask_secs = memory::resolve_ask_timeout(&root_p, ask_timeout);
     let resume_session = if resume_mode { t.session_id.clone() } else { None };
+    let verify_scopes = scope_dirs.clone();
+    let verify_model = run_model.clone();
+    let verify_ws = worktree.clone().unwrap_or_else(|| root_p.clone());
     let outcome = dispatch_to_agent(
         app.clone(),
         gate,
@@ -2275,6 +2704,50 @@ async fn task_dispatch_impl(
         t.knowledge_candidate = Some(task::make_knowledge_candidate(&t.title, &t.goal));
     }
 
+    // 验收标准逐条核验：任务进入待审查后，让 AI 只读检查实际改动并自行打勾（含手工填写的验收标准）
+    let mut verified_acceptance: Option<Vec<task::AcceptanceItem>> = None;
+    let mut acceptance_note: Option<String> = None;
+    if next_status == "review" && !inquiry {
+        let latest = task::get_task(&root_p, &id).unwrap_or_else(|| t.clone());
+        if !latest.acceptance.is_empty() {
+            let reply_for_verify = outcome.assistant_text.trim().to_string();
+            match verify_acceptance_with_ai(
+                &root_p,
+                agent,
+                &verify_ws,
+                verify_scopes,
+                verify_model,
+                &latest,
+                &changed_files,
+                &reply_for_verify,
+            )
+            .await
+            {
+                Ok(items) => {
+                    let total = items.len();
+                    let passed = items.iter().filter(|a| a.done).count();
+                    let failed: Vec<String> = items
+                        .iter()
+                        .filter(|a| !a.done)
+                        .map(|a| a.text.clone())
+                        .collect();
+                    acceptance_note = Some(if failed.is_empty() {
+                        format!("AI 已逐条验证验收标准：{passed}/{total} 条通过并打勾")
+                    } else {
+                        format!(
+                            "AI 已逐条验证验收标准：{passed}/{total} 条通过；未通过：{}",
+                            failed.join("、")
+                        )
+                    });
+                    verified_acceptance = Some(items);
+                }
+                Err(e) => {
+                    acceptance_note = Some(format!("AI 验收验证未完成：{e}"));
+                }
+            }
+        }
+    }
+
     // 收尾按 id 回读最新任务再写入结果：执行期间用户可能编辑了任务或并行完成了其他任务
     let candidate = if next_status == "review" && !inquiry {
         t.knowledge_candidate.clone()
@@ -2305,6 +2778,12 @@ async fn task_dispatch_impl(
             None
         };
         let mut parts = note_parts.clone();
+        if let Some(n) = &acceptance_note {
+            parts.push(n.clone());
+        }
+        if let Some(items) = &verified_acceptance {
+            cur.acceptance = items.clone();
+        }
         if let Some(n) = manual_note {
             if !parts.iter().any(|p| p == &n) {
                 parts.push(n);
@@ -2370,7 +2849,7 @@ async fn task_dispatch_impl(
             for c in &cascaded {
                 clear_unattended(&root_p, &c.id);
             }
-            notify_cascaded(&app, &cascaded);
+            notify_cascaded(&app, &root_p, &cascaded);
         }
     }
     // 终态任务顺手清理 worktree（改动先落到任务分支，分支保留；冲突解决中跳过）
@@ -2378,7 +2857,7 @@ async fn task_dispatch_impl(
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     }
     let saved = task::get_task(&root_p, &id).unwrap_or(saved);
-    notify_status(&app, &saved);
+    notify_status(&app, &root_p, &saved);
 
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_p, &saved),
@@ -2435,7 +2914,7 @@ fn task_mark_complete(
         clear_unattended(&root_p, &c.id);
     }
     let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
-    notify_cascaded(&app, &cascaded);
+    notify_cascaded(&app, &root_p, &cascaded);
     let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
@@ -2745,7 +3224,7 @@ async fn task_merge(
     })
     .await
     .map_err(|e| MergeErr::Text(format!("合并任务失败：{e}")))??;
-    notify_cascaded(&app, &res.cascaded);
+    notify_cascaded(&app, &root_out, &res.cascaded);
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
         "merge": res.merge,
@@ -2931,7 +3410,7 @@ async fn branch_merge_run(
     })
     .await
     .map_err(|e| MergeErr::Text(format!("合并失败：{e}")))??;
-    notify_cascaded(&app, &res.cascaded);
+    notify_cascaded(&app, &root_out, &res.cascaded);
     Ok(branch_op_json(&root_out, res))
 }
 
@@ -3386,7 +3865,7 @@ fn branch_mark_complete(
     }
     let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
-    notify_cascaded(&app, &cascaded);
+    notify_cascaded(&app, &root_p, &cascaded);
     Ok(branch_op_json(
         &root_p,
         BranchOpResult {
@@ -3938,6 +4417,7 @@ pub fn run() {
             pick_project_folder,
             tasks_list,
             task_upsert,
+            task_acceptance_generate,
             task_delete,
             task_archive,
             task_archive_finished,
@@ -3949,6 +4429,7 @@ pub fn run() {
             task_check_connection,
             task_resume,
             gate_config_get,
+            gate_config_generate,
             gate_config_save,
             task_run_gates,
             task_unattended_list,

@@ -120,8 +120,8 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
   display: flex;
   flex-direction: column;
   gap: 12px;
-  max-height: 62vh;
-  overflow-y: auto;
+  min-width: 0;
+  padding: 2px 2px 4px;
 }
 
 .stats {

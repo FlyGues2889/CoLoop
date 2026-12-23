@@ -408,7 +408,7 @@ function badgesOf(s, fl) {
 function sectorState(s) {
   const list = sectorTasks.value[s.id] || [];
   const has = (st) => list.some((t) => t.status === st);
-  if (has("running")) return { cls: "busy", icon: "progress_activity", fill: true, spin: true, label: "执行中" };
+  if (has("running")) return { cls: "busy", icon: "hourglass_top", fill: true, label: "执行中" };
   if (has("awaiting_approval")) return { cls: "wait", icon: "fact_check", label: "待审批" };
   if (has("review")) return { cls: "review", icon: "rate_review", label: "待审查" };
   if (has("failed")) return { cls: "failed", icon: "error", label: "有任务失败" };
