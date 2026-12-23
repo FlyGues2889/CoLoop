@@ -173,3 +173,11 @@ flashing: bool
 - 单元测试（不需要 Windows 桌面）：优先级选择、P0 清空后回退到 P1、count 9+ 截断、标题/托盘文案拼接、后台通知只闪一次、`Focused(true)` 清未读但保留 confirm/running。
 - 手工验收（Win11 实机）：最小化后派发任务看进度条；构造权限请求/审批等待看琥珀 `!N`；让任务失败看红色 `×N`；任务进 `review` 看绿色 `✓N`；切回窗口确认闪烁停止、覆盖图标与标题清除；审批未处理直接最小化确认角标重新出现；在 100% / 150% 缩放、任务栏合并/不合并模式下看角标清晰度；Explorer 重启后失焦再触发一次确认角标能恢复。
 - 命令：`cargo test --manifest-path src-tauri/Cargo.toml`、`cargo check --manifest-path src-tauri/Cargo.toml`。
+
+## 9. 实现记录（首期已落地）
+
+- `src-tauri/src/taskbar.rs`：新增 `TaskbarCenter`（`running` / `confirm` / `unseen_failed` / `unseen_done` / `unread` 独立集合）、覆盖图标 32×32 RGBA 绘制（琥珀 `!`、红 `×`、绿 `✓`、蓝 `•` + 数字，超过 9 显示 `9+`）、标题 `CoLoop · 待确认 N · 失败 N · 完成 N · 未读 N · 运行中 N`、统一 `notify()`（Toast + 后台状态记录 + 单轮 `FlashWindowEx` 去重）；附 4 条归约与绘制单测。
+- `src-tauri/src/sysnotify.rs`：拆为 `show_toast` 与 `flash(hwnd) -> bool` / `stop_flash(hwnd)`，`show()` 不再隐式闪任务栏。
+- `src-tauri/src/lib.rs`：`AppState` 接入 `taskbar` 与 `maintained`；`RunningGuard` 托管运行中进度；权限 / 提问 / 额外范围挂起用 `ConfirmGuard` 自动增删待确认；`task_propose` / `task_approve` / `task_upsert` / `task_delete` / `task_mark_complete` / `task_merge` / 分支操作 / 知识候选项等维护待确认；`app_ready` 与 `WindowEvent::Focused` 驱动前台切换、清未读、停闪。
+- 延迟修复（后端）：`task_dispatch_impl` 在 Agent 返回后先落盘最终状态并立即 `running_remove` + `task-changed` + 通知，再做主分支同步 / AI 验收 / 知识库收尾；`task-changed` 事件覆盖新建、更新、运行、完成、删除、归档、合并、终止等路径；`tasks_list` / `task_upsert` / `task_delete` / `task_approve` / `task_archive*` / `task_delete_many` / `task_mark_complete` 改 async + `spawn_blocking`，`scan_project` 移出主线程；`project_open` 的回收孤立任务 / 清理 worktree 等重维护每个项目根每进程只做一次。
+- 延迟修复（前端）：`src/composables/useProjectScan.js` 监听 `task-changed` 并 60ms 防抖即时 `syncTasks`，轮询降为兜底（15s / 每 8 次整仓扫描）；`src/components/TasksView.vue` 新建任务先落盘草稿并关闭编辑区，再补 AI 验收标准并派发，避免最长 90s 的 AI 生成阻塞任务创建。

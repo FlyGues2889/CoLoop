@@ -1266,8 +1266,8 @@ function setAcceptanceMode(mode) {
     void generateAcceptance();
   }
 }
-async function generateAcceptance(silent = false) {
-  const e = editing.value;
+async function generateAcceptance(silent = false, target = editing.value) {
+  const e = target;
   if (!e || e.acceptanceBusy) return false;
   if (!String(e.goal || "").trim() && !String(e.title || "").trim()) {
     e.acceptanceError = "请先填写标题或任务说明，再让 AI 生成验收标准";
@@ -1341,10 +1341,9 @@ async function saveNew() {
     }
     return;
   }
-  /* 新建：保存后按任务类型派发或交给 Agent 评估 */
+  /* 新建：先落盘草稿并关闭编辑区（任务立刻出现在列表），再补 AI 验收标准并派发 */
   savingNew.value = true;
   try {
-    if (!(await ensureAiAcceptance(e))) return;
     const ok = await requestDraftSave();
     if (!ok || editing.value !== e) return;
     editing.value = null;
@@ -1353,6 +1352,27 @@ async function saveNew() {
     if (id) selectedId.value = id;
     const newCat = String(e.category || "").trim();
     if (newCat) void saveMemory({ last_category: newCat });
+    if (e.acceptanceMode !== "manual" && !String(e.acceptanceText || "").trim()) {
+      const accOk = await generateAcceptance(true, e);
+      if (!accOk) {
+        const msg = e.acceptanceError || "AI 生成验收标准失败，可切换到「手工填写」";
+        showError(msg);
+        // 草稿已创建：重新打开编辑，让用户重试或切换手工填写，不丢失已填内容
+        editing.value = e;
+        return;
+      }
+      const cur = taskById(id);
+      if (cur && e.acceptanceText.trim()) {
+        const updated = {
+          ...cur,
+          acceptance: parseAcceptance(e.acceptanceText, cur.acceptance || []),
+          acceptance_mode: "ai",
+        };
+        try {
+          setTasks(await invoke("task_upsert", { root: proj.root, task: updated }));
+        } catch (_) {}
+      }
+    }
     const t = id ? taskById(id) : null;
     if (t) {
       savingNew.value = false;

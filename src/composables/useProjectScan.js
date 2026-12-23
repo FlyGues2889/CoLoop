@@ -1,5 +1,6 @@
 import { reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 /* 项目扫描缓存：打开项目先用上次的结果把页面铺出来，再后台静默重扫，回来后更新。
    - 同一 root 的并发扫描合并成一次：切换页面、多个视图同时要数据时不重复扫
@@ -128,14 +129,15 @@ export function forgetScan(root) {
   persist();
 }
 
-/* ---- 后台轮询：任务页 / 分支页 / 地图页共用一个定时器 ----
-   每 everyMs 读一次任务列表（只读几个状态文件），每 scanEvery 次才整仓重扫一次；
-   窗口不可见时直接跳过，回到前台立刻补一次。 */
+/* ---- 后台刷新：任务页 / 分支页 / 地图页共用一个定时器 ----
+   后端任务变更会主动发 `task-changed` 事件，收到后短防抖即时 syncTasks（任务新建 / 状态更新 / 通知不再等轮询）；
+   定时器只作兜底：每 everyMs 读一次任务列表，每 scanEvery 次才整仓重扫一次；
+   窗口不可见时定时器跳过，回到前台立刻补一次。 */
 let pollTimer = null;
 let pollTick = 0;
 let unbind = null;
 
-export function startProjectPoller(getRoot, { everyMs = 8000, scanEvery = 6 } = {}) {
+export function startProjectPoller(getRoot, { everyMs = 15000, scanEvery = 8 } = {}) {
   stopProjectPoller();
   pollTick = 0;
   const run = () => {
@@ -145,6 +147,28 @@ export function startProjectPoller(getRoot, { everyMs = 8000, scanEvery = 6 } = 
     const job = pollTick % scanEvery === 0 ? scanProject(root) : syncTasks(root);
     Promise.resolve(job).catch(() => {});
   };
+  let stopped = false;
+  let unlistenTaskChanged = null;
+  let pushTimer = null;
+  const onPush = (event) => {
+    const root = getRoot();
+    if (!root) return;
+    const payload = event?.payload || {};
+    if (payload.root && keyOf(payload.root) !== keyOf(root)) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => {
+      pushTimer = null;
+      const curRoot = getRoot();
+      if (!curRoot) return;
+      Promise.resolve(syncTasks(curRoot)).catch(() => {});
+    }, 60);
+  };
+  listen("task-changed", onPush)
+    .then((fn) => {
+      if (stopped) fn();
+      else unlistenTaskChanged = fn;
+    })
+    .catch(() => {});
   pollTimer = setInterval(run, everyMs);
   const onWake = () => {
     if (typeof document !== "undefined" && document.hidden) return;
@@ -153,6 +177,15 @@ export function startProjectPoller(getRoot, { everyMs = 8000, scanEvery = 6 } = 
   document.addEventListener("visibilitychange", onWake);
   window.addEventListener("focus", onWake);
   unbind = () => {
+    stopped = true;
+    clearTimeout(pushTimer);
+    pushTimer = null;
+    if (unlistenTaskChanged) {
+      try {
+        unlistenTaskChanged();
+      } catch (_) {}
+      unlistenTaskChanged = null;
+    }
     document.removeEventListener("visibilitychange", onWake);
     window.removeEventListener("focus", onWake);
   };
