@@ -226,6 +226,18 @@ const now = ref(Date.now());
 let unlisten = null;
 let timer = null;
 
+/* 实时预览的累积文本必须有上限：整段 diff / 超长回复无限拼接会让 Markdown 区块持续膨胀，
+   既拖慢流式重渲染，也容易在详情面板里撑爆布局 */
+const LIVE_THOUGHT_MAX = 1600;
+const LIVE_REPLY_MAX = 12000;
+function tailCapped(prev, add, max) {
+  const s = (prev || "") + (add || "");
+  if (s.length <= max) return s;
+  const cut = s.slice(-max);
+  const nl = cut.indexOf("\n");
+  return nl >= 0 ? cut.slice(nl + 1) : cut;
+}
+
 function resetLive(taskId) {
   lives.value = {
     ...lives.value,
@@ -278,11 +290,25 @@ function pushLive(ev) {
     return;
   }
   if (ev.kind === "agent_message") {
-    lives.value = { ...lives.value, [ev.taskId]: { ...l, reply: l.reply + textOf(ev.payload), last: "agent_message" } };
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: {
+        ...l,
+        reply: tailCapped(l.reply, textOf(ev.payload), LIVE_REPLY_MAX),
+        last: "agent_message",
+      },
+    };
     return;
   }
   if (ev.kind === "agent_thought") {
-    lives.value = { ...lives.value, [ev.taskId]: { ...l, thought: l.thought + textOf(ev.payload), last: "agent_thought" } };
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: {
+        ...l,
+        thought: tailCapped(l.thought, textOf(ev.payload), LIVE_THOUGHT_MAX),
+        last: "agent_thought",
+      },
+    };
     return;
   }
   const item = {
@@ -3105,9 +3131,12 @@ onUnmounted(() => {
                               <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
                               <span class="grow">{{ selLive.asking }}</span>
                             </div>
-                            <MarkdownView v-if="selLive.thought" class="live-thought" :source="selLive.thought"
-                              streaming />
-                            <MarkdownView v-if="selLive.reply" class="live-reply" :source="selLive.reply" streaming />
+                            <div v-if="selLive.thought" class="live-box live-box-thought">
+                              <MarkdownView class="live-thought" :source="selLive.thought" streaming />
+                            </div>
+                            <div v-if="selLive.reply" class="live-box live-box-reply">
+                              <MarkdownView class="live-reply" :source="selLive.reply" streaming />
+                            </div>
                             <div v-if="selLive.interjects?.length" class="live-list">
                               <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
                                 <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
@@ -3119,7 +3148,7 @@ onUnmounted(() => {
                               <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
                                 <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
                                 </StatusChip>
-                                <span class="live-text">{{ e.text }}</span>
+                                <span class="live-text" :title="e.text">{{ e.text }}</span>
                                 <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                               </div>
                             </div>
@@ -3426,6 +3455,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   margin-top: 12px;
   padding: 12px 14px;
   border-radius: var(--r-lg);
@@ -3438,21 +3469,53 @@ onUnmounted(() => {
   line-height: 20px;
 }
 
-.live-thought {
-  max-height: 120px;
+/* 流式 Markdown 的滚动容器：用普通 div 兜底，内容再长也被限制在自己的高度内滚动，
+   不会溢出到下方事件列表上造成文字重叠 */
+.live-box {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
+  overscroll-behavior: contain;
+  contain: paint;
+}
+
+.live-box-thought {
+  max-height: 112px;
+}
+
+.live-box-reply {
+  max-height: 220px;
+}
+
+.live-box :deep(pre),
+.live-box :deep(table) {
+  max-width: 100%;
+}
+
+.live-box :deep(pre) {
+  overflow-x: auto;
+}
+
+.live-thought,
+.live-reply {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   word-break: break-word;
 }
 
+.live-thought {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
 .live-reply {
-  max-height: 220px;
-  overflow-y: auto;
   font-size: 14px;
   line-height: 20px;
-  word-break: break-word;
   user-select: text;
 }
 
@@ -3460,14 +3523,20 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  flex: none;
+  min-width: 0;
   max-height: 220px;
+  overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
 }
 
 .live-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex: none;
   min-width: 0;
   font-size: 12px;
   line-height: 16px;
@@ -3492,6 +3561,13 @@ onUnmounted(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 16px;
+}
+
+/* 行首徽标 / 时间不被长摘要挤压变形 */
+.live-row > :first-child,
+.live-row > :last-child {
+  flex: none;
 }
 
 .model-row {

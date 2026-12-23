@@ -240,7 +240,7 @@ onUnmounted(() => {
                 <span class="vtool">{{ v.tool || v.kind }}</span>
                 <span class="mono vtarget">{{ v.target }}</span>
               </span>
-              <span class="tiny vreason">{{ v.reason }}</span>
+              <span class="tiny vreason" :title="v.reason">{{ v.reason }}</span>
             </div>
           </div>
           <p v-else class="quiet" style="margin-top: 10px">无权限裁决</p>
@@ -271,7 +271,7 @@ onUnmounted(() => {
             <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
               <span class="etime mono">{{ fmtTime(e.ts) }}</span>
               <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
-              <span class="etext">{{ summarize(e.kind, e.payload) }}</span>
+              <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
             </div>
           </TransitionGroup>
         </div></m3e-card>
@@ -429,6 +429,7 @@ onUnmounted(() => {
 
 .sid {
   margin-top: 6px;
+  overflow-wrap: anywhere;
   user-select: text;
 }
 
@@ -443,6 +444,7 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   padding: 8px 12px;
   border-radius: var(--r-md);
   background: var(--surface-container-lowest);
@@ -474,7 +476,11 @@ onUnmounted(() => {
 }
 
 .vreason {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .events {

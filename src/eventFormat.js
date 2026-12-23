@@ -70,7 +70,13 @@ export function toolCallId(raw) {
   return d?.toolCallId ?? d?.tool_call_id ?? null;
 }
 
-export function summarize(kind, raw) {
+/* 单行、限长：事件流 / 活动页的行内摘要不能因为 Agent 的整段 diff 或超长标题撑开 */
+function compactSummary(text) {
+  const s = String(text ?? "").replace(/\s+/g, " ").trim();
+  return s.length > 240 ? `${s.slice(0, 240)}…` : s;
+}
+
+function summarizeRaw(kind, raw) {
   const d = parsePayload(raw);
   if (!d) return String(raw || "").slice(0, 160);
   if (kind === "permission_request") {
@@ -117,4 +123,8 @@ export function summarize(kind, raw) {
   }
   if (d.title) return String(d.title);
   return JSON.stringify(d).slice(0, 160);
+}
+
+export function summarize(kind, raw) {
+  return compactSummary(summarizeRaw(kind, raw));
 }

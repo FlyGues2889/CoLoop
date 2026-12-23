@@ -97,6 +97,7 @@ async function onLinkClick(e) {
 <style scoped>
 .md-body {
   min-width: 0;
+  max-width: 100%;
   overflow-wrap: anywhere;
   word-break: break-word;
   user-select: text;
@@ -205,6 +206,7 @@ async function onLinkClick(e) {
 }
 
 .md-body :deep(pre) {
+  max-width: 100%;
   padding: 10px 12px;
   border-radius: var(--r-md);
   background: var(--surface-container);
