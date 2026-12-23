@@ -579,8 +579,6 @@ onUnmounted(() => {
         </m3e-nav-rail>
 
         <div class="rail-bottom">
-          <m3e-divider></m3e-divider>
-          <div class="rail-subhead">配置</div>
           <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="配置">
             <m3e-nav-item v-for="t in bottomTabs" :id="`nav-${t.id}`" :key="t.id" :selected="tab === t.id"
               @click="tab = t.id">
