@@ -8,7 +8,6 @@ use crate::gitops::isolation_dir;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    ElicitationCapabilities, ElicitationFormCapabilities, ElicitationUrlCapabilities,
     InitializeRequest, NewSessionRequest, SessionConfigKind, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigSelectOptions,
 };
@@ -195,11 +194,7 @@ pub async fn probe_agent_model(
     let fut = Client.v1().connect_with(acp, move |cx: ConnectionTo<Agent>| async move {
         let mut init = InitializeRequest::new(ProtocolVersion::V1);
         init.client_info = Some(agent_client_protocol::v1::schema::Implementation::new("CoLoop", "0.1.0"));
-        init.client_capabilities.elicitation = Some(
-            ElicitationCapabilities::new()
-                .form(ElicitationFormCapabilities::new())
-                .url(ElicitationUrlCapabilities::new()),
-        );
+        crate::runner::apply_client_capabilities(&mut init);
         cx.send_request(init).block_task().await?;
         let sess = cx
             .send_request(NewSessionRequest::new(ws_c))

@@ -256,6 +256,7 @@ async fn probe_once(
         audit,
         quiet: tag != "verbose",
         ask_handler: None,
+        elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
         mcp_servers: vec![],

@@ -20,6 +20,7 @@ import KnowledgeView from "./components/KnowledgeView.vue";
 import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
+import ElicitationDialog from "./components/ElicitationDialog.vue";
 import AppDialog from "./components/AppDialog.vue";
 import LoadingOverlay from "./components/LoadingOverlay.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
@@ -35,14 +36,43 @@ import {
 const tab = ref("map");
 /* 首次使用且还没有可控 Agent 时自动打开配置向导 */
 const guideOpen = ref(false);
-/* 并行任务可能同时请求权限：按到达顺序排队，一次显示一个 */
+/* 权限请求 / 范围申请 / 结构化提问共用到达顺序队列：同一时刻只显示一个弹窗 */
 const permQueue = ref([]);
-const perm = computed(() => permQueue.value[0] || null);
-/* AI 申请额外修改范围：按到达顺序排队，一次显示一个 */
 const scopeQueue = ref([]);
-const scopeReq = computed(() => scopeQueue.value[0] || null);
+/* 结构化提问（elicitation/create）：按到达顺序排队，一次显示一个 */
+const elicitQueue = ref([]);
+const dialogOrder = ref([]); // [{ type: "perm" | "scope" | "elicit", id }]
+function enqueueDialog(type, queueRef, item) {
+  if (!item || !item.id) return;
+  if (queueRef.value.some((x) => x.id === item.id)) return;
+  dialogOrder.value = [...dialogOrder.value, { type, id: item.id }];
+  queueRef.value = [...queueRef.value, item];
+}
+function headOf(type, queueRef) {
+  const head = dialogOrder.value[0];
+  if (!head || head.type !== type) return null;
+  return queueRef.value.find((x) => x.id === head.id) || null;
+}
+function removeDialog(type, id) {
+  if (!id) return;
+  dialogOrder.value = dialogOrder.value.filter((x) => !(x.type === type && x.id === id));
+  if (type === "perm") permQueue.value = permQueue.value.filter((x) => x.id !== id);
+  else if (type === "scope") scopeQueue.value = scopeQueue.value.filter((x) => x.id !== id);
+  else if (type === "elicit") {
+    urlWaitComplete.delete(id);
+    elicitQueue.value = elicitQueue.value.filter((x) => x.id !== id);
+  }
+}
+const perm = computed(() => headOf("perm", permQueue));
+const scopeReq = computed(() => headOf("scope", scopeQueue));
+const elicitReq = computed(() => headOf("elicit", elicitQueue));
+/* URL 模式已 accept、正在等 elicitation/complete 的提问 id：这段时间不能因 elicitation-resolved 提前关闭 */
+const urlWaitComplete = new Set();
 let unlisten = null;
 let unlistenScope = null;
+let unlistenElicit = null;
+let unlistenElicitDone = null;
+let unlistenTaskEvent = null;
 let unWinState = null;
 
 /* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
@@ -319,9 +349,9 @@ function onSnackToggle(e) {
 provide("perm", perm);
 
 async function answer(allow, remember = false) {
-  const req = permQueue.value[0];
+  const req = perm.value;
   if (!req) return;
-  permQueue.value = permQueue.value.slice(1);
+  removeDialog("perm", req.id);
   try {
     await invoke("answer_permission", { id: req.id, allow, remember });
   } catch (e) {
@@ -331,9 +361,9 @@ async function answer(allow, remember = false) {
 
 /* ---- 申请额外修改范围弹窗 ---- */
 async function answerScope(allow) {
-  const req = scopeQueue.value[0];
+  const req = scopeReq.value;
   if (!req) return;
-  scopeQueue.value = scopeQueue.value.slice(1);
+  removeDialog("scope", req.id);
   try {
     await invoke("answer_scope_request", { id: req.id, allow });
   } catch (e) {
@@ -341,18 +371,70 @@ async function answerScope(allow) {
   }
 }
 
+/* ---- 结构化提问弹窗 ---- */
+provide("elicit", elicitReq);
+
+async function answerElicit(action, content = null) {
+  const req = elicitReq.value;
+  if (!req) return;
+  removeDialog("elicit", req.id);
+  try {
+    await invoke("answer_elicitation", { id: req.id, action, content });
+  } catch (e) {
+    console.error("answer_elicitation failed", e);
+  }
+}
+/* URL 模式：用户点击打开浏览器后先 accept，弹窗保留到收到 elicitation/complete 再关闭 */
+async function acceptElicitUrl() {
+  const req = elicitReq.value;
+  if (!req) return;
+  urlWaitComplete.add(req.id);
+  try {
+    const ok = await invoke("answer_elicitation", { id: req.id, action: "accept", content: {} });
+    if (!ok) removeDialog("elicit", req.id);
+  } catch (e) {
+    console.error("answer_elicitation failed", e);
+    removeDialog("elicit", req.id);
+  }
+}
+/* URL 已打开后的关闭 / ESC：只移出队列，后端请求已 accept */
+function dismissElicit() {
+  const req = elicitReq.value;
+  if (!req) return;
+  removeDialog("elicit", req.id);
+}
+
 onMounted(async () => {
   unlisten = await listen("permission-request", (event) => {
-    const p = event.payload;
-    if (!p || !p.id) return;
-    if (permQueue.value.some((x) => x.id === p.id)) return;
-    permQueue.value = [...permQueue.value, p];
+    enqueueDialog("perm", permQueue, event.payload);
   });
   unlistenScope = await listen("scope-request", (event) => {
+    enqueueDialog("scope", scopeQueue, event.payload);
+  });
+  unlistenElicit = await listen("elicitation-request", (event) => {
+    enqueueDialog("elicit", elicitQueue, event.payload);
+  });
+  /* 超时 / 取消 / 答案已投递：移除仍在队列里的提问；URL 已 accept 等 complete 通知的除外 */
+  unlistenElicitDone = await listen("elicitation-resolved", (event) => {
     const p = event.payload;
     if (!p || !p.id) return;
-    if (scopeQueue.value.some((x) => x.id === p.id)) return;
-    scopeQueue.value = [...scopeQueue.value, p];
+    if (urlWaitComplete.has(p.id)) return;
+    removeDialog("elicit", p.id);
+  });
+  /* URL 模式：后台收到 elicitation/complete 后关闭对应弹窗 */
+  unlistenTaskEvent = await listen("task-event", (event) => {
+    const ev = event.payload;
+    if (!ev || ev.kind !== "elicitation_complete") return;
+    let data = null;
+    try {
+      data = JSON.parse(ev.payload || "{}");
+    } catch (_) {
+      data = null;
+    }
+    const eid = data?.elicitationId;
+    if (!eid) return;
+    const hit = elicitQueue.value.filter((x) => x.url && x.url.elicitationId === eid).map((x) => x.id);
+    for (const id of hit) removeDialog("elicit", id);
   });
   if (appWindow) {
     try {
@@ -393,6 +475,9 @@ onMounted(async () => {
 onUnmounted(() => {
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();
+  if (unlistenElicit) unlistenElicit();
+  if (unlistenElicitDone) unlistenElicitDone();
+  if (unlistenTaskEvent) unlistenTaskEvent();
   if (unWinState) unWinState();
   stopProjectPoller();
 });
@@ -497,6 +582,14 @@ onUnmounted(() => {
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
     <ScopeRequestDialog v-if="scopeReq" :key="scopeReq.id" :req="scopeReq" @answer="answerScope" />
+    <ElicitationDialog
+      v-if="elicitReq"
+      :key="elicitReq.id"
+      :req="elicitReq"
+      @answer="answerElicit"
+      @url-accept="acceptElicitUrl"
+      @dismiss="dismissElicit"
+    />
     <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" />
 
     <!-- 移除项目确认：只移出列表，不动本机文件 -->

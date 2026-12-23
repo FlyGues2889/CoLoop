@@ -1,11 +1,18 @@
-//! ACP 会话执行器：握手、建会话、下发任务、权限裁决、审计记录。
+//! ACP 会话执行器：握手、建会话、下发任务、权限裁决、结构化提问、审计记录。
 //!
-//! 注意：`session/request_permission` 用 `UntypedMessage` 手动解析，兼容两种形状：
-//! - ACP v1 标准：`params.toolCall`（OpenCode）
-//! - WorkBuddy Code 实际发送：`params.subject.toolCall` 且无 `locations`（路径在 `rawInput.file_path`）
+//! 注意：agent → client 的请求统一用 `UntypedMessage` 按 `rq.method` 分流：
+//! - `session/request_permission`：兼容 ACP v1 标准 `params.toolCall`（OpenCode）与
+//!   WorkBuddy Code 实际发送的 `params.subject.toolCall` 且无 `locations`（路径在 `rawInput.file_path`）
+//! - `elicitation/create`：交给 `crate::elicitation` 解析校验，挂起等待人工回答
+//! - 其他未知方法：返回 JSON-RPC `-32601` 方法不存在
 
 use crate::agent::AgentId;
 use crate::audit::{AuditStore, VerdictRow};
+use crate::elicitation::{
+    next_elicitation_id, response_accept, response_cancel, response_decline, summarize_message,
+    validate_content, ElicitationFormSpec, ElicitationRequest, ElicitationScopeInfo,
+    ElicitationUrlSpec,
+};
 use crate::integrations::new_session_with_fallback;
 use crate::knowledge::is_prompt_file;
 use crate::policy::{
@@ -15,7 +22,7 @@ use crate::policy::{
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
+    ClientCapabilities, ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
     ElicitationUrlCapabilities, InitializeRequest, McpServer, PromptRequest, SessionNotification,
     SessionUpdate, TextContent,
 };
@@ -38,6 +45,42 @@ pub enum PermissionMode {
 
 /// 权限确认的默认超时（秒）
 pub use crate::memory::DEFAULT_ASK_TIMEOUT_SECS;
+
+pub const PERMISSION_METHOD: &str = "session/request_permission";
+pub const ELICITATION_CREATE_METHOD: &str = "elicitation/create";
+
+/// agent → client 请求按 method 分流
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestRoute {
+    Permission,
+    Elicitation,
+    Unknown,
+}
+
+pub fn route_request_method(method: &str) -> RequestRoute {
+    match method {
+        PERMISSION_METHOD => RequestRoute::Permission,
+        ELICITATION_CREATE_METHOD => RequestRoute::Elicitation,
+        _ => RequestRoute::Unknown,
+    }
+}
+
+/// 客户端能力声明（唯一来源）：runner / src-tauri session / models 探测共用。
+/// 表单与 URL 两种 elicitation 均已实现，因此声明 form + url。
+pub fn client_capabilities() -> ClientCapabilities {
+    let mut caps = ClientCapabilities::new();
+    caps.elicitation = Some(
+        ElicitationCapabilities::new()
+            .form(ElicitationFormCapabilities::new())
+            .url(ElicitationUrlCapabilities::new()),
+    );
+    caps
+}
+
+/// 把共享的客户端能力声明写入 initialize 请求。
+pub fn apply_client_capabilities(req: &mut InitializeRequest) {
+    req.client_capabilities = client_capabilities();
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PermRecord {
@@ -99,6 +142,220 @@ pub type AskHandler = Arc<
     dyn Fn(AskPrompt) -> Pin<Box<dyn Future<Output = AskAnswer> + Send>> + Send + Sync,
 >;
 
+/// 交给外部（如 Tauri 前端）回答的结构化提问（与权限的 AskPrompt 独立）
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ElicitationPrompt {
+    pub id: String,
+    /// `form` / `url` / 未知 mode 原值
+    pub mode: String,
+    pub message: String,
+    pub scope: ElicitationScopeInfo,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub form: Option<ElicitationFormSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<ElicitationUrlSpec>,
+    pub timeout_secs: u64,
+    /// 原始请求参数（未知 mode / 未知字段时保留）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Value>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ElicitationAnswerKind {
+    Accept,
+    Decline,
+    Cancel,
+}
+
+impl ElicitationAnswerKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Decline => "decline",
+            Self::Cancel => "cancel",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "accept" => Some(Self::Accept),
+            "decline" => Some(Self::Decline),
+            "cancel" => Some(Self::Cancel),
+            _ => None,
+        }
+    }
+}
+
+/// 人工对结构化提问的回答
+#[derive(Debug, Clone)]
+pub struct ElicitationAnswer {
+    pub action: ElicitationAnswerKind,
+    /// accept 时用户填写的表单内容（JSON 对象）；url 模式可为 None
+    pub content: Option<Value>,
+    pub reason: Option<String>,
+}
+
+impl ElicitationAnswer {
+    pub fn accept(content: Option<Value>) -> Self {
+        Self {
+            action: ElicitationAnswerKind::Accept,
+            content,
+            reason: None,
+        }
+    }
+
+    pub fn decline(reason: impl Into<String>) -> Self {
+        Self {
+            action: ElicitationAnswerKind::Decline,
+            content: None,
+            reason: Some(reason.into()),
+        }
+    }
+
+    pub fn cancel(reason: impl Into<String>) -> Self {
+        Self {
+            action: ElicitationAnswerKind::Cancel,
+            content: None,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+pub type ElicitationHandler = Arc<
+    dyn Fn(ElicitationPrompt) -> Pin<Box<dyn Future<Output = ElicitationAnswer> + Send>> + Send + Sync,
+>;
+
+/// 处理 `elicitation/create` 请求：解析校验 → 自检/无通道直接 decline → 挂起等待人工回答
+/// （超时自动 cancel，绝不自动 accept）→ 校验 content → 记录审计与事件。
+///
+/// `mark_wait(true/false)` 用于等待期间计入 `pending_asks` 并刷新 `last_activity`。
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_elicitation_request<F: Fn(bool)>(
+    params: &Value,
+    session_id: &str,
+    agent_id: &str,
+    mode: PermissionMode,
+    handler: Option<&ElicitationHandler>,
+    audit: Option<&Arc<AuditStore>>,
+    on_event: Option<&EventHandler>,
+    mark_wait: F,
+) -> Result<Value, String> {
+    let req = ElicitationRequest::parse(params).map_err(|e| format!("提问参数无效：{e}"))?;
+    let id = next_elicitation_id();
+    let summary = summarize_message(&req.message, 120);
+
+    let early_decline: Option<String> = if !req.is_supported() {
+        Some(format!("不支持的提问模式：{}", req.mode))
+    } else if mode == PermissionMode::RejectAll {
+        Some("自检模式：一律拒绝提问".to_string())
+    } else if handler.is_none() {
+        Some("当前没有可用的提问交互通道".to_string())
+    } else {
+        None
+    };
+
+    let mut action = "decline";
+    let mut reason = early_decline.clone();
+    let response: Value;
+
+    if let Some(why) = early_decline {
+        response = response_decline();
+        reason = Some(why);
+    } else {
+        let timeout_secs = match mode {
+            PermissionMode::Interactive { timeout_secs } => timeout_secs.max(1),
+            PermissionMode::RejectAll => DEFAULT_ASK_TIMEOUT_SECS.max(1),
+        };
+        // pending 事件用于实时面板显示「等待你的回答」，先不写审计，避免与最终记录重复
+        if let Some(h) = on_event {
+            let pending = json!({
+                "id": id,
+                "phase": "pending",
+                "mode": req.mode,
+                "message": summary,
+            });
+            h(session_id, "elicitation_request", &pending.to_string());
+        }
+        let prompt = ElicitationPrompt {
+            id: id.clone(),
+            mode: req.mode.clone(),
+            message: req.message.clone(),
+            scope: req.scope.clone(),
+            form: req.form.clone(),
+            url: req.url.clone(),
+            timeout_secs,
+            raw: req.raw.clone(),
+        };
+        mark_wait(true);
+        let answer = if let Some(handler) = handler {
+            match tokio::time::timeout(Duration::from_secs(timeout_secs), handler(prompt)).await {
+                Ok(a) => a,
+                Err(_) => ElicitationAnswer::cancel(format!(
+                    "{timeout_secs} 秒内未回答，已自动取消"
+                )),
+            }
+        } else {
+            ElicitationAnswer::decline("当前没有可用的提问交互通道")
+        };
+        mark_wait(false);
+
+        match answer.action {
+            ElicitationAnswerKind::Accept => {
+                if let Some(form) = &req.form {
+                    let content_val = answer.content.unwrap_or_else(|| json!({}));
+                    match validate_content(form, &content_val) {
+                        Ok(map) => {
+                            response = response_accept(Some(map));
+                            action = "accept";
+                        }
+                        Err(e) => {
+                            response = response_decline();
+                            action = "decline";
+                            reason = Some(format!("回答内容校验失败：{e}"));
+                        }
+                    }
+                } else if req.url.is_some() {
+                    // url 模式：打开链接即视为接受；完成与否由 elicitation/complete 通知决定
+                    response = response_accept(None);
+                    action = "accept";
+                } else {
+                    response = response_decline();
+                    reason = Some("不支持的提问模式".to_string());
+                }
+            }
+            ElicitationAnswerKind::Decline => {
+                response = response_decline();
+                reason = answer.reason;
+            }
+            ElicitationAnswerKind::Cancel => {
+                response = response_cancel();
+                action = "cancel";
+                reason = answer.reason;
+            }
+        }
+    }
+
+    // 审计与事件只记录请求摘要与最终 action，绝不记录用户填写的原文值
+    let mut payload = json!({
+        "id": id,
+        "mode": req.mode,
+        "message": summary,
+        "action": action,
+    });
+    if let Some(r) = reason.filter(|s| !s.trim().is_empty()) {
+        payload["reason"] = json!(r.chars().take(200).collect::<String>());
+    }
+    let text = payload.to_string();
+    if let Some(a) = audit {
+        a.record_event(session_id, agent_id, "elicitation_request", &text);
+    }
+    if let Some(h) = on_event {
+        h(session_id, "elicitation_request", &text);
+    }
+    Ok(response)
+}
+
 /// 会话事件回调：`(session_id, kind, payload_json)`，用于把执行过程实时推给外部（前端）
 pub type EventHandler = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
@@ -118,6 +375,8 @@ pub struct RunRequest {
     pub audit: Option<Arc<AuditStore>>,
     pub quiet: bool,
     pub ask_handler: Option<AskHandler>,
+    /// 结构化提问处理回调（与权限确认独立）；None 时自动 decline
+    pub elicitation_handler: Option<ElicitationHandler>,
     /// 实时事件回调：每条会话通知 / 权限裁决都会回调一次
     pub on_event: Option<EventHandler>,
     /// 板块沙箱：非空时，工具请求的相对路径必须落在这些板块目录之一内（"." = 根目录直属文件）
@@ -149,6 +408,7 @@ struct State {
     stop_reason: String,
     audit: Option<Arc<AuditStore>>,
     on_event: Option<EventHandler>,
+    elicitation_handler: Option<ElicitationHandler>,
     sector_scopes: Vec<String>,
     /// 会话内已批量放行：后续请求全部放行，高危操作除外
     allow_all: bool,
@@ -363,6 +623,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         stop_reason: String::new(),
         audit: req.audit.clone(),
         on_event: req.on_event.clone(),
+        elicitation_handler: req.elicitation_handler.clone(),
         sector_scopes: req.sector_scopes.clone(),
         allow_all: false,
         last_activity: std::time::Instant::now(),
@@ -387,6 +648,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
 
     let st_notif = state.clone();
     let st_perm = state.clone();
+    let st_complete = state.clone();
     let ws_perm = req.workspace.clone();
     let ws_conn = req.workspace.clone();
     let state_conn = state.clone();
@@ -457,8 +719,78 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
             },
             agent_client_protocol::on_receive_notification!(),
         )
+        // URL 模式提问完成通知
+        .on_receive_notification(
+            async move |n: agent_client_protocol::v1::schema::CompleteElicitationNotification, _cx| {
+                let (sid, on_event) = {
+                    let mut s = st_complete.lock().unwrap();
+                    s.last_activity = std::time::Instant::now();
+                    (s.session_id.clone(), s.on_event.clone())
+                };
+                if let Some(h) = on_event {
+                    let payload = json!({
+                        "elicitationId": n.elicitation_id.0.to_string(),
+                    })
+                    .to_string();
+                    h(&sid, "elicitation_complete", &payload);
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
         .on_receive_request(
             async move |rq: UntypedMessage, responder, _cx| {
+                match route_request_method(&rq.method) {
+                    RequestRoute::Elicitation => {
+                        let (sid, ag, mode, audit, on_event, elicit_handler) = {
+                            let s = st_perm.lock().unwrap();
+                            (
+                                s.session_id.clone(),
+                                s.agent_id.clone(),
+                                s.mode,
+                                s.audit.clone(),
+                                s.on_event.clone(),
+                                s.elicitation_handler.clone(),
+                            )
+                        };
+                        let st_wait = st_perm.clone();
+                        let res = handle_elicitation_request(
+                            &rq.params,
+                            &sid,
+                            &ag,
+                            mode,
+                            elicit_handler.as_ref(),
+                            audit.as_ref(),
+                            on_event.as_ref(),
+                            move |on| {
+                                let mut s = st_wait.lock().unwrap();
+                                if on {
+                                    s.pending_asks += 1;
+                                } else {
+                                    s.pending_asks = s.pending_asks.saturating_sub(1);
+                                }
+                                s.last_activity = std::time::Instant::now();
+                            },
+                        )
+                        .await;
+                        return match res {
+                            Ok(v) => responder.respond(v),
+                            Err(msg) => responder.respond_with_error(
+                                agent_client_protocol::Error::new(
+                                    agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                                    msg,
+                                ),
+                            ),
+                        };
+                    }
+                    RequestRoute::Permission => {}
+                    RequestRoute::Unknown => {
+                        return responder.respond_with_error(agent_client_protocol::Error::new(
+                            agent_client_protocol::ErrorCode::METHOD_NOT_FOUND,
+                            format!("Method not found: {}", rq.method),
+                        ));
+                    }
+                }
                 let info = parse_perm(&rq.params, &ws_perm);
                 let danger = dangerous_reason(&info);
 
@@ -617,11 +949,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         .connect_with(agent, move |cx: ConnectionTo<Agent>| async move {
             let mut init_req = InitializeRequest::new(ProtocolVersion::V1);
             init_req.client_info = Some(agent_client_protocol::v1::schema::Implementation::new("CoLoop", "0.1.0"));
-            init_req.client_capabilities.elicitation = Some(
-                ElicitationCapabilities::new()
-                    .form(ElicitationFormCapabilities::new())
-                    .url(ElicitationUrlCapabilities::new()),
-            );
+            apply_client_capabilities(&mut init_req);
             cx.send_request(init_req).block_task().await?;
 
             let (sess, mcp_fallback) = new_session_with_fallback(
@@ -763,4 +1091,312 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
     };
     outcome.error = outcome_error;
     outcome
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+    use std::sync::Mutex as StdMutex;
+
+    fn form_params() -> Value {
+        json!({
+            "mode": "form",
+            "message": "请输入你的名字",
+            "sessionId": "sess-q",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string", "title": "名字", "minLength": 1, "maxLength": 20 },
+                    "age": { "type": "integer", "minimum": 1, "maximum": 120 }
+                },
+                "required": ["name"]
+            }
+        })
+    }
+
+    fn url_params() -> Value {
+        json!({
+            "mode": "url",
+            "message": "请在浏览器完成授权",
+            "elicitationId": "el-url-1",
+            "url": "https://example.com/authorize"
+        })
+    }
+
+    fn tmp_db(tag: &str) -> std::path::PathBuf {
+        let base = std::env::var_os("CARGO_TARGET_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let p = base.join(format!(
+            "coloop-elicit-test-{}-{}-{}.db",
+            std::process::id(),
+            tag,
+            next_elicitation_id().replace('-', "_")
+        ));
+        let _ = std::fs::remove_file(&p);
+        p
+    }
+
+    fn accepting_handler(content: Value) -> ElicitationHandler {
+        Arc::new(move |_p: ElicitationPrompt| {
+            let c = content.clone();
+            Box::pin(async move { ElicitationAnswer::accept(Some(c)) })
+        })
+    }
+
+    #[tokio::test]
+    async fn accept_valid_content_returns_accept_and_audits_without_values() {
+        let db = tmp_db("accept");
+        let audit = Arc::new(AuditStore::open(&db).unwrap());
+        let seen: Arc<StdMutex<Vec<(String, String, String)>>> = Arc::new(StdMutex::new(Vec::new()));
+        let seen_ev = seen.clone();
+        let on_event: EventHandler = Arc::new(move |sid, kind, payload| {
+            seen_ev
+                .lock()
+                .unwrap()
+                .push((sid.to_string(), kind.to_string(), payload.to_string()));
+        });
+        let waits: Arc<StdMutex<Vec<bool>>> = Arc::new(StdMutex::new(Vec::new()));
+        let waits_c = waits.clone();
+        let handler = accepting_handler(json!({ "name": "秘密回答值", "age": 20 }));
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "sess-q",
+            "opencode",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&handler),
+            Some(&audit),
+            Some(&on_event),
+            move |on| waits_c.lock().unwrap().push(on),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(resp["action"], "accept");
+        assert_eq!(resp["content"]["name"], "秘密回答值");
+        assert_eq!(resp["content"]["age"], 20);
+        assert!(resp.get("outcome").is_none());
+        assert_eq!(*waits.lock().unwrap(), vec![true, false]);
+
+        // 实时事件：先 pending，再最终带 action
+        let evs = seen.lock().unwrap().clone();
+        assert!(evs.iter().all(|(sid, kind, _)| sid == "sess-q" && kind == "elicitation_request"));
+        assert!(evs[0].2.contains("\"phase\":\"pending\""));
+        let last: Value = serde_json::from_str(&evs.last().unwrap().2).unwrap();
+        assert_eq!(last["mode"], "form");
+        assert_eq!(last["action"], "accept");
+        assert_eq!(last["message"], "请输入你的名字");
+        // 用户填写的原文值绝不能出现在审计 / 事件里
+        assert!(!evs.iter().any(|(_, _, p)| p.contains("秘密回答值")));
+
+        let rows = audit.session_events("sess-q", 50);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, "elicitation_request");
+        let payload: Value = serde_json::from_str(&rows[0].payload).unwrap();
+        assert_eq!(payload["mode"], "form");
+        assert_eq!(payload["action"], "accept");
+        assert_eq!(payload["message"], "请输入你的名字");
+        assert!(!rows[0].payload.contains("秘密回答值"));
+
+        let _ = std::fs::remove_file(&db);
+    }
+
+    #[tokio::test]
+    async fn decline_and_cancel_return_matching_protocol_shapes() {
+        let decline: ElicitationHandler =
+            Arc::new(|_p| Box::pin(async { ElicitationAnswer::decline("用户无法回答") }));
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&decline),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "decline" }));
+
+        let cancel: ElicitationHandler =
+            Arc::new(|_p| Box::pin(async { ElicitationAnswer::cancel("用户取消请求") }));
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&cancel),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "cancel" }));
+    }
+
+    #[tokio::test]
+    async fn reject_all_mode_auto_declines_without_calling_handler() {
+        let called = Arc::new(AtomicBool::new(false));
+        let called_c = called.clone();
+        let handler: ElicitationHandler = Arc::new(move |_p| {
+            called_c.store(true, AtomicOrdering::SeqCst);
+            Box::pin(async { ElicitationAnswer::accept(Some(json!({ "name": "x" }))) })
+        });
+        let waits: Arc<StdMutex<Vec<bool>>> = Arc::new(StdMutex::new(Vec::new()));
+        let waits_c = waits.clone();
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::RejectAll,
+            Some(&handler),
+            None,
+            None,
+            move |on| waits_c.lock().unwrap().push(on),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "decline" }));
+        assert!(!called.load(AtomicOrdering::SeqCst), "自检模式不得弹窗或调用 handler");
+        assert!(waits.lock().unwrap().is_empty(), "自检模式不得进入等待");
+    }
+
+    #[tokio::test]
+    async fn no_handler_and_unknown_mode_decline_safely() {
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            None,
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "decline" }));
+
+        let called = Arc::new(AtomicBool::new(false));
+        let called_c = called.clone();
+        let handler: ElicitationHandler = Arc::new(move |_p| {
+            called_c.store(true, AtomicOrdering::SeqCst);
+            Box::pin(async { ElicitationAnswer::accept(None) })
+        });
+        let unknown = json!({ "mode": "future_mode", "message": "未知模式", "foo": 1 });
+        let resp = handle_elicitation_request(
+            &unknown,
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&handler),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "decline" }));
+        assert!(!called.load(AtomicOrdering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn invalid_params_and_invalid_accept_content_fail_safely() {
+        // 参数非法 → Err（由调用方转 -32602）
+        let err = handle_elicitation_request(
+            &json!({ "mode": "url", "message": "m", "elicitationId": "e", "url": "javascript:alert(1)" }),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            None,
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("http/https"));
+
+        // accept 但 content 不符合 schema → 降级 decline，不把非法内容发给 Agent
+        let handler = accepting_handler(json!({ "name": "x", "age": 999 }));
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&handler),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "decline" }));
+    }
+
+    #[tokio::test]
+    async fn timeout_auto_cancels_never_accepts() {
+        let handler: ElicitationHandler = Arc::new(|_p| {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                ElicitationAnswer::accept(Some(json!({ "name": "late" })))
+            })
+        });
+        let started = std::time::Instant::now();
+        let resp = handle_elicitation_request(
+            &form_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 1 },
+            Some(&handler),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp, json!({ "action": "cancel" }));
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn url_mode_accept_returns_accept_without_content() {
+        let handler = accepting_handler(json!({ "ignored": true }));
+        let resp = handle_elicitation_request(
+            &url_params(),
+            "s1",
+            "ag",
+            PermissionMode::Interactive { timeout_secs: 30 },
+            Some(&handler),
+            None,
+            None,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp["action"], "accept");
+        assert!(resp.get("content").is_none());
+    }
+
+    #[test]
+    fn shared_client_capabilities_declare_form_and_url() {
+        let caps = client_capabilities();
+        let el = caps.elicitation.expect("应声明 elicitation 能力");
+        assert!(el.form.is_some());
+        assert!(el.url.is_some());
+        let mut req = InitializeRequest::new(ProtocolVersion::V1);
+        apply_client_capabilities(&mut req);
+        assert!(req.client_capabilities.elicitation.is_some());
+    }
+
+    #[test]
+    fn request_method_routing() {
+        assert_eq!(route_request_method("session/request_permission"), RequestRoute::Permission);
+        assert_eq!(route_request_method("elicitation/create"), RequestRoute::Elicitation);
+        assert_eq!(route_request_method("fs/read_text_file"), RequestRoute::Unknown);
+        assert_eq!(route_request_method(""), RequestRoute::Unknown);
+    }
 }
