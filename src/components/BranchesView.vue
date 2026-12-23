@@ -101,6 +101,11 @@ const tagRefs = computed(() => refs.value.filter((r) => r.kind === "tag"));
 const currentBranchName = computed(() => repoState.value?.current || info.value?.branch || "");
 const mainBranchName = computed(() => info.value?.main_branch || "main");
 const hasRemote = computed(() => !!info.value?.remote || remoteBranches.value.length > 0);
+const currentRef = computed(
+  () => localBranches.value.find((b) => b.current || b.name === currentBranchName.value) || null
+);
+const syncAhead = computed(() => currentRef.value?.ahead || 0);
+const syncBehind = computed(() => currentRef.value?.behind || 0);
 
 /* ---------- 任务状态与门禁（保留原有逻辑） ---------- */
 const STATUS = {
@@ -2210,39 +2215,34 @@ watch(
     <PageHeader title="分支">
       <template #actions>
         <div v-if="proj.root && info && info.is_git" class="hdr-actions">
-          <m3e-icon-button
-            variant="text"
-            aria-label="获取远端更新"
-            :title="!isExtended ? '基础模式：需要后端 git_fetch' : !hasRemote ? '没有配置远端' : 'Fetch 获取远端更新'"
+          <m3e-split-button
+            variant="tonal"
+            size="small"
+            class="sync-split"
             :disabled="!isExtended || !hasRemote || !!syncBusy"
-            @click="doFetch"
+            :title="!isExtended ? '基础模式：需要后端 git_fetch / git_pull / git_push' : !hasRemote ? '没有配置远端' : '同步远端更新'"
           >
-            <span class="material-symbols-rounded" :class="{ spin: syncBusy === 'fetch' }" aria-hidden="true">{{
-              syncBusy === "fetch" ? "progress_activity" : "cloud_download"
-            }}</span>
-          </m3e-icon-button>
-          <m3e-icon-button
-            variant="text"
-            aria-label="拉取远端更新"
-            :title="!isExtended ? '基础模式：需要后端 git_pull' : !hasRemote ? '没有配置远端' : 'Pull 拉取并合并上游'"
-            :disabled="!isExtended || !hasRemote || !!syncBusy"
-            @click="doPull"
-          >
-            <span class="material-symbols-rounded" :class="{ spin: syncBusy === 'pull' }" aria-hidden="true">{{
-              syncBusy === "pull" ? "progress_activity" : "arrow_downward"
-            }}</span>
-          </m3e-icon-button>
-          <m3e-icon-button
-            variant="text"
-            aria-label="推送当前分支"
-            :title="!isExtended ? '基础模式：需要后端 git_push' : !hasRemote ? '没有配置远端' : 'Push 推送分支'"
-            :disabled="!isExtended || !hasRemote || !!syncBusy"
-            @click="doPush"
-          >
-            <span class="material-symbols-rounded" :class="{ spin: syncBusy === 'push' }" aria-hidden="true">{{
-              syncBusy === "push" ? "progress_activity" : "arrow_upward"
-            }}</span>
-          </m3e-icon-button>
+            <m3e-button
+              slot="leading-button"
+              :disabled="!isExtended || !hasRemote || !!syncBusy"
+              :title="!isExtended ? '基础模式：需要后端 git_fetch' : !hasRemote ? '没有配置远端' : 'Fetch 获取远端更新'"
+              @click="doFetch"
+            >
+              <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!syncBusy }" aria-hidden="true">{{
+                syncBusy ? "progress_activity" : "sync"
+              }}</span>
+              同步
+            </m3e-button>
+            <m3e-icon-button
+              slot="trailing-button"
+              aria-label="更多同步操作"
+              title="拉取 Pull / 推送 Push"
+              :disabled="!isExtended || !hasRemote || !!syncBusy"
+            >
+              <span class="material-symbols-rounded" aria-hidden="true">keyboard_arrow_down</span>
+              <m3e-menu-trigger for="sync-menu"></m3e-menu-trigger>
+            </m3e-icon-button>
+          </m3e-split-button>
           <m3e-button
             variant="tonal"
             size="small"
@@ -2256,6 +2256,21 @@ watch(
         </div>
       </template>
     </PageHeader>
+
+    <m3e-menu id="sync-menu" class="sync-menu" position-x="before" position-y="below">
+      <m3e-menu-item @click="doPull">
+        <span slot="icon" class="material-symbols-rounded" :class="{ spin: syncBusy === 'pull' }" aria-hidden="true">{{
+          syncBusy === "pull" ? "progress_activity" : "arrow_downward"
+        }}</span>
+        拉取 Pull<template v-if="syncBehind"> · 落后 {{ syncBehind }}</template>
+      </m3e-menu-item>
+      <m3e-menu-item @click="doPush">
+        <span slot="icon" class="material-symbols-rounded" :class="{ spin: syncBusy === 'push' }" aria-hidden="true">{{
+          syncBusy === "push" ? "progress_activity" : "arrow_upward"
+        }}</span>
+        推送 Push<template v-if="syncAhead"> · 领先 {{ syncAhead }}</template>
+      </m3e-menu-item>
+    </m3e-menu>
 
     <PageFab v-if="proj.root">
       <m3e-fab
@@ -2346,6 +2361,8 @@ watch(
                     :title="`${f.label} · ${filterCount(f.id)}`"
                   >
                     <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
+                    {{ f.label }}
+                    <span class="fcnt">{{ filterCount(f.id) }}</span>
                   </m3e-button>
                 </m3e-button-group>
               </div>
@@ -2391,7 +2408,7 @@ watch(
                             :icon="it.pill.icon"
                             :title="it.pill.text"
                             :aria-label="it.pill.text"
-                          />
+                          >{{ it.pill.text }}</StatusChip>
                           <m3e-icon-button
                             variant="text"
                             size="extra-small"
@@ -2451,7 +2468,7 @@ watch(
                     :icon="selBadge.icon"
                     :title="selBadge.label"
                     :aria-label="selBadge.label"
-                  />
+                  >{{ selBadge.label }}</StatusChip>
                 </div>
 
                 <div
@@ -3768,10 +3785,6 @@ watch(
 </template>
 
 <style scoped>
-.br-page {
-  max-width: 1180px;
-}
-
 .br-page.fixed-layout {
   height: 100%;
   min-height: 0;
@@ -3793,10 +3806,19 @@ watch(
   overflow: hidden;
 }
 
+/* 给右下角 FAB 留出安全区，卡片底部按钮不被遮住 */
+.br-page.fixed-layout .detail-col {
+  padding-bottom: 88px;
+}
+
 .hdr-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
+}
+
+.hdr-actions .sync-split {
+  --m3e-split-button-inner-corner-size: var(--r-full);
 }
 
 .hdr-sep {
@@ -3876,7 +3898,7 @@ watch(
   border-radius: var(--r-full);
   background: var(--warn-container);
   color: var(--on-warn-container);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
   font-weight: 600;
   white-space: nowrap;
@@ -3888,7 +3910,7 @@ watch(
   border-radius: var(--r-full);
   background: var(--surface-container-highest);
   color: var(--on-surface-variant);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 15px;
   font-weight: 600;
   white-space: nowrap;
@@ -3902,7 +3924,7 @@ watch(
 .br-search {
   width: 100%;
   min-width: 0;
-  --m3e-search-bar-container-color: var(--surface-container-lowest);
+  --m3e-search-bar-container-color: var(--well);
   --m3e-search-bar-container-height: 40px;
 }
 
@@ -3916,6 +3938,38 @@ watch(
   align-items: center;
   gap: 6px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.side-filter-row::-webkit-scrollbar {
+  display: none;
+}
+
+.side-filter-row m3e-button-group {
+  flex: none;
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.side-filter-row .fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .side-filter-row m3e-button {
@@ -3983,7 +4037,7 @@ watch(
   padding: 0 5px;
   border-radius: var(--r-full);
   background: var(--surface-container-highest);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 15px;
   font-weight: 600;
 }
@@ -4048,8 +4102,8 @@ watch(
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 11px;
-  line-height: 15px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
   opacity: 0.86;
 }
@@ -4354,7 +4408,7 @@ watch(
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   min-width: 0;
 }
 
@@ -4522,7 +4576,7 @@ watch(
   max-height: 180px;
   overflow-y: auto;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-size: 12px;
   line-height: 18px;
   color: var(--on-surface-variant);
@@ -4551,13 +4605,13 @@ watch(
   }
 }
 
-@media (max-width: 960px) {
+@container stage (max-width: 780px) {
   .br-split {
     grid-template-columns: 260px minmax(0, 1fr);
   }
 }
 
-@media (max-width: 820px) {
+@container stage (max-width: 620px) {
   .br-page.fixed-layout {
     height: auto;
     display: block;
@@ -4580,6 +4634,7 @@ watch(
     height: auto;
     max-height: none;
     overflow: visible;
+    padding-bottom: 0;
   }
 
   .detail {

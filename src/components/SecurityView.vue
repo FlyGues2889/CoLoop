@@ -313,7 +313,7 @@ onMounted(load);
   gap: 10px;
   padding: 7px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-size: 12px;
   line-height: 16px;
   min-width: 0;

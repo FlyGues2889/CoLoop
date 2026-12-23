@@ -61,6 +61,8 @@ const detailTabs = computed(() => {
 const editing = ref(null);
 /* 弹窗里的下拉：等宿主挂上再把选项塞进去，m3e-dropdown 才会回填选中项 */
 const editDdReady = ref(false);
+/* 列表工具栏的下拉同理：挂载后再塞选项，否则关闭态显示为空 */
+const toolbarDdReady = ref(false);
 function armEditDd() {
   editDdReady.value = false;
   nextTick(() => {
@@ -376,7 +378,9 @@ const STATUS = {
   terminated: { label: "已终止", cls: "neutral", icon: "block" },
   failed: { label: "失败", cls: "bad", icon: "error" },
 };
-const FILTERS = ["all", "draft", "awaiting_approval", "running", "review", "merged", "completed", "terminated", "failed", "archived"];
+/* 工具栏常驻 4 个主状态，其余 6 个收进「状态」下拉，避免一排 10 个小图标认不出 */
+const PRIMARY_FILTERS = ["all", "awaiting_approval", "running", "review"];
+const MORE_FILTERS = ["draft", "merged", "completed", "terminated", "failed", "archived"];
 const DONE_STATUSES = ["merged", "completed"];
 const FINISHED_STATUSES = ["merged", "completed", "terminated", "failed"];
 const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
@@ -582,6 +586,32 @@ function setSearch(v) {
 function setSort(v) {
   sortBy.value = v;
 }
+const moreFilterValue = computed(() =>
+  MORE_FILTERS.includes(filter.value) ? filter.value : "__more__"
+);
+const moreFilterLabel = computed(() =>
+  MORE_FILTERS.includes(filter.value)
+    ? `${filterLabel(filter.value)} · ${countOf(filter.value)}`
+    : "状态"
+);
+function onMoreFilterChange(ev) {
+  const v = String(ev?.target?.value || "");
+  if (MORE_FILTERS.includes(v)) setFilter(v);
+}
+function taskAcceptanceDone(t) {
+  return (t.acceptance || []).filter((a) => a && a.done).length;
+}
+/* 列表第三行只留验收进度和改动数；无人值守、耗时、引用收进 title 与详情 */
+function taskListHiddenTitle(t) {
+  const parts = [];
+  if (isUnattended(t.id)) parts.push("无人值守");
+  if (taskDuration(t) != null) parts.push(`耗时 ${fmtDuration(taskDuration(t))}`);
+  const refs = taskRefs(t);
+  if (refs.length) parts.push(`引用 ${refs.length} 个任务`);
+  if (t.acceptance?.length) parts.push(`验收 ${taskAcceptanceDone(t)}/${t.acceptance.length}`);
+  if (t.changed_files?.length) parts.push(`改动 ${t.changed_files.length} 个文件`);
+  return parts.join(" · ");
+}
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
 
@@ -625,13 +655,19 @@ const editingCanSave = computed(
     editing.value.goal.trim().length > 0 &&
     editing.value.agent
 );
+/* 自定义分类：只在用户主动选「自定义分类」或任务本身带自定义分类时显示输入框 */
+const customMode = ref(false);
 const editCustomCategory = computed(() => {
   const c = String(editing.value?.category || "").trim();
   return !!c && !CATEGORIES.includes(c);
 });
+const showCustomCategory = computed(() => customMode.value || editCustomCategory.value);
 const categorySelectValue = computed(() => {
   const c = String(editing.value?.category || "").trim();
-  return c && CATEGORIES.includes(c) ? c : "__custom__";
+  if (customMode.value) return "__custom__";
+  if (c && CATEGORIES.includes(c)) return c;
+  if (c) return "__custom__";
+  return CATEGORIES[0] || "";
 });
 const editIsInquiry = computed(() => isInquiryCategory(editing.value?.category));
 const taskSteps = computed(() => {
@@ -663,7 +699,7 @@ function taskStepMissing(idx) {
     const miss = [];
     if (!String(e.category || "").trim() && !String(e.title || "").trim()) miss.push("分类或标题");
     if (!String(e.goal || "").trim()) miss.push("任务说明");
-    return miss.length ? `请先填写：${miss.join("、")}` : "";
+    return miss.length ? `还差：${miss.join("、")}` : "";
   }
   if (idx === 1 && !String(e.agent || "").trim()) return "请先选择 Agent";
   return "";
@@ -907,7 +943,9 @@ function rememberTask(t) {
     default_agent: t.agent || "",
     unattended: isUnattended(t.id),
   };
-  if (!isInquiryCategory(taskCategory(t))) patch.sector_mode = t.sector_mode || "fixed";
+  const cat = taskCategory(t);
+  if (cat) patch.last_category = cat;
+  if (!isInquiryCategory(cat)) patch.sector_mode = t.sector_mode || "fixed";
   saveMemory(patch);
 }
 
@@ -954,11 +992,12 @@ async function startNew() {
   const remembered = usable.find((a) => a.id === memory.value.default_agent);
   const agent = (remembered || usable[0])?.id || "";
   const pref = agentPref(agent);
+  const lastCategory = String(memory.value.last_category || "").trim();
   /* 板块记忆只到 chip（指定板块 / Agent 决定），不记具体板块，从空选开始 */
   editing.value = {
     _mode: "new",
     id: "",
-    category: "",
+    category: lastCategory || "新增",
     title: "",
     goal: "",
     acceptanceText: "",
@@ -973,6 +1012,7 @@ async function startNew() {
     refs: [],
     unattended: memory.value.unattended === true,
   };
+  customMode.value = false;
   taskStep.value = 0;
   armEditDd();
   ensureModels(editing.value.agent);
@@ -1010,6 +1050,7 @@ function startEdit(t) {
     refs: taskRefs(t),
     unattended: isUnattended(t.id),
   };
+  customMode.value = false;
   taskStep.value = 0;
   armEditDd();
   ensureModels(t.agent);
@@ -1086,8 +1127,14 @@ async function dismissCandidate(t) {
 
 function onCategoryChange(e) {
   if (!editing.value) return;
-  const v = e.target.value;
-  editing.value.category = v === "__custom__" ? "" : v;
+  const v = String(e?.target?.value || "");
+  if (v === "__custom__") {
+    customMode.value = true;
+    editing.value.category = "";
+  } else {
+    customMode.value = false;
+    editing.value.category = v;
+  }
 }
 
 function hasDraftContent(e) {
@@ -1304,6 +1351,8 @@ async function saveNew() {
     autosaveNote.value = "";
     const id = e.id || tasks.value[0]?.id || "";
     if (id) selectedId.value = id;
+    const newCat = String(e.category || "").trim();
+    if (newCat) void saveMemory({ last_category: newCat });
     const t = id ? taskById(id) : null;
     if (t) {
       savingNew.value = false;
@@ -1340,6 +1389,8 @@ async function saveOnly() {
     autosaveNote.value = "";
     const id = e.id || tasks.value[0]?.id || "";
     if (id) selectedId.value = id;
+    const newCat = String(e.category || "").trim();
+    if (newCat) void saveMemory({ last_category: newCat });
     showSnackbar("已保存草稿");
   } catch (err) {
     showError(err);
@@ -2117,6 +2168,7 @@ watch(
   }
 );
 onMounted(async () => {
+  nextTick(() => { toolbarDdReady.value = true; });
   loadAgents();
   timer = setInterval(() => (now.value = Date.now()), 1000);
   unlisten = await listen("task-event", (e) => pushLive(e.payload));
@@ -2213,7 +2265,7 @@ onUnmounted(() => {
                           <m3e-option value="__custom__">自定义分类</m3e-option>
                         </template>
                       </m3e-dropdown>
-                      <input v-if="!editing.category || editCustomCategory" class="form-input" type="text"
+                      <input v-if="showCustomCategory" class="form-input" type="text"
                         aria-label="自定义分类" autocomplete="off" spellcheck="false"
                         :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
                         @input="editing.category = $event.target.value">
@@ -2671,26 +2723,33 @@ onUnmounted(() => {
           <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
             <m3e-button-group class="filter-group" variant="connected" size="extra-small" aria-label="按状态筛选任务"
               @change="setFilter($event.target.dataset.filter || filter)">
-              <m3e-button v-for="f in FILTERS" :key="f" :variant="filter === f ? 'tonal' : 'text'" size="extra-small"
-                toggle :data-filter="f" :selected="filter === f" :aria-label="`${filterLabel(f)} · ${countOf(f)}`"
-                :title="`${filterLabel(f)} · ${countOf(f)}`">
-                <span class="material-symbols-rounded" aria-hidden="true">{{ filterIcon(f) }}</span>
+              <m3e-button v-for="f in PRIMARY_FILTERS" :key="f" :variant="filter === f ? 'tonal' : 'text'"
+                size="extra-small" toggle :data-filter="f" :selected="filter === f"
+                :aria-label="`${filterLabel(f)} · ${countOf(f)}`" :title="`${filterLabel(f)} · ${countOf(f)}`">
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
+                {{ filterLabel(f) }}
+                <span class="fcnt">{{ countOf(f) }}</span>
               </m3e-button>
             </m3e-button-group>
+            <m3e-dropdown class="status-more-select" label="更多状态" hide-label hide-subscript="always"
+              :value="moreFilterValue" @change="onMoreFilterChange">
+              <template v-if="toolbarDdReady">
+                <m3e-option value="__more__">{{ moreFilterLabel }}</m3e-option>
+                <m3e-option v-for="f in MORE_FILTERS" :key="f" :value="f">{{ filterLabel(f) }} · {{ countOf(f) }}</m3e-option>
+              </template>
+            </m3e-dropdown>
             <m3e-input-chip v-if="sectorFilter" class="sector-filter-chip" variant="tonal" removable
               remove-label="清除板块筛选" @remove="sectorFilter = ''; ensureSelectedVisible()">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
               板块：{{ sectorName(sectorFilter) }}
             </m3e-input-chip>
             <span class="grow"></span>
-            <m3e-button-group class="sort-group" variant="connected" size="extra-small" aria-label="任务排序"
-              @change="setSort($event.target.dataset.sort || sortBy)">
-              <m3e-button v-for="o in SORT_OPTIONS" :key="o.value" :variant="sortBy === o.value ? 'tonal' : 'text'"
-                size="extra-small" toggle :data-sort="o.value" :selected="sortBy === o.value" :aria-label="o.label"
-                :title="o.label">
-                <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
-              </m3e-button>
-            </m3e-button-group>
+            <m3e-dropdown class="sort-select" label="排序" hide-label hide-subscript="always" :value="sortBy"
+              @change="setSort($event.target.value || sortBy)">
+              <template v-if="toolbarDdReady">
+                <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
+              </template>
+            </m3e-dropdown>
           </div>
         </div>
 
@@ -2719,29 +2778,33 @@ onUnmounted(() => {
                     <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
                       aria-label="已归档">archive</span>
                     <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls" :icon="statusOf(t.status).icon"
-                      :title="statusOf(t.status).label" :aria-label="statusOf(t.status).label" />
+                      :title="statusOf(t.status).label" :aria-label="statusOf(t.status).label">{{
+                        statusOf(t.status).label }}</StatusChip>
                   </span>
                 </span>
-                <span slot="supporting-text" class="tmeta tk-meta">
+                <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">
                   <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
-                  <span class="tk-sub">
-                    <span class="tk-meta-line">
+                  <span class="tk-meta-line">
                       <span>{{ agentName(t.agent) }}</span>
-                      <span v-if="isUnattended(t.id)">· 无人值守</span>
                       <span v-if="taskSectors(t).length" class="mono">
                         · {{ taskSectors(t).map(sectorName).join("、") }}
                       </span>
                       <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
-                      <span v-if="t.acceptance.length">
-                        · 验收 {{t.acceptance.filter((a) => a.done).length}}/{{ t.acceptance.length }}
-                      </span>
-                      <span v-if="t.changed_files?.length">· 改动 {{ t.changed_files.length }} 文件</span>
-                      <span v-if="taskDuration(t) != null">· 耗时 {{ fmtDuration(taskDuration(t)) }}</span>
-                      <span v-if="taskRefs(t).length">· 引用 {{ taskRefs(t).length }}</span>
                     </span>
-                    <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
+                    <span class="tk-sub">
+                      <span class="tk-metrics">
+                        <span v-if="t.acceptance.length" class="tk-metric">
+                          <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">fact_check</span>
+                          验收 {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
+                        </span>
+                        <span v-if="t.changed_files?.length" class="tk-metric">
+                          <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">description</span>
+                          改动 {{ t.changed_files.length }}
+                        </span>
+                      </span>
+                      <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
+                    </span>
                   </span>
-                </span>
               </m3e-list-option>
             </m3e-selection-list>
           </div>
@@ -2771,7 +2834,7 @@ onUnmounted(() => {
                   </div>
                   <StatusChip plain class="status-pill" :tone="statusOf(sel.status).cls"
                     :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
-                    :aria-label="statusOf(sel.status).label" />
+                    :aria-label="statusOf(sel.status).label">{{ statusOf(sel.status).label }}</StatusChip>
                 </div>
 
                 <div v-if="sel.last_error || ['failed', 'terminated'].includes(sel.status)" class="detail-alert"
@@ -3332,10 +3395,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.tasks-page {
-  max-width: 1020px;
-}
-
 /* 固定布局：页头、筛选与左侧列表不动，右侧详情像弹窗一样固定头部与操作，只滚动正文 */
 .tasks-page.fixed-layout {
   height: 100%;
@@ -3373,6 +3432,8 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  /* 给右下角 FAB 留出安全区，详情底部按钮不被遮住 */
+  padding-bottom: 88px;
 }
 
 .tasks-page.fixed-layout .detail {
@@ -3401,7 +3462,7 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-@media (max-width: 820px) {
+@container stage (max-width: 680px) {
   .tasks-page.fixed-layout {
     height: auto;
     display: block;
@@ -3459,8 +3520,8 @@ onUnmounted(() => {
   max-width: 100%;
   margin-top: 12px;
   padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
 }
 
 .live-head {
@@ -3629,7 +3690,7 @@ onUnmounted(() => {
   padding: 8px 12px;
   border: none;
   border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface);
   font-size: 13px;
   line-height: 20px;
@@ -3661,7 +3722,7 @@ onUnmounted(() => {
 
 .task-branch-label {
   flex: none;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
 }
@@ -3718,7 +3779,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 4px;
   padding: 0 2px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.03em;
@@ -3748,7 +3809,7 @@ onUnmounted(() => {
 
 .sector-chip-meta {
   margin-left: 5px;
-  font-size: 11px;
+  font-size: 12px;
   opacity: 0.78;
 }
 
@@ -4252,7 +4313,20 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 0 2px 4px;
+  padding: 0 2px 20px;
+  position: relative;
+}
+
+/* 滚动区底部渐隐提示：还有内容在下方时底部边缘淡出 */
+.task-form::after {
+  content: "";
+  position: sticky;
+  bottom: -4px;
+  display: block;
+  height: 26px;
+  margin-top: -26px;
+  background: linear-gradient(to bottom, transparent, var(--surface-container-high));
+  pointer-events: none;
 }
 
 .task-stepper {
@@ -4561,7 +4635,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin: 0;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
@@ -4585,8 +4659,8 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
 }
 
 .disp-row {
@@ -4684,6 +4758,16 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
 }
 
+.filter-row m3e-button-group {
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
 .filter-row m3e-button {
   --m3e-button-height: 32px;
   --m3e-button-padding-inline-start: 6px;
@@ -4691,23 +4775,49 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-button-hero-icon-size: 18px;
 }
 
-.filter-row .sort-group m3e-button {
-  --m3e-button-selected-container-color: var(--primary);
-  --m3e-button-selected-label-text-color: var(--on-primary);
-  --m3e-button-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-label-text-color: var(--on-primary);
-  --m3e-button-hover-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
-  --m3e-button-focus-selected-label-text-color: var(--on-primary);
-  --m3e-button-focus-selected-icon-color: var(--on-primary);
-  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
-  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
-  --m3e-button-pressed-selected-icon-color: var(--on-primary);
-  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
+.filter-row .fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .filter-row m3e-button .material-symbols-rounded {
   font-size: 18px;
+}
+
+/* 状态 / 排序：5 个排序图标改成文字下拉，状态多余项收进「状态」下拉 */
+.status-more-select,
+.sort-select {
+  flex: none;
+  width: 132px;
+  --m3e-form-field-width: 132px;
+  --m3e-form-field-icon-size: 18px;
+  --m3e-form-field-font-size: 12px;
+  --m3e-form-field-line-height: 16px;
+  --m3e-form-field-label-font-size: 12px;
+  --m3e-form-field-label-line-height: 16px;
+  --m3e-form-field-subscript-font-size: 12px;
+  --m3e-form-field-subscript-line-height: 16px;
+  --md-sys-density-scale: -4;
+}
+
+.status-more-select {
+  width: 112px;
+  --m3e-form-field-width: 112px;
+}
+
+.filter-row .status-more-select m3e-option,
+.filter-row .sort-select m3e-option {
+  font-size: 13px;
 }
 
 .sector-filter-chip {
@@ -4738,7 +4848,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   border-radius: var(--r-xs);
   background: var(--surface-container-highest);
   color: var(--on-surface-variant);
-  font-size: 10px;
+  font-size: 11px;
   line-height: 16px;
   font-weight: 500;
   overflow: hidden;
@@ -4813,22 +4923,49 @@ h3 .tk-cat .material-symbols-rounded {
 }
 
 .tk-meta-line {
-  flex: 1 1 auto;
+  align-self: stretch;
   min-width: 0;
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
 }
 
 .tk-meta-line>span {
   white-space: nowrap;
 }
 
+.tk-metrics {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.tk-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.tk-m-icon {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--on-surface-variant);
+}
+
 .tk-time {
   flex: none;
   margin-left: auto;
   white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* 详情头：归档标签 / goal 摘要 */
@@ -4848,7 +4985,7 @@ h3 .tk-cat .material-symbols-rounded {
   border-radius: 999px;
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
   font-weight: 600;
 }
@@ -4967,7 +5104,7 @@ h3 .tk-cat .material-symbols-rounded {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   min-width: 0;
 }
 
@@ -5010,7 +5147,7 @@ h3 .tk-cat .material-symbols-rounded {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   min-width: 0;
 }
 

@@ -18,6 +18,7 @@ export function emptyMemory() {
     sector_mode: null,
     unattended: null,
     branch_filter: null,
+    last_category: null,
     updated_at: 0,
   };
 }

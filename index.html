@@ -53,18 +53,16 @@
           transform: rotate(360deg);
         }
       }
-      @media (prefers-color-scheme: dark) {
-        html,
-        body,
-        .boot {
-          background: #0b0f11;
-        }
-        .boot-spinner {
-          background: #a9cae8;
-        }
-        .boot-text {
-          color: #a5acb3;
-        }
+      html[data-theme="dark"],
+      html[data-theme="dark"] body,
+      html[data-theme="dark"] .boot {
+        background: #0b0f11;
+      }
+      html[data-theme="dark"] .boot-spinner {
+        background: #a9cae8;
+      }
+      html[data-theme="dark"] .boot-text {
+        color: #a5acb3;
       }
       @media (prefers-reduced-motion: reduce) {
         .boot-spinner {
@@ -76,7 +74,42 @@
 
   <body>
     <!-- 主题直接挂在 body 下：m3e-theme 会把背景与滚动条颜色写回 body -->
-    <m3e-theme id="theme" color="#3f6e91">
+    <m3e-theme id="theme" color="#3f6e91" scheme="auto">
+      <script>
+        /* 首帧主题：设置页保存的 coloop.theme（auto / light / dark）解析成实际明暗，
+           写到 html[data-theme] 并把 scheme 同步给 m3e-theme，避免启动闪烁；auto 时跟随系统变化 */
+        (function () {
+          var KEY = "coloop.theme";
+          var mode = "auto";
+          try {
+            mode = localStorage.getItem(KEY) || "auto";
+          } catch (_) {}
+          if (mode !== "light" && mode !== "dark") mode = "auto";
+          var mq = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+          var theme = document.getElementById("theme");
+          function resolve(m) {
+            if (m === "light" || m === "dark") return m;
+            return mq && mq.matches ? "dark" : "light";
+          }
+          function apply(m) {
+            var r = resolve(m);
+            document.documentElement.dataset.theme = r;
+            if (theme) theme.setAttribute("scheme", r);
+          }
+          apply(mode);
+          if (mq) {
+            var onChange = function () {
+              var cur = "auto";
+              try {
+                cur = localStorage.getItem(KEY) || "auto";
+              } catch (_) {}
+              if (cur !== "light" && cur !== "dark") apply("auto");
+            };
+            if (mq.addEventListener) mq.addEventListener("change", onChange);
+            else if (mq.addListener) mq.addListener(onChange);
+          }
+        })();
+      </script>
       <div id="app">
         <div class="boot" role="status" aria-live="polite" aria-label="正在加载项目…">
           <div class="boot-spinner" aria-hidden="true"></div>

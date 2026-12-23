@@ -58,13 +58,11 @@ const single = computed(() => {
   display: none;
 }
 
-@media (prefers-color-scheme: dark) {
-  .alogo img.only-light {
-    display: none;
-  }
-  .alogo img.only-dark {
-    display: block;
-  }
+:global(html[data-theme="dark"]) .alogo img.only-light {
+  display: none;
+}
+:global(html[data-theme="dark"]) .alogo img.only-dark {
+  display: block;
 }
 
 .alogo-fallback {

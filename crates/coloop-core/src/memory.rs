@@ -44,6 +44,9 @@ pub struct ProjectMemory {
     /// 分支页上次停留的筛选
     #[serde(default)]
     pub branch_filter: Option<String>,
+    /// 新建任务上次使用的分类
+    #[serde(default)]
+    pub last_category: Option<String>,
     #[serde(default)]
     pub updated_at: i64,
 }
@@ -67,6 +70,8 @@ pub struct MemoryPatch {
     pub unattended: Option<bool>,
     #[serde(default)]
     pub branch_filter: Option<String>,
+    #[serde(default)]
+    pub last_category: Option<String>,
 }
 
 fn clean_opt(s: &str) -> Option<String> {
@@ -143,6 +148,9 @@ pub fn apply_patch(root: &Path, patch: &MemoryPatch) -> Result<ProjectMemory, St
     }
     if let Some(f) = &patch.branch_filter {
         mem.branch_filter = clean_opt(f);
+    }
+    if let Some(c) = &patch.last_category {
+        mem.last_category = clean_opt(c);
     }
     mem.updated_at = chrono::Utc::now().timestamp();
     save_memory(root, &mem)?;

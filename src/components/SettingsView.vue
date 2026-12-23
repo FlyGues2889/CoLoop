@@ -10,6 +10,7 @@ import PageFab from "./PageFab.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
+import { getThemeMode, setThemeMode } from "../theme.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -26,6 +27,18 @@ const tasks = ref([]);
 const sessionCount = ref(0);
 const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
 const loading = ref(false);
+
+/* 外观：主题模式存本机（coloop.theme），切换后立即生效并跟随系统变化 */
+const THEME_MODES = [
+  { value: "auto", label: "跟随系统" },
+  { value: "light", label: "浅色" },
+  { value: "dark", label: "深色" },
+];
+const themeMode = ref(getThemeMode());
+function pickTheme(mode) {
+  if (!THEME_MODES.some((m) => m.value === mode)) return;
+  themeMode.value = setThemeMode(mode);
+}
 
 const installed = computed(() => cliItems.value.filter((a) => a.exists));
 const okAgents = computed(() =>
@@ -247,6 +260,34 @@ onMounted(load);
       </div>
     </div></m3e-card>
 
+    <!-- 外观 -->
+    <SectionLabel title="外观" />
+    <m3e-card>
+<div class="set-panel">
+      <div class="row wrap">
+        <div class="grow">
+          <b class="rowtitle">主题</b>
+          <p class="desc">跟随系统时随系统明暗自动切换</p>
+        </div>
+        <m3e-button-group
+          variant="connected"
+          size="small"
+          aria-label="主题模式"
+          @change="pickTheme($event.target.dataset.theme)"
+        >
+          <m3e-button
+            v-for="m in THEME_MODES"
+            :key="m.value"
+            variant="tonal"
+            size="small"
+            toggle
+            :data-theme="m.value"
+            :selected="themeMode === m.value"
+          >{{ m.label }}</m3e-button>
+        </m3e-button-group>
+      </div>
+    </div></m3e-card>
+
     <!-- Agent -->
     <SectionLabel title="Agent" />
     <m3e-card>
@@ -292,9 +333,6 @@ onMounted(load);
 <style scoped>
 .set-page {
   padding-bottom: 96px;
-}
-.set-page {
-  max-width: 860px;
 }
 
 .setup-panel {
@@ -396,8 +434,8 @@ onMounted(load);
   flex-direction: column;
   gap: 5px;
   padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  border-radius: var(--r-md);
+  background: var(--well);
 }
 
 .about {

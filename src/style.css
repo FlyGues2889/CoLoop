@@ -65,6 +65,8 @@ m3e-theme {
   --surface-bright: var(--md-sys-color-surface-bright);
   --surface-container-lowest: var(--md-sys-color-surface-container-lowest);
   --surface-container-low: var(--md-sys-color-surface-container-low);
+  /* 卡片内嵌信息块统一的凹陷底色（比卡片自身浅一档；lowest 只留给 diff / 代码 / 终端） */
+  --well: var(--surface-container-low);
   --surface-container: var(--md-sys-color-surface-container);
   --surface-container-high: var(--md-sys-color-surface-container-high);
   --surface-container-highest: var(--md-sys-color-surface-container-highest);
@@ -121,6 +123,9 @@ m3e-theme {
   /* 应用外框尺寸：标题栏高度与侧边导航宽度（加载遮罩按此铺满右侧内容区） */
   --titlebar-h: 40px;
   --rail-w: 236px;
+  /* 页面版心宽度：常规 1080px，宽屏（≥1500px）地图 / 任务 / 知识库 / 分支放宽到 1240px */
+  --page-max: 1080px;
+  --page-max-wide: 1240px;
 
   /* 扩展语义：成功 / 提醒（M3 没有这两个角色，按同算法从绿 / 琥珀种子生成） */
   --ok: #2f6a43;
@@ -157,8 +162,7 @@ m3e-theme {
   --grp-7: #7a6a54;
 }
 
-@media (prefers-color-scheme: dark) {
-  m3e-theme {
+html[data-theme="dark"] m3e-theme {
     --ok: #96d5a6;
     --on-ok: #00391b;
     --ok-container: #13512d;
@@ -187,7 +191,6 @@ m3e-theme {
     --grp-5: #96d5a6;
     --grp-6: #6fc3cf;
     --grp-7: #c4b49a;
-  }
 }
 
 * {
@@ -255,10 +258,19 @@ select:focus-visible {
 
 .page {
   position: relative;
-  max-width: 940px;
+  max-width: var(--page-max);
   margin: 0 auto;
   padding: 30px 32px 64px;
   animation: page-in var(--spring-spatial) both;
+}
+
+@media (min-width: 1500px) {
+  .map-page,
+  .tasks-page,
+  .kb-page,
+  .br-page {
+    max-width: var(--page-max-wide);
+  }
 }
 
 @keyframes page-in {
@@ -291,6 +303,12 @@ select:focus-visible {
   line-height: 16px;
   letter-spacing: 0.03em;
   color: var(--on-surface-variant);
+}
+
+/* 字号底线：含中文的辅助说明 / 标签不小于 12px；仅等宽时间戳、hash 与 diff 行号保留 11px */
+.aux {
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .muted {
@@ -473,12 +491,13 @@ m3e-number-field {
 
 .split {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
+  grid-template-columns: clamp(300px, 26%, 340px) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
 
-@media (max-width: 820px) {
+/* 任务页两栏随内容区宽度（而非窗口宽度）折叠：容器窄于 680px 时上下堆叠 */
+@container stage (max-width: 680px) {
   .split {
     grid-template-columns: 1fr;
   }

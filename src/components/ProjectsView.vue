@@ -208,6 +208,16 @@ const writableIds = computed(() => {
 });
 
 const lives = ref({});
+const liveFirst = computed(() => runningTasks.value[0] || null);
+const liveRest = computed(() => runningTasks.value.slice(1));
+function liveStartedAt(t) {
+  const l = lives.value[t.id];
+  return l?.startedAt || (t.started_at ? t.started_at * 1000 : t.created_at ? t.created_at * 1000 : Date.now());
+}
+function openLive(t) {
+  if (!t) return;
+  openActivity({ sessionId: lives.value[t.id]?.sessionId || t.session_id || "" });
+}
 let unlistenLive = null;
 function pushLive(ev) {
   if (!ev || !ev.taskId) return;
@@ -817,7 +827,41 @@ function staleHint() {
 <template>
   <div class="page map-page">
     <LoadingOverlay :show="busy" label="正在扫描项目…" />
-    <PageHeader title="地图" />
+    <PageHeader title="地图">
+      <template #actions>
+        <div v-if="liveFirst" class="live-head">
+          <m3e-button
+            variant="filled"
+            size="small"
+            class="live-head-btn"
+            :title="`查看 ${taskTitle(liveFirst)} 的实时事件`"
+            @click="openLive(liveFirst)"
+          >
+            <span class="material-symbols-rounded spin" slot="icon" aria-hidden="true">progress_activity</span>
+            <span class="lj-title">{{ taskTitle(liveFirst) }}</span>
+            <span class="mono lj-time">{{ fmtElapsed(nowMs - liveStartedAt(liveFirst)) }}</span>
+          </m3e-button>
+          <template v-if="liveRest.length">
+            <m3e-button
+              variant="tonal"
+              size="small"
+              class="live-more-btn"
+              :aria-label="`还有 ${liveRest.length} 个执行中任务`"
+              :title="`还有 ${liveRest.length} 个执行中任务`"
+            >
+              <m3e-menu-trigger for="live-more-menu">+{{ liveRest.length }}</m3e-menu-trigger>
+            </m3e-button>
+            <m3e-menu id="live-more-menu" class="live-more-menu" position-x="before" position-y="below">
+              <m3e-menu-item v-for="t in liveRest" :key="t.id" @click="openLive(t)">
+                <span slot="icon" class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
+                <span class="live-more-item">{{ taskTitle(t) }}</span>
+                <span class="mono live-more-time">{{ fmtElapsed(nowMs - liveStartedAt(t)) }}</span>
+              </m3e-menu-item>
+            </m3e-menu>
+          </template>
+        </div>
+      </template>
+    </PageHeader>
 
     <!-- 右下角 FAB：扫描项目 -->
     <PageFab v-if="proj.root">
@@ -1169,33 +1213,13 @@ function staleHint() {
       @export="exportMap"
     />
 
-    <!-- 实时施工：点击任意执行中板块直达该任务的实时事件 -->
-    <div v-if="runningTasks.length" class="live-jump">
-      <m3e-button
-        v-for="t in runningTasks"
-        :key="t.id"
-        variant="filled"
-        size="small"
-        class="live-jump-btn"
-        :title="`查看 ${taskTitle(t)} 的实时事件`"
-        @click="openActivity({ sessionId: lives[t.id]?.sessionId || t.session_id || '' })"
-      >
-        <span class="material-symbols-rounded spin" slot="icon" aria-hidden="true">progress_activity</span>
-        <span class="lj-title">{{ taskTitle(t) }}</span>
-        <span class="mono lj-time">{{ fmtElapsed(nowMs - ((lives[t.id]?.startedAt) || (t.started_at ? t.started_at * 1000 : t.created_at * 1000) || Date.now())) }}</span>
-      </m3e-button>
     </div>
-  </div>
 </template>
 
 <style scoped>
 .quiet {
   font-size: 14px;
   line-height: 20px;
-}
-
-.map-page {
-  max-width: 960px;
 }
 
 .note {
@@ -1256,7 +1280,7 @@ function staleHint() {
   padding: 0 4px;
   border-radius: var(--r-full);
   background: color-mix(in srgb, currentColor 14%, transparent);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
 }
@@ -1287,7 +1311,7 @@ function staleHint() {
 .wb-tag {
   padding: 1px 8px;
   border-radius: var(--r-full);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface);
   font-weight: 600;
 }
@@ -1457,7 +1481,7 @@ function staleHint() {
   padding: 10px 12px;
   border: none;
   border-radius: var(--r-lg);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface);
   text-align: left;
   transition: background var(--dur-effects) var(--ease-effects);
@@ -1495,13 +1519,13 @@ function staleHint() {
 }
 
 .dir-meta {
-  font-size: 11px;
-  line-height: 14px;
+  font-size: 12px;
+  line-height: 16px;
   color: var(--on-surface-variant);
 }
 
 .dir-sub {
-  font-size: 10px;
+  font-size: 12px;
   color: var(--on-surface-variant);
   flex: none;
 }
@@ -1568,7 +1592,7 @@ function staleHint() {
   padding: 0 12px;
   border: none;
   border-radius: var(--r-full);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface-variant);
   font-size: 12px;
   line-height: 16px;
@@ -1650,16 +1674,16 @@ function staleHint() {
   color: var(--on-surface-variant);
 }
 
-/* ---- 实时跳转条 ---- */
-.live-jump {
+/* ---- 实时施工胶囊（页头） ---- */
+.live-head {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.live-jump-btn {
-  max-width: 280px;
+.live-head-btn {
+  max-width: min(300px, 34vw);
   --m3e-button-height: 34px;
   --m3e-button-padding-inline-start: 12px;
   --m3e-button-padding-inline-end: 12px;
@@ -1669,9 +1693,32 @@ function staleHint() {
   --m3e-button-label-text-color: var(--on-tertiary-container);
 }
 
-.live-jump-btn .material-symbols-rounded {
+.live-head-btn .material-symbols-rounded {
   font-size: 15px;
   flex: none;
+}
+
+.live-more-btn {
+  --m3e-button-height: 34px;
+  --m3e-button-padding-inline-start: 10px;
+  --m3e-button-padding-inline-end: 10px;
+  --m3e-button-label-text-size: 12px;
+  --m3e-button-label-text-line-height: 16px;
+}
+
+.live-more-item {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.live-more-time {
+  margin-left: 10px;
+  font-size: 11px;
+  color: var(--on-surface-variant);
 }
 
 .lj-title {

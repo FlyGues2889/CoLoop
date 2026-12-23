@@ -146,7 +146,7 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
 }
 
 .stat span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--on-surface-variant);
 }
 
@@ -160,7 +160,7 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
   flex: none;
   padding: 1px 8px;
   border-radius: var(--r-full);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 18px;
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
@@ -209,7 +209,7 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
 .item i {
   font-style: normal;
   color: var(--on-surface-variant);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .item.change {

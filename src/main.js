@@ -3,6 +3,8 @@ import { createApp } from "vue";
 import "material-symbols/rounded.css";
 import "./m3e.js";
 import "./style.css";
+import { initTheme } from "./theme.js";
 import App from "./App.vue";
 
+initTheme();
 createApp(App).mount("#app");

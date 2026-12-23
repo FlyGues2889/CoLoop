@@ -590,7 +590,7 @@ function size(b) {
   padding: 3px 10px;
   margin: 0 6px 4px 0;
   border-radius: var(--r-sm);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   font-family: var(--mono);
   font-size: 12px;
   line-height: 16px;
@@ -731,7 +731,7 @@ function size(b) {
   padding: 8px 10px;
   border: 1px solid var(--outline-variant);
   border-radius: var(--r-md);
-  background: var(--surface-container-lowest);
+  background: var(--well);
   color: var(--on-surface);
   font: inherit;
   font-size: 13px;
@@ -777,7 +777,7 @@ function size(b) {
 .kchip {
   padding: 0 6px;
   border-radius: var(--r-full);
-  font-size: 10px;
+  font-size: 12px;
   line-height: 16px;
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
@@ -798,7 +798,7 @@ function size(b) {
 }
 
 .ktiny {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--on-surface-variant);
 }
 
@@ -842,7 +842,7 @@ function size(b) {
 }
 
 .tl-sub {
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
   overflow-wrap: anywhere;
