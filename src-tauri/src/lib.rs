@@ -4,6 +4,7 @@ mod gate;
 mod gitmaint;
 mod session;
 mod sysnotify;
+mod taskbar;
 mod taskmeta;
 
 use coloop_core::agent::AgentId;
@@ -133,6 +134,10 @@ struct AppState {
     running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
     /// 正在本进程执行的任务连接状态：任务 id → 连接句柄（刷新检测 / 活动页查看是否重连）
     connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    /// 任务栏状态中心：进度条 / 覆盖图标 / 标题前缀 / 通知去重
+    taskbar: Arc<taskbar::TaskbarCenter>,
+    /// 本进程已做过一次重型维护（恢复孤立任务、清理 worktree、写快照）的项目根
+    maintained: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 /// 任务执行槽位守卫：任务收尾（含提前失败返回）时自动从运行表 / 连接表移除，
@@ -140,6 +145,8 @@ struct AppState {
 struct RunningGuard {
     running: Arc<Mutex<HashMap<String, session::CancelToken>>>,
     connections: Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    taskbar: Arc<taskbar::TaskbarCenter>,
+    app: AppHandle,
     id: String,
 }
 
@@ -147,6 +154,51 @@ impl Drop for RunningGuard {
     fn drop(&mut self) {
         self.running.lock().unwrap().remove(&self.id);
         self.connections.lock().unwrap().remove(&self.id);
+        self.taskbar.running_remove(&self.app, &self.id);
+    }
+}
+
+/// 通知前端任务数据发生变化，用于即时刷新列表（前端做短防抖合并）
+fn emit_task_changed(app: &AppHandle, root: &Path, reason: &str, task_id: Option<&str>) {
+    let _ = app.emit(
+        "task-changed",
+        serde_json::json!({
+            "root": root.to_string_lossy(),
+            "reason": reason,
+            "taskId": task_id,
+            "ts": chrono::Utc::now().timestamp_millis(),
+        }),
+    );
+}
+
+fn taskbar_center(app: &AppHandle) -> Option<Arc<taskbar::TaskbarCenter>> {
+    app.try_state::<AppState>().map(|s| s.taskbar.clone())
+}
+
+/// 等待确认守卫：挂起请求结束（回答 / 拒绝 / 超时 / 任务取消 / future 丢弃）时
+/// 自动从任务栏角标移除该来源，避免「待确认」残留
+struct ConfirmGuard {
+    app: AppHandle,
+    id: String,
+}
+
+impl ConfirmGuard {
+    fn new(app: &AppHandle, id: &str) -> Self {
+        if let Some(tb) = taskbar_center(app) {
+            tb.confirm_add(app, id);
+        }
+        Self {
+            app: app.clone(),
+            id: id.to_string(),
+        }
+    }
+}
+
+impl Drop for ConfirmGuard {
+    fn drop(&mut self) {
+        if let Some(tb) = taskbar_center(&self.app) {
+            tb.confirm_remove(&self.app, &self.id);
+        }
     }
 }
 
@@ -189,6 +241,20 @@ fn clear_unattended(root: &Path, id: &str) {
 /// 但合并 / 提交状态文件 / 删除分支会写主仓库或 .git，必须排队执行。
 static MAIN_GIT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+fn taskbar_notify(
+    app: &AppHandle,
+    kind: taskbar::NoticeKind,
+    tag: Option<&str>,
+    title: &str,
+    body: &str,
+) {
+    if let Some(tb) = app.try_state::<AppState>().map(|s| s.taskbar.clone()) {
+        tb.notify(app, kind, tag, title, body);
+    } else {
+        sysnotify::show_toast(title, body);
+    }
+}
+
 /// 被引用并随本任务一并完成的任务：发系统通知
 fn notify_cascaded(app: &AppHandle, root: &Path, tasks: &[Task]) {
     let meta = taskmeta::load_all(root);
@@ -196,7 +262,13 @@ fn notify_cascaded(app: &AppHandle, root: &Path, tasks: &[Task]) {
         let m = meta.get(&t.id).cloned().unwrap_or_default();
         let body = format!("「{}」已随关联任务完成", taskmeta::display_title_with(t, &m));
         let short: String = body.chars().take(180).collect();
-        sysnotify::show(app, "CoLoop · 关联任务完成", &short);
+        taskbar_notify(
+            app,
+            taskbar::NoticeKind::Done,
+            Some(&t.id),
+            "CoLoop · 关联任务完成",
+            &short,
+        );
     }
 }
 
@@ -228,8 +300,13 @@ fn notify_status(app: &AppHandle, root: &Path, t: &Task) {
     if let Some((title, body)) =
         status_notice(&t.status, &display, t.last_error.as_deref())
     {
+        let kind = match t.status.as_str() {
+            "awaiting_approval" => taskbar::NoticeKind::Confirm,
+            "failed" => taskbar::NoticeKind::Failed,
+            _ => taskbar::NoticeKind::Done,
+        };
         let short: String = body.chars().take(180).collect();
-        sysnotify::show(app, &title, &short);
+        taskbar_notify(app, kind, Some(&t.id), &title, &short);
     }
 }
 
@@ -384,8 +461,11 @@ fn make_ask_handler(
                 format!("{tool_label} 请求{kind_label}权限：{detail}")
             };
             let short: String = body.chars().take(180).collect();
-            sysnotify::show(
+            let _confirm_guard = ConfirmGuard::new(&app, &req_id);
+            taskbar_notify(
                 &app,
+                taskbar::NoticeKind::Confirm,
+                Some(&req_id),
                 if sector_outside {
                     "CoLoop · 跨出板块申请"
                 } else {
@@ -485,7 +565,14 @@ fn make_elicitation_handler(
                 .chars()
                 .take(180)
                 .collect();
-            sysnotify::show(&app, "CoLoop · 提问待回答", &short);
+            let _confirm_guard = ConfirmGuard::new(&app, &req_id);
+            taskbar_notify(
+                &app,
+                taskbar::NoticeKind::Confirm,
+                Some(&req_id),
+                "CoLoop · 提问待回答",
+                &short,
+            );
             let mut payload =
                 serde_json::to_value(&p).unwrap_or_else(|_| serde_json::json!({}));
             if let Some(obj) = payload.as_object_mut() {
@@ -905,7 +992,14 @@ fn handle_scope_request(
         .chars()
         .take(180)
         .collect();
-    sysnotify::show(app, "CoLoop · 申请额外修改范围", &short);
+    let _confirm_guard = ConfirmGuard::new(app, &req_id);
+    taskbar_notify(
+        app,
+        taskbar::NoticeKind::Confirm,
+        Some(&req_id),
+        "CoLoop · 申请额外修改范围",
+        &short,
+    );
     let payload = serde_json::json!({
         "id": req_id,
         "taskId": req.task_id,
@@ -1397,7 +1491,15 @@ async fn project_open(
     if !root_p.is_dir() {
         return Err(format!("目录不存在：{root}"));
     }
-    let _ = recover_orphans(&app, state.inner(), &root_p);
+    // 重型维护（回收孤立任务、整理运行态文件、清理终态/残留 worktree）每个项目根在本进程只做一次；
+    // 后续打开项目或轮询刷新只扫描目录与任务，避免每次 project_open 周期性卡顿
+    let first_time = {
+        let mut maintained = state.maintained.lock().unwrap_or_else(|e| e.into_inner());
+        maintained.insert(root_p.to_string_lossy().to_string())
+    };
+    if first_time {
+        let _ = recover_orphans(&app, state.inner(), &root_p);
+    }
     let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
     tokio::task::spawn_blocking(move || {
         let p = root_p;
@@ -1405,25 +1507,27 @@ async fn project_open(
         let info_root = std::path::PathBuf::from(&info.root);
         let tasks = task::load_tasks(&info_root);
         if is_git_repo(&info_root) {
-            // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
-            let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
-            // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
-            for t in &tasks {
-                if matches!(
-                    t.status.as_str(),
-                    "merged" | "completed" | "terminated" | "failed"
-                ) {
-                    let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
+            if first_time {
+                // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
+                let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
+                // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
+                for t in &tasks {
+                    if matches!(
+                        t.status.as_str(),
+                        "merged" | "completed" | "terminated" | "failed"
+                    ) {
+                        let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
+                    }
                 }
-            }
-            // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
-            let mut keep = active;
-            for t in &tasks {
-                if t.status == "running" && !keep.contains(&t.id) {
-                    keep.push(t.id.clone());
+                // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
+                let mut keep = active;
+                for t in &tasks {
+                    if t.status == "running" && !keep.contains(&t.id) {
+                        keep.push(t.id.clone());
+                    }
                 }
+                let _ = prune_stale_worktrees(&info_root, &keep);
             }
-            let _ = prune_stale_worktrees(&info_root, &keep);
         }
         project::record_snapshot(&info_root, &mut info, &tasks);
         let _ = remember_project(&info_root);
@@ -1490,13 +1594,16 @@ async fn pick_project_folder(window: tauri::WebviewWindow) -> Option<String> {
 // ---------------- 任务 ----------------
 
 #[tauri::command]
-fn tasks_list(root: String) -> Vec<serde_json::Value> {
+async fn tasks_list(root: String) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p))
+    tokio::task::spawn_blocking(move || taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+        .await
+        .map_err(|e| format!("读取任务失败：{e}"))
 }
 
 #[tauri::command]
-fn task_upsert(
+async fn task_upsert(
+    app: AppHandle,
     root: String,
     task: serde_json::Value,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -1506,130 +1613,207 @@ fn task_upsert(
         .and_then(|v| v.as_str())
         .map(|s| s.trim().is_empty())
         .unwrap_or(true);
-    let mut t: Task =
-        serde_json::from_value(task.clone()).map_err(|e| format!("任务数据无效：{e}"))?;
-    // 分类与标题分开存：category 进 task-meta.json；旧调用方把分类塞在 title 里也兼容
-    let mut category = task
-        .get("category")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if category.is_empty() && taskmeta::is_legacy_category_title(&t.title) {
-        category = if t.title.trim() == "增加功能" {
-            "新增".to_string()
+    let emit_root = root_p.clone();
+    let (list, saved_id) = tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, Option<String>), String> {
+        let mut t: Task =
+            serde_json::from_value(task.clone()).map_err(|e| format!("任务数据无效：{e}"))?;
+        // 分类与标题分开存：category 进 task-meta.json；旧调用方把分类塞在 title 里也兼容
+        let mut category = task
+            .get("category")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if category.is_empty() && taskmeta::is_legacy_category_title(&t.title) {
+            category = if t.title.trim() == "增加功能" {
+                "新增".to_string()
+            } else {
+                t.title.trim().to_string()
+            };
+        }
+        // 标题允许留空：空标题 / 旧数据里的分类标题都存为空串，展示时回退为「分类#ID」
+        t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
+        t.refs = task::normalize_refs(&t.refs, None);
+        if taskmeta::is_inquiry_category(&category) {
+            // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
+            t.sectors.clear();
+            t.sector = None;
+            t.sector_mode = "fixed".to_string();
+            t.sector_approved = false;
+            t.proposal = None;
+            if t.status == "awaiting_approval" {
+                t.status = "draft".to_string();
+            }
+        }
+        let list = task::upsert_task(&root_p, &t)?;
+        let saved_id = if is_new {
+            list.first().map(|x| x.id.clone())
         } else {
-            t.title.trim().to_string()
+            Some(t.id.clone())
         };
-    }
-    // 标题允许留空：空标题 / 旧数据里的分类标题都存为空串，展示时回退为「分类#ID」
-    t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
-    t.refs = task::normalize_refs(&t.refs, None);
-    if taskmeta::is_inquiry_category(&category) {
-        // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
-        t.sectors.clear();
-        t.sector = None;
-        t.sector_mode = "fixed".to_string();
-        t.sector_approved = false;
-        t.proposal = None;
-        if t.status == "awaiting_approval" {
-            t.status = "draft".to_string();
+        if let Some(sid) = &saved_id {
+            taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
+        }
+        Ok((taskmeta::enrich_tasks(&root_p, &list), saved_id))
+    })
+    .await
+    .map_err(|e| format!("保存任务失败：{e}"))??;
+    emit_task_changed(
+        &app,
+        &emit_root,
+        if is_new { "task_created" } else { "task_updated" },
+        saved_id.as_deref(),
+    );
+    if let Some(sid) = &saved_id {
+        if let Some(tb) = taskbar_center(&app) {
+            // 任务不再处于待审批（或被删除/改回草稿）时同步移除待确认角标
+            if let Some(t) = task::get_task(&emit_root, sid) {
+                if t.status != "awaiting_approval" {
+                    tb.confirm_remove(&app, sid);
+                }
+            } else {
+                tb.confirm_remove(&app, sid);
+            }
         }
     }
-    let list = task::upsert_task(&root_p, &t)?;
-    let saved_id = if is_new {
-        list.first().map(|x| x.id.clone())
-    } else {
-        Some(t.id.clone())
-    };
-    if let Some(sid) = &saved_id {
-        taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
-    }
-    Ok(taskmeta::enrich_tasks(&root_p, &list))
+    Ok(list)
 }
 
 #[tauri::command]
-fn task_delete(root: String, id: String) -> Result<Vec<serde_json::Value>, String> {
+async fn task_delete(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    let list = task::delete_task(&root_p, &id)?;
-    clear_unattended(&root_p, &id);
-    let _ = taskmeta::remove(&root_p, &id);
-    Ok(taskmeta::enrich_tasks(&root_p, &list))
+    let emit_root = root_p.clone();
+    let delete_id = id.clone();
+    let list = tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>, String> {
+        let list = task::delete_task(&root_p, &id)?;
+        clear_unattended(&root_p, &id);
+        let _ = taskmeta::remove(&root_p, &id);
+        Ok(taskmeta::enrich_tasks(&root_p, &list))
+    })
+    .await
+    .map_err(|e| format!("删除任务失败：{e}"))??;
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_remove(&app, &delete_id);
+    }
+    emit_task_changed(&app, &emit_root, "task_deleted", Some(&delete_id));
+    Ok(list)
 }
 
 #[tauri::command]
-fn task_archive(
+async fn task_archive(
+    app: AppHandle,
     root: String,
     ids: Vec<String>,
     archived: bool,
 ) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    let now = chrono::Utc::now().timestamp();
-    taskmeta::update_many(&root_p, &ids, |m| {
-        m.archived = archived;
-        m.archived_at = if archived { now } else { 0 };
-    })?;
-    Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+    let emit_root = root_p.clone();
+    let list = tokio::task::spawn_blocking(move || -> Result<Vec<serde_json::Value>, String> {
+        let now = chrono::Utc::now().timestamp();
+        taskmeta::update_many(&root_p, &ids, |m| {
+            m.archived = archived;
+            m.archived_at = if archived { now } else { 0 };
+        })?;
+        Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+    })
+    .await
+    .map_err(|e| format!("归档任务失败：{e}"))??;
+    emit_task_changed(&app, &emit_root, "task_archived", None);
+    Ok(list)
 }
 
 /// 一键归档所有已结束的任务（已合并 / 已完成 / 已终止 / 执行失败）
 #[tauri::command]
-fn task_archive_finished(root: String) -> Result<Vec<serde_json::Value>, String> {
+async fn task_archive_finished(
+    app: AppHandle,
+    root: String,
+) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    let tasks = task::load_tasks(&root_p);
-    let done: Vec<String> = tasks
-        .iter()
-        .filter(|t| {
-            matches!(
-                t.status.as_str(),
-                "merged" | "completed" | "terminated" | "failed"
-            )
-        })
-        .map(|t| t.id.clone())
-        .collect();
-    if !done.is_empty() {
-        let now = chrono::Utc::now().timestamp();
-        taskmeta::update_many(&root_p, &done, |m| {
-            if !m.archived {
-                m.archived = true;
-                m.archived_at = now;
+    let emit_root = root_p.clone();
+    let (tasks, changed) =
+        tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, bool), String> {
+            let tasks = task::load_tasks(&root_p);
+            let done: Vec<String> = tasks
+                .iter()
+                .filter(|t| {
+                    matches!(
+                        t.status.as_str(),
+                        "merged" | "completed" | "terminated" | "failed"
+                    )
+                })
+                .map(|t| t.id.clone())
+                .collect();
+            let changed = !done.is_empty();
+            if changed {
+                let now = chrono::Utc::now().timestamp();
+                taskmeta::update_many(&root_p, &done, |m| {
+                    if !m.archived {
+                        m.archived = true;
+                        m.archived_at = now;
+                    }
+                })?;
             }
-        })?;
+            Ok((taskmeta::enrich_tasks(&root_p, &tasks), changed))
+        })
+        .await
+        .map_err(|e| format!("归档任务失败：{e}"))??;
+    if changed {
+        emit_task_changed(&app, &emit_root, "task_archived", None);
     }
-    Ok(taskmeta::enrich_tasks(&root_p, &tasks))
+    Ok(tasks)
 }
 
 /// 批量清理任务：只允许删除已归档且未在执行中的任务
 #[tauri::command]
-fn task_delete_many(
+async fn task_delete_many(
+    app: AppHandle,
     state: State<'_, AppState>,
     root: String,
     ids: Vec<String>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
+    let emit_root = root_p.clone();
     let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
-    let mut list = task::load_tasks(&root_p);
-    let mut removed = 0usize;
-    for id in &ids {
-        if active.contains(id) {
-            continue;
+    let (list, removed_ids) =
+        tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
+            let mut list = task::load_tasks(&root_p);
+            let mut removed = 0usize;
+            let mut removed_ids: Vec<String> = Vec::new();
+            for id in &ids {
+                if active.contains(id) {
+                    continue;
+                }
+                let Some(t) = list.iter().find(|t| &t.id == id) else {
+                    continue;
+                };
+                let meta = taskmeta::get(&root_p, id);
+                if !meta.archived || t.status == "running" {
+                    continue;
+                }
+                list = task::delete_task(&root_p, id)?;
+                clear_unattended(&root_p, id);
+                let _ = taskmeta::remove(&root_p, id);
+                removed += 1;
+                removed_ids.push(id.clone());
+            }
+            if removed == 0 {
+                return Err("没有可清理的任务：只能删除已归档且不在执行中的任务".to_string());
+            }
+            Ok((taskmeta::enrich_tasks(&root_p, &list), removed_ids))
+        })
+        .await
+        .map_err(|e| format!("清理任务失败：{e}"))??;
+    if let Some(tb) = taskbar_center(&app) {
+        for id in &removed_ids {
+            tb.confirm_remove(&app, id);
         }
-        let Some(t) = list.iter().find(|t| &t.id == id) else {
-            continue;
-        };
-        let meta = taskmeta::get(&root_p, id);
-        if !meta.archived || t.status == "running" {
-            continue;
-        }
-        list = task::delete_task(&root_p, id)?;
-        clear_unattended(&root_p, id);
-        let _ = taskmeta::remove(&root_p, id);
-        removed += 1;
     }
-    if removed == 0 {
-        return Err("没有可清理的任务：只能删除已归档且不在执行中的任务".to_string());
-    }
-    Ok(taskmeta::enrich_tasks(&root_p, &list))
+    emit_task_changed(&app, &emit_root, "task_deleted_many", None);
+    Ok(list)
 }
 
 /// 回收孤立任务：不在本进程执行却仍停在 running 的任务标为失败；
@@ -1723,7 +1907,12 @@ fn task_recover_orphans(
 /// 取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理），
 /// 若任务不在本进程执行（孤立 running）则直接按已终止回收
 #[tauri::command]
-fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<String, String> {
+fn task_cancel(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+) -> Result<String, String> {
     let root_p = clean_dir(&root);
     let token = state.running.lock().unwrap().get(&id).cloned();
     if let Some(tok) = token {
@@ -1733,6 +1922,7 @@ fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<S
             .lock()
             .unwrap()
             .deny_key(&format!("task:{id}"), "任务已取消");
+        emit_task_changed(&app, &root_p, "task_cancel_requested", Some(&id));
         return Ok("已请求取消".to_string());
     }
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -1750,6 +1940,11 @@ fn task_cancel(state: State<'_, AppState>, root: String, id: String) -> Result<S
     if let Some(cur) = task::get_task(&root_p, &id) {
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &cur);
     }
+    if let Some(tb) = taskbar_center(&app) {
+        tb.running_remove(&app, &id);
+        tb.confirm_remove(&app, &id);
+    }
+    emit_task_changed(&app, &root_p, "task_terminated", Some(&id));
     Ok("已终止孤立任务".to_string())
 }
 
@@ -1982,7 +2177,10 @@ async fn task_acceptance_generate(
     if goal.trim().is_empty() && title.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let info = scan_project(&root_p);
+    let scan_root = root_p.clone();
+    let info = tokio::task::spawn_blocking(move || scan_project(&scan_root))
+        .await
+        .map_err(|e| format!("扫描项目失败：{e}"))?;
     let sector_names: Vec<String> = sectors
         .unwrap_or_default()
         .iter()
@@ -2303,7 +2501,10 @@ async fn task_propose(
     if taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category) {
         return Err("询问任务只读回答，不涉及板块，无需评估".to_string());
     }
-    let info = scan_project(&root_p);
+    let scan_root = root_p.clone();
+    let info = tokio::task::spawn_blocking(move || scan_project(&scan_root))
+        .await
+        .map_err(|e| format!("扫描项目失败：{e}"))?;
     let mut table = String::new();
     for s in &info.sectors {
         let dirs: Vec<String> = s
@@ -2376,56 +2577,72 @@ async fn task_propose(
         cur.sector_approved = false;
     })?
     .ok_or_else(|| format!("任务不存在：{id}"))?;
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_add(&app, &id);
+    }
+    emit_task_changed(&app, &root_p, "task_proposed", Some(&id));
     notify_status(&app, &root_p, &saved);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）
 #[tauri::command]
-fn task_approve(
+async fn task_approve(
+    app: AppHandle,
     root: String,
     id: String,
     sectors: Option<Vec<String>>,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
-    let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
-    if taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category) {
-        // 询问任务不涉及板块：审批不写入任何板块，直接回到草稿
-        t.sectors.clear();
-        t.sector = None;
-        t.sector_mode = "fixed".to_string();
-        t.sector_approved = false;
-        t.proposal = None;
+    let emit_root = root_p.clone();
+    let tid = id.clone();
+    let saved = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        if taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category) {
+            // 询问任务不涉及板块：审批不写入任何板块，直接回到草稿
+            t.sectors.clear();
+            t.sector = None;
+            t.sector_mode = "fixed".to_string();
+            t.sector_approved = false;
+            t.proposal = None;
+            if t.status == "awaiting_approval" {
+                t.status = "draft".to_string();
+            }
+            t.updated_at = chrono::Utc::now().timestamp();
+            let _ = task::upsert_task(&root_p, &t)?;
+            return Ok(taskmeta::enrich_task(&root_p, &t));
+        }
+        let info = scan_project(&root_p);
+        let chosen: Vec<String> = match sectors {
+            Some(v) => v,
+            None => t
+                .proposal
+                .as_ref()
+                .map(|p| p.sectors.clone())
+                .unwrap_or_default(),
+        };
+        for sid in &chosen {
+            if !info.sectors.iter().any(|s| s.id == *sid) {
+                return Err(format!("板块不存在：{sid}"));
+            }
+        }
+        t.sectors = chosen.clone();
+        t.sector = chosen.first().cloned();
+        t.sector_approved = true;
         if t.status == "awaiting_approval" {
             t.status = "draft".to_string();
         }
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t)?;
-        return Ok(taskmeta::enrich_task(&root_p, &t));
+        Ok(taskmeta::enrich_task(&root_p, &t))
+    })
+    .await
+    .map_err(|e| format!("审批任务失败：{e}"))??;
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_remove(&app, &tid);
     }
-    let info = scan_project(&root_p);
-    let chosen: Vec<String> = match sectors {
-        Some(v) => v,
-        None => t
-            .proposal
-            .as_ref()
-            .map(|p| p.sectors.clone())
-            .unwrap_or_default(),
-    };
-    for sid in &chosen {
-        if !info.sectors.iter().any(|s| s.id == *sid) {
-            return Err(format!("板块不存在：{sid}"));
-        }
-    }
-    t.sectors = chosen.clone();
-    t.sector = chosen.first().cloned();
-    t.sector_approved = true;
-    if t.status == "awaiting_approval" {
-        t.status = "draft".to_string();
-    }
-    t.updated_at = chrono::Utc::now().timestamp();
-    let _ = task::upsert_task(&root_p, &t)?;
-    Ok(taskmeta::enrich_task(&root_p, &t))
+    emit_task_changed(&app, &emit_root, "task_approved", Some(&tid));
+    Ok(saved)
 }
 
 /// 分支提交历史
@@ -2498,7 +2715,10 @@ async fn task_dispatch_impl(
     }
 
     // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
-    let info = scan_project(&root_p);
+    let scan_root = root_p.clone();
+    let info = tokio::task::spawn_blocking(move || scan_project(&scan_root))
+        .await
+        .map_err(|e| format!("扫描项目失败：{e}"))?;
     let mut chosen_ids: Vec<String> = Vec::new();
     let mut scope_dirs: Vec<String> = Vec::new();
     if !inquiry {
@@ -2608,6 +2828,8 @@ async fn task_dispatch_impl(
     let _running_guard = RunningGuard {
         running: state.running.clone(),
         connections: state.connections.clone(),
+        taskbar: state.taskbar.clone(),
+        app: app.clone(),
         id: id.clone(),
     };
 
@@ -2643,6 +2865,10 @@ async fn task_dispatch_impl(
         m.archived = false;
         m.archived_at = 0;
     })?;
+    // 进入运行态：清掉待审批角标、点亮任务栏进度条并立即通知前端刷新
+    state.taskbar.confirm_remove(&app, &id);
+    state.taskbar.running_add(&app, &id);
+    emit_task_changed(&app, &root_p, "task_running", Some(&id));
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
@@ -2870,6 +3096,73 @@ async fn task_dispatch_impl(
         "review"
     };
 
+    // 执行阶段结束：先把最终状态、回复与错误落盘，立即结束运行态并通知，
+    // 后续的主分支同步 / AI 验收 / 知识库收尾不再阻塞状态更新与系统通知
+    let candidate = if next_status == "review" && !inquiry {
+        Some(task::make_knowledge_candidate(&t.title, &t.goal))
+    } else {
+        None
+    };
+    let reply = outcome.assistant_text.trim().to_string();
+    let outcome_error = resolve_error.clone().or_else(|| outcome.error.clone());
+    let outcome_session = outcome.session_id.clone();
+    let mut saved = task::update_task(&root_p, &id, |cur| {
+        // 续聊载入失败等情况下没有拿到新会话 id，保留原来的 session_id
+        if !outcome_session.trim().is_empty() {
+            cur.session_id = Some(outcome_session);
+        }
+        // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
+        if cur.status != "completed" {
+            cur.status = next_status.to_string();
+        }
+        let manual_note = if cur.status == "completed"
+            && cur
+                .note
+                .as_deref()
+                .map(|n| n.contains("手动"))
+                .unwrap_or(false)
+        {
+            cur.note.clone()
+        } else {
+            None
+        };
+        let mut parts = note_parts.clone();
+        if let Some(n) = manual_note {
+            if !parts.iter().any(|p| p == &n) {
+                parts.push(n);
+            }
+        }
+        cur.note = if parts.is_empty() {
+            None
+        } else {
+            Some(parts.join("；"))
+        };
+        // 最终回复与改动文件：卡片弹窗直接读这两项；失败 / 终止且无新回复时保留上一次 last_reply，不清空上下文
+        cur.last_reply = if reply.is_empty() {
+            cur.last_reply.clone()
+        } else {
+            Some(reply.clone())
+        };
+        cur.last_error = outcome_error;
+        if let Some(c) = &candidate {
+            cur.knowledge_candidate = Some(c.clone());
+        }
+        if !changed_files.is_empty() {
+            cur.changed_files = changed_files.clone();
+        }
+    })?
+    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    let _ = taskmeta::update(&root_p, &id, |m| {
+        m.ended_at = chrono::Utc::now().timestamp();
+    });
+    state.taskbar.running_remove(&app, &id);
+    emit_task_changed(&app, &root_p, "task_finished", Some(&id));
+    let saved_for_notify = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
+    notify_status(&app, &root_p, &saved_for_notify);
+
+    // ---- 以下为耗时的收尾增强：不再影响任务状态与通知的及时性 ----
+    let mut extra_note_parts: Vec<String> = Vec::new();
+
     // 提交后自动并入最新主分支并刷新预检（冲突则记录 merge_state 等 Agent 解决）
     if next_status == "review" && committed_ok {
         if let (Some(b), Some(wt)) = (&branch, &worktree) {
@@ -2885,15 +3178,11 @@ async fn task_dispatch_impl(
                 .await
             };
             match sync_res {
-                Ok(sync) if !sync.note.is_empty() => note_parts.push(sync.note),
-                Err(e) => note_parts.push(format!("自动同步主分支失败：{e}")),
+                Ok(sync) if !sync.note.is_empty() => extra_note_parts.push(sync.note),
+                Err(e) => extra_note_parts.push(format!("自动同步主分支失败：{e}")),
                 _ => {}
             }
         }
-    }
-
-    if next_status == "review" && !inquiry {
-        t.knowledge_candidate = Some(task::make_knowledge_candidate(&t.title, &t.goal));
     }
 
     // 验收标准逐条核验：任务进入待审查后，让 AI 只读检查实际改动并自行打勾（含手工填写的验收标准）
@@ -2940,70 +3229,37 @@ async fn task_dispatch_impl(
         }
     }
 
-    // 收尾按 id 回读最新任务再写入结果：执行期间用户可能编辑了任务或并行完成了其他任务
-    let candidate = if next_status == "review" && !inquiry {
-        t.knowledge_candidate.clone()
-    } else {
-        None
-    };
-    let reply = outcome.assistant_text.trim().to_string();
-    let outcome_error = resolve_error.clone().or_else(|| outcome.error.clone());
-    let outcome_session = outcome.session_id.clone();
-    let saved = task::update_task(&root_p, &id, |cur| {
-        // 续聊载入失败等情况下没有拿到新会话 id，保留原来的 session_id
-        if !outcome_session.trim().is_empty() {
-            cur.session_id = Some(outcome_session);
+    // 验收结果回写：只补充验收勾选与收尾说明，不改状态，也不再发系统通知
+    if let Some(n) = &acceptance_note {
+        if !extra_note_parts.iter().any(|p| p == n) {
+            extra_note_parts.push(n.clone());
         }
-        // 执行期间若已被人工标记完成，结束时保留「已完成」状态，不被自动判定覆盖
-        if cur.status != "completed" {
-            cur.status = next_status.to_string();
-        }
-        let manual_note = if cur.status == "completed"
-            && cur
-                .note
-                .as_deref()
-                .map(|n| n.contains("手动"))
-                .unwrap_or(false)
-        {
-            cur.note.clone()
-        } else {
-            None
-        };
-        let mut parts = note_parts.clone();
-        if let Some(n) = &acceptance_note {
-            parts.push(n.clone());
-        }
-        if let Some(items) = &verified_acceptance {
-            cur.acceptance = items.clone();
-        }
-        if let Some(n) = manual_note {
-            if !parts.iter().any(|p| p == &n) {
-                parts.push(n);
+    }
+    if !extra_note_parts.is_empty() || verified_acceptance.is_some() {
+        if let Ok(Some(updated)) = task::update_task(&root_p, &id, |cur| {
+            let mut joined = cur.note.clone().unwrap_or_default();
+            for p in &extra_note_parts {
+                if !joined.contains(p.as_str()) {
+                    if !joined.is_empty() {
+                        joined.push('；');
+                    }
+                    joined.push_str(p);
+                }
             }
+            cur.note = if joined.is_empty() {
+                None
+            } else {
+                Some(joined)
+            };
+            if let Some(items) = &verified_acceptance {
+                cur.acceptance = items.clone();
+            }
+        }) {
+            saved = updated;
         }
-        cur.note = if parts.is_empty() {
-            None
-        } else {
-            Some(parts.join("；"))
-        };
-        // 最终回复与改动文件：卡片弹窗直接读这两项；失败 / 终止且无新回复时保留上一次 last_reply，不清空上下文
-        cur.last_reply = if reply.is_empty() {
-            cur.last_reply.clone()
-        } else {
-            Some(reply.clone())
-        };
-        cur.last_error = outcome_error;
-        if let Some(c) = &candidate {
-            cur.knowledge_candidate = Some(c.clone());
-        }
-        if !changed_files.is_empty() {
-            cur.changed_files = changed_files.clone();
-        }
-    })?
-    .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
-    let _ = taskmeta::update(&root_p, &id, |m| {
-        m.ended_at = chrono::Utc::now().timestamp();
-    });
+    }
+    let saved = task::get_task(&root_p, &id).unwrap_or(saved);
+    emit_task_changed(&app, &root_p, "task_settled", Some(&id));
     // 板块大改：改动文件数 ≥ 5 或占板块文件数 30% 以上，旧约定标为待复核
     if !changed_files.is_empty() {
         let mut big: Vec<String> = vec![];
@@ -3042,6 +3298,9 @@ async fn task_dispatch_impl(
                 clear_unattended(&root_p, &c.id);
             }
             notify_cascaded(&app, &root_p, &cascaded);
+            if !cascaded.is_empty() {
+                emit_task_changed(&app, &root_p, "task_cascade", Some(&id));
+            }
         }
     }
     // 终态任务顺手清理 worktree（改动先落到任务分支，分支保留；冲突解决中跳过）
@@ -3049,7 +3308,6 @@ async fn task_dispatch_impl(
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     }
     let saved = task::get_task(&root_p, &id).unwrap_or(saved);
-    notify_status(&app, &root_p, &saved);
 
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_p, &saved),
@@ -3110,38 +3368,59 @@ async fn task_redispatch(
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
 #[tauri::command]
-fn task_mark_complete(
+async fn task_mark_complete(
     app: AppHandle,
     root: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
-    let cur = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
-    if cur.status == "running" {
-        return Err("任务正在执行中，请先取消执行或等待结束再标记完成".to_string());
+    let emit_root = root_p.clone();
+    let tid = id.clone();
+    let app_bg = app.clone();
+    let enriched =
+        tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+            let cur = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+            if cur.status == "running" {
+                return Err("任务正在执行中，请先取消执行或等待结束再标记完成".to_string());
+            }
+            if task::is_done_status(&cur.status) {
+                return Err(format!(
+                    "任务已是「{}」，无需重复标记完成",
+                    task::status_label(&cur.status)
+                ));
+            }
+            let (saved, cascaded) = task::complete_task(&root_p, &id, Some("已手动标记完成"))?;
+            clear_unattended(&root_p, &saved.id);
+            for c in &cascaded {
+                clear_unattended(&root_p, &c.id);
+            }
+            let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
+            if !cascaded.is_empty() {
+                notify_cascaded(&app_bg, &root_p, &cascaded);
+            }
+            let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
+            Ok(taskmeta::enrich_task(&root_p, &saved))
+        })
+        .await
+        .map_err(|e| format!("标记完成失败：{e}"))??;
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_remove(&app, &tid);
     }
-    if task::is_done_status(&cur.status) {
-        return Err(format!(
-            "任务已是「{}」，无需重复标记完成",
-            task::status_label(&cur.status)
-        ));
-    }
-    let (saved, cascaded) = task::complete_task(&root_p, &id, Some("已手动标记完成"))?;
-    clear_unattended(&root_p, &saved.id);
-    for c in &cascaded {
-        clear_unattended(&root_p, &c.id);
-    }
-    let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
-    notify_cascaded(&app, &root_p, &cascaded);
-    let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
-    Ok(taskmeta::enrich_task(&root_p, &saved))
+    emit_task_changed(&app, &emit_root, "task_completed", Some(&tid));
+    Ok(enriched)
 }
 
 /// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
 #[tauri::command]
-async fn task_commit(root: String, id: String) -> Result<serde_json::Value, String> {
+async fn task_commit(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
-    tokio::task::spawn_blocking(move || {
+    let emit_root = clean_dir(&root);
+    let emit_id = id.clone();
+    let out = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
         let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
         if t.status == "running" {
@@ -3227,7 +3506,9 @@ async fn task_commit(root: String, id: String) -> Result<serde_json::Value, Stri
         }))
     })
     .await
-    .map_err(|e| format!("提交失败：{e}"))?
+    .map_err(|e| format!("提交失败：{e}"))??;
+    emit_task_changed(&app, &emit_root, "task_committed", Some(&emit_id));
+    Ok(out)
 }
 
 #[derive(Debug, Clone, serde::Deserialize, Default)]
@@ -3443,6 +3724,13 @@ async fn task_merge(
     .await
     .map_err(|e| MergeErr::Text(format!("合并任务失败：{e}")))??;
     notify_cascaded(&app, &root_out, &res.cascaded);
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_remove(&app, &res.task.id);
+        for c in &res.cascaded {
+            tb.confirm_remove(&app, &c.id);
+        }
+    }
+    emit_task_changed(&app, &root_out, "task_merged", Some(&res.task.id));
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
         "merge": res.merge,
@@ -4024,11 +4312,13 @@ async fn branch_resolve_close(root: String, branch: String) -> Result<serde_json
 /// 删除分支（先移除它的 worktree）；关联任务置为已终止
 #[tauri::command]
 async fn branch_delete_run(
+    app: AppHandle,
     root: String,
     branch: String,
     force: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     let root_out = clean_dir(&root);
+    let emit_root = root_out.clone();
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -4056,6 +4346,9 @@ async fn branch_delete_run(
     })
     .await
     .map_err(|e| format!("删除分支失败：{e}"))??;
+    if let Some(task) = &res.task {
+        emit_task_changed(&app, &emit_root, "task_terminated", Some(&task.id));
+    }
     Ok(branch_op_json(&root_out, res))
 }
 
@@ -4086,6 +4379,13 @@ fn branch_mark_complete(
     let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
     notify_cascaded(&app, &root_p, &cascaded);
+    if let Some(tb) = taskbar_center(&app) {
+        tb.confirm_remove(&app, &saved.id);
+        for c in &cascaded {
+            tb.confirm_remove(&app, &c.id);
+        }
+    }
+    emit_task_changed(&app, &root_p, "task_completed", Some(&saved.id));
     Ok(branch_op_json(
         &root_p,
         BranchOpResult {
@@ -4427,11 +4727,14 @@ fn memory_save(root: String, patch: MemoryPatch) -> Result<ProjectMemory, String
 /// 在任务内确认知识候选：以规范（norm）或共识（consensus）写入知识库，并清空候选
 #[tauri::command]
 fn task_knowledge_confirm(
+    app: AppHandle,
     root: String,
     id: String,
     kind: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
+    let emit_root = root_p.clone();
+    let emit_id = id.clone();
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let cand = t
         .knowledge_candidate
@@ -4457,17 +4760,25 @@ fn task_knowledge_confirm(
         cur.knowledge_candidate = None;
     })?
     .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    emit_task_changed(&app, &emit_root, "task_updated", Some(&emit_id));
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 在任务内忽略知识候选
 #[tauri::command]
-fn task_knowledge_dismiss(root: String, id: String) -> Result<serde_json::Value, String> {
+fn task_knowledge_dismiss(
+    app: AppHandle,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
+    let emit_root = root_p.clone();
+    let emit_id = id.clone();
     let saved = task::update_task(&root_p, &id, |cur| {
         cur.knowledge_candidate = None;
     })?
     .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    emit_task_changed(&app, &emit_root, "task_updated", Some(&emit_id));
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
@@ -4535,6 +4846,10 @@ fn app_paths(root: Option<String>) -> serde_json::Value {
 fn app_ready(window: tauri::WebviewWindow) {
     let _ = window.show();
     let _ = window.set_focus();
+    let app = window.app_handle();
+    if let Some(tb) = taskbar_center(app) {
+        tb.set_foreground(app, true);
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -4568,6 +4883,13 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if let WindowEvent::Focused(focused) = event {
+                let app = window.app_handle();
+                if let Some(tb) = taskbar_center(app) {
+                    tb.set_foreground(app, *focused);
+                }
+                return;
+            }
             let WindowEvent::CloseRequested { api, .. } = event else {
                 return;
             };

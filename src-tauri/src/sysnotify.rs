@@ -6,35 +6,43 @@
 //! 这里统一使用应用自己的 AUMID，并在首次发送前写入 `HKCU\Software\Classes\AppUserModelId`
 //! 完成登记，开发运行和安装后都能正常弹出。
 //!
-//! Windows 下发送通知时，如果主窗口不在前台（最小化或被其它窗口挡住），同时闪烁任务栏上的
-//! 应用图标，直到用户切回窗口；应用在前台时只弹通知，不打扰任务栏。
+//! 任务栏闪烁（FlashWindowEx）与 Toast 解耦：由 `taskbar::notify` 统一决定是否闪、
+//! 如何避免重复闪；这里只暴露「弹 Toast」和「闪/停」两个原子能力。
 
+#[cfg(not(windows))]
 use tauri::AppHandle;
 
+/// 只弹系统 Toast，不操作任务栏（前后台判断与去重交给 taskbar 模块）
 #[cfg(windows)]
-pub fn show(app: &AppHandle, title: &str, body: &str) {
-    emphasize_if_background(app);
+pub fn show_toast(title: &str, body: &str) {
     imp::show(title, body);
 }
 
-/// 应用在后台时强调任务栏图标
-#[cfg(windows)]
-fn emphasize_if_background(app: &AppHandle) {
-    use tauri::Manager;
-    let Some(win) = app.get_webview_window("main") else {
-        return;
-    };
-    let Ok(hwnd) = win.hwnd() else {
-        return;
-    };
-    imp::flash_taskbar_if_background(hwnd);
-}
-
 #[cfg(not(windows))]
-pub fn show(app: &AppHandle, title: &str, body: &str) {
+pub fn show_plugin(app: &AppHandle, title: &str, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     let _ = app.notification().builder().title(title).body(body).show();
 }
+
+/// 主窗口不在前台时闪烁任务栏按钮；返回是否真的触发了闪烁（已在前台返回 false）
+#[cfg(windows)]
+pub fn flash(hwnd: windows::Win32::Foundation::HWND) -> bool {
+    imp::flash_taskbar(hwnd)
+}
+
+/// 停止任务栏闪烁（窗口切回前台时兜底）
+#[cfg(windows)]
+pub fn stop_flash(hwnd: windows::Win32::Foundation::HWND) {
+    imp::stop_flash(hwnd);
+}
+
+#[cfg(not(windows))]
+pub fn flash(_hwnd: ()) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+pub fn stop_flash(_hwnd: ()) {}
 
 #[cfg(windows)]
 mod imp {
@@ -47,7 +55,8 @@ mod imp {
         REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG,
+        FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_ALL, FLASHW_STOP,
+        FLASHW_TIMERNOFG,
     };
 
     const APP_ID: &str = "com.coloop.app";
@@ -99,16 +108,31 @@ mod imp {
         });
     }
 
-    /// 主窗口不在前台时闪烁任务栏按钮；FLASHW_TIMERNOFG 会持续闪烁直到窗口回到前台
-    pub fn flash_taskbar_if_background(hwnd: HWND) {
+    /// 主窗口不在前台时闪烁任务栏按钮；FLASHW_TIMERNOFG 会持续闪烁直到窗口回到前台。
+    /// 返回 true 表示已发起闪烁，false 表示窗口已经在前台（无需闪）。
+    pub fn flash_taskbar(hwnd: HWND) -> bool {
         unsafe {
             if GetForegroundWindow() == hwnd {
-                return;
+                return false;
             }
             let info = FLASHWINFO {
                 cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
                 hwnd,
                 dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+                uCount: 0,
+                dwTimeout: 0,
+            };
+            let _ = FlashWindowEx(&info);
+            true
+        }
+    }
+
+    pub fn stop_flash(hwnd: HWND) {
+        unsafe {
+            let info = FLASHWINFO {
+                cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                hwnd,
+                dwFlags: FLASHW_STOP,
                 uCount: 0,
                 dwTimeout: 0,
             };
