@@ -635,14 +635,12 @@ function saveMeta(payload) {
     if (c) {
       c.name = payload.name || c.name;
       c.icon = payload.icon || "";
-      c.color = payload.color || "";
       c.pinned = !!payload.pinned;
     }
   } else {
     const ov = ensureOverride(cfg, s.id);
     ov.name = payload.name || "";
     ov.icon = payload.icon || "";
-    ov.color = payload.color || "";
     ov.pinned = !!payload.pinned;
   }
   persistConfig(cfg);
@@ -1056,7 +1054,6 @@ function staleHint() {
                   :live="liveOf(k.s)"
                   :badges="badgesOf(k.s, flagsBySector[k.s.id])"
                   :heat="cardHeat(k.s)"
-                  :accent="k.s.color || ''"
                   :related="relatedCount(k.s.id)"
                   :highlight="isHighlight(k.s)"
                   :lang-rank="langRank"
@@ -1081,7 +1078,6 @@ function staleHint() {
                 :live="liveOf(k.s)"
                 :badges="badgesOf(k.s, flagsBySector[k.s.id])"
                 :heat="cardHeat(k.s)"
-                :accent="k.s.color || ''"
                 :related="relatedCount(k.s.id)"
                 :highlight="isHighlight(k.s)"
                 :lang-rank="langRank"
