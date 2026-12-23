@@ -3,9 +3,9 @@
 use crate::gate;
 use crate::taskmeta;
 use coloop_core::gitops::{
-    abort_worktree_merge, branch_exists, branch_precheck, commit_task_worktree,
-    has_unmerged_conflicts, is_git_repo, isolation_root, purge_worktree_artifacts, rev_parse,
-    worktree_merge_main, worktree_of, worktree_remove_force,
+    abort_worktree_merge, branch_exists, branch_precheck, commit_task_worktree, current_branch,
+    dirty_entries, has_unmerged_conflicts, is_ephemeral, is_git_repo, isolation_root, merge_plan,
+    purge_worktree_artifacts, rev_parse, worktree_merge_main, worktree_of, worktree_remove_force,
 };
 use coloop_core::task::{self, Task};
 use serde::Serialize;
@@ -258,6 +258,76 @@ pub fn sync_task_branch_with_main(
 
     out.note = notes.join("；");
     out
+}
+
+/// 合并前兜底：把任务 worktree 里尚未提交的改动先落到任务分支，避免分支领先 0 个提交时
+/// 被当成「已合并」把 worktree 连同改动强制清掉。成功补提交时返回说明，并把改动文件并入任务。
+/// 有未解决冲突时返回 Err，由调用方中止合并。
+pub fn commit_pending_task_worktree(
+    root: &Path,
+    task: &mut Task,
+    branch: &str,
+) -> Result<Option<String>, String> {
+    let Some(wt) = worktree_of(root, branch)
+        .filter(|p| p.is_dir())
+        .or_else(|| {
+            task.worktree
+                .as_ref()
+                .map(PathBuf::from)
+                .filter(|p| p.is_dir() && current_branch(p) == branch)
+        })
+    else {
+        return Ok(None);
+    };
+    if has_unmerged_conflicts(&wt) {
+        return Err(format!(
+            "任务 worktree 仍有未解决冲突，不能合并：{}",
+            wt.display()
+        ));
+    }
+    let pending = dirty_entries(&wt);
+    if pending.is_empty() {
+        return Ok(None);
+    }
+    let outcome = commit_task_worktree(
+        root,
+        &wt,
+        branch,
+        &format!("task({}): {}（合并前补提交）", task.id, task.title),
+    )
+    .map_err(|e| {
+        format!(
+            "任务 worktree 有 {} 个未提交改动，但补提交到 {branch} 失败，已中止合并：{e}",
+            pending.len()
+        )
+    })?;
+    for f in &outcome.files {
+        if !task.changed_files.iter().any(|x| x == f) {
+            task.changed_files.push(f.clone());
+        }
+    }
+    Ok(Some(format!(
+        "合并前已把 worktree 中 {} 个未提交改动补提交到 {branch}",
+        outcome.changed_files
+    )))
+}
+
+/// 任务分支相对主分支的改动文件（过滤 CoLoop 临时文件与运行态文件），用于合并后补齐任务的改动记录
+pub fn branch_changed_files(root: &Path, branch: &str) -> Vec<String> {
+    let mut files: Vec<String> = merge_plan(root, branch)
+        .changed
+        .into_iter()
+        .filter(|p| !is_ephemeral(p) && !is_runtime_state_path(p))
+        .collect();
+    files.truncate(200);
+    files
+}
+
+/// 合并成功后补齐任务的改动文件清单：已有记录优先，为空时用分支差异回填
+pub fn record_task_changed_files(task: &mut Task, files: Vec<String>) {
+    if task.changed_files.is_empty() && !files.is_empty() {
+        task.changed_files = files;
+    }
 }
 
 fn append_note(cur: &mut Task, note: &str) {
@@ -546,6 +616,77 @@ mod tests {
         // 非终态任务不清理
         t.status = "review".into();
         assert!(cleanup_terminal_task_worktree(&root, &t).is_none());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&wt_root);
+    }
+
+    #[test]
+    fn pending_worktree_changes_are_committed_before_merge() {
+        use coloop_core::gitops::{branch_merge, cleanup_merged_branch};
+
+        let root = init_repo("pending");
+        let wt_root = root
+            .parent()
+            .unwrap()
+            .join(format!("coloop-maint-pending-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let wt = wt_root.join("t-pending");
+        let wt_s = wt.to_string_lossy().to_string();
+        let branch = "task/general/t-pending";
+        git(&root, &["worktree", "add", "-q", "-b", branch, &wt_s, "main"]);
+
+        // 分支还没有任何提交，Agent 只在 worktree 里写了文件没提交
+        std::fs::write(wt.join("feature.txt"), "from agent\n").unwrap();
+        let mut t = Task {
+            id: "t-pending".into(),
+            title: "合并补提交".into(),
+            status: "review".into(),
+            branch: Some(branch.into()),
+            worktree: Some(wt_s.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            git(&root, &["rev-list", "--count", &format!("main..{branch}")]).trim(),
+            "0"
+        );
+
+        // 合并前补提交：未提交改动落到任务分支，并记录改动文件
+        let note = commit_pending_task_worktree(&root, &mut t, branch)
+            .unwrap()
+            .expect("应补提交未落盘的改动");
+        assert!(note.contains("补提交"), "{note}");
+        assert!(
+            t.changed_files.iter().any(|f| f == "feature.txt"),
+            "{:?}",
+            t.changed_files
+        );
+        assert_eq!(
+            git(&root, &["show", &format!("{branch}:feature.txt")]).trim(),
+            "from agent"
+        );
+        assert_eq!(
+            branch_changed_files(&root, branch),
+            vec!["feature.txt".to_string()]
+        );
+
+        // 再调用一次不会产生新提交
+        let before = git(&root, &["rev-parse", branch]);
+        assert!(commit_pending_task_worktree(&root, &mut t, branch)
+            .unwrap()
+            .is_none());
+        assert_eq!(git(&root, &["rev-parse", branch]), before);
+
+        // 合并后主分支拿到改动，清理 worktree 与分支
+        branch_merge(&root, branch, "merge pending").unwrap();
+        assert_eq!(
+            git(&root, &["show", "main:feature.txt"]).trim(),
+            "from agent"
+        );
+        let note = cleanup_merged_branch(&root, branch);
+        assert!(note.contains("已移除 worktree"), "{note}");
+        assert!(!wt.exists());
+        assert!(!branch_exists(&root, branch));
+
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&wt_root);
     }

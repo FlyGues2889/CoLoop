@@ -2687,6 +2687,12 @@ async fn task_merge(
         if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, &t) {
             return Err(reason.into());
         }
+        // worktree 里未提交的改动先落到任务分支：否则分支领先 0 提交会被当作「已合并」，
+        // 随后清理 worktree 时强制移除，改动全部丢失。补提交后再做测试门禁校验（HEAD 变了门禁需重跑）
+        let pending_note = gitmaint::commit_pending_task_worktree(&root_p, &mut t, &branch)?;
+        if pending_note.is_some() {
+            let _ = task::upsert_task(&root_p, &t);
+        }
         // 测试门禁：未配置时须前端确认（allow_unconfigured_gate）后才放行；已配置时未运行、未通过或过期一律拒绝
         if let Some(reason) =
             taskmeta::gate_block_reason(&root_p, &t, &branch, opt.allow_unconfigured_gate)
@@ -2694,6 +2700,11 @@ async fn task_merge(
             return Err(reason.into());
         }
         let skipped_gate = !gate::load_config(&root_p).is_configured();
+        let branch_files = if t.changed_files.is_empty() {
+            gitmaint::branch_changed_files(&root_p, &branch)
+        } else {
+            Vec::new()
+        };
 
         // 合并前先把 CoLoop 自己的状态文件提交掉
         let _left = commit_state_files(&root_p, &t.id)?;
@@ -2711,6 +2722,10 @@ async fn task_merge(
         if skipped_gate {
             m.message = format!("{}（测试门禁未配置，已确认跳过）", m.message);
         }
+        if let Some(n) = pending_note {
+            m.message = format!("{n}；{}", m.message);
+        }
+        gitmaint::record_task_changed_files(&mut t, branch_files);
         t.status = "merged".to_string();
         t.worktree = None;
         t.note = Some(m.message.clone());
@@ -2795,6 +2810,16 @@ async fn branch_merge_plan(root: String, branch: String) -> Result<serde_json::V
         if current_branch(&root_p) == branch {
             return Err("不能合并当前所在分支".to_string());
         }
+        // 任务分支：先把 worktree 中未提交的改动补提交到分支，让计划里的领先数、改动与冲突预检
+        // 和实际合并保持一致；冲突解决中或任务执行中不补提交，避免把半成品提前落盘
+        if let Some(mut task) = task_of_branch(&root_p, &branch) {
+            let meta = taskmeta::get(&root_p, &task.id);
+            if meta.merge_state.is_none() && task.status != "running" {
+                if gitmaint::commit_pending_task_worktree(&root_p, &mut task, &branch)?.is_some() {
+                    let _ = task::upsert_task(&root_p, &task);
+                }
+            }
+        }
         let _ = commit_state_files(&root_p, &branch)?;
         let plan = merge_plan(&root_p, &branch);
         Ok(serde_json::json!(plan))
@@ -2821,7 +2846,7 @@ async fn branch_merge_run(
         if !is_git_repo(&root_p) {
             return Err("当前项目不是 Git 仓库".to_string().into());
         }
-        let branch_task = task_of_branch(&root_p, &branch);
+        let mut branch_task = task_of_branch(&root_p, &branch);
         if let Some(task) = &branch_task {
             // 任务执行中（含解决冲突）不允许合并半成品
             if task.status == "running" || running.lock().unwrap().contains_key(&task.id) {
@@ -2835,6 +2860,20 @@ async fn branch_merge_run(
             if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, task) {
                 return Err(reason.into());
             }
+        }
+        // 合并前兜底：任务 worktree 里未提交的改动先落到任务分支（补提交后再校验测试门禁）
+        let mut pending_note: Option<String> = None;
+        let mut branch_files: Vec<String> = Vec::new();
+        if let Some(task) = branch_task.as_mut() {
+            if let Some(note) = gitmaint::commit_pending_task_worktree(&root_p, task, &branch)? {
+                let _ = task::upsert_task(&root_p, task);
+                pending_note = Some(note);
+            }
+            if task.changed_files.is_empty() {
+                branch_files = gitmaint::branch_changed_files(&root_p, &branch);
+            }
+        }
+        if let Some(task) = &branch_task {
             // 测试门禁：未配置时须前端确认（allow_unconfigured_gate）后才放行；已配置时未运行、未通过或过期一律拒绝
             if let Some(reason) = taskmeta::gate_block_reason(
                 &root_p,
@@ -2863,10 +2902,14 @@ async fn branch_merge_run(
         if skipped_gate {
             m.message = format!("{}（测试门禁未配置，已确认跳过）", m.message);
         }
+        if let Some(n) = pending_note {
+            m.message = format!("{n}；{}", m.message);
+        }
 
         let mut t = branch_task;
         let mut cascaded = Vec::new();
         if let Some(task) = t.as_mut() {
+            gitmaint::record_task_changed_files(task, branch_files);
             task.status = "merged".to_string();
             task.worktree = None;
             task.note = Some(m.message.clone());

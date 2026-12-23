@@ -908,6 +908,33 @@ pub fn branch_merge(root: &Path, branch: &str, message: &str) -> Result<MergeRes
             "当前在 {cur}，请先切回主分支 {main} 再合并"
         ));
     }
+    // 分支挂载的 worktree 里还有未提交改动时拒绝合并：后续清理会强制移除 worktree，
+    // 不拦下来这些改动就会被静默丢弃（尤其是分支领先 0 个提交时会被当作「已合并」）。
+    if let Some(wt) = worktree_of(&root, branch).filter(|p| p.is_dir()) {
+        if has_unmerged_conflicts(&wt) {
+            let un = unmerged_paths(&wt);
+            return Err(format!(
+                "分支 {branch} 的 worktree 仍有未解决冲突，未合并：{}",
+                if un.is_empty() {
+                    "请先解决冲突并提交".to_string()
+                } else {
+                    un.join("、")
+                }
+            ));
+        }
+        let pending = dirty_entries(&wt);
+        if !pending.is_empty() {
+            let mut names: Vec<String> =
+                pending.iter().take(5).map(|e| e.path.clone()).collect();
+            if pending.len() > names.len() {
+                names.push(format!("等 {} 个文件", pending.len()));
+            }
+            return Err(format!(
+                "分支 {branch} 的 worktree 仍有未提交改动，未合并：{}；请先提交改动再合并",
+                names.join("、")
+            ));
+        }
+    }
     let overlap = merge_overlap(&root, &main, branch);
     if !overlap.is_empty() {
         return Err(format!(
@@ -997,6 +1024,28 @@ pub fn cleanup_task_worktree(root: &Path, branch: &str, worktree: &Path) -> Stri
         .or_else(|| worktree_of(&root, branch));
 
     if let Some(wt) = &target {
+        // 兜底：worktree 里还有未提交改动或未解决冲突时绝不强制移除，也不删分支
+        if wt.is_dir() {
+            if has_unmerged_conflicts(wt) {
+                return format!(
+                    "未能清理 worktree {}：仍有未解决冲突，已保留 worktree 与分支 {branch}",
+                    wt.display()
+                );
+            }
+            let pending = dirty_entries(wt);
+            if !pending.is_empty() {
+                let mut names: Vec<String> =
+                    pending.iter().take(5).map(|e| e.path.clone()).collect();
+                if pending.len() > names.len() {
+                    names.push(format!("等 {} 个文件", pending.len()));
+                }
+                return format!(
+                    "未能清理 worktree {}：仍有未提交改动（{}），已保留 worktree 与分支 {branch}",
+                    wt.display(),
+                    names.join("、")
+                );
+            }
+        }
         // 先摘掉 node_modules 联接，git 递归删除 worktree 时不会进入主仓库的依赖目录
         let _ = remove_dir_link(&wt.join("node_modules"));
         let wt_s = path_string(wt);
@@ -2564,6 +2613,62 @@ mod tests {
         assert!(delete_branch(&repo, "main", true).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dirty_worktree_is_never_merged_or_discarded() {
+        let repo = init_repo("gitops-dirty-wt");
+        let wt_root = repo.parent().unwrap().join("wt");
+        let _ = std::fs::remove_dir_all(&wt_root);
+
+        // 场景 1：分支领先 0 个提交，worktree 里只有未提交改动（线上事故路径）
+        let (branch, wt) = ensure_task_worktree(&repo, Some("docs"), "t-dirty", &wt_root).unwrap();
+        std::fs::write(wt.join("docs/new.md"), "pending work\n").unwrap();
+        assert_eq!(branch_ahead(&repo, &branch), 0);
+
+        // 不能报「已包含在 main 中」放行，必须拒绝
+        let err = branch_merge(&repo, &branch, "").unwrap_err();
+        assert!(err.contains("未提交改动"), "err: {err}");
+        assert!(wt.join("docs/new.md").exists());
+
+        // 清理必须保留 worktree 与分支，文件不能被强制删除
+        let note = cleanup_task_worktree(&repo, &branch, &wt);
+        assert!(note.contains("已保留"), "note: {note}");
+        assert!(wt.exists(), "有未提交改动的 worktree 不应被移除");
+        assert!(wt.join("docs/new.md").exists());
+        assert!(branch_exists(&repo, &branch));
+
+        // 先补提交再合并清理：改动进入主分支且不丢
+        let c = commit_task_worktree(&repo, &wt, &branch, "task dirty pending").unwrap();
+        assert!(c.committed);
+        assert_eq!(c.ahead, 1);
+        assert!(c.files.iter().any(|f| f == "docs/new.md"), "{:?}", c.files);
+        branch_merge(&repo, &branch, "merge dirty").unwrap();
+        assert_eq!(
+            read_text(repo.join("docs/new.md")),
+            "pending work\n"
+        );
+        let note = cleanup_task_worktree(&repo, &branch, &wt);
+        assert!(note.contains("已移除 worktree"), "note: {note}");
+        assert!(!wt.exists());
+        assert!(!branch_exists(&repo, &branch));
+
+        // 场景 2：分支已有提交，worktree 里还有后续未提交改动 → 同样拒绝合并与清理
+        let (branch2, wt2) =
+            ensure_task_worktree(&repo, Some("docs"), "t-dirty2", &wt_root).unwrap();
+        std::fs::write(wt2.join("docs/a.md"), "committed part\n").unwrap();
+        commit_task_worktree(&repo, &wt2, &branch2, "task part").unwrap();
+        std::fs::write(wt2.join("docs/b.md"), "uncommitted part\n").unwrap();
+        assert!(branch_ahead(&repo, &branch2) >= 1);
+        let err = branch_merge(&repo, &branch2, "").unwrap_err();
+        assert!(err.contains("未提交改动"), "err: {err}");
+        let note = cleanup_task_worktree(&repo, &branch2, &wt2);
+        assert!(note.contains("已保留"), "note: {note}");
+        assert!(wt2.join("docs/b.md").exists());
+        assert!(branch_exists(&repo, &branch2));
+
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 
     // ---------- 脏文件 / 合并计划 / 冲突解决 辅助 ----------
