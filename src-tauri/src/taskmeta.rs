@@ -185,37 +185,47 @@ pub fn effective_category(task_title: &str, meta_category: &str) -> Option<Strin
     }
 }
 
-/// 标题整理：空标题 / 仍是预设分类 / 「未命名任务」时，用任务说明摘要作标题
-pub fn clean_title(title: &str, goal: &str, category: &str) -> String {
+/// 标题整理：空标题 / 仍是预设分类 / 「未命名任务」一律保留为空，展示时回退为「分类#ID」
+pub fn clean_title(title: &str, _goal: &str, _category: &str) -> String {
     let t = title.trim();
-    if !t.is_empty() && t != "未命名任务" && !LEGACY_CATEGORIES.contains(&t) {
-        return t.to_string();
+    if t.is_empty() || t == "未命名任务" || LEGACY_CATEGORIES.contains(&t) {
+        String::new()
+    } else {
+        t.to_string()
     }
-    let s = goal_summary(goal, 30);
-    if !s.is_empty() {
-        return s;
-    }
-    if !t.is_empty() {
-        return t.to_string();
-    }
-    if !category.trim().is_empty() {
-        return category.trim().to_string();
-    }
-    "未命名任务".to_string()
 }
 
-/// 通知等场景用的展示标题
+/// 通知等场景用的展示标题（无元数据时用标题里携带的分类）
 pub fn display_title(task: &Task) -> String {
-    clean_title(&task.title, &task.goal, "")
+    let title = clean_title(&task.title, &task.goal, "");
+    if !title.is_empty() {
+        return title;
+    }
+    let cat = effective_category(&task.title, "").unwrap_or_default();
+    let cat = if cat.is_empty() { "任务".to_string() } else { cat };
+    format!("{}#{}", cat, task.id)
+}
+
+/// 带分类元数据的展示标题：标题留空时显示「分类#ID」
+pub fn display_title_with(task: &Task, meta: &TaskMeta) -> String {
+    let title = clean_title(&task.title, &task.goal, "");
+    if !title.is_empty() {
+        return title;
+    }
+    let cat = effective_category(&task.title, &meta.category).unwrap_or_default();
+    let cat = if cat.is_empty() { "任务".to_string() } else { cat };
+    format!("{}#{}", cat, task.id)
 }
 
 /// 给前端的任务 JSON：合并扩展字段并统一展示标题
 pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
     let category = effective_category(&task.title, &meta.category).unwrap_or_default();
     let title = clean_title(&task.title, &task.goal, &category);
+    let display = display_title_with(task, meta);
     let mut v = serde_json::to_value(task).unwrap_or(Value::Null);
     if let Some(o) = v.as_object_mut() {
         o.insert("title".into(), json!(title));
+        o.insert("display_title".into(), json!(display));
         o.insert("category".into(), json!(category));
         o.insert("archived".into(), json!(meta.archived));
         o.insert("archived_at".into(), json!(meta.archived_at));
@@ -286,8 +296,8 @@ pub fn refs_block_reason(tasks: &[Task], task: &Task) -> Option<String> {
         return None;
     }
     let mut pending: Vec<String> = Vec::new();
-    for rid in &task.refs {
-        match tasks.iter().find(|t| &t.id == rid) {
+    for rid in task::normalize_refs(&task.refs, Some(&task.id)) {
+        match tasks.iter().find(|t| t.id == rid) {
             Some(r) if task::is_done_status(&r.status) => {}
             Some(r) => pending.push(format!(
                 "{}「{}」（{}）",
@@ -315,6 +325,7 @@ mod tests {
     #[test]
     fn legacy_category_title_is_split() {
         let t = Task {
+            id: "t-1".into(),
             title: "优化".into(),
             goal: "把列表按钮改短，并补充搜索与排序\n第二行".into(),
             ..Default::default()
@@ -322,19 +333,23 @@ mod tests {
         let meta = TaskMeta::default();
         let v = enrich_task_with(&t, &meta);
         assert_eq!(v["category"], "优化");
-        assert_eq!(v["title"], "把列表按钮改短，并补充搜索与排序 第二行");
+        assert_eq!(v["title"], "");
+        assert_eq!(v["display_title"], "优化#t-1");
         assert_eq!(v["archived"], false);
 
         let t2 = Task {
+            id: "t-2".into(),
             title: "增加功能".into(),
             goal: "加一个导出按钮".into(),
             ..Default::default()
         };
         let v2 = enrich_task_with(&t2, &meta);
         assert_eq!(v2["category"], "新增");
-        assert_eq!(v2["title"], "加一个导出按钮");
+        assert_eq!(v2["title"], "");
+        assert_eq!(v2["display_title"], "新增#t-2");
 
         let t3 = Task {
+            id: "t-3".into(),
             title: "检查文档".into(),
             goal: "看一下 README".into(),
             ..Default::default()
@@ -342,6 +357,18 @@ mod tests {
         let v3 = enrich_task_with(&t3, &meta);
         assert_eq!(v3["category"], "");
         assert_eq!(v3["title"], "检查文档");
+
+        let mut meta4 = TaskMeta::default();
+        meta4.category = "修复".into();
+        let t4 = Task {
+            id: "t-4".into(),
+            title: "".into(),
+            goal: "修一下".into(),
+            ..Default::default()
+        };
+        let v4 = enrich_task_with(&t4, &meta4);
+        assert_eq!(v4["title"], "");
+        assert_eq!(v4["display_title"], "修复#t-4");
     }
 
     #[test]
@@ -362,8 +389,8 @@ mod tests {
         remove(&root, "t-1").unwrap();
         assert_eq!(get(&root, "t-1"), TaskMeta::default());
 
-        assert_eq!(clean_title("", "做点什么", "优化"), "做点什么");
-        assert_eq!(clean_title("优化", "", "优化"), "优化");
+        assert_eq!(clean_title("", "做点什么", "优化"), "");
+        assert_eq!(clean_title("优化", "", "优化"), "");
         assert_eq!(clean_title("  修好登录页 ", "goal", ""), "修好登录页");
         let _ = std::fs::remove_dir_all(&root);
     }

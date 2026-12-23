@@ -293,6 +293,7 @@ function emptyDiffText() {
                 :title="f.path"
                 @click="pickFile(f)"
               >
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
                 <span class="cg-file-line">
                   <span class="cg-status mono" :class="'st-' + statusKey(f.status)">{{ statusLetter(f.status) }}</span>
                   <span class="mono cg-file-path">{{ f.path }}</span>

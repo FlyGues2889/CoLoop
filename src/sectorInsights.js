@@ -3,7 +3,7 @@
 export const STALE_SECS = 14 * 86400;
 
 export const FOCUS_FILTERS = [
-  { id: "running", label: "执行中", icon: "progress_activity" },
+  { id: "running", label: "执行中", icon: "hourglass_top" },
   { id: "review", label: "待审查", icon: "rate_review" },
   { id: "dirty", label: "有未提交", icon: "edit_note" },
   { id: "conflict", label: "有冲突", icon: "merge_type" },
