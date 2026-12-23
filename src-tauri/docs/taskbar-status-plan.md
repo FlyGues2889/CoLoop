@@ -1,6 +1,6 @@
 # Coloop 任务栏状态方案（Windows）
 
-结论：首期做「任务栏进度条 + 覆盖图标（数字角标）+ 窗口标题前缀」，并把现有 `FlashWindowEx` 收口到同一个通知入口；托盘提示等确定要不要常驻托盘图标后再做；缩略图工具栏按钮成本高、对状态展示帮助小，暂不做。Windows 没有原生数字角标，数字只能画进覆盖图标。
+结论：首期做「任务栏进度条 + 覆盖图标（纯数字角标）」，窗口标题始终固定为 `CoLoop`，并把现有 `FlashWindowEx` 收口到同一个通知入口；托盘提示等确定要不要常驻托盘图标后再做；缩略图工具栏按钮成本高、对状态展示帮助小，暂不做。Windows 没有原生数字角标，数字只能画进覆盖图标。
 
 已验证的代码事实（基于当前工作区，Tauri 2.13.1 / windows 0.62.2）：
 
@@ -22,16 +22,16 @@
 ### 1.2 覆盖图标（数字角标）
 
 - 触发条件：窗口不在前台且存在需要用户处理或查看的状态，按第 3 节取最高优先级类别；数量取该类别条目数，1–9 直接显示数字，超过 9 显示 `9+`。
-- 用户看到的效果：任务栏应用图标右下角出现彩色小角标：琥珀色 `!N` 表等待确认，红色 `×N` 表失败，绿色 `✓N` 表完成待审，蓝色 `•N` 表仅剩未读通知。用户切回主窗口后清除（未解决的等待确认在下次窗口失焦时重新出现）。
-- API / Tauri 能力：`WebviewWindow::set_overlay_icon(Some(Image))` / `set_overlay_icon(None)`（`#[cfg(target_os = "windows")]`，无需额外 feature）。tao 内部调 `ITaskbarList::SetOverlayIcon(hwnd, hicon, None)`，`Image` 由 `CreateIconIndirect` 转成 `HICON`。角标用 `Image::new_owned(rgba, w, h)` 在 Rust 里直接栅格化（内置 3×5 点阵数字 + 圆角底色/描边），不新增图片依赖。
+- 用户看到的效果：任务栏应用图标角落出现 primary 底色（`#356385`）的实心圆形角标，只显示白色纯数字（1–9 直接显示，超过 9 显示 `9+`），不再按状态区分颜色，也没有白色描边或状态符号。用户切回主窗口后清除（未解决的等待确认在下次窗口失焦时重新出现）。
+- API / Tauri 能力：`WebviewWindow::set_overlay_icon(Some(Image))` / `set_overlay_icon(None)`（`#[cfg(target_os = "windows")]`，无需额外 feature）。tao 内部调 `ITaskbarList::SetOverlayIcon(hwnd, hicon, None)`，`Image` 由 `CreateIconIndirect` 转成 `HICON`。角标用 `Image::new_owned(rgba, w, h)` 在 Rust 里直接栅格化（内置 3×5 点阵数字 + primary 实心圆底，无描边），不新增图片依赖。
 - 版本与限制：`SetOverlayIcon` 需要 `ITaskbarList3`，Windows 7+；Win10/Win11 支持。Windows 桌面应用没有原生数字角标接口，必须自绘位图。覆盖图标按系统小图标尺寸显示（100% 缩放为 16×16），高 DPI 下需按当前 DPI 选 16/20/24/32 px 缓冲区，否则会发糊。覆盖图标在 Explorer 重启后丢失，Tauri/tao 没有 `TaskbarCreated` 通知封装，需要在窗口重新获得焦点或下一次状态刷新时重设（必要时轮询或注册消息）。Win11「从不合并」任务栏模式下角标会画在图标上，尺寸更小，需实机核对。
 
-### 1.3 窗口标题前缀
+### 1.3 窗口标题（固定 `CoLoop`）
 
-- 触发条件：窗口不在前台且存在任意活动状态时，把摘要写进窗口标题；无状态或回到前台时恢复 `CoLoop`。
-- 用户看到的效果：任务栏悬停提示、Alt+Tab、任务视图、任务管理器里看到 `CoLoop · 待确认 2 · 失败 1 · 运行中 1` 这类摘要；应用内自绘标题栏不变。
+- 触发条件：无。窗口标题始终固定为 `CoLoop`，不随后台状态变化，状态由进度条与覆盖图标表达。
+- 用户看到的效果：任务栏悬停提示、Alt+Tab、任务视图、任务管理器里始终看到 `CoLoop`。
 - API / Tauri 能力：`WebviewWindow::set_title(&str)`（内部 `SetWindowTextW`）。
-- 版本与限制：全 Windows 版本可用，零额外依赖。`decorations: false` 下系统标题不可见，只出现在上述系统界面；标题过长会被任务栏截断，控制在约 40 个字符内。这是覆盖图标之外的低成本兜底通道，也用来保证被覆盖图标压住的低优先级状态仍然可见。
+- 版本与限制：全 Windows 版本可用，零额外依赖。`decorations: false` 下系统标题不可见，只出现在上述系统界面；标题过长会被任务栏截断，控制在约 40 个字符内。标题不再拼接状态摘要，因此不存在标题过长被截断的问题；被覆盖图标压住的低优先级状态仅保留在内存模型中。
 
 ### 1.4 托盘提示（托盘图标）
 
@@ -92,21 +92,21 @@ flashing: bool
 
 | 优先级 | 状态 | 覆盖图标（单值渠道） | 标题前缀 / 托盘提示（全量渠道） |
 | --- | --- | --- | --- |
-| P0 | 等待确认 | 琥珀 `!N` | 第一段 `待确认 N` |
-| P1 | 失败 | 红色 `×N` | 第二段 `失败 N` |
-| P2 | 完成待审 | 绿色 `✓N` | 第三段 `完成 N` |
-| P3 | 未读通知 | 蓝色 `•N`，仅当 P0–P2 都没有时显示 | 第四段 `未读 N` |
-| P4 | 运行中 | 不占覆盖图标；独立占进度条 | 最后一段 `运行中 N` |
+| P0 | 等待确认 | primary 纯数字 `N` | 不再输出标题摘要 |
+| P1 | 失败 | primary 纯数字 `N` | — |
+| P2 | 完成待审 | primary 纯数字 `N` | — |
+| P3 | 未读通知 | primary 纯数字 `N`，仅当 P0–P2 都没有时显示 | — |
+| P4 | 运行中 | 不占覆盖图标；独立占进度条 | — |
 
 覆盖规则（保证低优先级不丢）：
 
-1. 覆盖图标是单值渠道：取当前非前台状态下最高优先级且有内容的类别渲染；该类别的条目数作为数字。被压住的类别不从模型删除，标题前缀和托盘提示始终列出所有活动类别。
+1. 覆盖图标是单值渠道：取当前非前台状态下最高优先级且有内容的类别渲染；该类别的条目数作为数字。被压住的类别不从模型删除。
 2. 进度条是独立渠道：只由 `running` 决定，覆盖图标切 P0/P1/P2 或清空都不影响进度条；反过来进度条隐藏也不改覆盖图标。
 3. 每个集合只由自己的来源增删：`RunningGuard::drop` 移除 running，`PermGate` 移除/状态离开移除 confirm，`Focused(true)` 清空 `unread` / `unseen_failed` / `unseen_done`；高优先级状态到达绝不清理低优先级集合。
-4. 窗口回到前台（`Focused(true)`）：停止闪烁，清空未读类集合（`unread`、`unseen_failed`、`unseen_done`），覆盖图标清空、标题恢复 `CoLoop`、托盘提示恢复空闲文案；`confirm` 和 `running` 保留——用户只是把窗口切下去但没处理审批时，下次失焦覆盖图标会重新显示待确认。
+4. 窗口回到前台（`Focused(true)`）：停止闪烁，清空未读类集合（`unread`、`unseen_failed`、`unseen_done`），覆盖图标清空、标题保持 `CoLoop`；`confirm` 和 `running` 保留——用户只是把窗口切下去但没处理审批时，下次失焦覆盖图标会重新显示待确认。
 5. 前台期间产生的新通知只弹 Toast，不进入未读/失败/完成集合、不闪任务栏；已在处理的审批/执行仍在模型里，失焦时自然出现在任务栏。
 6. 同一时刻只有一个 `refresh()` 在改 UI 渠道；锁内只拷贝快照，释放锁后再调 `set_overlay_icon` / `set_progress_bar` / `set_title` / `set_tooltip`，避免与 `gate` / `running` 锁交叉。渲染结果与上次快照一致时跳过系统调用；短时间多条事件合并到同一个刷新任务（约 50ms）。
-7. 组合示例：运行中 + 待确认 → 进度条滚动 + 琥珀 `!1`，标题 `CoLoop · 待确认 1 · 运行中 1`；待确认解决后自动恢复剩余状态。待确认 + 失败 + 运行中 → 显示琥珀 `!2`，标题同时含 `失败 1` 和 `运行中 1`；待确认清空后覆盖图标立即换成红色 `×1`，不会丢。
+7. 组合示例：运行中 + 待确认 → 进度条滚动 + primary 数字 `1`，标题仍是 `CoLoop`；待确认解决后自动恢复剩余状态。待确认 + 失败 + 运行中 → 显示 primary 数字 `2`；待确认清空后覆盖图标立即换成失败类别的数字 `1`，不会丢。
 
 ## 4. 与 FlashWindowEx / Toast 的衔接，避免重复提醒
 
@@ -176,7 +176,7 @@ flashing: bool
 
 ## 9. 实现记录（首期已落地）
 
-- `src-tauri/src/taskbar.rs`：新增 `TaskbarCenter`（`running` / `confirm` / `unseen_failed` / `unseen_done` / `unread` 独立集合）、覆盖图标 32×32 RGBA 绘制（琥珀 `!`、红 `×`、绿 `✓`、蓝 `•` + 数字，超过 9 显示 `9+`）、标题 `CoLoop · 待确认 N · 失败 N · 完成 N · 未读 N · 运行中 N`、统一 `notify()`（Toast + 后台状态记录 + 单轮 `FlashWindowEx` 去重）；附 4 条归约与绘制单测。
+- `src-tauri/src/taskbar.rs`：新增 `TaskbarCenter`（`running` / `confirm` / `unseen_failed` / `unseen_done` / `unread` 独立集合）、覆盖图标 32×32 RGBA 绘制（统一 primary `#356385` 实心圆底 + 白色纯数字，无描边与状态符号，超过 9 显示 `9+`）、窗口标题固定 `CoLoop`、统一 `notify()`（Toast + 后台状态记录 + 单轮 `FlashWindowEx` 去重）；附归约与绘制单测。
 - `src-tauri/src/sysnotify.rs`：拆为 `show_toast` 与 `flash(hwnd) -> bool` / `stop_flash(hwnd)`，`show()` 不再隐式闪任务栏。
 - `src-tauri/src/lib.rs`：`AppState` 接入 `taskbar` 与 `maintained`；`RunningGuard` 托管运行中进度；权限 / 提问 / 额外范围挂起用 `ConfirmGuard` 自动增删待确认；`task_propose` / `task_approve` / `task_upsert` / `task_delete` / `task_mark_complete` / `task_merge` / 分支操作 / 知识候选项等维护待确认；`app_ready` 与 `WindowEvent::Focused` 驱动前台切换、清未读、停闪。
 - 延迟修复（后端）：`task_dispatch_impl` 在 Agent 返回后先落盘最终状态并立即 `running_remove` + `task-changed` + 通知，再做主分支同步 / AI 验收 / 知识库收尾；`task-changed` 事件覆盖新建、更新、运行、完成、删除、归档、合并、终止等路径；`tasks_list` / `task_upsert` / `task_delete` / `task_approve` / `task_archive*` / `task_delete_many` / `task_mark_complete` 改 async + `spawn_blocking`，`scan_project` 移出主线程；`project_open` 的回收孤立任务 / 清理 worktree 等重维护每个项目根每进程只做一次。

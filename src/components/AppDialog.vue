@@ -4,7 +4,7 @@ const openDialogStack = [];
 </script>
 
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 /* m3e-dialog 的 open 属性只做状态标记，真正的开合要走 show() / hide()。
    这里把外部的 v-model:open 翻译成命令式调用，并把组件自己的关闭（ESC、遮罩、关闭按钮）回传出去。 */
@@ -24,6 +24,17 @@ const props = defineProps({
 
 const emit = defineEmits(["update:open", "close"]);
 const dlg = ref(null);
+const headerEl = ref(null);
+const actionsEl = ref(null);
+/* 头部（含标题、步骤条、说明）与底部操作区会随内容或窗口宽度换行变高，
+   实测两端高度后再扣减，正文固定高度才不会溢出到滚动容器外 */
+const headerH = ref(0);
+const actionsH = ref(0);
+let chromeObserver = null;
+function measureChrome() {
+  headerH.value = headerEl.value?.offsetHeight || 0;
+  actionsH.value = actionsEl.value?.offsetHeight || 0;
+}
 
 /* 宽度和高度都不允许超过窗口：任何窗口尺寸下弹窗四周都留出至少 24px 边距 */
 const style = computed(() => {
@@ -36,8 +47,12 @@ const style = computed(() => {
   if (props.width) s["--m3e-dialog-min-width"] = `min(${props.width}, ${vw})`;
   else if (props.minWidth) s["--m3e-dialog-min-width"] = `min(${props.minWidth}, ${vw})`;
   if (props.height) {
-    /* 头部 80px + 底部操作区 88px（实测固定值），剩余高度交由正文区固定占用 */
-    s["--app-dialog-content-height"] = `max(120px, calc(min(${props.height}, ${vh}) - 168px))`;
+    /* 头部与底部操作区按实测高度扣减（另加 m3e 外层 padding：头部 24+16，操作区 24*2），
+       剩余高度交由正文区固定占用 */
+    const headerPad = headerEl.value ? 40 : 0;
+    const actionsPad = actionsEl.value ? 48 : 0;
+    const chrome = headerH.value + actionsH.value + headerPad + actionsPad;
+    s["--app-dialog-content-height"] = `max(120px, calc(min(${props.height}, ${vh}) - ${chrome}px))`;
   }
   return s;
 });
@@ -132,12 +147,27 @@ onMounted(() => {
   apply(props.open);
   if (props.open) stackPush();
   document.addEventListener("keydown", onDocKeydown);
+  nextTick(measureChrome);
+  if (typeof ResizeObserver !== "undefined") {
+    chromeObserver = new ResizeObserver(measureChrome);
+    if (headerEl.value) chromeObserver.observe(headerEl.value);
+    if (actionsEl.value) chromeObserver.observe(actionsEl.value);
+  }
 });
 
 onBeforeUnmount(() => {
   stackRemove();
   document.removeEventListener("keydown", onDocKeydown);
+  if (chromeObserver) {
+    chromeObserver.disconnect();
+    chromeObserver = null;
+  }
 });
+
+watch(
+  () => [props.open, props.height],
+  () => nextTick(measureChrome)
+);
 
 watch(() => props.open, (open) => {
   syncStack(open);
@@ -159,11 +189,11 @@ function onClosed() {
     :disableClose="disableClose"
     @closed="onClosed"
   >
-    <div v-if="$slots.header" slot="header" class="dlg-header"><slot name="header" /></div>
+    <div v-if="$slots.header" ref="headerEl" slot="header" class="dlg-header"><slot name="header" /></div>
     <div class="dlg-scroll" :class="{ 'is-fixed-height': !!height }">
       <slot />
     </div>
-    <div v-if="$slots.actions" slot="actions" class="dlg-actions"><slot name="actions" /></div>
+    <div v-if="$slots.actions" ref="actionsEl" slot="actions" class="dlg-actions"><slot name="actions" /></div>
   </m3e-dialog>
 </template>
 

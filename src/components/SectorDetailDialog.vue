@@ -73,13 +73,12 @@ function saveCharter() {
   emit("save-charter", { ...charter.value });
 }
 
-/* ---- 名称 / 图标 / 颜色 / 置顶 ---- */
-const meta = ref({ name: "", icon: "", color: "", pinned: false });
+/* ---- 名称 / 图标 / 置顶 ---- */
+const meta = ref({ name: "", icon: "", pinned: false });
 function resetMeta() {
   meta.value = {
     name: props.sector?.name || "",
     icon: props.sector?.icon || "",
-    color: props.sector?.color || "",
     pinned: !!props.sector?.pinned,
   };
 }
@@ -382,15 +381,6 @@ function size(b) {
                   :value="meta.icon"
                   @input="meta.icon = $event.target.value"
                 ></m3e-text-field>
-                <m3e-form-field class="field short" variant="outlined">
-                  <label slot="label" for="sector-color-input">颜色</label>
-                  <input
-                    id="sector-color-input"
-                    v-model="meta.color"
-                    class="inp color-inp"
-                    type="color"
-                  />
-                </m3e-form-field>
               </div>
               <div class="row">
                 <label class="pin-check">
@@ -498,6 +488,7 @@ function size(b) {
 
 .dlg-body > m3e-list {
   flex: none;
+  min-width: 0;
   overflow: visible;
 }
 
@@ -709,7 +700,11 @@ function size(b) {
 }
 
 .meta-grid {
-  grid-template-columns: 1fr 110px 90px;
+  grid-template-columns: minmax(0, 1fr) minmax(96px, 140px);
+}
+
+.meta-grid > * {
+  min-width: 0;
 }
 
 .field {
@@ -717,35 +712,14 @@ function size(b) {
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+  width: 100%;
+  --m3e-form-field-width: 100%;
 }
 
 .field-label {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
-}
-
-.inp {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid var(--outline-variant);
-  border-radius: var(--r-md);
-  background: var(--well);
-  color: var(--on-surface);
-  font: inherit;
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.inp:focus {
-  outline: 2px solid var(--primary);
-  outline-offset: -1px;
-}
-
-.color-inp {
-  height: 36px;
-  padding: 3px;
 }
 
 .row {

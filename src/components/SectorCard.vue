@@ -15,7 +15,6 @@ const props = defineProps({
   live: { type: Object, default: null },
   badges: { type: Array, default: () => [] },
   heat: { type: String, default: "" },
-  accent: { type: String, default: "" },
   related: { type: Number, default: 0 },
   highlight: { type: Boolean, default: false },
   showAgents: { type: Boolean, default: true },
@@ -33,7 +32,6 @@ const style = computed(() => {
   const s = {};
   if (props.width) s.width = Math.round(props.width) + "px";
   if (props.heat) s.background = props.heat;
-  if (props.accent) s.boxShadow = `inset 0 0 0 2px ${props.accent}`;
   return s;
 });
 

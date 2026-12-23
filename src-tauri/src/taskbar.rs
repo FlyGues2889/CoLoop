@@ -2,8 +2,8 @@
 //!
 //! 渠道：
 //! - 任务栏进度条：只要有任务运行中显示不确定进度（Indeterminate），结束后清除；
-//! - 覆盖图标：窗口不在前台时按优先级显示 待确认 > 失败 > 完成 > 未读 的角标与数量；
-//! - 窗口标题前缀：窗口不在前台时输出去重后的全量状态摘要（任务栏悬停 / Alt+Tab 可见）；
+//! - 覆盖图标：窗口不在前台时按优先级显示 待确认 > 失败 > 完成 > 未读 的纯数字角标（统一 primary 底色）；
+//! - 窗口标题：始终固定为 `CoLoop`（不随后台状态变化）；
 //! - FlashWindowEx：新通知到达且后台时最多闪一轮，切回前台停止；状态刷新本身不弹 Toast、不闪烁。
 //!
 //! 所有状态由完整快照重新推导，高优先级状态不会覆盖或清空低优先级集合。
@@ -98,34 +98,11 @@ impl Snapshot {
         // 超过 9 统一画 9+：作为同一渲染键，避免数量继续增长时重复刷图标
         let badge = badge.map(|(k, n)| (k, n.min(10)));
 
-        let mut parts: Vec<String> = Vec::new();
-        if !self.foreground {
-            if !self.confirm.is_empty() {
-                parts.push(format!("待确认 {}", self.confirm.len()));
-            }
-            if !self.unseen_failed.is_empty() {
-                parts.push(format!("失败 {}", self.unseen_failed.len()));
-            }
-            if !self.unseen_done.is_empty() {
-                parts.push(format!("完成 {}", self.unseen_done.len()));
-            }
-            if !self.unread.is_empty() {
-                parts.push(format!("未读 {}", self.unread.len()));
-            }
-            if !self.running.is_empty() {
-                parts.push(format!("运行中 {}", self.running.len()));
-            }
-        }
-        let title = if parts.is_empty() {
-            "CoLoop".to_string()
-        } else {
-            format!("CoLoop · {}", parts.join(" · "))
-        };
-
         Rendered {
             badge,
             progress: !self.running.is_empty(),
-            title,
+            // 任务栏标题保持固定，不再拼接后台状态摘要；状态由进度条与覆盖图标表达
+            title: "CoLoop".to_string(),
         }
     }
 }
@@ -157,7 +134,7 @@ impl TaskbarCenter {
         self.rendered.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// 任务开始执行：进度条出现，标题/状态摘要加「运行中」
+    /// 任务开始执行：进度条出现
     pub fn running_add(&self, app: &AppHandle, task_id: &str) {
         self.lock_state()
             .running
@@ -350,14 +327,10 @@ impl TaskbarCenter {
 
 const BADGE_SIZE: u32 = 32;
 
-fn badge_color(kind: BadgeKind) -> (u8, u8, u8) {
-    match kind {
-        BadgeKind::Confirm => (245, 158, 11), // 琥珀
-        BadgeKind::Failed => (220, 38, 38),   // 红
-        BadgeKind::Done => (22, 163, 74),     // 绿
-        BadgeKind::Unread => (37, 99, 235),   // 蓝
-    }
-}
+/// 主题 primary（m3e-theme seed #3f6e91 生成的 light 方案 primary #356385）。
+/// 所有通知类别统一使用同一底色，不再按类别区分颜色。
+const PRIMARY_RGB: (u8, u8, u8) = (53, 99, 133);
+const ON_PRIMARY_RGB: (u8, u8, u8) = (255, 255, 255);
 
 fn put_px(buf: &mut [u8], x: i32, y: i32, rgb: (u8, u8, u8)) {
     if x < 0 || y < 0 || x >= BADGE_SIZE as i32 || y >= BADGE_SIZE as i32 {
@@ -368,153 +341,6 @@ fn put_px(buf: &mut [u8], x: i32, y: i32, rgb: (u8, u8, u8)) {
     buf[i + 1] = rgb.1;
     buf[i + 2] = rgb.2;
     buf[i + 3] = 255;
-}
-
-fn put_px_blend_white(buf: &mut [u8], x: i32, y: i32, alpha: f32) {
-    if x < 0 || y < 0 || x >= BADGE_SIZE as i32 || y >= BADGE_SIZE as i32 {
-        return;
-    }
-    let i = ((y as u32 * BADGE_SIZE + x as u32) * 4) as usize;
-    let a = alpha.clamp(0.0, 1.0);
-    buf[i] = (buf[i] as f32 * (1.0 - a) + 255.0 * a) as u8;
-    buf[i + 1] = (buf[i + 1] as f32 * (1.0 - a) + 255.0 * a) as u8;
-    buf[i + 2] = (buf[i + 2] as f32 * (1.0 - a) + 255.0 * a) as u8;
-    buf[i + 3] = 255;
-}
-
-/// 在 [x0, x0+w) × [y0, y0+h) 区域用粗线段画符号
-fn draw_segment(
-    buf: &mut [u8],
-    x0: i32,
-    y0: i32,
-    w: i32,
-    h: i32,
-    ax: f32,
-    ay: f32,
-    bx: f32,
-    by: f32,
-    thickness: f32,
-) {
-    let vx = bx - ax;
-    let vy = by - ay;
-    let len2 = (vx * vx + vy * vy).max(1e-6);
-    for yy in 0..h {
-        for xx in 0..w {
-            let px = xx as f32 + 0.5;
-            let py = yy as f32 + 0.5;
-            let t = (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0);
-            let dx = px - (ax + vx * t);
-            let dy = py - (ay + vy * t);
-            let d = (dx * dx + dy * dy).sqrt();
-            if d <= thickness {
-                put_px_blend_white(buf, x0 + xx, y0 + yy, (thickness + 0.7 - d).clamp(0.0, 1.0));
-            }
-        }
-    }
-}
-
-fn draw_symbol(buf: &mut [u8], kind: BadgeKind, x0: i32, y0: i32, size: i32) {
-    match kind {
-        BadgeKind::Confirm => {
-            // 感叹号
-            let t = (size as f32 * 0.12).max(1.2);
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                size as f32 * 0.5,
-                t,
-                size as f32 * 0.5,
-                size as f32 * 0.62,
-                t,
-            );
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                size as f32 * 0.5,
-                size as f32 * 0.88,
-                size as f32 * 0.5,
-                size as f32 * 0.92,
-                t,
-            );
-        }
-        BadgeKind::Failed => {
-            let pad = size as f32 * 0.12;
-            let t = (size as f32 * 0.11).max(1.3);
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                pad,
-                pad,
-                size as f32 - pad,
-                size as f32 - pad,
-                t,
-            );
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                size as f32 - pad,
-                pad,
-                pad,
-                size as f32 - pad,
-                t,
-            );
-        }
-        BadgeKind::Done => {
-            let t = (size as f32 * 0.12).max(1.3);
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                size as f32 * 0.12,
-                size as f32 * 0.55,
-                size as f32 * 0.4,
-                size as f32 * 0.86,
-                t,
-            );
-            draw_segment(
-                buf,
-                x0,
-                y0,
-                size,
-                size,
-                size as f32 * 0.4,
-                size as f32 * 0.86,
-                size as f32 * 0.9,
-                size as f32 * 0.18,
-                t,
-            );
-        }
-        BadgeKind::Unread => {
-            // 未读圆点
-            let cx = x0 as f32 + size as f32 * 0.5;
-            let cy = y0 as f32 + size as f32 * 0.5;
-            let r = size as f32 * 0.32;
-            for yy in 0..size {
-                for xx in 0..size {
-                    let dx = x0 as f32 + xx as f32 + 0.5 - cx;
-                    let dy = y0 as f32 + yy as f32 + 0.5 - cy;
-                    let d = (dx * dx + dy * dy).sqrt();
-                    if d <= r {
-                        put_px_blend_white(buf, x0 + xx, y0 + yy, (r + 0.6 - d).clamp(0.0, 1.0));
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// 3×5 点阵：数字与加号
@@ -544,7 +370,7 @@ fn draw_char(buf: &mut [u8], ch: char, x0: i32, y0: i32, scale: i32) {
             if bits & (1 << (2 - cx)) != 0 {
                 for sy in 0..scale {
                     for sx in 0..scale {
-                        put_px_blend_white(buf, x0 + cx * scale + sx, y0 + ry as i32 * scale + sy, 0.95);
+                        put_px(buf, x0 + cx * scale + sx, y0 + ry as i32 * scale + sy, ON_PRIMARY_RGB);
                     }
                 }
             }
@@ -560,42 +386,36 @@ fn badge_label(count: u32) -> String {
     }
 }
 
-/// 生成覆盖图标：彩色圆底 + 白色描边 + 白色符号与数字（1–9 或 9+）
-fn render_badge(kind: BadgeKind, count: u32) -> Image<'static> {
+/// 生成覆盖图标：primary 实心圆底 + 居中白色纯数字（1–9 或 9+），无描边、无状态符号。
+fn render_badge(_kind: BadgeKind, count: u32) -> Image<'static> {
     let s = BADGE_SIZE as i32;
     let mut buf = vec![0u8; (BADGE_SIZE * BADGE_SIZE * 4) as usize];
-    let color = badge_color(kind);
     let c = s as f32 / 2.0;
-    let outer = c - 0.4;
-    let inner = outer - 2.0;
+    let radius = c - 0.4;
     for y in 0..s {
         for x in 0..s {
             let dx = x as f32 + 0.5 - c;
             let dy = y as f32 + 0.5 - c;
-            let d = (dx * dx + dy * dy).sqrt();
-            if d <= outer {
-                let rgb = if d >= inner { (255, 255, 255) } else { color };
-                put_px(&mut buf, x, y, rgb);
+            if (dx * dx + dy * dy).sqrt() <= radius {
+                put_px(&mut buf, x, y, PRIMARY_RGB);
             }
         }
     }
 
     let label = badge_label(count);
     let chars: Vec<char> = label.chars().collect();
-    if kind == BadgeKind::Unread && chars.len() == 1 && chars[0] == '1' {
-        draw_symbol(&mut buf, kind, 8, 8, 16);
-        return Image::new_owned(buf, BADGE_SIZE, BADGE_SIZE);
-    }
-
     if chars.len() == 1 {
-        // 符号 + 单数字（scale 3）
-        draw_symbol(&mut buf, kind, 3, 10, 12);
-        draw_char(&mut buf, chars[0], 17, 8, 3);
+        // 单数字：3×5 点阵放大 4 倍 → 12×20，居中
+        draw_char(&mut buf, chars[0], (s - 12) / 2, (s - 20) / 2, 4);
     } else {
-        // 符号 + 两位（9+，scale 2）
-        draw_symbol(&mut buf, kind, 1, 11, 11);
-        draw_char(&mut buf, chars[0], 13, 11, 2);
-        draw_char(&mut buf, chars[1], 21, 11, 2);
+        // 9+：两字符按 3 倍缩放（3×5 → 9×15），间距 3，整体居中
+        let width = 9 * chars.len() as i32 + 3 * (chars.len() as i32 - 1);
+        let mut x = (s - width) / 2;
+        let y = (s - 15) / 2;
+        for ch in chars {
+            draw_char(&mut buf, ch, x, y, 3);
+            x += 12;
+        }
     }
     Image::new_owned(buf, BADGE_SIZE, BADGE_SIZE)
 }
@@ -625,16 +445,13 @@ mod tests {
         let r = s.compute();
         assert_eq!(r.badge, Some((BadgeKind::Confirm, 2)));
         assert!(r.progress);
-        assert_eq!(
-            r.title,
-            "CoLoop · 待确认 2 · 失败 1 · 完成 1 · 未读 1 · 运行中 1"
-        );
+        assert_eq!(r.title, "CoLoop");
 
-        // 清空确认后回退到失败，低优先级状态没有丢
+        // 清空确认后回退到失败，低优先级状态没有丢；标题始终保持 CoLoop
         s.confirm.clear();
         let r = s.compute();
         assert_eq!(r.badge, Some((BadgeKind::Failed, 1)));
-        assert_eq!(r.title, "CoLoop · 失败 1 · 完成 1 · 未读 1 · 运行中 1");
+        assert_eq!(r.title, "CoLoop");
 
         s.unseen_failed.clear();
         assert_eq!(s.compute().badge, Some((BadgeKind::Done, 1)));
@@ -686,5 +503,31 @@ mod tests {
                 assert_eq!(img.rgba().len(), (BADGE_SIZE * BADGE_SIZE * 4) as usize);
             }
         }
+    }
+
+    #[test]
+    fn badge_uses_unified_primary_background_without_border() {
+        let pixel = |img: &Image<'_>, x: u32, y: u32| {
+            let i = ((y * BADGE_SIZE + x) * 4) as usize;
+            let b = img.rgba();
+            (b[i], b[i + 1], b[i + 2], b[i + 3])
+        };
+        // 不同通知类别渲染结果完全一致；圆内靠边缘处也是 primary 底色，不再有白色描边
+        let confirm = render_badge(BadgeKind::Confirm, 5);
+        let failed = render_badge(BadgeKind::Failed, 5);
+        let done = render_badge(BadgeKind::Done, 5);
+        let unread = render_badge(BadgeKind::Unread, 5);
+        assert_eq!(confirm.rgba(), failed.rgba());
+        assert_eq!(confirm.rgba(), done.rgba());
+        assert_eq!(confirm.rgba(), unread.rgba());
+
+        let primary = (PRIMARY_RGB.0, PRIMARY_RGB.1, PRIMARY_RGB.2, 255);
+        let white = (ON_PRIMARY_RGB.0, ON_PRIMARY_RGB.1, ON_PRIMARY_RGB.2, 255);
+        // 顶部靠边像素（旧的白色描边区域）现在应为 primary
+        assert_eq!(pixel(&confirm, 16, 3), primary);
+        // 圆心区域是白色数字
+        assert_eq!(pixel(&confirm, 16, 16), white);
+        // 圆外保持透明
+        assert_eq!(pixel(&confirm, 0, 0).3, 0);
     }
 }
