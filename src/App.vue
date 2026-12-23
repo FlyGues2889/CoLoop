@@ -266,10 +266,17 @@ function badgeOf(id) {
   if (id === "branches") return pendingBranches.value.length;
   return 0;
 }
-function badgeTitleOf(id) {
-  if (id === "tasks") return `${badgeOf(id)} 个未完成 / 未合并的任务`;
-  if (id === "branches") return `${badgeOf(id)} 个待处理分支`;
+function badgeDetailOf(id) {
+  if (id === "tasks") {
+    return runningCount.value
+      ? ` 个未完成 / 未合并的任务，其中 ${runningCount.value} 个正在执行`
+      : " 个未完成 / 未合并的任务";
+  }
+  if (id === "branches") return " 个待处理分支";
   return "";
+}
+function badgeTitleOf(id) {
+  return badgeOf(id) ? `${badgeOf(id)}${badgeDetailOf(id)}` : "";
 }
 
 const VIEWS = {
@@ -563,18 +570,14 @@ onUnmounted(() => {
           <m3e-nav-item v-for="t in tabs" :id="`nav-${t.id}`" :key="t.id" :selected="tab === t.id" @click="tab = t.id">
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ t.icon }}</span>
             <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
-            {{ t.label }}
-            <span v-if="t.id === 'tasks' && runningCount" class="nav-run-dot" title="有任务正在执行"
-              aria-hidden="true"></span>
-            <m3e-badge v-if="badgeOf(t.id)" :for="`nav-${t.id}`" :title="badgeTitleOf(t.id)">
-              {{ badgeOf(t.id) }}
-            </m3e-badge>
+            <span class="nav-label">
+              <span>{{ t.label }}</span>
+              <m3e-badge v-if="badgeOf(t.id)" class="nav-badge" :title="badgeTitleOf(t.id)">{{ badgeOf(t.id) }}<span class="sr-only">{{ badgeDetailOf(t.id) }}</span></m3e-badge>
+            </span>
           </m3e-nav-item>
         </m3e-nav-rail>
 
         <div class="rail-bottom">
-          <m3e-divider></m3e-divider>
-          <div class="rail-subhead">配置</div>
           <m3e-nav-rail class="rail-nav" mode="expanded" aria-label="配置">
             <m3e-nav-item v-for="t in bottomTabs" :id="`nav-${t.id}`" :key="t.id" :selected="tab === t.id"
               @click="tab = t.id">
@@ -862,15 +865,38 @@ onUnmounted(() => {
   flex: none;
 }
 
-.nav-run-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 6px;
-  border-radius: 50%;
-  background: var(--tertiary);
-  vertical-align: middle;
-  animation: breathe 1.4s var(--spring-effects) infinite;
+.nav-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 1rem;
+  pointer-events: auto;
+  user-select: none;
+  --m3e-badge-container-color: var(--error);
+  --m3e-badge-color: var(--on-error);
+  --m3e-badge-medium-size: 18px;
+  --m3e-badge-medium-font-size: 11px;
+  --m3e-badge-medium-line-height: 16px;
+  --m3e-badge-medium-font-weight: 600;
+  --m3e-badge-medium-tracking: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 /* 配置入口贴底：由剩余空间的自动外边距顶到侧边栏底部，divider + 小标题与主导航分隔 */

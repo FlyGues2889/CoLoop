@@ -3564,7 +3564,8 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
-  padding-bottom: 14px;
+  padding-bottom: 1rem;
+  margin-bottom:1rem;
 }
 
 .tasks-page.fixed-layout .detail-col {
@@ -3574,8 +3575,6 @@ onUnmounted(() => {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  /* 给右下角 FAB 留出安全区，详情底部按钮不被遮住 */
-  padding-bottom: 88px;
 }
 
 .tasks-page.fixed-layout .detail {
