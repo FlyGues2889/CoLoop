@@ -572,8 +572,7 @@ onUnmounted(() => {
             <span class="material-symbols-rounded-fill" slot="selected-icon" aria-hidden="true">{{ t.icon }}</span>
             <span class="nav-label">
               <span>{{ t.label }}</span>
-              <m3e-badge v-if="badgeOf(t.id)" class="nav-badge" :title="badgeTitleOf(t.id)"><span
-                  v-if="t.id === 'tasks' && runningCount" class="nav-run-dot" aria-hidden="true"></span>{{ badgeOf(t.id) }}<span class="sr-only">{{ badgeDetailOf(t.id) }}</span></m3e-badge>
+              <m3e-badge v-if="badgeOf(t.id)" class="nav-badge" :title="badgeTitleOf(t.id)">{{ badgeOf(t.id) }}<span class="sr-only">{{ badgeDetailOf(t.id) }}</span></m3e-badge>
             </span>
           </m3e-nav-item>
         </m3e-nav-rail>
@@ -875,7 +874,7 @@ onUnmounted(() => {
 .nav-badge {
   display: inline-flex;
   align-items: center;
-  height: 18px;
+  height: 1rem;
   pointer-events: auto;
   user-select: none;
   --m3e-badge-container-color: var(--error);
@@ -886,19 +885,6 @@ onUnmounted(() => {
   --m3e-badge-medium-font-weight: 600;
   --m3e-badge-medium-tracking: 0.02em;
   font-variant-numeric: tabular-nums;
-}
-
-.nav-run-dot {
-  position: relative;
-  top: -1.8px;
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-right: 4px;
-  border-radius: 50%;
-  background: currentColor;
-  vertical-align: middle;
-  animation: breathe 1.4s var(--spring-effects) infinite;
 }
 
 .sr-only {
