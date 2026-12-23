@@ -7,9 +7,8 @@
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, ContentBlock, ElicitationCapabilities, ElicitationFormCapabilities,
-    ElicitationUrlCapabilities, InitializeRequest, LoadSessionRequest,
-    PromptRequest, SessionId, SessionNotification, SessionUpdate, TextContent,
+    CancelNotification, CompleteElicitationNotification, ContentBlock, InitializeRequest,
+    LoadSessionRequest, PromptRequest, SessionId, SessionNotification, SessionUpdate, TextContent,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, UntypedMessage};
 use coloop_core::audit::VerdictRow;
@@ -19,7 +18,9 @@ use coloop_core::policy::{
     Policy,
 };
 use coloop_core::runner::{
-    AskAnswer, AskPrompt, EventHandler, PermRecord, PermissionMode, RunOutcome, RunRequest,
+    apply_client_capabilities, handle_elicitation_request, route_request_method, AskAnswer,
+    AskPrompt, ElicitationHandler, EventHandler, PermRecord, PermissionMode, RequestRoute,
+    RunOutcome, RunRequest,
 };
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -457,6 +458,7 @@ struct State {
     stop_reason: String,
     audit: Option<Arc<coloop_core::audit::AuditStore>>,
     on_event: Option<EventHandler>,
+    elicitation_handler: Option<ElicitationHandler>,
     sector_scopes: Vec<String>,
     allow_all: bool,
     last_activity: std::time::Instant,
@@ -828,6 +830,7 @@ async fn run_once(
         stop_reason: String::new(),
         audit: req.audit.clone(),
         on_event: req.on_event.clone(),
+        elicitation_handler: req.elicitation_handler.clone(),
         sector_scopes: cancel
             .as_ref()
             .map(|t| t.scopes())
@@ -874,6 +877,8 @@ async fn run_once(
     let agent_label = req.agent.display().to_string();
     let cancel_conn = cancel.clone();
     let cancel_perm = cancel.clone();
+    let st_complete = state.clone();
+    let conn_complete = conn.clone();
 
     let fut = agent_client_protocol::Client
         .v1()
@@ -933,9 +938,86 @@ async fn run_once(
             },
             agent_client_protocol::on_receive_notification!(),
         )
+        // URL 模式提问完成通知：转给前端关闭等待中的弹窗
+        .on_receive_notification(
+            async move |n: CompleteElicitationNotification, _cx| {
+                conn_complete.touch();
+                let (sid, on_event) = {
+                    let mut s = st_complete.lock().unwrap();
+                    s.last_activity = std::time::Instant::now();
+                    (s.session_id.clone(), s.on_event.clone())
+                };
+                if let Some(h) = on_event {
+                    let payload = json!({
+                        "elicitationId": n.elicitation_id.0.to_string(),
+                    })
+                    .to_string();
+                    h(&sid, "elicitation_complete", &payload);
+                }
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
         .on_receive_request(
             async move |rq: UntypedMessage, responder, _cx| {
                 conn_perm.touch();
+                match route_request_method(&rq.method) {
+                    RequestRoute::Elicitation => {
+                        let (sid, ag, mode, audit, on_event, elicit_handler) = {
+                            let s = st_perm.lock().unwrap();
+                            (
+                                s.session_id.clone(),
+                                s.agent_id.clone(),
+                                s.mode,
+                                s.audit.clone(),
+                                s.on_event.clone(),
+                                s.elicitation_handler.clone(),
+                            )
+                        };
+                        let st_wait = st_perm.clone();
+                        let conn_wait = conn_perm.clone();
+                        let res = handle_elicitation_request(
+                            &rq.params,
+                            &sid,
+                            &ag,
+                            mode,
+                            elicit_handler.as_ref(),
+                            audit.as_ref(),
+                            on_event.as_ref(),
+                            move |on| {
+                                if on {
+                                    conn_wait.begin_wait_input();
+                                } else {
+                                    conn_wait.end_wait_input();
+                                }
+                                let mut s = st_wait.lock().unwrap();
+                                if on {
+                                    s.pending_asks += 1;
+                                } else {
+                                    s.pending_asks = s.pending_asks.saturating_sub(1);
+                                }
+                                s.last_activity = std::time::Instant::now();
+                            },
+                        )
+                        .await;
+                        return match res {
+                            Ok(v) => responder.respond(v),
+                            Err(msg) => responder.respond_with_error(
+                                agent_client_protocol::Error::new(
+                                    agent_client_protocol::ErrorCode::INVALID_PARAMS,
+                                    msg,
+                                ),
+                            ),
+                        };
+                    }
+                    RequestRoute::Permission => {}
+                    RequestRoute::Unknown => {
+                        return responder.respond_with_error(agent_client_protocol::Error::new(
+                            agent_client_protocol::ErrorCode::METHOD_NOT_FOUND,
+                            format!("Method not found: {}", rq.method),
+                        ));
+                    }
+                }
                 let info = parse_perm(&rq.params, &ws_perm);
                 let danger = dangerous_reason(&info);
 
@@ -1132,11 +1214,7 @@ async fn run_once(
                 "CoLoop",
                 env!("CARGO_PKG_VERSION"),
             ));
-            init_req.client_capabilities.elicitation = Some(
-                ElicitationCapabilities::new()
-                    .form(ElicitationFormCapabilities::new())
-                    .url(ElicitationUrlCapabilities::new()),
-            );
+            apply_client_capabilities(&mut init_req);
             let init_resp = cx.send_request(init_req).block_task().await?;
 
             let session_id: SessionId = if let Some(prev) = &resume {

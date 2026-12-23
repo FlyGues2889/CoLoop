@@ -1,5 +1,18 @@
 # 更新日志
 
+## 未发布
+
+### 新变化
+
+- **ACP 结构化提问（elicitation）**：Agent 发来的 `elicitation/create` 不再被误当作权限请求处理，也不会产生权限裁决。支持表单（文本、数字、整数、布尔、单选、多选，含必填、默认值、范围与长度校验）和 URL 两种模式；非标准参数或非法 `content` 会被安全拒绝，未知方法返回 JSON-RPC `-32601`。
+- **提问等待与弹窗队列**：提问挂起时通知前端并弹系统通知「CoLoop · 提问待回答」，实时面板显示「等待你的回答」及摘要；权限确认、范围申请与提问弹窗按到达顺序串行展示。超时自动 `cancel`，自检模式自动 `decline`，任务取消 / 会话结束 / 进程退出时立即取消挂起提问。审计仅记录模式、`message` 摘要与最终动作，不保存用户填写内容。
+- **纯文字追问降级**：不支持 `session/load` 或缺少会话 ID 的 Agent 可「带补充说明重新派发」，保留原任务说明与上次回复作为引用；重新派发失败或终止时不清空上一次回复。
+
+### 文档与验证
+
+- 新增 [docs/acp-elicitation.md](docs/acp-elicitation.md)，说明请求分流、校验上限、等待与取消、前端交互、能力声明与降级流程。
+- `cargo test --manifest-path crates/coloop-core/Cargo.toml`（含本地 mock ACP Agent 的 `elicitation/create` 端到端往返测试）、`cargo test --lib --manifest-path src-tauri/Cargo.toml` 与 `pnpm build` 均通过；真实 OpenCode / WorkBuddy / DSH / 豆包 的结构化提问与桌面界面交互未人工实测。
+
 ## 0.3.0 — 2026-12-22
 
 ### 新变化

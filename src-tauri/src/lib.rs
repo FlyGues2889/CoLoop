@@ -33,8 +33,8 @@ use coloop_core::project::{
     ProjectInfo, SectorConfig,
 };
 use coloop_core::runner::{
-    run_session, AskAnswer, AskHandler, AskPrompt, EventHandler, PermissionMode, RunOutcome,
-    RunRequest,
+    run_session, AskAnswer, AskHandler, AskPrompt, ElicitationAnswer, ElicitationAnswerKind,
+    ElicitationHandler, ElicitationPrompt, EventHandler, PermissionMode, RunOutcome, RunRequest,
 };
 use coloop_core::scope_mcp;
 use coloop_core::task::{self, SectorProposal, Task};
@@ -62,16 +62,24 @@ struct PendingScope {
     key: String,
 }
 
+/// 挂起的人工提问（elicitation/create）：等待用户在提问弹窗中提交 / 拒绝 / 取消
+struct PendingElicit {
+    tx: oneshot::Sender<ElicitationAnswer>,
+    /// 会话标识：task:<任务 id>
+    key: String,
+}
+
 #[derive(Default)]
 struct PermGate {
     pending: HashMap<String, PendingPerm>,
     scope_pending: HashMap<String, PendingScope>,
+    elicit_pending: HashMap<String, PendingElicit>,
     /// 会话级自动放行：key → 审计理由（本会话无限制 / 无人值守模式）
     unlimited: HashMap<String, String>,
 }
 
 impl PermGate {
-    /// 拒绝某个会话（任务 id / 工作区路径）下所有挂起的权限请求，并清掉它的批量放行标记
+    /// 拒绝某个会话（任务 id / 工作区路径）下所有挂起的权限请求、范围申请与提问，并清掉它的批量放行标记
     fn deny_key(&mut self, key: &str, reason: &str) {
         self.unlimited.remove(key);
         let ids: Vec<String> = self
@@ -94,6 +102,17 @@ impl PermGate {
         for id in scope_ids {
             if let Some(entry) = self.scope_pending.remove(&id) {
                 let _ = entry.tx.send(false);
+            }
+        }
+        let elicit_ids: Vec<String> = self
+            .elicit_pending
+            .iter()
+            .filter(|(_, p)| p.key == key)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for id in elicit_ids {
+            if let Some(entry) = self.elicit_pending.remove(&id) {
+                let _ = entry.tx.send(ElicitationAnswer::cancel(reason));
             }
         }
     }
@@ -402,6 +421,104 @@ fn make_ask_handler(
     })
 }
 
+/// 等待取消令牌（None 时永不触发）
+async fn wait_cancel_token(tok: Option<session::CancelToken>) {
+    match tok {
+        Some(t) => t.cancelled().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+/// 提问等待守卫：无论正常回答、超时、取消还是 future 被丢弃，都清理挂起项并通知前端关闭弹窗
+struct ElicitGuard {
+    app: AppHandle,
+    gate: Arc<Mutex<PermGate>>,
+    id: String,
+    task_id: Option<String>,
+    action: String,
+}
+
+impl Drop for ElicitGuard {
+    fn drop(&mut self) {
+        self.gate.lock().unwrap().elicit_pending.remove(&self.id);
+        let _ = self.app.emit(
+            "elicitation-resolved",
+            serde_json::json!({
+                "id": self.id,
+                "taskId": self.task_id,
+                "action": self.action,
+            }),
+        );
+    }
+}
+
+/// 结构化提问处理回调：无论只读询问任务还是无人值守模式，都挂起等待人工回答，绝不自动代答。
+/// 超时自动 cancel（不自动 accept），任务取消时立即 cancel。
+fn make_elicitation_handler(
+    app: AppHandle,
+    gate: Arc<Mutex<PermGate>>,
+    task_id: Option<String>,
+    key: String,
+    cancel: Option<session::CancelToken>,
+) -> ElicitationHandler {
+    Arc::new(move |p: ElicitationPrompt| {
+        let app = app.clone();
+        let gate = gate.clone();
+        let task_id = task_id.clone();
+        let key = key.clone();
+        let cancel = cancel.clone();
+        Box::pin(async move {
+            let req_id = p.id.clone();
+            let (tx, rx) = oneshot::channel::<ElicitationAnswer>();
+            gate.lock().unwrap().elicit_pending.insert(
+                req_id.clone(),
+                PendingElicit {
+                    tx,
+                    key: key.clone(),
+                },
+            );
+            let short: String = p
+                .message
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(180)
+                .collect();
+            sysnotify::show(&app, "CoLoop · 提问待回答", &short);
+            let mut payload =
+                serde_json::to_value(&p).unwrap_or_else(|_| serde_json::json!({}));
+            if let Some(obj) = payload.as_object_mut() {
+                obj.insert("taskId".to_string(), serde_json::json!(task_id));
+            }
+            let _ = app.emit("elicitation-request", payload);
+
+            let mut guard = ElicitGuard {
+                app: app.clone(),
+                gate: gate.clone(),
+                id: req_id.clone(),
+                task_id: task_id.clone(),
+                action: "cancel".to_string(),
+            };
+            let timeout_secs = p.timeout_secs.max(1);
+            let answer = {
+                let rx_fut = rx;
+                tokio::select! {
+                    res = tokio::time::timeout(Duration::from_secs(timeout_secs), rx_fut) => match res {
+                        Ok(Ok(a)) => a,
+                        Ok(Err(_)) => ElicitationAnswer::cancel("请求已结束"),
+                        Err(_) => ElicitationAnswer::cancel(format!("{timeout_secs} 秒无响应，已自动取消")),
+                    },
+                    _ = wait_cancel_token(cancel) => ElicitationAnswer::cancel("任务已取消"),
+                }
+            };
+            guard.action = answer.action.as_str().to_string();
+            drop(guard);
+            answer
+        })
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn dispatch_to_agent(
     app: AppHandle,
@@ -450,6 +567,14 @@ async fn dispatch_to_agent(
     } else {
         make_ask_handler(app.clone(), gate.clone(), task_id.clone(), key.clone())
     };
+    // 结构化提问：只读询问 / 无人值守同样等待人工回答，不自动代答
+    let elicitation_handler: ElicitationHandler = make_elicitation_handler(
+        app.clone(),
+        gate.clone(),
+        task_id.clone(),
+        key.clone(),
+        cancel.clone(),
+    );
 
     // 执行过程实时推给前端：工具调用 / 思考 / 回复 / 用量 / 权限裁决
     let on_event: Option<EventHandler> = task_id.clone().map(|tid| {
@@ -529,6 +654,7 @@ async fn dispatch_to_agent(
             audit,
             quiet: true,
             ask_handler: Some(ask_handler),
+            elicitation_handler: Some(elicitation_handler),
             on_event,
             sector_scopes,
             mcp_servers,
@@ -551,6 +677,37 @@ fn answer_scope_request(state: State<'_, AppState>, id: String, allow: bool) -> 
         Some(e) => e.tx.send(allow).is_ok(),
         None => false,
     }
+}
+
+/// 回答人工提问：返回是否成功投递；已回答 / 已超时 / 已取消时安全返回 false，不重复作答
+#[tauri::command]
+fn answer_elicitation(
+    state: State<'_, AppState>,
+    id: String,
+    action: String,
+    content: Option<serde_json::Value>,
+) -> bool {
+    let Some(kind) = ElicitationAnswerKind::parse(&action) else {
+        return false;
+    };
+    let accept_content = if kind == ElicitationAnswerKind::Accept {
+        match content {
+            None | Some(serde_json::Value::Null) => Some(serde_json::json!({})),
+            Some(v @ serde_json::Value::Object(_)) => Some(v),
+            Some(_) => return false,
+        }
+    } else {
+        None
+    };
+    let Some(entry) = state.gate.lock().unwrap().elicit_pending.remove(&id) else {
+        return false;
+    };
+    let ans = match kind {
+        ElicitationAnswerKind::Accept => ElicitationAnswer::accept(accept_content),
+        ElicitationAnswerKind::Decline => ElicitationAnswer::decline("用户无法回答"),
+        ElicitationAnswerKind::Cancel => ElicitationAnswer::cancel("用户取消请求"),
+    };
+    entry.tx.send(ans).is_ok()
 }
 
 // ---------------- 内置 MCP 控制通道：申请额外修改范围 ----------------
@@ -1767,6 +1924,7 @@ async fn run_helper_prompt(
         audit: None,
         quiet: true,
         ask_handler: None,
+        elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
         mcp_servers: vec![],
@@ -2100,6 +2258,7 @@ async fn verify_acceptance_with_ai(
         audit: None,
         quiet: true,
         ask_handler: None,
+        elicitation_handler: None,
         on_event: None,
         sector_scopes: scopes,
         mcp_servers: vec![],
@@ -2177,6 +2336,7 @@ async fn task_propose(
         audit: None,
         quiet: true,
         ask_handler: None,
+        elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
         mcp_servers: vec![],
@@ -2277,6 +2437,7 @@ fn branch_log(root: String, branch: String, limit: Option<usize>) -> Vec<CommitI
 
 /// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行。
 /// `resume_note = Some(note)` 表示用 `session/load` 在原会话里续聊（note 为可选的补充说明）。
+/// `redispatch = true` 表示「带补充说明重新派发」：保留原任务书与上一次回复作为引用，开新会话。
 #[allow(clippy::too_many_arguments)]
 async fn task_dispatch_impl(
     app: AppHandle,
@@ -2285,6 +2446,8 @@ async fn task_dispatch_impl(
     id: String,
     ask_timeout: Option<u64>,
     resume_note: Option<Option<String>>,
+    note: Option<String>,
+    redispatch: bool,
     pre_reserved: bool,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
@@ -2316,6 +2479,9 @@ async fn task_dispatch_impl(
         }
     } else if t.status == "running" {
         return Err("任务正在执行中".to_string());
+    }
+    if redispatch && !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
+        return Err("只有失败、已终止或待审查的任务可以带补充说明重新派发".to_string());
     }
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
     ensure_agent_ready(agent)?;
@@ -2571,6 +2737,32 @@ async fn task_dispatch_impl(
     } else {
         prompt
     };
+    if !resume_mode {
+        let note_txt = note.clone().unwrap_or_default().trim().to_string();
+        if redispatch || !note_txt.is_empty() {
+            let prev_reply = t.last_reply.as_deref().unwrap_or("").trim().to_string();
+            if !prev_reply.is_empty() {
+                let excerpt: String = prev_reply.chars().take(4000).collect();
+                prompt.push_str(
+                    "\n\n此前已有一轮执行。上一次的回复如下（仅作背景引用，请在此基础上继续处理，不要简单重复）：\n",
+                );
+                prompt.push_str(&excerpt);
+                if prev_reply.chars().count() > 4000 {
+                    prompt.push_str("\n…（以上引用已截断）");
+                }
+                prompt.push('\n');
+            }
+            if !note_txt.is_empty() {
+                prompt.push_str("\n用户补充说明：\n");
+                prompt.push_str(&note_txt);
+                prompt.push('\n');
+            } else if redispatch {
+                prompt.push_str(
+                    "\n请根据原任务说明与上一次回复，继续处理未完成、需要修正或需要补充的内容。\n",
+                );
+            }
+        }
+    }
     if !inquiry && !scope_dirs.is_empty() {
         // 首次派发与继续会话都带上当前允许范围与申请入口，AI 可随时调用工具申请额外修改范围
         prompt.push_str("\n\n");
@@ -2794,9 +2986,9 @@ async fn task_dispatch_impl(
         } else {
             Some(parts.join("；"))
         };
-        // 最终回复与改动文件：卡片弹窗直接读这两项
+        // 最终回复与改动文件：卡片弹窗直接读这两项；失败 / 终止且无新回复时保留上一次 last_reply，不清空上下文
         cur.last_reply = if reply.is_empty() {
-            None
+            cur.last_reply.clone()
         } else {
             Some(reply.clone())
         };
@@ -2865,7 +3057,7 @@ async fn task_dispatch_impl(
     }))
 }
 
-/// 派发任务（新会话）
+/// 派发任务（新会话），可带可选补充说明 `note`
 #[tauri::command]
 async fn task_dispatch(
     app: AppHandle,
@@ -2873,8 +3065,9 @@ async fn task_dispatch(
     root: String,
     id: String,
     ask_timeout: Option<u64>,
+    note: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, false).await
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, note, false, false).await
 }
 
 /// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查任务可用，可带补充说明）
@@ -2887,7 +3080,32 @@ async fn task_resume(
     ask_timeout: Option<u64>,
     note: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note), false).await
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note), None, false, false).await
+}
+
+/// 带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。
+/// 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。
+#[tauri::command]
+async fn task_redispatch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    root: String,
+    id: String,
+    ask_timeout: Option<u64>,
+    note: Option<String>,
+) -> Result<serde_json::Value, String> {
+    task_dispatch_impl(
+        app,
+        state.inner(),
+        root,
+        id,
+        ask_timeout,
+        None,
+        Some(note.unwrap_or_default()),
+        true,
+        false,
+    )
+    .await
 }
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
@@ -3615,6 +3833,8 @@ async fn task_resolve_conflict(
         id.clone(),
         ask_timeout,
         Some(Some(prompt)),
+        None,
+        false,
         true,
     )
     .await;
@@ -4404,6 +4624,7 @@ pub fn run() {
             pick_cli_file,
             run_task,
             answer_permission,
+            answer_elicitation,
             answer_scope_request,
             audit_sessions,
             audit_events,
@@ -4428,6 +4649,7 @@ pub fn run() {
             task_connection_status,
             task_check_connection,
             task_resume,
+            task_redispatch,
             gate_config_get,
             gate_config_generate,
             gate_config_save,

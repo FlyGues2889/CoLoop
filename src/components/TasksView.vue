@@ -17,7 +17,7 @@ import MarkdownView from "./MarkdownView.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
 import { markdownToPlain } from "../lib/markdown.js";
-import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime } from "../eventFormat.js";
+import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayload } from "../eventFormat.js";
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -31,6 +31,7 @@ import { agentSupportsLoadSession } from "../composables/useAgentCapabilities.js
 const proj = inject("project");
 const go = inject("go", () => { });
 const perm = inject("perm", null);
+const elicit = inject("elicit", null);
 const taskFocus = inject("taskFocus", null);
 const newTaskFocus = inject("newTaskFocus", null);
 const sectorTaskFocus = inject("sectorTaskFocus", null);
@@ -89,11 +90,14 @@ const search = ref("");
 const sortBy = ref("updated");
 const archiveBusy = ref(false);
 const confirmPurge = ref(false);
-/* 取消执行 / 继续会话 */
+/* 取消执行 / 继续会话 / 带补充说明重新派发 */
 const cancelling = ref({});
 const resumeFor = ref("");
 const resumeNote = ref("");
 const resuming = ref(false);
+const redispatchFor = ref("");
+const redispatchNote = ref("");
+const redispatching = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
@@ -225,7 +229,7 @@ let timer = null;
 function resetLive(taskId) {
   lives.value = {
     ...lives.value,
-    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "" },
+    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "", asking: null },
   };
 }
 
@@ -236,8 +240,35 @@ function pushLive(ev) {
     /* 页面重新挂载 / 切页回来：任务仍在执行时重新接上实时面板 */
     const running = tasks.value.some((t) => t.id === ev.taskId && t.status === "running");
     if (!running) return;
-    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "" };
+    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "", asking: null };
   }
+  if (ev.kind === "elicitation_request") {
+    const d = parsePayload(ev.payload) || {};
+    if (d.phase === "pending") {
+      const item = { kind: "elicitation_request", text: summarize(ev.kind, ev.payload), ts: ev.ts, elicitId: d.id || "" };
+      lives.value = {
+        ...lives.value,
+        [ev.taskId]: {
+          ...l,
+          events: [...(l.events || []), item].slice(-40),
+          asking: d.message || "（无说明）",
+          last: "elicitation_request",
+        },
+      };
+    } else {
+      const list = (l.events || []).map((x) =>
+        x.kind === "elicitation_request" && x.elicitId && x.elicitId === d.id
+          ? { ...x, text: summarize(ev.kind, ev.payload), ts: ev.ts }
+          : x
+      );
+      lives.value = {
+        ...lives.value,
+        [ev.taskId]: { ...l, events: list, asking: null },
+      };
+    }
+    return;
+  }
+  if (ev.kind === "elicitation_complete") return;
   if (ev.kind === "user_interject") {
     const item = { text: textOf(ev.payload), ts: ev.ts };
     lives.value = {
@@ -274,6 +305,10 @@ function pushLive(ev) {
 
 function liveStatusText(taskId, l) {
   if (!l) return "执行中";
+  if (l.asking) return "等待你的回答";
+  if (elicit?.value && elicit.value.taskId && elicit.value.taskId === taskId) {
+    return "等待你的回答";
+  }
   if (perm?.value && perm.value.taskId && perm.value.taskId === taskId) {
     return "等待权限确认";
   }
@@ -1459,7 +1494,7 @@ async function dispatch(t, approved = false) {
   /* 权限确认超时跟着项目记忆走；没记住就交给后端用默认值 */
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout });
+    const res = await invoke("task_dispatch", { root: proj.root, id: t.id, askTimeout, note: null });
     setResult(t.id, res);
     setTasks(await syncTasks(proj.root));
     await rescan();
@@ -1601,6 +1636,70 @@ function askResume(t) {
   if (!canResume(t) || !canResumeAgent(t)) return;
   resumeFor.value = t.id;
   resumeNote.value = "";
+}
+
+/* ---- 降级路径：带补充说明重新派发（不依赖 session/load，不支持或缺少 session_id 的 Agent 使用） ---- */
+function hasSessionId(t) {
+  return !!String(t?.session_id || "").trim();
+}
+function canRedispatch(t) {
+  return !!t && ["failed", "terminated", "review"].includes(t.status) && !taskBusy(t.id);
+}
+function useRedispatchFallback(t) {
+  if (!canRedispatch(t)) return false;
+  return !hasSessionId(t) || !canResumeAgent(t);
+}
+function redispatchFallbackReason(t) {
+  if (!t) return "";
+  if (!canResumeAgent(t)) {
+    return `${agentName(t.agent)} 不支持恢复历史会话（未声明 session/load 能力），改为带补充说明重新派发`;
+  }
+  if (!hasSessionId(t)) return "该任务缺少 session_id，改为带补充说明重新派发";
+  return "";
+}
+const redispatchTarget = computed(() => tasks.value.find((t) => t.id === redispatchFor.value) || null);
+const redispatchReplyRef = computed(() => {
+  const s = String(redispatchTarget.value?.last_reply || "").trim();
+  if (!s) return "";
+  const chars = Array.from(s);
+  return chars.length > 1200 ? `${chars.slice(0, 1200).join("")}…（引用已截断，完整回复见回复区）` : s;
+});
+function askRedispatch(t) {
+  if (!canRedispatch(t)) return;
+  redispatchFor.value = t.id;
+  redispatchNote.value = "";
+}
+async function confirmRedispatch() {
+  const t = redispatchTarget.value;
+  if (!t || redispatching.value) return;
+  redispatchFor.value = "";
+  setResult(t.id, null);
+  setFlag(dispatching, t.id, true);
+  quickPatchTask(t.id, { status: "running" });
+  selectedId.value = t.id;
+  resetLive(t.id);
+  rememberTask(t);
+  redispatching.value = true;
+  const note = redispatchNote.value.trim() || null;
+  const askTimeout = memory.value.ask_timeout_secs || null;
+  try {
+    const res = await invoke("task_redispatch", { root: proj.root, id: t.id, askTimeout, note });
+    setResult(t.id, res);
+    setTasks(await syncTasks(proj.root));
+    await rescan();
+    showSnackbar("已带补充说明重新派发");
+  } catch (e) {
+    showError(e);
+  } finally {
+    redispatching.value = false;
+    setFlag(dispatching, t.id, false);
+    const next = { ...cancelling.value };
+    delete next[t.id];
+    cancelling.value = next;
+    try {
+      setTasks(await syncTasks(proj.root));
+    } catch (_) { }
+  }
 }
 async function confirmResume() {
   const t = resumeTarget.value;
@@ -2472,6 +2571,39 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
+        <!-- 带补充说明重新派发（不支持 session/load 或缺少 session_id 的降级路径） -->
+        <AppDialog :open="!!redispatchTarget" dismissible max-width="620px" @close="redispatchFor = ''">
+          <template #header>
+            <div class="dlg-title">带补充说明重新派发</div>
+            <div class="dlg-sub">{{ redispatchTarget ? taskTitle(redispatchTarget) : "" }}</div>
+          </template>
+          <div v-if="redispatchTarget" class="resume-body">
+            <p class="tiny dlg-hint">
+              将开新会话重新执行：原任务说明与上一次回复会作为引用一并带入，不依赖 session/load。
+            </p>
+            <div class="redispatch-ref">
+              <div class="ref-label">原任务说明</div>
+              <MarkdownView class="ref-text" :source="redispatchTarget.goal || '（无任务说明）'" />
+            </div>
+            <div v-if="redispatchReplyRef" class="redispatch-ref">
+              <div class="ref-label">上一次回复（引用）</div>
+              <div class="ref-text ref-reply">{{ redispatchReplyRef }}</div>
+            </div>
+            <m3e-text-field label="补充说明" variant="filled" autocomplete="off" spellcheck="false" :value="redispatchNote"
+              placeholder="说明要修正、补充或继续的方向" @input="redispatchNote = $event.target.value"></m3e-text-field>
+          </div>
+          <template #actions>
+            <m3e-button variant="text" @click="redispatchFor = ''">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
+            <m3e-button variant="filled" :disabled="redispatching" @click="confirmRedispatch">
+              <span class="material-symbols-rounded" slot="icon" :class="{ spin: redispatching }" aria-hidden="true">{{
+                redispatching ? "progress_activity" : "restart_alt" }}</span>
+              <m3e-dialog-action return-value="redispatch">重新派发</m3e-dialog-action>
+            </m3e-button>
+          </template>
+        </AppDialog>
+
         <!-- 清空已归档确认 -->
         <AppDialog :open="confirmPurge" alert dismissible max-width="440px" @close="confirmPurge = false">
           <template #header>
@@ -2666,6 +2798,11 @@ onUnmounted(() => {
                     :title="canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)" @click="askResume(sel)">
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">resume</span>
                     继续会话
+                  </m3e-button>
+                  <m3e-button v-if="useRedispatchFallback(sel)" variant="tonal" :disabled="redispatching"
+                    :title="redispatchFallbackReason(sel)" @click="askRedispatch(sel)">
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+                    带补充说明重新派发
                   </m3e-button>
                   <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
                     :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
@@ -2964,6 +3101,10 @@ onUnmounted(() => {
                               <span class="tiny">{{ agentName(sel.agent) }}</span>
                               <span class="mono tiny">{{ selLiveElapsed }}</span>
                             </div>
+                            <div v-if="selLive.asking" class="live-asking">
+                              <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
+                              <span class="grow">{{ selLive.asking }}</span>
+                            </div>
                             <MarkdownView v-if="selLive.thought" class="live-thought" :source="selLive.thought"
                               streaming />
                             <MarkdownView v-if="selLive.reply" class="live-reply" :source="selLive.reply" streaming />
@@ -3006,6 +3147,23 @@ onUnmounted(() => {
 
                 <!-- 回复：最终回复 -->
                 <m3e-tab-panel v-if="hasReply" id="task-tab-reply" class="detail-panel scroll-y">
+                  <div v-if="sel.status === 'review'" class="followup-hint">
+                    <span class="material-symbols-rounded" aria-hidden="true">quickreply</span>
+                    <div class="grow followup-text">
+                      <b>需要补充或修正？</b>
+                      <span class="tiny">支持 session/load 的 Agent 可直接继续会话；否则带补充说明重新派发，原任务说明与上次回复会作为引用保留。</span>
+                    </div>
+                    <m3e-button v-if="canResume(sel) && canResumeAgent(sel)" variant="tonal" size="small"
+                      @click="askResume(sel)">
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">resume</span>
+                      继续会话
+                    </m3e-button>
+                    <m3e-button v-if="useRedispatchFallback(sel)" variant="tonal" size="small"
+                      @click="askRedispatch(sel)">
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+                      带补充说明重新派发
+                    </m3e-button>
+                  </div>
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
@@ -4631,12 +4789,97 @@ h3 .tk-cat .material-symbols-rounded {
   overflow-wrap: anywhere;
 }
 
-/* 继续会话弹窗 */
+/* 继续会话 / 带补充说明重新派发弹窗 */
 .resume-body {
   display: flex;
   flex-direction: column;
   gap: 12px;
   min-width: 0;
+}
+
+.dlg-hint {
+  margin: 0;
+  color: var(--on-surface-variant);
+}
+
+.redispatch-ref {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  min-width: 0;
+}
+
+.ref-label {
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--on-surface-variant);
+}
+
+.ref-text {
+  max-height: 140px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ref-reply {
+  white-space: pre-wrap;
+}
+
+/* 回复区顶部：待审查且有回复时的后续入口提示 */
+.followup-hint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-lowest);
+  min-width: 0;
+}
+
+.followup-hint > .material-symbols-rounded {
+  flex: none;
+  font-size: 20px;
+  color: var(--primary);
+}
+
+.followup-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* 实时面板：等待你的回答摘要 */
+.live-asking {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 4px 0 6px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-high);
+  color: var(--on-surface);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.live-asking > .material-symbols-rounded {
+  flex: none;
+  font-size: 16px;
+  color: var(--primary);
 }
 
 

@@ -8,6 +8,7 @@ export const KINDS = [
   ["agent_message", "回复", "chat"],
   ["agent_thought", "思考", "psychology"],
   ["permission_request", "权限", "shield"],
+  ["elicitation_request", "提问", "question_answer"],
   ["user_interject", "插话", "campaign"],
   ["connection", "连接", "wifi_tethering"],
   ["usage", "用量", "data_usage"],
@@ -21,6 +22,7 @@ export function kindLabel(k) {
 
 export function kindCls(k) {
   if (k === "permission_request") return "warn";
+  if (k === "elicitation_request") return "accent";
   if (k === "tool_call" || k === "user_interject") return "accent";
   if (k === "agent_message") return "ok";
   if (k === "connection") return "accent";
@@ -75,6 +77,21 @@ export function summarize(kind, raw) {
     const dec = d.decision === "allow" ? "放行" : "拒绝";
     const target = d.command || (d.paths && d.paths.length ? d.paths.join(", ") : d.title || "");
     return `${d.tool || d.kind || "工具"} · ${dec} · ${target}${d.reason ? `（${d.reason}）` : ""}`;
+  }
+  if (kind === "elicitation_request") {
+    const mode = d.mode === "form" ? "表单" : d.mode === "url" ? "链接" : d.mode || "未知";
+    const act =
+      d.phase === "pending"
+        ? "等待回答"
+        : d.action === "accept"
+          ? "已提交"
+          : d.action === "decline"
+            ? "已拒绝"
+            : d.action === "cancel"
+              ? "已取消"
+              : "";
+    const msg = String(d.message || "").replace(/\s+/g, " ").slice(0, 120);
+    return [`提问 · ${mode}`, act, msg].filter(Boolean).join(" · ");
   }
   if (kind === "agent_message" || kind === "agent_thought") {
     const t = d.content?.text ?? d.text ?? "";
