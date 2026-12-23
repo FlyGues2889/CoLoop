@@ -354,15 +354,22 @@ pub fn is_ephemeral(path: &str) -> bool {
         || EPHEMERAL_PREFIXES.iter().any(|p| n.starts_with(p))
 }
 
-fn ephemeral_excludes() -> Vec<String> {
-    let mut out = Vec::new();
-    for e in EPHEMERAL_PATHS {
-        out.push(format!(":(exclude){e}"));
+/// 把 worktree 里除 CoLoop 临时文件外的改动全部暂存。
+/// 不能把临时文件写成 `:(exclude)` pathspec 传给 `git add`：git 2.55 会把命中 .gitignore
+/// 的 exclude 路径也当作「显式添加被忽略文件」报错，导致整个提交失败。
+/// 因此先 `add -A .`（被忽略的文件本来就不会进暂存区），再把临时文件撤出暂存区。
+fn stage_worktree_changes(wt: &Path) -> Result<(), String> {
+    let wt = clean_root(wt);
+    git_run(&wt, &["add", "-A", "--", "."])?;
+    for p in EPHEMERAL_PATHS
+        .iter()
+        .copied()
+        .chain(EPHEMERAL_PREFIXES.iter().copied())
+    {
+        // 未跟踪且未暂存的路径 reset 是空操作，不会报错
+        let _ = git_run(&wt, &["reset", "-q", "--", p]);
     }
-    for p in EPHEMERAL_PREFIXES {
-        out.push(format!(":(exclude){}**", p));
-    }
-    out
+    Ok(())
 }
 
 /// 工作区未提交改动（相对路径）
@@ -545,10 +552,7 @@ pub fn rev_parse(root: &Path, rev: &str) -> Option<String> {
     let changed = files.len() as u32;
     if changed > 0 {
         // 临时文件留在工作区给 Agent 读，不提交进任务分支
-        let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
-        add.extend(ephemeral_excludes());
-        let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
-        git_run(&wt, &add_refs)?;
+        stage_worktree_changes(&wt)?;
         git_run(
             &wt,
             &[
@@ -682,10 +686,7 @@ pub fn abort_worktree_merge(wt: &Path) -> Result<(), String> {
 /// Agent 解决冲突后没有提交：补一个合并提交（`MERGE_HEAD` 仍在时）
 pub fn finalize_worktree_merge(wt: &Path) -> Result<(), String> {
     let wt = clean_root(wt);
-    let mut add: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
-    add.extend(ephemeral_excludes());
-    let add_refs: Vec<&str> = add.iter().map(|s| s.as_str()).collect();
-    git_run(&wt, &add_refs)?;
+    stage_worktree_changes(&wt)?;
     git_run(
         &wt,
         &[
@@ -2666,6 +2667,55 @@ mod tests {
         assert!(note.contains("已保留"), "note: {note}");
         assert!(wt2.join("docs/b.md").exists());
         assert!(branch_exists(&repo, &branch2));
+
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn commit_skips_gitignored_ephemeral_files() {
+        let repo = init_repo("gitops-ignored-ephemeral");
+        std::fs::write(
+            repo.join(".gitignore"),
+            ".project-os/knowledge.md\n.project-os/skills/\n",
+        )
+        .unwrap();
+        g(&repo, &["add", ".gitignore"]);
+        g(&repo, &["commit", "-q", "-m", "ignore ephemeral"]);
+
+        let wt_root = repo.parent().unwrap().join("wt");
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let (branch, wt) =
+            ensure_task_worktree(&repo, Some("docs"), "t-ign", &wt_root).unwrap();
+        std::fs::write(wt.join("docs/a.md"), "a2\n").unwrap();
+        std::fs::create_dir_all(wt.join(".project-os/skills/demo")).unwrap();
+        std::fs::write(wt.join(".project-os/knowledge.md"), "# kb\n").unwrap();
+        std::fs::write(wt.join(".project-os/skills/demo/SKILL.md"), "skill\n").unwrap();
+
+        // 被 .gitignore 忽略的临时文件不进脏文件清单
+        assert_eq!(dirty_paths(&wt), vec!["docs/a.md".to_string()]);
+
+        // 关键：.gitignore 命中 CoLoop 临时文件时，提交仍必须成功（git 2.55 不接受把命中
+        // 忽略规则的路径写进 :(exclude) pathspec）
+        let c = commit_task_worktree(&repo, &wt, &branch, "task ignored ephemeral").unwrap();
+        assert!(c.committed, "{}", c.note);
+        assert_eq!(c.changed_files, 1);
+        assert_eq!(c.ahead, 1);
+        assert_eq!(c.files, vec!["docs/a.md".to_string()]);
+        assert_eq!(
+            git_run(&wt, &["show", &format!("{branch}:docs/a.md")])
+                .unwrap()
+                .trim(),
+            "a2"
+        );
+        let tree = git_run(&wt, &["ls-tree", "-r", "--name-only", "HEAD"]).unwrap();
+        assert!(!tree.contains("knowledge.md"), "tree: {tree}");
+        assert!(!tree.contains("skills"), "tree: {tree}");
+        // 临时文件保留在 worktree，不随提交进版本库
+        assert!(wt.join(".project-os/knowledge.md").exists());
+        assert!(wt.join(".project-os/skills/demo/SKILL.md").exists());
+        // 提交后工作区干净（只剩被忽略的临时文件）
+        assert!(is_clean(&wt));
 
         let _ = std::fs::remove_dir_all(&wt_root);
         let _ = std::fs::remove_dir_all(&repo);
