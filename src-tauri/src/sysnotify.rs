@@ -5,13 +5,29 @@
 //! 未登记的 AUMID 不弹横幅（show() 仍然返回 Ok），待审批等后台通知就会静默丢失。
 //! 这里统一使用应用自己的 AUMID，并在首次发送前写入 `HKCU\Software\Classes\AppUserModelId`
 //! 完成登记，开发运行和安装后都能正常弹出。
+//!
+//! Windows 下发送通知时，如果主窗口不在前台（最小化或被其它窗口挡住），同时闪烁任务栏上的
+//! 应用图标，直到用户切回窗口；应用在前台时只弹通知，不打扰任务栏。
 
 use tauri::AppHandle;
 
 #[cfg(windows)]
 pub fn show(app: &AppHandle, title: &str, body: &str) {
-    let _ = app; // Windows 直接走 WinRT Toast，不依赖插件
+    emphasize_if_background(app);
     imp::show(title, body);
+}
+
+/// 应用在后台时强调任务栏图标
+#[cfg(windows)]
+fn emphasize_if_background(app: &AppHandle) {
+    use tauri::Manager;
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(hwnd) = win.hwnd() else {
+        return;
+    };
+    imp::flash_taskbar_if_background(hwnd);
 }
 
 #[cfg(not(windows))]
@@ -25,10 +41,13 @@ mod imp {
     use std::sync::Once;
     use tauri_winrt_notification::{Duration, Toast};
     use windows::core::PCWSTR;
-    use windows::Win32::Foundation::ERROR_SUCCESS;
+    use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
         REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG,
     };
 
     const APP_ID: &str = "com.coloop.app";
@@ -78,6 +97,23 @@ mod imp {
             let _ = RegSetValueExW(hkey, PCWSTR(n.as_ptr()), Some(0), REG_DWORD, Some(bytes));
             let _ = RegCloseKey(hkey);
         });
+    }
+
+    /// 主窗口不在前台时闪烁任务栏按钮；FLASHW_TIMERNOFG 会持续闪烁直到窗口回到前台
+    pub fn flash_taskbar_if_background(hwnd: HWND) {
+        unsafe {
+            if GetForegroundWindow() == hwnd {
+                return;
+            }
+            let info = FLASHWINFO {
+                cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+                hwnd,
+                dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+                uCount: 0,
+                dwTimeout: 0,
+            };
+            let _ = FlashWindowEx(&info);
+        }
     }
 
     pub fn show(title: &str, body: &str) {
