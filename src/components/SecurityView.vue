@@ -4,9 +4,18 @@ import { invoke } from "@tauri-apps/api/core";
 import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import StatusChip from "./StatusChip.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  cachedInvoke,
+  invalidateCached,
+  fetchListAgents,
+  fetchPolicyInfo,
+} from "../composables/useInvokeCache.js";
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const proj = inject("project");
@@ -94,26 +103,51 @@ function actionLabel(a) {
   return "询问";
 }
 
-async function loadPolicy(r) {
-  pinfo.value = null;
-  if (!r) return;
+async function loadPolicy(r, { force = false } = {}) {
+  if (!r) {
+    pinfo.value = null;
+    return;
+  }
   try {
-    pinfo.value = await invoke("policy_info", { root: r });
-  } catch (_) {}
+    pinfo.value = await fetchPolicyInfo(r, { force });
+  } catch (_) {
+    pinfo.value = null;
+  }
 }
 
-async function load() {
-  loading.value = true;
-  try {
-    const [ag, st] = await Promise.all([invoke("list_agents"), invoke("audit_stats")]);
-    agents.value = ag;
-    stats.value = st;
-    await loadPolicy(proj.root);
-  } catch (e) {
-    showError(e);
-  } finally {
-    loading.value = false;
+/* 缓存里有新鲜数据就直接用；手动刷新传 force 才真正重查 */
+function load({ force = false } = {}) {
+  const forced = force === true;
+  if (!forced) {
+    const ag = peekCached(cacheKey.listAgents, CACHE_TTL.agents);
+    const st = peekCached(cacheKey.auditStats, CACHE_TTL.auditStats);
+    const pi = proj.root ? peekCached(cacheKey.policyInfo(proj.root), CACHE_TTL.policy) : null;
+    if (ag !== undefined && st !== undefined && (!proj.root || pi !== undefined)) {
+      agents.value = ag;
+      stats.value = st;
+      pinfo.value = pi ?? null;
+      loading.value = false;
+      return Promise.resolve();
+    }
   }
+  loading.value = true;
+  return Promise.all([
+    fetchListAgents({ force: forced }),
+    cachedInvoke(cacheKey.auditStats, "audit_stats", undefined, {
+      ttl: CACHE_TTL.auditStats,
+      force: forced,
+    }),
+    proj.root ? fetchPolicyInfo(proj.root, { force: forced }) : Promise.resolve(null),
+  ])
+    .then(([ag, st, pi]) => {
+      agents.value = ag;
+      stats.value = st;
+      pinfo.value = pi;
+    })
+    .catch(showError)
+    .finally(() => {
+      loading.value = false;
+    });
 }
 
 async function initPolicy() {
@@ -121,19 +155,19 @@ async function initPolicy() {
   try {
     const p = await invoke("policy_init", { root: proj.root });
     showSnackbar(`已生成策略模板：${p}`);
-    await loadPolicy(proj.root);
+    invalidateCached(cacheKey.policyInfo(proj.root));
+    await loadPolicy(proj.root, { force: true });
   } catch (e) {
     showError(e);
   }
 }
 
 watch(() => proj.root, (r) => loadPolicy(r));
-onMounted(load);
+onMounted(() => load());
 </script>
 
 <template>
   <div :class="embedded ? 'sec-embed' : 'page sec-page'">
-    <LoadingOverlay :show="loading" label="正在加载安全信息…" :local="embedded" />
     <PageHeader v-if="!embedded" title="安全" />
 
     <PageFab v-if="!embedded">
@@ -143,7 +177,7 @@ onMounted(load);
         :disabled="loading"
         :aria-label="loading ? '刷新中' : '刷新安全信息'"
         :title="loading ? '刷新中' : '刷新安全信息'"
-        @click="load"
+        @click="load({ force: true })"
       >
         <span
           class="material-symbols-rounded"
@@ -153,6 +187,9 @@ onMounted(load);
       </m3e-fab>
     </PageFab>
 
+    <PageSkeleton v-if="loading && !agents.length" variant="security" />
+
+    <template v-else>
     <!-- 防线 -->
     <SectionLabel title="防线">
       <template #trailing>
@@ -206,6 +243,7 @@ onMounted(load);
       </div>
     </div></m3e-card>
     <p v-else class="quiet">选择项目后显示其策略</p>
+    </template>
   </div>
 </template>
 

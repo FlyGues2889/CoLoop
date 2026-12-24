@@ -247,7 +247,7 @@ function size(b) {
             <div slot="supporting-text" class="tab-block">
               <ul class="files">
                 <li v-for="f in sector.dirty" :key="f" class="mono">
-                  <span class="wdot" aria-hidden="true"></span>{{ f }}
+                  <span class="material-symbols-rounded wdot-ic" aria-hidden="true">warning</span>{{ f }}
                 </li>
               </ul>
             </div>
@@ -633,11 +633,11 @@ function size(b) {
   user-select: text;
 }
 
-.wdot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--warn);
+/* 未提交文件提示：从圆点指示灯改为 warning 图标 */
+.wdot-ic {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--warn);
   flex: none;
 }
 

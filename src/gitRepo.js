@@ -273,19 +273,28 @@ export async function loadGitOverview(root, info) {
   let refsRaw = null;
   let stateRaw = null;
   let error = "";
-  if (root && info?.is_git && !gitCommandMissing("repo_refs")) {
-    try {
-      refsRaw = await callGit("repo_refs", { root });
-      extended = true;
-    } catch (err) {
-      if (!(err instanceof GitUnavailableError)) error = gitErrorText(err, "");
-    }
-  }
-  if (extended && !gitCommandMissing("repo_state")) {
-    try {
-      stateRaw = await callGit("repo_state", { root });
-    } catch (err) {
-      if (!(err instanceof GitUnavailableError)) error = error || gitErrorText(err, "");
+  if (root && info?.is_git) {
+    const canRefs = !gitCommandMissing("repo_refs");
+    const canState = !gitCommandMissing("repo_state");
+    if (canRefs || canState) {
+      /* repo_refs 与 repo_state 互不依赖，并行请求省掉一次串行往返 */
+      const SKIP = { __skip: true };
+      const [rr, sr] = await Promise.allSettled([
+        canRefs ? callGit("repo_refs", { root }) : Promise.reject(SKIP),
+        canState ? callGit("repo_state", { root }) : Promise.reject(SKIP),
+      ]);
+      if (rr.status === "fulfilled") {
+        refsRaw = rr.value;
+        extended = true;
+      } else if (rr.reason !== SKIP && !(rr.reason instanceof GitUnavailableError)) {
+        error = gitErrorText(rr.reason, "");
+      }
+      if (extended) {
+        if (sr.status === "fulfilled") stateRaw = sr.value;
+        else if (sr.reason !== SKIP && !(sr.reason instanceof GitUnavailableError)) {
+          error = error || gitErrorText(sr.reason, "");
+        }
+      }
     }
   }
   let refs = [];

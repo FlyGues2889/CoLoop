@@ -22,52 +22,58 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 20px;
+        gap: 14px;
         /* 与 Vue 接管后的布局对齐：标题栏 40px + 侧栏 236px，加载器位置不跳动 */
         box-sizing: border-box;
         padding: 40px 0 0 236px;
         background: #f8f9fd;
       }
-      .boot-spinner {
-        width: 38px;
-        height: 38px;
-        border-radius: 14px;
-        background: #356385;
-        animation: boot-spin 2600ms linear infinite;
+      /* 首帧加载器与 Vue 全局加载器同构：m3e-loading-indicator[contained] + 应用名文字。
+         组件 JS 接管前（:not(:defined)）先画一个同尺寸的 contained 圆形占位，避免空白。 */
+      m3e-loading-indicator.boot-loader {
+        display: inline-block;
+        width: 48px;
+        height: 48px;
+        flex: none;
+      }
+      m3e-loading-indicator.boot-loader:not(:defined) {
+        border-radius: 50%;
+        background: #d3e4f4;
+      }
+      .boot-title {
+        margin: 4px 0 0;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
+          "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+        font-size: 17px;
+        line-height: 24px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+        color: #1a1c1e;
+        user-select: none;
       }
       .boot-text {
         margin: 0;
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
           "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-        font-size: 14px;
+        font-size: 13px;
         line-height: 20px;
         letter-spacing: 0.02em;
         color: #596067;
         user-select: none;
-      }
-      @keyframes boot-spin {
-        from {
-          transform: rotate(0deg);
-        }
-        to {
-          transform: rotate(360deg);
-        }
       }
       html[data-theme="dark"],
       html[data-theme="dark"] body,
       html[data-theme="dark"] .boot {
         background: #0b0f11;
       }
-      html[data-theme="dark"] .boot-spinner {
-        background: #a9cae8;
+      html[data-theme="dark"] m3e-loading-indicator.boot-loader:not(:defined) {
+        background: #2a4453;
+      }
+      html[data-theme="dark"] .boot-title {
+        color: #e2e2e6;
       }
       html[data-theme="dark"] .boot-text {
         color: #a5acb3;
-      }
-      @media (prefers-reduced-motion: reduce) {
-        .boot-spinner {
-          animation-duration: 5200ms;
-        }
       }
     </style>
   </head>
@@ -111,9 +117,10 @@
         })();
       </script>
       <div id="app">
-        <div class="boot" role="status" aria-live="polite" aria-label="正在加载项目…">
-          <div class="boot-spinner" aria-hidden="true"></div>
-          <p class="boot-text">正在加载项目…</p>
+        <div class="boot" role="status" aria-live="polite" aria-busy="true" aria-label="CoLoop 正在启动，正在加载项目与工作区界面">
+          <m3e-loading-indicator class="boot-loader" variant="contained" aria-hidden="true"></m3e-loading-indicator>
+          <p class="boot-title">CoLoop 正在启动</p>
+          <p class="boot-text">正在加载项目与工作区界面，请稍候…</p>
         </div>
       </div>
     </m3e-theme>

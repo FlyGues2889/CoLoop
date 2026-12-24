@@ -261,7 +261,8 @@ select:focus-visible {
   max-width: var(--page-max);
   margin: 0 auto;
   padding: 30px 32px 64px;
-  animation: page-in var(--spring-spatial) both;
+  /* 页面切换走 KeepAlive 即时切换；首次挂载只做一层很轻的淡入，避免切页有等待感 */
+  animation: page-in 140ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 @media (min-width: 1500px) {
@@ -276,7 +277,7 @@ select:focus-visible {
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(3px);
   }
   to {
     opacity: 1;
@@ -571,65 +572,7 @@ m3e-number-field {
   }
 }
 
-/* ---------- 状态点：等待中的呼吸点（不过冲） ---------- */
-
-.dot {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  background: var(--outline);
-}
-
-.dot.ok {
-  background: var(--ok);
-}
-
-.dot.bad {
-  background: var(--error);
-}
-
-.dot.accent {
-  background: var(--primary);
-}
-
-@keyframes breathe {
-  0%,
-  100% {
-    opacity: 0.35;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-
-.pulse {
-  animation: breathe 1.4s var(--spring-effects) infinite;
-}
-
-/* ---------- 通用过渡：页面切换 / 列表增删移动 ---------- */
-
-.view-enter-active {
-  transition:
-    opacity var(--spring-effects),
-    transform var(--spring-spatial);
-}
-
-.view-leave-active {
-  transition:
-    opacity var(--spring-effects-fast),
-    transform var(--spring-effects-fast);
-}
-
-.view-enter-from {
-  opacity: 0;
-  transform: translateY(8px);
-}
-
-.view-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
+/* ---------- 通用过渡：列表增删移动 ---------- */
 
 /* TransitionGroup：列表项进入上浮、离开淡出、重排平滑移动 */
 .list-enter-active {
@@ -679,9 +622,6 @@ m3e-list-item > [slot="supporting-text"] {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
-  }
   * {
     transition: none !important;
     animation: none !important;
