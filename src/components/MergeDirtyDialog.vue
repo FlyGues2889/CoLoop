@@ -159,26 +159,12 @@ function confirm() {
 .md-options {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   margin-top: 2px;
   overflow: visible;
-  --m3e-segmented-list-segment-gap: 8px;
   --m3e-segmented-list-item-container-color: transparent;
   --m3e-list-item-selected-container-color: var(--surface-container-low);
   --m3e-list-item-selected-label-text-color: var(--on-surface);
   --m3e-list-item-selected-supporting-text-color: var(--on-surface-variant);
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 12px;
-  --m3e-list-item-between-space: 10px;
-  --m3e-list-item-one-line-height: 20px;
-  --m3e-list-item-two-line-height: 16px;
-  --m3e-list-item-three-line-height: 16px;
-  --m3e-list-item-one-line-top-space: 10px;
-  --m3e-list-item-one-line-bottom-space: 10px;
-  --m3e-list-item-two-line-top-space: 10px;
-  --m3e-list-item-two-line-bottom-space: 10px;
-  --m3e-list-item-three-line-top-space: 10px;
-  --m3e-list-item-three-line-bottom-space: 10px;
 }
 
 .md-options m3e-list-option {

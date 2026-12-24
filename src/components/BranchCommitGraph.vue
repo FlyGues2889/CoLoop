@@ -760,19 +760,12 @@ function emptyDiffText() {
 .cg-files {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   max-height: 200px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  --m3e-segmented-list-segment-gap: 2px;
   --m3e-segmented-list-item-container-color: transparent;
   --m3e-list-item-selected-container-color: var(--secondary-container);
   --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-leading-space: 8px;
-  --m3e-list-item-trailing-space: 8px;
-  --m3e-list-item-one-line-top-space: 0px;
-  --m3e-list-item-one-line-bottom-space: 0px;
-  --m3e-list-item-one-line-height: 29px;
 }
 
 .cg-file-row {

@@ -1171,9 +1171,13 @@ async function dismissCandidate(t) {
   }
 }
 
+function onCategoryBeforeInput(e) {
+  if (e.target?.selected) e.preventDefault();
+}
 function onCategoryChange(e) {
   if (!editing.value) return;
   const v = String(e?.target?.value || "");
+  if (!v) return;
   if (v === "__custom__") {
     customMode.value = true;
     editing.value.category = "";
@@ -2415,13 +2419,14 @@ onUnmounted(() => {
                 <span slot="leading" class="material-symbols-rounded" aria-hidden="true">category</span>
                 <h3 id="task-cat-label" class="fl-title">分类</h3>
                 <div slot="supporting-text" class="fl-body">
-                  <m3e-dropdown class="cat-select" label="分类" hide-label hide-subscript="always"
-                    :value="categorySelectValue" @change="onCategoryChange">
-                    <template v-if="editDdReady">
-                      <m3e-option v-for="c in CATEGORIES" :key="c" :value="c">{{ c }}</m3e-option>
-                      <m3e-option value="__custom__">自定义分类</m3e-option>
-                    </template>
-                  </m3e-dropdown>
+                  <m3e-filter-chip-set class="chips cat-chips" aria-label="分类"
+                    @beforeinput="onCategoryBeforeInput" @change="onCategoryChange">
+                    <m3e-filter-chip v-for="c in CATEGORIES" :key="c" :value="c"
+                      :selected="categorySelectValue === c">{{ c }}</m3e-filter-chip>
+                    <m3e-filter-chip value="__custom__" :selected="categorySelectValue === '__custom__'">
+                      自定义分类
+                    </m3e-filter-chip>
+                  </m3e-filter-chip-set>
                   <input v-if="showCustomCategory" class="form-input" type="text"
                     aria-label="自定义分类" autocomplete="off" spellcheck="false"
                     :value="editCustomCategory ? editing.category : ''" placeholder="自定义分类，例如：性能优化"
@@ -4402,28 +4407,15 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .task-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
   --m3e-list-item-selected-container-color: var(--secondary-container);
   --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 12px;
-  --m3e-list-item-one-line-top-space: 10px;
-  --m3e-list-item-one-line-bottom-space: 10px;
-  --m3e-list-item-two-line-top-space: 10px;
-  --m3e-list-item-two-line-bottom-space: 10px;
-  --m3e-list-item-three-line-top-space: 10px;
-  --m3e-list-item-three-line-bottom-space: 10px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-three-line-height: 0px;
   --m3e-list-item-font-size: 14px;
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
   --m3e-list-item-tracking: normal;
-  --m3e-list-item-between-space: 10px;
 }
 
 .tk-item {
@@ -4458,18 +4450,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   position: relative;
 }
 
-/* 滚动区底部渐隐提示：还有内容在下方时底部边缘淡出 */
-.task-form::after {
-  content: "";
-  position: sticky;
-  bottom: -4px;
-  display: block;
-  height: 26px;
-  margin-top: -26px;
-  background: linear-gradient(to bottom, transparent, var(--surface-container-high));
-  pointer-events: none;
-}
-
 .task-stepper {
   min-width: 0;
   margin-top: 8px;
@@ -4492,25 +4472,12 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-step-line-height: 20px;
 }
 
-/* 弹窗内的分段 list：沿用页面其他详情区的 list-item 变体，只统一容器色与内边距 */
+/* 弹窗内的分段 list：沿用页面其他详情区的 list-item 变体，只统一容器色与字号 */
 .form-list {
   flex: none;
   overflow: visible;
   min-width: 0;
-  --m3e-segmented-list-segment-gap: 10px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
-  --m3e-list-item-leading-space: 16px;
-  --m3e-list-item-trailing-space: 16px;
-  --m3e-list-item-between-space: 12px;
-  --m3e-list-item-one-line-top-space: 12px;
-  --m3e-list-item-one-line-bottom-space: 12px;
-  --m3e-list-item-two-line-top-space: 12px;
-  --m3e-list-item-two-line-bottom-space: 12px;
-  --m3e-list-item-three-line-top-space: 12px;
-  --m3e-list-item-three-line-bottom-space: 12px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-three-line-height: 0px;
   --m3e-list-item-font-size: 14px;
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
@@ -4526,13 +4493,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 
 .accept-item .form-ta {
   min-height: 104px;
-}
-
-.cat-select {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  --m3e-form-field-width: 100%;
 }
 
 .cat-note {
@@ -4679,10 +4639,6 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   min-width: 0;
   color: var(--on-surface);
   --m3e-form-field-width: 100%;
-}
-
-.fl-body .chips {
-  gap: 6px;
 }
 
 .agent-radios {
