@@ -1,11 +1,12 @@
 <script setup>
-import { ref, computed, watch, inject } from "vue";
+import { ref, reactive, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
+import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
@@ -16,6 +17,11 @@ import {
   writeCached,
   fetchKnowledgeList,
 } from "../composables/useInvokeCache.js";
+import {
+  integrationsState,
+  ensureIntegrations,
+  refreshIntegrations,
+} from "../composables/useIntegrations.js";
 import { sectorDisplayName } from "../sectorLayout.js";
 import { markdownToPlain } from "../lib/markdown.js";
 
@@ -59,6 +65,82 @@ const saving = ref(false);
 const detail = ref(null); // 详情弹窗中的条目
 const editor = ref(null); // { base: 原条目 | null, text, kind }
 const confirmDel = ref(null);
+
+/* 共享 MCP / Skill 展示布局：位置（右侧 / 下方 / 上方）与排列（并排 / 堆叠），持久化到本机 */
+const SHARED_LAYOUT_KEY = "coloop.kbSharedLayout";
+const SHARED_POSITIONS = [
+  { id: "side", label: "右侧", icon: "view_sidebar" },
+  { id: "bottom", label: "下方", icon: "horizontal_split" },
+  { id: "top", label: "上方", icon: "vertical_split" },
+];
+const SHARED_ARRANGEMENTS = [
+  { id: "columns", label: "并排", icon: "view_column" },
+  { id: "rows", label: "堆叠", icon: "view_agenda" },
+];
+function loadSharedLayout() {
+  const fallback = { position: "side", arrangement: "columns" };
+  try {
+    const raw = JSON.parse(localStorage.getItem(SHARED_LAYOUT_KEY) || "null");
+    if (!raw || typeof raw !== "object") return fallback;
+    return {
+      position: SHARED_POSITIONS.some((p) => p.id === raw.position) ? raw.position : fallback.position,
+      arrangement: SHARED_ARRANGEMENTS.some((a) => a.id === raw.arrangement)
+        ? raw.arrangement
+        : fallback.arrangement,
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+const sharedLayout = reactive(loadSharedLayout());
+watch(
+  () => [sharedLayout.position, sharedLayout.arrangement],
+  () => {
+    try {
+      localStorage.setItem(SHARED_LAYOUT_KEY, JSON.stringify({ ...sharedLayout }));
+    } catch (_) {}
+  }
+);
+function setSharedPosition(pos) {
+  if (SHARED_POSITIONS.some((p) => p.id === pos)) sharedLayout.position = pos;
+}
+function setSharedArrangement(arr) {
+  if (SHARED_ARRANGEMENTS.some((a) => a.id === arr)) sharedLayout.arrangement = arr;
+}
+
+const sharedData = computed(() => integrationsState.data);
+const sharedPlatforms = computed(() => sharedData.value?.platforms || []);
+const availablePlatforms = computed(() => sharedPlatforms.value.filter((p) => p && p.available));
+const sharedMcps = computed(() => sharedData.value?.mcps || []);
+const sharedSkills = computed(() => sharedData.value?.skills || []);
+const sharedWarnings = computed(() => sharedData.value?.warnings || []);
+const sharedLoading = computed(() => integrationsState.loading || integrationsState.refreshing);
+const sharedError = computed(() => integrationsState.error);
+const sharedScannedAt = computed(() => {
+  const ts = Number(sharedData.value?.scanned_at || 0);
+  if (!ts) return "";
+  return new Date(ts * 1000).toLocaleTimeString("zh-CN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+});
+
+async function refreshShared() {
+  if (sharedLoading.value) return;
+  try {
+    await refreshIntegrations();
+    const warns = sharedWarnings.value.length;
+    showSnackbar(warns ? "探测完成，部分配置读取失败" : "已重新探测本机 Agent 平台");
+  } catch (_) {
+    /* 错误显示在共享面板内，不影响知识库列表 */
+  }
+}
+
+async function refreshAll() {
+  refreshIntegrations().catch(() => {});
+  await load(proj.root, { manual: true });
+}
 
 /* 每个条目的「更多」菜单：点菜单项后先关掉菜单，再执行对应操作 */
 const menuEls = new Map();
@@ -307,7 +389,14 @@ async function doRemove() {
   }
 }
 
-watch(() => proj.root, (r) => load(r), { immediate: true });
+watch(
+  () => proj.root,
+  (r) => {
+    load(r);
+    ensureIntegrations().catch(() => {});
+  },
+  { immediate: true }
+);
 </script>
 
 <template>
@@ -331,7 +420,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         :disabled="refreshing"
         :aria-label="refreshing ? '刷新中' : '刷新知识库'"
         :title="refreshing ? '刷新中' : '刷新知识库'"
-        @click="load(proj.root, { manual: true })"
+        @click="refreshAll"
       >
         <span
           class="material-symbols-rounded"
@@ -357,8 +446,10 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     <PageSkeleton v-else-if="loading" variant="knowledge" />
 
     <template v-else>
-      <!-- 搜索 / 筛选 / 排序：与任务页一致 -->
-      <div class="kb-tools">
+      <div class="kb-layout" :class="[`pos-${sharedLayout.position}`, `arr-${sharedLayout.arrangement}`]">
+        <div class="kb-main">
+          <!-- 搜索 / 筛选 / 排序：与任务页一致 -->
+          <div class="kb-tools">
         <div class="list-tools">
           <m3e-search-bar
             class="kb-search"
@@ -487,6 +578,174 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
             </span>
           </m3e-list-option>
         </m3e-selection-list>
+      </div>
+        </div>
+
+        <!-- 共享 MCP / Skill：数据全部来自本机所有 Agent 平台的探测结果 -->
+        <section class="kb-shared" aria-label="共享 MCP 与 Skill">
+          <header class="kb-shared-head">
+            <div class="kb-shared-title">
+              <span class="material-symbols-rounded kb-shared-ic" aria-hidden="true">hub</span>
+              <h2 class="kb-shared-name">共享 MCP 与 Skill</h2>
+              <span v-if="availablePlatforms.length" class="kb-shared-sub">
+                已探测 {{ availablePlatforms.length }} 个 Agent 平台<template v-if="sharedScannedAt"> · {{ sharedScannedAt }}</template>
+              </span>
+            </div>
+            <div class="kb-shared-actions">
+              <m3e-button-group
+                class="kb-layout-group"
+                variant="connected"
+                size="extra-small"
+                aria-label="共享列表位置"
+                @change="setSharedPosition($event.target.dataset.pos)"
+              >
+                <m3e-button
+                  v-for="p in SHARED_POSITIONS"
+                  :key="p.id"
+                  :variant="sharedLayout.position === p.id ? 'tonal' : 'text'"
+                  size="extra-small"
+                  toggle
+                  :data-pos="p.id"
+                  :selected="sharedLayout.position === p.id"
+                  :aria-label="`共享列表放在${p.label}`"
+                  :title="`共享列表放在${p.label}`"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">{{ p.icon }}</span>
+                  {{ p.label }}
+                </m3e-button>
+              </m3e-button-group>
+              <m3e-button-group
+                class="kb-layout-group"
+                variant="connected"
+                size="extra-small"
+                aria-label="共享列表排列"
+                @change="setSharedArrangement($event.target.dataset.arr)"
+              >
+                <m3e-button
+                  v-for="a in SHARED_ARRANGEMENTS"
+                  :key="a.id"
+                  :variant="sharedLayout.arrangement === a.id ? 'tonal' : 'text'"
+                  size="extra-small"
+                  toggle
+                  :data-arr="a.id"
+                  :selected="sharedLayout.arrangement === a.id"
+                  :aria-label="`共享列表${a.label}`"
+                  :title="`共享列表${a.label}`"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">{{ a.icon }}</span>
+                  {{ a.label }}
+                </m3e-button>
+              </m3e-button-group>
+              <m3e-button
+                variant="tonal"
+                size="extra-small"
+                :disabled="sharedLoading"
+                aria-label="重新探测本机 Agent 平台"
+                title="重新探测本机 Agent 平台"
+                @click="refreshShared"
+              >
+                <span
+                  class="material-symbols-rounded"
+                  slot="icon"
+                  :class="{ spin: integrationsState.refreshing }"
+                  aria-hidden="true"
+                >{{ integrationsState.refreshing ? "progress_activity" : "refresh" }}</span>
+                {{ integrationsState.refreshing ? "探测中" : "重新探测" }}
+              </m3e-button>
+            </div>
+          </header>
+
+          <div class="kb-shared-platforms" aria-label="已探测的 Agent 平台">
+            <template v-if="availablePlatforms.length">
+              <span
+                v-for="p in availablePlatforms"
+                :key="p.id"
+                class="kb-platform"
+                :title="p.paths && p.paths.length ? p.paths.join('\n') : p.name"
+              >
+                <AgentLogo :agent="p.id" :size="14" />
+                <span class="kb-platform-name">{{ p.name }}</span>
+                <span class="kb-platform-count">{{ p.mcp_count }} MCP · {{ p.skill_count }} Skill</span>
+              </span>
+            </template>
+            <span v-else-if="sharedLoading" class="kb-shared-hint">正在探测本机 Agent 平台…</span>
+            <span v-else class="kb-shared-hint">未探测到可用的 Agent 平台</span>
+          </div>
+
+          <div v-if="sharedError" class="err kb-shared-err" role="alert">
+            <span class="material-symbols-rounded" aria-hidden="true">error</span>
+            <span class="kb-shared-err-text">探测本机 Agent 平台失败：{{ sharedError }}</span>
+            <button type="button" class="kb-link-btn" :disabled="sharedLoading" @click="refreshShared">重试</button>
+          </div>
+          <div v-if="sharedWarnings.length" class="kb-shared-warn" role="status">
+            <div class="kb-shared-warn-title">
+              <span class="material-symbols-rounded" aria-hidden="true">warning</span>
+              部分配置读取失败（其余平台不受影响）
+            </div>
+            <ul class="kb-shared-warn-list">
+              <li v-for="(w, i) in sharedWarnings" :key="i">{{ w }}</li>
+            </ul>
+          </div>
+
+          <div class="kb-shared-grid">
+            <section class="kb-shared-block" aria-label="共享 MCP 列表" data-area="shared-mcp">
+              <header class="kb-shared-block-head">
+                <h3 class="kb-shared-block-title">共享 MCP 列表</h3>
+                <span class="kb-shared-block-count">{{ sharedMcps.length }}</span>
+              </header>
+              <p v-if="sharedLoading && !sharedData" class="kb-shared-empty">正在探测本机 MCP 配置…</p>
+              <p v-else-if="!sharedMcps.length" class="kb-shared-empty">本机尚未发现可共享的 MCP</p>
+              <ul v-else class="kb-shared-list">
+                <li v-for="m in sharedMcps" :key="m.name" class="kb-shared-item">
+                  <div class="kb-shared-item-top">
+                    <span class="kb-shared-item-name mono">{{ m.name }}</span>
+                    <span class="kb-shared-tag">{{ m.transport || "stdio" }}</span>
+                  </div>
+                  <div class="kb-shared-sources">
+                    <span
+                      v-for="(s, i) in m.sources"
+                      :key="`${s.platform_id}-${i}`"
+                      class="kb-source"
+                      :title="`${s.platform_name}：${s.path}`"
+                      :aria-label="`来源平台：${s.platform_name}，路径：${s.path}`"
+                    >
+                      <AgentLogo :agent="s.platform_id" :size="13" />
+                      <span>{{ s.platform_name }}</span>
+                    </span>
+                  </div>
+                </li>
+              </ul>
+            </section>
+
+            <section class="kb-shared-block" aria-label="共享 Skill 列表" data-area="shared-skill">
+              <header class="kb-shared-block-head">
+                <h3 class="kb-shared-block-title">共享 Skill 列表</h3>
+                <span class="kb-shared-block-count">{{ sharedSkills.length }}</span>
+              </header>
+              <p v-if="sharedLoading && !sharedData" class="kb-shared-empty">正在探测本机 Skill 配置…</p>
+              <p v-else-if="!sharedSkills.length" class="kb-shared-empty">本机尚未发现可共享的 Skill</p>
+              <ul v-else class="kb-shared-list">
+                <li v-for="s in sharedSkills" :key="s.name" class="kb-shared-item">
+                  <div class="kb-shared-item-top">
+                    <span class="kb-shared-item-name">{{ s.name }}</span>
+                  </div>
+                  <div class="kb-shared-sources">
+                    <span
+                      v-for="(src, i) in s.sources"
+                      :key="`${src.platform_id}-${i}`"
+                      class="kb-source"
+                      :title="`${src.platform_name}：${src.path}`"
+                      :aria-label="`来源平台：${src.platform_name}，路径：${src.path}`"
+                    >
+                      <AgentLogo :agent="src.platform_id" :size="13" />
+                      <span>{{ src.platform_name }}</span>
+                    </span>
+                  </div>
+                </li>
+              </ul>
+            </section>
+          </div>
+        </section>
       </div>
 
       <!-- 条目操作菜单：查看详情 / 编辑 / 转换分类 / 复制为新条目 / 删除 -->
@@ -674,17 +933,93 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
   flex: none;
 }
 
-/* 列表占据剩余高度，独立滚动 */
-.kb-page.fixed-layout > .kb-list-wrap {
-  flex: 1 1 0;
+/* 知识库主体 + 共享 MCP/Skill 面板：走文档流布局，任何位置与排列都不会覆盖原有知识库内容 */
+.kb-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
 }
 
+.kb-page.fixed-layout > .kb-layout {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.kb-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+
+.kb-main > .kb-tools {
+  flex: none;
+}
+
+.kb-main > .kb-list-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* 列表占据剩余高度，独立滚动 */
 .kb-list-wrap {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
   padding-bottom: 14px;
+}
+
+/* 右侧布局：共享面板与知识列表并排 */
+.kb-page.fixed-layout > .kb-layout.pos-side {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  align-items: stretch;
+}
+
+.kb-layout.pos-side .kb-shared {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* 下方 / 上方布局：共享面板与知识列表上下分布，各自滚动 */
+.kb-layout.pos-bottom .kb-main,
+.kb-layout.pos-top .kb-main {
+  flex: 1 1 0;
+  min-height: 120px;
+}
+
+.kb-layout.pos-bottom .kb-shared,
+.kb-layout.pos-top .kb-shared {
+  flex: 0 0 auto;
+  max-height: 46%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.kb-layout.pos-top .kb-shared {
+  order: -1;
+}
+
+@container stage (max-width: 900px) {
+  .kb-page.fixed-layout > .kb-layout.pos-side {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .kb-layout.pos-side .kb-main {
+    flex: 1 1 0;
+    min-height: 120px;
+  }
+
+  .kb-layout.pos-side .kb-shared {
+    flex: 0 0 auto;
+    max-height: 46%;
+  }
 }
 
 @container stage (max-width: 620px) {
@@ -695,10 +1030,307 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
     padding-bottom: 64px;
   }
 
+  .kb-page.fixed-layout > .kb-layout {
+    display: flex;
+    flex-direction: column;
+    height: auto;
+  }
+
+  .kb-page.fixed-layout .kb-layout .kb-main {
+    display: block;
+    flex: none;
+    min-height: 0;
+  }
+
   .kb-page.fixed-layout .kb-list-wrap {
     overflow: visible;
     padding-bottom: 0;
   }
+
+  .kb-layout.pos-side .kb-shared,
+  .kb-layout.pos-bottom .kb-shared,
+  .kb-layout.pos-top .kb-shared {
+    max-height: none;
+    overflow: visible;
+  }
+}
+
+/* ---- 共享 MCP / Skill 面板 ---- */
+.kb-shared {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container-low);
+  scroll-padding-bottom: 64px;
+}
+
+.kb-shared-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-shared-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-shared-ic {
+  font-size: 18px;
+  color: var(--primary);
+}
+
+.kb-shared-name {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.kb-shared-sub,
+.kb-shared-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.kb-shared-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kb-shared-actions m3e-button-group {
+  --m3e-button-extra-small-container-height: 28px;
+  --m3e-button-extra-small-leading-space: 7px;
+  --m3e-button-extra-small-trailing-space: 7px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.kb-shared-actions m3e-button .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.kb-shared-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-high);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.kb-platform-name {
+  font-weight: 600;
+}
+
+.kb-platform-count {
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-shared-err {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.kb-shared-err .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.kb-shared-err-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.kb-link-btn {
+  flex: none;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--primary);
+  font-size: 12px;
+  line-height: 18px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.kb-shared-warn {
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.kb-shared-warn-title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+}
+
+.kb-shared-warn-title .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.kb-shared-warn-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  word-break: break-word;
+}
+
+.kb-shared-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  min-width: 0;
+}
+
+.kb-layout.arr-columns .kb-shared-grid {
+  grid-template-columns: repeat(auto-fit, minmax(236px, 1fr));
+}
+
+.kb-layout.arr-rows .kb-shared-grid {
+  grid-template-columns: 1fr;
+}
+
+.kb-shared-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container);
+}
+
+.kb-shared-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.kb-shared-block-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.kb-shared-block-count {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-shared-empty {
+  margin: 0;
+  padding: 10px 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.kb-shared-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kb-shared-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border-radius: var(--r-md);
+  background: var(--surface-container-low);
+}
+
+.kb-shared-item-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-shared-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.kb-shared-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.kb-shared-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.kb-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 /* 列表工具区：搜索行 + 分类筛选一行 + 排序一行 */
