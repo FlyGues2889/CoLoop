@@ -533,7 +533,7 @@ onUnmounted(() => {
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
-        <span class="tb-mark" aria-hidden="true"><img src="/appIcon.png" alt="" /></span>
+        <span class="tb-mark" aria-hidden="true"><img src="/appIcon.svg" alt="" /></span>
         <span class="tb-name" data-tauri-drag-region>CoLoop</span>
       </div>
       <div class="tb-actions">
@@ -701,7 +701,7 @@ onUnmounted(() => {
 .tb-mark img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 

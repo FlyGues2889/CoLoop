@@ -906,7 +906,7 @@ function staleHint() {
     </PageFab>
 
     <!-- 无项目 -->
-    <EmptyState v-if="!proj.root" icon="folder_open" title="添加项目" fill>
+    <EmptyState v-if="!proj.root" icon="folder_open" title="添加项目" brand fill>
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}

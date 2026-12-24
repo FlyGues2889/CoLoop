@@ -4,6 +4,8 @@ defineProps({
   sub: { type: String, default: "" },
   /* 占位图标（Material Symbols 名称） */
   icon: { type: String, default: "inbox" },
+  /* 使用应用图标作为品牌标识（用于整页的首次使用 / 无项目空状态） */
+  brand: { type: Boolean, default: false },
   /* 铺满页面可用高度并整体居中（用于整页空状态） */
   fill: { type: Boolean, default: false },
 });
@@ -11,7 +13,8 @@ defineProps({
 
 <template>
   <div class="empty" :class="{ 'is-fill': fill }">
-    <span class="material-symbols-rounded empty-icon" aria-hidden="true">{{ icon }}</span>
+    <img v-if="brand" class="empty-brand" src="/appIcon.svg" alt="" aria-hidden="true" />
+    <span v-else class="material-symbols-rounded empty-icon" aria-hidden="true">{{ icon }}</span>
     <p v-if="title || $slots.title" class="empty-title">
       <slot name="title">{{ title }}</slot>
     </p>
@@ -44,6 +47,13 @@ defineProps({
 .empty-icon {
   font-size: 32px;
   color: var(--outline);
+}
+
+.empty-brand {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  object-fit: contain;
 }
 
 .empty-title {

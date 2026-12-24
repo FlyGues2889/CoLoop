@@ -17,6 +17,7 @@ defineProps({
       aria-busy="true"
       aria-label="CoLoop 正在启动，正在加载项目与工作区界面"
     >
+      <img class="gl-logo" src="/appIcon.svg" alt="" aria-hidden="true" />
       <m3e-loading-indicator class="gl-indicator" variant="contained"></m3e-loading-indicator>
       <p class="gl-title">正在加载项目界面</p>
     </div>
@@ -36,6 +37,14 @@ defineProps({
   background: var(--surface-container-low);
   color: var(--on-surface);
   user-select: none;
+}
+
+.gl-logo {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  object-fit: contain;
+  margin-bottom: 4px;
 }
 
 .gl-indicator {
