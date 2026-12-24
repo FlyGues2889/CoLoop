@@ -2,7 +2,7 @@
 /* 结构化提问弹窗（ACP elicitation/create）
    - form：用 MarkdownView 渲染 message，按字段类型渲染文本 / 数字 / 单选 / 多选 / 开关，提交前校验
    - url：展示完整 URL，调用系统浏览器打开，等待后端 elicitation/complete 通知后由 App 移出队列关闭
-   - 按钮：提交回答 / 无法回答（Decline）/ 取消请求（Cancel）；ESC 等同取消请求 */
+   - 按钮：提交回答 / 无法回答/ 取消请求；ESC 等同取消请求 */
 import { computed, reactive, ref } from "vue";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import AppDialog from "./AppDialog.vue";
@@ -155,7 +155,7 @@ function blurField(field) {
           <div v-if="form.description" class="form-desc">{{ form.description }}</div>
         </div>
 
-        <div v-if="!fields.length" class="elicit-tip">此提问没有需要填写的字段，直接提交即可。</div>
+        <div v-if="!fields.length" class="elicit-tip">此提问无需填写，可直接提交。</div>
 
         <div class="fields">
           <div v-for="f in fields" :key="f.name" class="field" :class="{ 'has-error': !!errors[f.name] }">
@@ -243,26 +243,26 @@ function blurField(field) {
         </div>
 
         <div v-if="hasUnsupported" class="elicit-warn">
-          该提问包含当前版本暂不支持的字段类型，无法提交回答；可以选择「无法回答」或「取消请求」。
+          包含暂不支持的字段类型，无法提交；可选择「无法回答」或「取消请求」。
         </div>
       </template>
 
       <!-- url 模式 -->
       <template v-else-if="isUrl">
         <div class="url-box">
-          <div class="url-label">请在浏览器中打开以下链接完成操作：</div>
+          <div class="url-label">在浏览器中打开以下链接：</div>
           <div class="url-text mono">{{ urlSpec.url }}</div>
         </div>
         <div v-if="openError" class="elicit-warn">{{ openError }}</div>
         <div v-if="urlOpened" class="elicit-tip">
-          已打开浏览器，等待网页侧完成确认后会自动关闭此弹窗。
+          已打开浏览器，网页确认后自动关闭。
         </div>
       </template>
 
       <!-- 未知模式：保留原始参数，只能拒绝或取消 -->
       <template v-else>
         <div class="elicit-warn">
-          该提问使用了当前版本不支持的模式（{{ req.mode || "未知" }}），无法填写；可以选择「无法回答」或「取消请求」。
+          不支持此提问模式（{{ req.mode || "未知" }}），无法填写；可选择「无法回答」或「取消请求」。
         </div>
         <pre v-if="req.raw" class="raw-box mono">{{ JSON.stringify(req.raw, null, 2) }}</pre>
       </template>
@@ -271,12 +271,12 @@ function blurField(field) {
     <template #actions>
       <m3e-button variant="text" @click="cancel">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
-        {{ urlOpened ? "关闭" : "取消请求（Cancel）" }}
+        {{ urlOpened ? "关闭" : "取消请求" }}
       </m3e-button>
       <template v-if="isUrl">
         <m3e-button v-if="!urlOpened" variant="tonal" @click="decline">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">block</span>
-          无法回答（Decline）
+          无法回答
         </m3e-button>
         <m3e-button v-if="!urlOpened" variant="filled" :disabled="opening" @click="openExternal">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">open_in_new</span>
@@ -290,7 +290,7 @@ function blurField(field) {
       <template v-else>
         <m3e-button variant="tonal" @click="decline">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">block</span>
-          无法回答（Decline）
+          无法回答
         </m3e-button>
         <m3e-button v-if="isForm" variant="filled" :disabled="hasUnsupported" @click="submit">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>

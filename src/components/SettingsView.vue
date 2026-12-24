@@ -69,7 +69,7 @@ const steps = computed(() => [
   {
     n: 2,
     title: "安全自检",
-    desc: okAgents.value.length ? `${okAgents.value.length} 个可控` : "还没有通过自检的 Agent",
+    desc: okAgents.value.length ? `${okAgents.value.length} 个可控` : "暂无通过自检的 Agent",
     done: okAgents.value.length > 0,
     action: "去自检",
     tab: "agents",
@@ -79,7 +79,7 @@ const steps = computed(() => [
     title: "项目接入",
     desc: proj.projects.length ? `${proj.projects.length} 个项目` : "未接入项目",
     done: proj.projects.length > 0,
-    action: "去地图",
+    action: "打开地图",
     tab: "map",
   },
   {
@@ -93,9 +93,9 @@ const steps = computed(() => [
   {
     n: 5,
     title: "跑通任务",
-    desc: executed.value ? "已有执行记录" : "还没有执行记录",
+    desc: executed.value ? "已有执行记录" : "暂无执行记录",
     done: executed.value,
-    action: "去任务",
+    action: "打开任务",
     tab: "tasks",
   },
 ]);
@@ -289,7 +289,7 @@ onMounted(load);
       <div class="row wrap">
         <div class="grow">
           <b class="rowtitle">主题</b>
-          <p class="desc">跟随系统时随系统明暗自动切换</p>
+          <p class="desc">跟随系统明暗自动切换</p>
         </div>
         <m3e-button-group
           variant="connected"
@@ -338,7 +338,7 @@ onMounted(load);
           { k: '审计库', v: paths.audit_db, mono: true },
           { k: '自检记录', v: paths.checks_dir, mono: true },
           { k: '项目注册表', v: paths.projects_file, mono: true },
-          { k: '隔离目录', v: paths.worktrees_dir || '选择项目后显示', mono: true },
+          { k: '隔离目录', v: paths.worktrees_dir || '未选择项目', mono: true },
           { k: '受管配置', v: paths.managed_dir, mono: true },
           { k: '探测工作区', v: paths.probe_dir, mono: true },
           { k: '自检工作区', v: paths.check_dir, mono: true },

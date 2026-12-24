@@ -11,6 +11,7 @@ import MergeDirtyDialog from "./MergeDirtyDialog.vue";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
+import ItemArrow from "./ItemArrow.vue";
 import MarkdownView from "./MarkdownView.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
@@ -288,9 +289,9 @@ function dispatchBlockReason(t) {
   if (t.status === "completed") return "任务已完成，无需重新派发";
   if (t.status === "running") return "任务正在执行中，结束后可重新派发";
   const ag = agents.value.find((x) => x.id === t.agent);
-  if (ag && ag.expired) return "该 Agent 的自检已过期，先到 Agent 页重新自检";
+  if (ag && ag.expired) return "该 Agent 的自检已过期，请到 Agent 页重新自检";
   if (!agentReady(t.agent)) return "先让该 Agent 在 Agent 页通过自检";
-  if (taskBusy(t.id)) return "任务正在处理中，请稍候";
+  if (taskBusy(t.id)) return "任务正在处理中";
   return "";
 }
 function showPrimaryDispatch(t) {
@@ -1433,7 +1434,7 @@ async function generateAcceptance(silent = false, target = null) {
   const e = target || editing.value;
   if (!e || e.acceptanceBusy) return false;
   if (!String(e.goal || "").trim() && !String(e.title || "").trim()) {
-    e.acceptanceError = "请先填写标题或任务说明，再让 AI 生成验收标准";
+    e.acceptanceError = "请先填写标题或任务说明";
     if (!silent) showError(e.acceptanceError);
     return false;
   }
@@ -1626,7 +1627,7 @@ async function propose(t) {
   selectedId.value = t.id;
   try {
     await invokeSafe("task_propose", { root, id: t.id }, TASK_PROPOSE_TIMEOUT_MS, "Agent 评估超时，请重试");
-    showSnackbar("已生成板块建议，请确认是否批准开工");
+    showSnackbar("已生成板块建议");
   } catch (e) {
     showError(e);
   } finally {
@@ -1714,7 +1715,7 @@ function dispatchBusyLabel(t) {
 
 function dispatchSectorsText(t) {
   if (!t) return "";
-  if (isInquiryCategory(taskCategory(t))) return "不涉及板块（只读询问）";
+  if (isInquiryCategory(taskCategory(t))) return "不涉及板块";
   if ((t.sector_mode || "fixed") === "agent") {
     if (t.sector_approved) return taskSectors(t).map(sectorName).join("、") || "整个项目";
     if (t.proposal) {
@@ -1745,7 +1746,7 @@ function confirmDispatch() {
   const blocked = dispatchBlockReason(t);
   dispatchFor.value = "";
   if (!canDispatchTask(t)) {
-    showError(blocked || "任务正在处理中，请稍候");
+    showError(blocked || "任务正在处理中");
     return;
   }
   if (kind === "propose") void propose(t);
@@ -1762,7 +1763,7 @@ function reproposeFromDialog() {
   const blocked = dispatchBlockReason(t);
   dispatchFor.value = "";
   if (!canDispatchTask(t)) {
-    showError(blocked || "任务正在处理中，请稍候");
+    showError(blocked || "任务正在处理中");
     return;
   }
   void propose(t);
@@ -1939,7 +1940,7 @@ function canResumeAgent(t) {
 }
 function resumeBlockReason(t) {
   if (!t || canResumeAgent(t)) return "";
-  return `${agentName(t.agent)} 不支持恢复历史会话（未声明 session/load 能力），请改用「重新派发」`;
+  return `${agentName(t.agent)} 不支持恢复历史会话，请改用重新派发`;
 }
 function runFormOf(t) {
   return {
@@ -1968,7 +1969,7 @@ function runOverridesOf(t, form) {
   }
   const picked = agents.value.find((a) => a.id === agent);
   if (picked && !(picked.exists && picked.ok === true)) {
-    const why = picked.expired ? "自检已过期，请先到 Agent 页重新自检" : "尚未通过自检，请先到 Agent 页完成自检";
+    const why = picked.expired ? "自检已过期，请到 Agent 页重新自检" : "尚未通过自检，请到 Agent 页完成自检";
     showError(`${picked.display || agentName(agent)} ${why}`);
     return null;
   }
@@ -2010,9 +2011,9 @@ function useRedispatchFallback(t) {
 function redispatchFallbackReason(t) {
   if (!t) return "";
   if (!canResumeAgent(t)) {
-    return `${agentName(t.agent)} 不支持恢复历史会话（未声明 session/load 能力），改为带补充说明重新派发`;
+    return `${agentName(t.agent)} 不支持恢复历史会话，改为重新派发`;
   }
-  if (!hasSessionId(t)) return "该任务缺少 session_id，改为带补充说明重新派发";
+  if (!hasSessionId(t)) return "该任务缺少会话记录，改为重新派发";
   return "";
 }
 const redispatchTarget = computed(() => tasks.value.find((t) => t.id === redispatchFor.value) || null);
@@ -2047,7 +2048,7 @@ function confirmRedispatch() {
   const form = redispatchForm.value;
   const note = form.note.trim() || null;
   if (isDispatching(t.id) || taskBusy(t.id)) {
-    showError("任务正在处理中，请稍候");
+    showError("任务正在处理中");
     return;
   }
   const overrides = runOverridesOf(t, form);
@@ -2082,7 +2083,7 @@ async function startRedispatch(t, note, overrides) {
         await rescanSafe();
       } catch (_) { }
     }
-    showSnackbar(overrides.agent !== t.agent ? "已切换平台并重新派发" : "已带补充说明重新派发");
+    showSnackbar(overrides.agent !== t.agent ? "已切换平台并重新派发" : "已重新派发");
   } catch (e) {
     showError(e);
   } finally {
@@ -2109,7 +2110,7 @@ function confirmResume() {
     return;
   }
   if (isDispatching(t.id) || taskBusy(t.id)) {
-    showError("任务正在处理中，请稍候");
+    showError("任务正在处理中");
     return;
   }
   const overrides = runOverridesOf(t, form);
@@ -2579,10 +2580,10 @@ onUnmounted(() => {
     <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
 
     <template v-else>
-      <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" brand fill>
+      <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
         <m3e-button variant="filled" @click="go('map')">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
-          去地图
+          打开地图
         </m3e-button>
       </EmptyState>
 
@@ -2624,7 +2625,7 @@ onUnmounted(() => {
                     @input="editing.category = $event.target.value">
                   <p v-if="editIsInquiry" class="cat-note">
                     <span class="material-symbols-rounded" aria-hidden="true">info</span>
-                    询问分类不会修改任何文件，也不涉及板块。
+                    询问分类不修改文件，也不涉及板块。
                   </p>
                 </div>
               </m3e-list-item>
@@ -2634,8 +2635,8 @@ onUnmounted(() => {
                 <h3 id="task-title-label" class="fl-title">标题</h3>
                 <div slot="supporting-text" class="fl-body">
                   <input class="form-input" type="text" aria-label="任务标题" autocomplete="off" spellcheck="false"
-                    :value="editing.title" placeholder="一句话说清要改什么" @input="editing.title = $event.target.value">
-                  <span v-if="!(editing.title || '').trim()" class="fl-hint">留空时显示为 分类#ID</span>
+                    :value="editing.title" placeholder="例如：修复登录超时" @input="editing.title = $event.target.value">
+                  <span v-if="!(editing.title || '').trim()" class="fl-hint">留空显示为 分类#ID</span>
                 </div>
               </m3e-list-item>
 
@@ -2667,7 +2668,7 @@ onUnmounted(() => {
                     </m3e-button>
                   </m3e-button-group>
                   <div v-if="editing.acceptanceMode !== 'manual'" class="accept-ai-tools">
-                    <span class="fl-hint">默认由 AI 根据任务说明生成；可先预览，派发或评估前也会自动生成。</span>
+                    <span class="fl-hint">派发或评估前由 AI 自动生成</span>
                     <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy" @click="generateAcceptance()">
                       <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
                         aria-hidden="true">{{ editing.acceptanceBusy ? "progress_activity" : "auto_awesome" }}</span>
@@ -2679,14 +2680,10 @@ onUnmounted(() => {
                     {{ editing.acceptanceError }}
                   </p>
                   <textarea class="form-ta" aria-label="验收标准" autocomplete="off" spellcheck="false"
-                    :placeholder="editing.acceptanceMode === 'manual' ? '每行一条' : '点击「AI 生成」预览，或留空由 AI 在派发/评估前自动生成'"
+                    :placeholder="editing.acceptanceMode === 'manual' ? '每行一条' : '每行一条；留空由 AI 生成'"
                     :value="editing.acceptanceText"
                     @input="editing.acceptanceText = $event.target.value"></textarea>
-                  <p class="fl-hint">
-                    {{ editing.acceptanceMode === "manual"
-                      ? "手工填写的验收标准会在 AI 完成后由 AI 逐条验证并自动打勾。"
-                      : "AI 生成的验收标准会在任务完成后逐条验证并自动打勾。" }}
-                  </p>
+                  <p class="fl-hint">任务完成后逐条验证并自动勾选。</p>
                 </div>
               </m3e-list-item>
 
@@ -2735,7 +2732,7 @@ onUnmounted(() => {
                     </label>
                   </m3e-radio-group>
                   <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    还没有通过自检的 Agent，先到 Agent 页自检。
+                    暂无通过自检的 Agent，请到 Agent 页自检
                   </p>
                 </div>
               </m3e-list-item>
@@ -2798,7 +2795,7 @@ onUnmounted(() => {
                 <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
                 <h3 class="fl-title">指定板块</h3>
                 <div slot="supporting-text" class="fl-body">
-                  <span class="fl-hint">不选 = 整个项目</span>
+                  <span class="fl-hint">不选为整个项目</span>
                   <div class="sector-atlas">
                     <div v-for="blk in sectorBlocks" :key="blk.key || 'singles'" class="sector-folder">
                       <div class="sector-folder-head">
@@ -2850,8 +2847,8 @@ onUnmounted(() => {
               <label class="unattended-toggle" :class="{ on: !!(editing && editing.unattended) }">
                 <span class="unattended-copy">
                   <span class="unattended-title">无人值守模式</span>
-                  <span class="unattended-info material-symbols-rounded" role="img" aria-label="执行中默认允许所有操作，不再询问，直到任务完成"
-                    title="执行中默认允许所有操作，不再询问，直到任务完成">info</span>
+                  <span class="unattended-info material-symbols-rounded" role="img" aria-label="执行中自动允许所有操作，不再逐次询问"
+                    title="执行中自动允许所有操作，不再逐次询问">info</span>
                 </span>
                 <m3e-switch :checked="!!(editing && editing.unattended)" aria-label="无人值守模式"
                   @change="toggleUnattended($event.target.checked)"></m3e-switch>
@@ -2863,7 +2860,7 @@ onUnmounted(() => {
               <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
             </m3e-icon-button>
             <m3e-button variant="outlined" :disabled="!editingCanSave"
-              :title="editingCanSave ? '仅保存，不派发' : '填写分类或标题、任务说明并选择 Agent 后继续'" @click="saveOnly">
+              :title="editingCanSave ? '仅保存，不派发' : '补全任务内容并选择 Agent 后可保存'" @click="saveOnly">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
               保存
             </m3e-button>
@@ -2873,7 +2870,7 @@ onUnmounted(() => {
               下一步
             </m3e-button>
             <m3e-button v-else variant="filled" :disabled="!editingCanSave"
-              :title="editingCanSave ? '' : '填写分类或标题、任务说明并选择 Agent 后继续'" @click="saveNew">
+              :title="editingCanSave ? '' : '补全任务内容并选择 Agent 后可继续'" @click="saveNew">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ editPrimaryAction.icon }}</span>
               {{ editPrimaryAction.label }}
             </m3e-button>
@@ -2919,7 +2916,7 @@ onUnmounted(() => {
               </div>
               <div v-if="taskRefs(dispatchTask).length" class="disp-row">
                 <span class="dk">引用</span>
-                <span class="dv">{{ taskRefs(dispatchTask).length }} 个前置任务</span>
+                <span class="dv">{{ taskRefs(dispatchTask).length }} 个引用任务</span>
               </div>
             </div>
             <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block">
@@ -2997,7 +2994,7 @@ onUnmounted(() => {
                     </label>
                   </m3e-radio-group>
                   <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    还没有通过自检的 Agent，先到 Agent 页自检。
+                    暂无通过自检的 Agent，请到 Agent 页自检
                   </p>
                   <p v-else-if="resumeForm.agent && resumeForm.agent !== resumeTarget.agent" class="agent-hint">
                     切换平台后会开启新会话，原任务说明与上一次回复会作为上下文带入。
@@ -3055,12 +3052,12 @@ onUnmounted(() => {
         <!-- 带补充说明重新派发（不支持 session/load 或缺少 session_id 的降级路径） -->
         <AppDialog :open="!!redispatchTarget" dismissible width="760px" max-height="760px" @close="redispatchFor = ''">
           <template #header>
-            <div class="dlg-title">带补充说明重新派发</div>
+            <div class="dlg-title">重新派发</div>
             <div class="dlg-sub">{{ redispatchTarget ? taskTitle(redispatchTarget) : "" }}</div>
           </template>
           <div v-if="redispatchTarget" class="task-form resume-form">
             <p class="tiny dlg-hint resume-hint">
-              将开新会话重新执行：原任务说明与上一次回复会作为引用一并带入，不依赖 session/load。
+              将开启新会话重新执行，原任务说明与上一次回复会作为上下文带入。
             </p>
             <div class="redispatch-refs">
               <div class="redispatch-ref">
@@ -3078,7 +3075,7 @@ onUnmounted(() => {
                 <h3 class="fl-title">补充信息</h3>
                 <div slot="supporting-text" class="fl-body">
                   <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
-                    placeholder="说明要修正、补充或继续的方向" :value="redispatchForm.note"
+                    placeholder="说明需要修正或补充的内容" :value="redispatchForm.note"
                     @input="redispatchForm.note = $event.target.value"></textarea>
                 </div>
               </m3e-list-item>
@@ -3098,7 +3095,7 @@ onUnmounted(() => {
                     </label>
                   </m3e-radio-group>
                   <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    还没有通过自检的 Agent，先到 Agent 页自检。
+                    暂无通过自检的 Agent，请到 Agent 页自检
                   </p>
                 </div>
               </m3e-list-item>
@@ -3229,11 +3226,11 @@ onUnmounted(() => {
           <div class="list">
             <EmptyState v-if="!visible.length"
               :icon="search.trim() ? 'search_off' : tasks.length ? 'filter_alt_off' : 'checklist'"
-              :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '还没有归档任务' : tasks.length ? '没有该状态的任务' : '还没有任务'" />
+              :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '暂无归档任务' : tasks.length ? '没有该状态的任务' : '暂无任务'" />
             <m3e-selection-list v-else variant="segmented" hide-selection-indicator class="task-list" aria-label="任务列表"
               @change="pickTask($event.target.value)">
               <m3e-list-option v-for="t in visible" :key="t.id" :value="t.id" :selected="selectedId === t.id"
-                class="tk-item">
+                class="tk-item nav-item">
                 <span class="tk-item-top">
                   <span class="ttl">
                     <span v-if="taskCategory(t)" class="tk-cat" role="img" :title="`分类：${taskCategory(t)}`"
@@ -3250,6 +3247,7 @@ onUnmounted(() => {
                     <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls" :icon="statusOf(t.status).icon"
                       :title="statusOf(t.status).label" :aria-label="statusOf(t.status).label">{{
                         statusOf(t.status).label }}</StatusChip>
+                    <ItemArrow />
                   </span>
                 </span>
                 <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">
@@ -3344,7 +3342,7 @@ onUnmounted(() => {
                     {{ isPrimaryBusy(sel.id) ? dispatchBusyLabel(sel) : dispatchActionOf(sel).label }}
                   </m3e-button>
                   <m3e-button v-if="sel.status === 'running'" variant="tonal" :disabled="!!cancelling[sel.id]"
-                    :title="cancelling[sel.id] ? '正在停止 Agent 进程' : '中止当前执行，保留会话以便之后继续'" @click="cancelTask(sel)">
+                    :title="cancelling[sel.id] ? '正在停止 Agent 进程' : '中止执行，保留会话'" @click="cancelTask(sel)">
                     <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!cancelling[sel.id] }"
                       aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "stop_circle" }}</span>
                     {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
@@ -3362,7 +3360,7 @@ onUnmounted(() => {
                     :title="isRedispatchBusy(sel.id) ? '正在重新派发' : redispatchFallbackReason(sel)" @click="askRedispatch(sel)">
                     <span class="material-symbols-rounded" slot="icon" :class="{ spin: isRedispatchBusy(sel.id) }"
                       aria-hidden="true">{{ isRedispatchBusy(sel.id) ? "progress_activity" : "restart_alt" }}</span>
-                    {{ isRedispatchBusy(sel.id) ? "重新派发中…" : "带补充说明重新派发" }}
+                    {{ isRedispatchBusy(sel.id) ? "重新派发中…" : "重新派发" }}
                   </m3e-button>
                   <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined" aria-label="合并到主分支"
                     :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
@@ -3384,7 +3382,7 @@ onUnmounted(() => {
                     <span class="material-symbols-rounded" :class="{ spin: isCompleting(sel.id) }" aria-hidden="true">{{
                       isCompleting(sel.id) ? "progress_activity" : "task_alt" }}</span>
                   </m3e-icon-button>
-                  <m3e-icon-button variant="standard" aria-label="查看事件流" title="查看事件流" @click="openActivity(sel)">
+                  <m3e-icon-button variant="standard" aria-label="查看活动" title="查看活动" @click="openActivity(sel)">
                     <span class="material-symbols-rounded" aria-hidden="true">timeline</span>
                   </m3e-icon-button>
                   <span class="grow"></span>
@@ -3493,7 +3491,7 @@ onUnmounted(() => {
                       引用任务（本任务完成后一并完成）
                       <span slot="trailing" class="tiny">{{ selRefs.length }}</span>
                     </m3e-list-item>
-                    <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
+                    <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item nav-item" @click="openTask(r)">
                       <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
                       <span slot="supporting-text" class="ref-meta">
                         <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
@@ -3502,6 +3500,7 @@ onUnmounted(() => {
                         <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                         <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent) }}</span>
                       </span>
+                      <ItemArrow slot="trailing" />
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3511,7 +3510,7 @@ onUnmounted(() => {
                       关联任务
                       <span slot="trailing" class="tiny">{{ selReferencedBy.length }}</span>
                     </m3e-list-item>
-                    <m3e-list-item v-if="sel.resolved_by" class="ref-item"
+                    <m3e-list-item v-if="sel.resolved_by" class="ref-item nav-item"
                       @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))">
                       <span class="ref-title" :title="resolverLine(sel)">{{ resolverLine(sel) }}</span>
                       <span slot="supporting-text" class="ref-meta">
@@ -3525,8 +3524,9 @@ onUnmounted(() => {
                           :title="agentName(resolverOf(sel.resolved_by).agent)">{{
                           agentName(resolverOf(sel.resolved_by).agent) }}</span>
                       </span>
+                      <ItemArrow v-if="resolverOf(sel.resolved_by)" slot="trailing" />
                     </m3e-list-item>
-                    <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
+                    <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item nav-item"
                       @click="openTask(r)">
                       <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
                       <span slot="supporting-text" class="ref-meta">
@@ -3536,6 +3536,7 @@ onUnmounted(() => {
                         <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                         <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent) }}</span>
                       </span>
+                      <ItemArrow slot="trailing" />
                     </m3e-list-item>
                   </m3e-list>
                 </m3e-tab-panel>
@@ -3548,7 +3549,7 @@ onUnmounted(() => {
                       涉及板块
                       <div slot="supporting-text" class="tab-block">
                         <p v-if="isInquiryCategory(taskCategory(sel))" class="quiet">
-                          询问任务只回答问题，不修改文件，也不涉及板块
+                          询问任务只回答问题，不修改文件
                         </p>
                         <div v-else class="chips">
                           <StatusChip v-for="sid in taskSectors(sel)" :key="sid" tone="accent">
@@ -3625,12 +3626,12 @@ onUnmounted(() => {
                       </span>
                     </m3e-list-item>
 
-                    <m3e-list-item v-if="sel.branch" class="branch-nav-item" @click="go('branches')">
+                    <m3e-list-item v-if="sel.branch" class="branch-nav-item nav-item" @click="go('branches')">
                       分支
                       <span slot="supporting-text" class="branch-sub">
                         <span class="branch-line mono" :title="sel.branch">{{ sel.branch }}</span>
-                        <span class="tiny">点击在分支页查看</span>
                       </span>
+                      <ItemArrow slot="trailing" />
                     </m3e-list-item>
                     <m3e-list-item v-if="sel.worktree">
                       Worktree
@@ -3716,7 +3717,7 @@ onUnmounted(() => {
                     <span class="material-symbols-rounded" aria-hidden="true">quickreply</span>
                     <div class="grow followup-text">
                       <b>需要补充或修正？</b>
-                      <span class="tiny">支持 session/load 的 Agent 可直接继续会话；否则带补充说明重新派发，原任务说明与上次回复会作为引用保留。</span>
+                      <span class="tiny">继续会话沿用当前上下文；重新派发会开启新会话，并保留原任务说明与上次回复。</span>
                     </div>
                     <m3e-button v-if="canResume(sel) && canResumeAgent(sel)" variant="tonal" size="small"
                       @click="askResume(sel)">
@@ -3726,7 +3727,7 @@ onUnmounted(() => {
                     <m3e-button v-if="useRedispatchFallback(sel)" variant="tonal" size="small"
                       @click="askRedispatch(sel)">
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
-                      带补充说明重新派发
+                      重新派发
                     </m3e-button>
                   </div>
                   <!-- 回复：默认只展示最后一轮，全部消息从「更多」按 Tab 查看 -->
@@ -3778,11 +3779,12 @@ onUnmounted(() => {
                       </div>
                     </m3e-list-item>
 
-                    <m3e-list-item v-if="selReplyEntries.length" class="reply-more-item" @click="openReplyHistory">
-                      更多
+                    <m3e-list-item v-if="selReplyEntries.length" class="reply-more-item nav-item" @click="openReplyHistory">
+                      全部消息
                       <span slot="supporting-text" class="tiny">
-                        全部消息 · 共 {{ selReplyEntries.length }} 轮，按时间从新到旧查看
+                        共 {{ selReplyEntries.length }} 轮 · 从新到旧
                       </span>
+                      <ItemArrow slot="trailing" />
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3839,7 +3841,7 @@ onUnmounted(() => {
               </m3e-tabs>
             </m3e-card>
 
-            <EmptyState v-else icon="checklist" title="还没有任务" />
+            <EmptyState v-else icon="checklist" title="暂无任务" />
           </div>
         </div>
         </template>
@@ -4877,7 +4879,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .trail {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 8px;
   flex: none;
   margin-left: auto;
 }

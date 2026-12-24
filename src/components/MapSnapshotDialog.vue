@@ -38,12 +38,12 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
     <template #header>
       <div class="dlg-title">地图快照</div>
       <div class="dlg-sub">
-        {{ latest ? `${fullTime(latest.at)} · 共保存 ${list.length} 份` : "还没有快照" }}
+        {{ latest ? `${fullTime(latest.at)} · 共保存 ${list.length} 份` : "暂无快照" }}
       </div>
     </template>
 
     <div class="dlg-body">
-      <p v-if="!latest" class="quiet">扫描项目后会自动记录第一份快照。</p>
+      <p v-if="!latest" class="quiet">扫描项目后自动记录首份快照。</p>
       <template v-else>
         <div class="stats">
           <div class="stat"><b>{{ latest.sectors.length }}</b><span>板块</span></div>
@@ -94,10 +94,10 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
             v-if="!diff.added.length && !diff.removed.length && !diff.renamed.length && !diff.changed.length && !diff.firstAi.length"
             class="quiet"
           >
-            与上一份快照相比没有变化
+            与上一份快照无变化
           </p>
         </template>
-        <p v-else class="quiet">这是第一份快照，下次扫描有变化时就能对比了。</p>
+        <p v-else class="quiet">首份快照，后续扫描有变化时可对比。</p>
       </template>
     </div>
 

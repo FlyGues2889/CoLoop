@@ -5,6 +5,7 @@ import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
+import ItemArrow from "./ItemArrow.vue";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
@@ -200,15 +201,15 @@ const emptyState = computed(() => {
     return { icon: "search_off", title: "没有匹配的条目", sub: "" };
   }
   if (!items.value.length) {
-    return { icon: "library_books", title: "知识库还是空的", sub: "" };
+    return { icon: "library_books", title: "暂无知识条目", sub: "" };
   }
   if (filter.value === "review") {
     return { icon: "task_alt", title: "没有待复核的条目", sub: "" };
   }
   if (filter.value !== "all") {
-    return { icon: "filter_alt_off", title: `还没有${KINDS[filter.value].label}`, sub: "" };
+    return { icon: "filter_alt_off", title: `暂无${KINDS[filter.value].label}条目`, sub: "" };
   }
-  return { icon: "library_books", title: "知识库还是空的", sub: "" };
+  return { icon: "library_books", title: "暂无知识条目", sub: "" };
 });
 
 function cacheItems(r) {
@@ -302,7 +303,7 @@ async function saveEditor() {
     editor.value = null;
     if (wasEdit) {
       if (detail.value?.id === item.id) detail.value = items.value.find((x) => x.id === item.id) || null;
-      showSnackbar("已保存修改");
+      showSnackbar("已保存");
     } else {
       revealAfterSave(text, e.kind);
       showSnackbar("已添加到知识库");
@@ -383,7 +384,7 @@ async function doRemove() {
     items.value = await invoke("knowledge_delete", { root: proj.root, id: target.id });
     cacheItems(proj.root);
     if (detail.value?.id === target.id) closeDetail();
-    showSnackbar("已删除知识条目");
+    showSnackbar("已删除");
   } catch (e) {
     showError(e);
   }
@@ -433,13 +434,13 @@ watch(
     <EmptyState
       v-if="!proj.root"
       icon="folder_open"
-      title="还没有项目"
+      title="暂无项目"
       brand
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
-        去地图
+        打开地图
       </m3e-button>
     </EmptyState>
 
@@ -544,7 +545,7 @@ watch(
             :key="it.id"
             :value="it.id"
             :selected="selectedId === it.id"
-            class="kb-item"
+            class="kb-item nav-item"
           >
             <span class="kb-item-top">
               <span
@@ -555,17 +556,20 @@ watch(
                 <span class="material-symbols-rounded" aria-hidden="true">{{ KINDS[normKind(it.kind)].icon }}</span>
               </span>
               <span class="kb-text">{{ markdownToPlain(it.text) }}</span>
-              <span class="kb-more" @click.stop @keydown.stop>
+              <span class="kb-more">
                 <m3e-icon-button
                   variant="standard"
                   size="small"
                   aria-label="更多操作"
                   title="更多操作"
+                  @click.stop
+                  @keydown.stop
                 >
                   <m3e-menu-trigger :for="`kb-menu-${it.id}`">
                     <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
                   </m3e-menu-trigger>
                 </m3e-icon-button>
+                <ItemArrow />
               </span>
             </span>
             <span slot="supporting-text" class="kb-meta">
@@ -851,11 +855,11 @@ watch(
           spellcheck="false"
           :rows="5"
           :value="editor.text"
-          placeholder="例如：提交前先跑一遍测试"
+          placeholder="例如：提交前运行全部测试"
           @input="editor.text = $event.target.value"
         ></m3e-textarea>
         <m3e-form-field class="kb-sector-field">
-          <label slot="label" for="kb-sector-select">所属板块（派发时只注入通用约定 + 所选板块的约定）</label>
+          <label slot="label" for="kb-sector-select">所属板块</label>
           <m3e-select
             id="kb-sector-select"
             :value="editor.sectorId"
@@ -1485,6 +1489,8 @@ watch(
 .kb-more {
   flex: none;
   display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: -6px -8px -6px 0;
 }
 

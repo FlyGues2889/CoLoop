@@ -44,7 +44,7 @@ const layers = computed(() => {
     {
       lv: "L1",
       title: "平台策略",
-      text: "引擎层注入，全类别 ask",
+      text: "引擎层注入，所有类别询问",
       cls: "ok",
       tag: "已生效",
       extra: "",
@@ -52,7 +52,7 @@ const layers = computed(() => {
     {
       lv: "L2",
       title: "权限裁决",
-      text: "仅 allow_once",
+      text: "仅单次允许",
       cls: "ok",
       tag: "已生效",
       extra: `${s.total} 次 · 放行 ${s.allow} / 拒绝 ${s.deny}`,
