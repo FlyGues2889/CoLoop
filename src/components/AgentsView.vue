@@ -5,11 +5,19 @@ import SecurityView from "./SecurityView.vue";
 import AgentLogo from "./AgentLogo.vue";
 import PageHeader from "./PageHeader.vue";
 import StatusChip from "./StatusChip.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  invalidateCached,
+  fetchCliStatus,
+} from "../composables/useInvokeCache.js";
 import {
   AUTH_LABEL,
   AUTH_TONE,
@@ -71,13 +79,26 @@ const readyCount = computed(
 const anyRunning = computed(() => Object.values(running.value).some(Boolean));
 const anyBusy = computed(() => refreshing.value || anyRunning.value);
 
-async function refresh({ silent = false } = {}) {
+function syncCliCache() {
+  writeCached(cacheKey.cliStatus, items.value);
+}
+
+async function refresh({ silent = false, force = false } = {}) {
+  /* 预热 / 上次刷新还在有效期：直接用缓存，不再跑一遍耗时的 CLI 探测 */
+  if (!force) {
+    const hit = peekCached(cacheKey.cliStatus, CACHE_TTL.cli);
+    if (hit !== undefined && hit !== null) {
+      items.value = hit;
+      loading.value = false;
+      return;
+    }
+  }
   if (!silent) {
     if (!items.value.length) loading.value = true;
     else refreshing.value = true;
   }
   try {
-    items.value = await invoke("cli_status");
+    items.value = await fetchCliStatus({ force: true });
   } catch (e) {
     if (!silent) showError(e);
   } finally {
@@ -93,6 +114,7 @@ async function refreshOne(s) {
     const list = await invoke("cli_status", { agent: s.id });
     const next = list?.[0];
     if (next) items.value = items.value.map((x) => (x.id === s.id ? next : x));
+    syncCliCache();
   } catch (e) {
     showError(e);
   } finally {
@@ -106,11 +128,11 @@ async function runOne(s, expand = true) {
   try {
     const res = await invoke("run_check", { agent: s.id, root: proj?.root || null });
     if (expand) openId.value = s.id;
-    await refresh({ silent: true });
+    await refresh({ silent: true, force: true });
     showSnackbar(res.ok ? `${s.display} 安全自检通过` : `${s.display} 自检未通过，展开查看原因`);
   } catch (e) {
     showError(`${s.display} 自检失败：${e}`);
-    await refresh({ silent: true });
+    await refresh({ silent: true, force: true });
   } finally {
     running.value = { ...running.value, [s.id]: false };
   }
@@ -194,6 +216,8 @@ async function saveConfig(clear = false) {
       args: clear ? "" : cfgArgs.value,
     });
     if (next) items.value = items.value.map((x) => (x.id === s.id ? next : x));
+    syncCliCache();
+    invalidateCached(cacheKey.listAgents);
     configTarget.value = null;
     showSnackbar(clear ? `${s.display} 已恢复自动检测` : `${s.display} CLI 配置已保存`);
   } catch (e) {
@@ -214,7 +238,8 @@ async function doReset() {
   try {
     const rep = await invoke("cli_reset", { agent: s.id, root: proj?.root || null });
     resetTarget.value = null;
-    await refresh({ silent: true });
+    invalidateCached(cacheKey.listAgents);
+    await refresh({ silent: true, force: true });
     const outcome = resetOutcome(s.display, rep);
     if (outcome.ok) showSnackbar(outcome.text);
     else showError(outcome.text);
@@ -234,10 +259,9 @@ onMounted(() => refresh());
 
 <template>
   <div class="page agents-page">
-    <LoadingOverlay :show="loading" label="正在检查本机 CLI…" />
     <PageHeader title="Agent">
       <template #actions>
-        <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refresh()">
+        <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refresh({ force: true })">
           <span
             class="material-symbols-rounded"
             slot="icon"
@@ -270,8 +294,11 @@ onMounted(() => refresh());
       </m3e-fab>
     </PageFab>
 
+    <!-- 首次加载：骨架屏代替旧的整页加载遮罩 -->
+    <PageSkeleton v-if="loading && !items.length" variant="agents" />
+
     <!-- 首次配置提示：还没有可控 Agent 时显示 -->
-    <m3e-card v-if="items.length && !readyCount" variant="filled" class="onboard-card">
+    <m3e-card v-else-if="items.length && !readyCount" variant="filled" class="onboard-card">
       <div class="onboard-row">
         <span class="onboard-ic material-symbols-rounded" aria-hidden="true">rocket_launch</span>
         <div class="grow">
@@ -289,7 +316,7 @@ onMounted(() => refresh());
       </div>
     </m3e-card>
 
-    <div class="stack">
+    <div v-if="!loading || items.length" class="stack">
       <m3e-card
         v-for="s in items"
         :key="s.id"
@@ -343,7 +370,12 @@ onMounted(() => refresh());
               :tone="primaryState(s, running[s.id]).tone"
               @click.stop
             >
-              <span v-if="running[s.id]" class="dot accent pulse" aria-hidden="true"></span>
+              <m3e-loading-indicator
+                v-if="running[s.id]"
+                class="chip-loader"
+                variant="contained"
+                aria-hidden="true"
+              ></m3e-loading-indicator>
               {{ primaryState(s, running[s.id]).text }}
             </StatusChip>
 
@@ -366,7 +398,7 @@ onMounted(() => refresh());
 
           <div v-if="openId === s.id || running[s.id]" class="detail-body">
             <p v-if="running[s.id]" class="probing">
-              <span class="dot accent pulse" aria-hidden="true"></span>
+              <m3e-loading-indicator class="probe-loader" variant="contained" aria-hidden="true"></m3e-loading-indicator>
               正在自检…（首次约 1–2 分钟）
             </p>
 
@@ -547,7 +579,7 @@ onMounted(() => refresh());
               </m3e-list-item>
             </m3e-list>
 
-            <!-- 三项探测明细 -->
+<!-- 三项探测明细 -->
             <m3e-list v-if="s.check" variant="segmented" class="agent-detail-list" aria-label="三项探测明细">
               <m3e-list-item>
                 <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
@@ -555,7 +587,11 @@ onMounted(() => refresh());
                 <span slot="trailing" class="tiny">{{ fmt(s.checked_at) }}</span>
                 <div slot="supporting-text" class="agent-block">
                   <div v-for="p in s.check.probes" :key="p.name" class="probe-row">
-                    <span class="dot" :class="p.passed ? 'ok' : 'bad'" aria-hidden="true"></span>
+                    <span
+                      class="material-symbols-rounded probe-ic"
+                      :class="p.passed ? 'ok' : 'bad'"
+                      aria-hidden="true"
+                    >{{ p.passed ? "check_circle" : "cancel" }}</span>
                     <div class="probe-text">
                       <div class="pname">
                         {{ p.name }}
@@ -927,8 +963,8 @@ onMounted(() => refresh());
   border-bottom: none;
 }
 
-.probe-row .dot {
-  margin-top: 5px;
+.probe-row .probe-ic {
+  margin-top: 1px;
 }
 
 .cli-panel {
@@ -1058,37 +1094,38 @@ onMounted(() => refresh());
   margin-top: 8px;
 }
 
-.probe {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-}
-
-.probe .dot {
-  margin-top: 5px;
-}
-
-.dot {
-  width: 8px;
-  height: 8px;
+/* 非运行状态指示灯改为图标：通过 = check_circle（成功色），未通过 = cancel（错误色） */
+.probe-ic {
   flex: none;
-  border-radius: 50%;
-  background: var(--outline);
+  margin-top: 1px;
+  font-size: 18px;
+  line-height: 20px;
 }
 
-.dot.ok {
-  background: var(--ok);
+.probe-ic.ok {
+  color: var(--ok);
 }
 
-.dot.bad {
-  background: var(--error);
+.probe-ic.bad {
+  color: var(--error);
 }
 
-.dot.accent {
-  background: var(--primary);
+/* 运行中指示器：按原圆点位置缩放到行内尺寸，不撑破状态胶囊 / 提示行 */
+.chip-loader {
+  --m3e-loading-indicator-container-size: 14px;
+  --m3e-loading-indicator-active-indicator-size: 11.1px;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-right: 3px;
+}
+
+.probe-loader {
+  --m3e-loading-indicator-container-size: 16px;
+  --m3e-loading-indicator-active-indicator-size: 12.7px;
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 
 .probe-text {

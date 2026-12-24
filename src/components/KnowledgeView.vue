@@ -3,12 +3,19 @@ import { ref, computed, watch, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  fetchKnowledgeList,
+} from "../composables/useInvokeCache.js";
 import { sectorDisplayName } from "../sectorLayout.js";
 import { markdownToPlain } from "../lib/markdown.js";
 
@@ -122,16 +129,29 @@ const emptyState = computed(() => {
   return { icon: "library_books", title: "知识库还是空的", sub: "" };
 });
 
+function cacheItems(r) {
+  if (r) writeCached(cacheKey.knowledgeList(r), items.value);
+}
+
 async function load(r, { manual = false } = {}) {
   if (!r) {
     items.value = [];
     return;
   }
+  ensureSectors(r);
+  if (!manual) {
+    const hit = peekCached(cacheKey.knowledgeList(r), CACHE_TTL.knowledge);
+    if (hit !== undefined) {
+      items.value = hit || [];
+      loading.value = false;
+      return;
+    }
+  }
   if (manual) refreshing.value = true;
   else loading.value = true;
-  ensureSectors(r);
   try {
-    items.value = await invoke("knowledge_list", { root: r });
+    const list = await fetchKnowledgeList(r, { force: manual });
+    if (proj.root === r) items.value = list || [];
   } catch (e) {
     showError(e);
   } finally {
@@ -195,6 +215,7 @@ async function saveEditor() {
       ? { ...e.base, text, kind: e.kind, sector_id: sectorId || null }
       : { id: "", text, kind: e.kind, source: "manual", sector_id: sectorId || null, needs_review: false };
     items.value = await invoke("knowledge_upsert", { root: proj.root, item });
+    cacheItems(proj.root);
     const wasEdit = !!e.base;
     editor.value = null;
     if (wasEdit) {
@@ -220,6 +241,7 @@ async function toggleKind(it) {
       root: proj.root,
       item: { ...it, kind: next },
     });
+    cacheItems(proj.root);
     if (detail.value?.id === it.id) {
       detail.value = items.value.find((x) => x.id === it.id) || null;
     }
@@ -238,6 +260,7 @@ async function markReviewed(it) {
       root: proj.root,
       item: { ...it, needs_review: false, review_note: null },
     });
+    cacheItems(proj.root);
     if (detail.value?.id === it.id) {
       detail.value = items.value.find((x) => x.id === it.id) || null;
     }
@@ -256,6 +279,7 @@ async function duplicate(it) {
       root: proj.root,
       item: { id: "", text: it.text, kind, source: "manual", sector_id: it.sector_id || null, needs_review: false },
     });
+    cacheItems(proj.root);
     revealAfterSave(it.text, kind);
     showSnackbar("已复制为新条目");
   } catch (e) {
@@ -275,6 +299,7 @@ async function doRemove() {
   if (!target) return;
   try {
     items.value = await invoke("knowledge_delete", { root: proj.root, id: target.id });
+    cacheItems(proj.root);
     if (detail.value?.id === target.id) closeDetail();
     showSnackbar("已删除知识条目");
   } catch (e) {
@@ -287,7 +312,6 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 
 <template>
   <div class="page kb-page" :class="{ 'fixed-layout': !!proj.root }">
-    <LoadingOverlay :show="loading" label="正在加载知识库…" />
     <PageHeader title="知识库" />
 
     <!-- 右下角 FAB：主动作（添加条目）在上，辅助动作（刷新）其次 -->
@@ -328,6 +352,8 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
         去地图
       </m3e-button>
     </EmptyState>
+
+    <PageSkeleton v-else-if="loading" variant="knowledge" />
 
     <template v-else>
       <!-- 搜索 / 筛选 / 排序：与任务页一致 -->

@@ -12,7 +12,7 @@ import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
 import MarkdownView from "./MarkdownView.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { markdownToPlain } from "../lib/markdown.js";
 import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayload } from "../eventFormat.js";
@@ -21,6 +21,15 @@ import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  fetchListAgents,
+  fetchTaskUnattended,
+  recoverOrphansOnce,
+} from "../composables/useInvokeCache.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { agentSupportsLoadSession } from "../composables/useAgentCapabilities.js";
 
@@ -109,7 +118,7 @@ let resolvePoll = null;
 const committing = ref({});
 const completing = ref({});
 const dresults = ref({});
-const busy = ref(false); // 只有第一次加载（没有缓存）才盖全屏遮罩
+const busy = ref(false); // 只有第一次加载（没有缓存）才显示骨架屏
 const refreshing = ref(false); // 手动刷新：按钮转圈
 const agentModels = ref({});
 const modelLoading = ref({});
@@ -211,13 +220,18 @@ function canMarkComplete(status) {
 function isUnattended(id) {
   return !!id && unattendedIds.value.includes(id);
 }
-async function loadUnattended(root) {
+async function loadUnattended(root, { force = false } = {}) {
   if (!root) {
     unattendedIds.value = [];
     return;
   }
+  const hit = peekCached(cacheKey.unattended(root), CACHE_TTL.unattended);
+  if (!force && hit !== undefined) {
+    if (proj.root === root) unattendedIds.value = Array.isArray(hit) ? hit : [];
+    return;
+  }
   try {
-    const ids = await invoke("task_unattended_list", { root });
+    const ids = await fetchTaskUnattended(root, { force });
     if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
   } catch (_) { }
 }
@@ -225,6 +239,7 @@ async function setTaskUnattended(id, on, root = proj.root) {
   if (!id || !root) return;
   try {
     const ids = await invokeSafe("task_unattended_set", { root, id, on: !!on }, 15000, "同步无人值守模式超时");
+    writeCached(cacheKey.unattended(root), Array.isArray(ids) ? ids : []);
     if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
   } catch (e) {
     showError(e);
@@ -916,8 +931,8 @@ function setTasks(list) {
 /* 只重扫仓库（板块 / 分支 / 脏文件），失败不影响已有页面 */
 async function rescan() {
   try {
-    applySnap(await scanProject(proj.root));
-    await loadUnattended(proj.root);
+    applySnap(await scanProject(proj.root, { force: true }));
+    await loadUnattended(proj.root, { force: true });
   } catch (_) { }
 }
 
@@ -928,17 +943,17 @@ async function loadProject(r, { manual = false } = {}) {
     unattendedIds.value = [];
     return;
   }
-  void loadUnattended(r);
+  void loadUnattended(r, { force: manual });
   const cached = entryOf(r);
   if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
   if (manual) refreshing.value = true;
   else if (!info.value) busy.value = true;
   try {
-    /* 回收孤立任务：上次应用退出后还停在 running 的任务标为失败（本进程正在执行的不受影响） */
+    /* 回收孤立任务：每个项目本会话只跑一次（重复调用只会拖慢首屏） */
     try {
-      await invoke("task_recover_orphans", { root: r });
+      await recoverOrphansOnce(r);
     } catch (_) { }
-    applySnap(await scanProject(r));
+    applySnap(await scanProject(r, { force: manual }));
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -952,7 +967,12 @@ async function loadProject(r, { manual = false } = {}) {
 
 async function loadAgents() {
   try {
-    agents.value = await invoke("list_agents");
+    const hit = peekCached(cacheKey.listAgents, CACHE_TTL.agents);
+    if (hit !== undefined) {
+      agents.value = hit;
+      return;
+    }
+    agents.value = await fetchListAgents();
   } catch (e) {
     showError(e);
   }
@@ -2441,7 +2461,6 @@ onUnmounted(() => {
 
 <template>
   <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
-    <LoadingOverlay v-if="mode === 'tasks'" :show="busy" label="正在加载任务…" />
     <PageHeader title="任务">
       <template #actions>
         <m3e-button-group class="mode-bar" variant="connected" aria-label="任务视图"
@@ -2929,7 +2948,10 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
+        <PageSkeleton v-if="busy" class="tk-skeleton" variant="tasks" />
+
         <!-- 搜索 / 筛选 / 排序 -->
+        <template v-else>
         <div class="task-tools">
           <div class="list-tools">
             <m3e-search-bar class="tk-search" clearable clear-label="清空搜索" @input="setSearch($event.target.value)"
@@ -3405,7 +3427,7 @@ onUnmounted(() => {
                       <div slot="supporting-text" class="tab-block live-block">
                         <template v-if="selLive">
                           <div class="row live-head">
-                            <span class="dot pulse" aria-hidden="true"></span>
+                            <m3e-loading-indicator class="live-run" aria-label="正在执行"></m3e-loading-indicator>
                             <span class="grow">{{ selLiveStatus }}</span>
                             <span class="tiny">{{ agentName(sel.agent) }}</span>
                             <span class="mono tiny">{{ selLiveElapsed }}</span>
@@ -3601,6 +3623,7 @@ onUnmounted(() => {
             <EmptyState v-else icon="checklist" title="还没有任务" />
           </div>
         </div>
+        </template>
       </template>
     </template>
 
@@ -3789,6 +3812,23 @@ onUnmounted(() => {
   gap: 8px;
   font-size: 14px;
   line-height: 20px;
+}
+
+/* 运行中指示器：按原 8px 圆点占位缩放到与行高一致（16px），不撑破实时动态行 */
+.live-run {
+  --m3e-loading-indicator-container-size: 16px;
+  --m3e-loading-indicator-active-indicator-size: 12.7px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* 首次进入（无缓存）时的骨架屏占满固定布局剩余高度 */
+.tk-skeleton {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* 流式 Markdown 的滚动容器：用普通 div 兜底，内容再长也被限制在自己的高度内滚动，
@@ -4230,14 +4270,6 @@ onUnmounted(() => {
     opacity: 1;
     transform: none;
   }
-}
-
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--primary);
-  flex: none;
 }
 
 .sid {

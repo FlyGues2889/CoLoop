@@ -5,12 +5,23 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import StatusChip from "./StatusChip.vue";
 import MetaList from "./MetaList.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 import { getThemeMode, setThemeMode } from "../theme.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  cachedInvoke,
+  invalidateCached,
+  fetchListAgents,
+  fetchCliStatus,
+  fetchPolicyInfo,
+  fetchAppPaths,
+  fetchAuditSessions,
+} from "../composables/useInvokeCache.js";
 
 const proj = inject("project");
 const go = inject("go", () => {});
@@ -91,36 +102,44 @@ const steps = computed(() => [
 
 const doneCount = computed(() => steps.value.filter((s) => s.done).length);
 
-async function loadProject(r) {
+async function loadProject(r, { force = false } = {}) {
   pinfo.value = null;
   tasks.value = [];
   sessionCount.value = 0;
   if (!r) {
     try {
-      paths.value = await invoke("app_paths", { root: null });
+      paths.value = await fetchAppPaths(null, { force });
     } catch (_) {}
     return;
   }
-  try {
-    pinfo.value = await invoke("policy_info", { root: r });
-    tasks.value = await invoke("tasks_list", { root: r });
-    const sessions = await invoke("audit_sessions", { limit: 1 });
-    sessionCount.value = sessions.length;
-    paths.value = await invoke("app_paths", { root: r });
-  } catch (_) {}
+  /* 项目策略 / 任务 / 会话数 / 路径互不依赖，并行请求且共享缓存 */
+  const [pi, ts, ss, pa] = await Promise.allSettled([
+    fetchPolicyInfo(r, { force }),
+    cachedInvoke(cacheKey.tasksList(r), "tasks_list", { root: r }, { ttl: CACHE_TTL.tasks, force }),
+    fetchAuditSessions(1, { force }),
+    fetchAppPaths(r, { force }),
+  ]);
+  if (pi.status === "fulfilled") pinfo.value = pi.value;
+  if (ts.status === "fulfilled") tasks.value = ts.value || [];
+  if (ss.status === "fulfilled") sessionCount.value = (ss.value || []).length;
+  if (pa.status === "fulfilled") paths.value = pa.value;
 }
 
-async function load() {
+async function load({ force = false } = {}) {
+  const forced = force === true;
   loading.value = true;
   try {
-    agents.value = await invoke("list_agents");
-    cliItems.value = await invoke("cli_status");
-    paths.value = await invoke("app_paths", { root: proj.root || null });
     if (!proj.root) {
       const v = Number(localStorage.getItem("coloop.askTimeout") || DEFAULT_ASK_TIMEOUT_SECS);
       if (v >= 10 && v <= 600) askTimeout.value = v;
     }
-    await loadProject(proj.root);
+    const [ag, cli] = await Promise.all([
+      fetchListAgents({ force: forced }),
+      fetchCliStatus({ force: forced }),
+    ]);
+    agents.value = ag;
+    cliItems.value = cli;
+    await loadProject(proj.root, { force: forced });
   } catch (e) {
     showError(e);
   } finally {
@@ -147,7 +166,8 @@ async function initPolicy() {
   try {
     const p = await invoke("policy_init", { root: proj.root });
     showSnackbar(`已生成策略模板：${p}`);
-    pinfo.value = await invoke("policy_info", { root: proj.root });
+    invalidateCached(cacheKey.policyInfo(proj.root));
+    pinfo.value = await fetchPolicyInfo(proj.root, { force: true });
   } catch (e) {
     showError(e);
   }
@@ -167,7 +187,6 @@ onMounted(load);
 
 <template>
   <div class="page set-page">
-    <LoadingOverlay :show="loading" label="正在加载设置…" />
     <PageHeader title="设置" />
 
     <!-- 右下角 FAB：刷新设置 -->
@@ -178,7 +197,7 @@ onMounted(load);
         :disabled="loading"
         :aria-label="loading ? '加载中' : '刷新设置'"
         :title="loading ? '加载中' : '刷新设置'"
-        @click="load"
+        @click="load({ force: true })"
       >
         <span
           class="material-symbols-rounded"
@@ -188,6 +207,9 @@ onMounted(load);
       </m3e-fab>
     </PageFab>
 
+    <PageSkeleton v-if="loading && !agents.length && !cliItems.length" variant="settings" />
+
+    <template v-else>
     <!-- 接入 -->
     <SectionLabel title="接入">
       <template #trailing>
@@ -325,6 +347,7 @@ onMounted(load);
     </div></m3e-card>
 
     <p class="about tiny">CoLoop v0.2.0</p>
+    </template>
 
     <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
   </div>

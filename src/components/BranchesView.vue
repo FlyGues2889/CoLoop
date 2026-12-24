@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, inject, onUnmounted } from "vue";
+import { ref, computed, watch, inject, onUnmounted, onActivated, onDeactivated } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import AppDialog from "./AppDialog.vue";
 import MergeDirtyDialog from "./MergeDirtyDialog.vue";
@@ -7,7 +7,7 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import BranchCommitGraph from "./BranchCommitGraph.vue";
 import BranchChangesPanel from "./BranchChangesPanel.vue";
@@ -16,6 +16,7 @@ import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
+import { fetchListAgents } from "../composables/useInvokeCache.js";
 import { shortHash } from "../gitGraph.js";
 import { markdownToPlain } from "../lib/markdown.js";
 import {
@@ -74,6 +75,9 @@ const completing = ref({});
 const confirmDel = ref(null);
 const loading = ref(false);
 const refreshing = ref(false);
+const loadError = ref("");
+let pageActive = true;
+let activatedOnce = false;
 const selectedKey = ref("");
 const filter = ref("all");
 const search = ref("");
@@ -681,7 +685,7 @@ function otherDirtyOfPlan(plan) {
 
 async function loadAgents() {
   try {
-    agents.value = await invoke("list_agents");
+    agents.value = await fetchListAgents();
   } catch (_) {
     agents.value = [];
   }
@@ -882,6 +886,8 @@ async function closeTempResolve(branch) {
 }
 
 async function precheckOne(branch, root) {
+  const cur = pre.value[branch];
+  if (cur?.loading) return;
   pre.value = { ...pre.value, [branch]: { loading: true } };
   try {
     const res = await invoke("branch_check", { root, branch });
@@ -904,9 +910,26 @@ function applySnap(snap) {
 
 async function syncChecks() {
   if (!info.value?.is_git) return;
-  for (const b of taskBranches.value) {
-    if (!pre.value[b.name]) await precheckOne(b.name, proj.root);
-  }
+  const root = proj.root;
+  const pending = taskBranches.value.filter((b) => !pre.value[b.name]);
+  if (!pending.length) return;
+  /* 所有待检分支并行预检（原来逐个串行 invoke，分支多时切换要等好几秒） */
+  const marked = { ...pre.value };
+  for (const b of pending) marked[b.name] = { loading: true };
+  pre.value = marked;
+  await Promise.all(
+    pending.map(async (b) => {
+      try {
+        const res = await invoke("branch_check", { root, branch: b.name });
+        pre.value = {
+          ...pre.value,
+          [b.name]: { loading: false, clean: res.clean, conflicts: res.conflicts, message: res.message },
+        };
+      } catch (e) {
+        pre.value = { ...pre.value, [b.name]: { loading: false, error: String(e) } };
+      }
+    })
+  );
 }
 
 async function loadGitData(silent = false) {
@@ -941,18 +964,23 @@ async function refresh({ manual = false, recheck = false } = {}) {
   else if (!info.value) loading.value = true;
   syncing = true;
   try {
-    applySnap(await scanProject(proj.root));
-    await syncChecks();
-    await loadGitData();
+    const root = proj.root;
+    /* 非手动刷新优先用 8 秒内的扫描快照，切页时不重复整仓扫描 */
+    applySnap(await scanProject(root, { force: manual || recheck }));
+    if (proj.root !== root) return;
+    loadError.value = "";
+    /* 预检与 Git 概览互不依赖，并行发出 */
+    await Promise.all([syncChecks(), loadGitData()]);
     ensureSelection();
     if (selBranchName.value) {
       refreshResolveState(selBranchName.value);
       if (info.value?.is_git && !pre.value[selBranchName.value]) {
-        await precheckOne(selBranchName.value, proj.root);
+        await precheckOne(selBranchName.value, root);
       }
     }
     if (activeTab.value === "graph" && sel.value) await loadGraph({ force: true });
   } catch (e) {
+    if (!cached) loadError.value = String(e?.message || e || "加载分支失败");
     showError(e);
   } finally {
     syncing = false;
@@ -2202,22 +2230,44 @@ watch(
   { immediate: true }
 );
 
+let lastGitSig = "";
+
 watch(
   () => entryOf(proj.root),
   async (snap) => {
-    if (!snap || syncing) return;
+    if (!snap || syncing || !pageActive) return;
+    const sig = JSON.stringify(snap.info || null);
+    const changed = sig !== lastGitSig;
+    lastGitSig = sig;
     applySnap(snap);
     await syncChecks();
     ensureSelection();
     refreshResolveState(selBranchName.value);
-    loadGitData(true);
+    /* 只有仓库信息真的变了（提交/切分支/文件变动）才重新拉 git 概览，普通任务轮询不再重复请求 */
+    if (changed) loadGitData(true);
   }
 );
+
+/* 被 KeepAlive 缓存：离开页面时停掉后台轮询刷新，回来时按需补一次 */
+onActivated(() => {
+  if (!activatedOnce) {
+    activatedOnce = true;
+    return;
+  }
+  pageActive = true;
+  const snap = proj.root ? entryOf(proj.root) : null;
+  if (snap?.info) applySnap(snap);
+  if (proj.root && (!info.value || Date.now() - (snap?.at || 0) > 8000)) refresh();
+});
+
+onDeactivated(() => {
+  pageActive = false;
+  stopResolvePoll();
+});
 </script>
 
 <template>
   <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
-    <LoadingOverlay :show="loading" label="正在加载分支…" />
     <PageHeader title="分支">
       <template #actions>
         <div v-if="proj.root && info && info.is_git" class="hdr-actions">
@@ -3260,7 +3310,9 @@ watch(
       </template>
     </template>
 
-    <EmptyState v-else title="正在扫描…" icon="manage_search" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="点击右下角刷新重试" fill />
+
+    <PageSkeleton v-else class="br-skeleton" variant="branches" />
 
     <!-- 侧栏每项的更多操作菜单 -->
     <m3e-menu
@@ -3810,6 +3862,12 @@ watch(
 
 .br-page.fixed-layout > * {
   flex: none;
+}
+
+.br-skeleton {
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
 }
 
 .br-page.fixed-layout > .br-split {

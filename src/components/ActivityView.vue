@@ -1,15 +1,22 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, inject, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
 import { entryOf } from "../composables/useProjectScan.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  fetchAuditSessions,
+  fetchAuditEvents,
+} from "../composables/useInvokeCache.js";
 import { taskSectorIds, fileInSector } from "../sectorInsights.js";
 
 const props = defineProps({
@@ -80,15 +87,25 @@ const kindCounts = computed(() => {
   return m;
 });
 
-async function pick(id, manual = true) {
+async function pick(id, manual = true, { force = false } = {}) {
   if (manual) autoFollow.value = false;
   selectedId.value = id;
   kindFilter.value = "all";
+  if (!id) {
+    events.value = [];
+    eventsLoading.value = false;
+    return;
+  }
+  const hit = !force ? peekCached(cacheKey.auditEvents(id, 600), CACHE_TTL.auditEvents) : undefined;
+  if (hit !== undefined) {
+    events.value = hit.slice();
+    eventsLoading.value = false;
+    return;
+  }
   events.value = [];
-  if (!id) return;
   eventsLoading.value = true;
   try {
-    events.value = await invoke("audit_events", { sessionId: id, limit: 600 });
+    events.value = await fetchAuditEvents(id, 600, { force: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -96,18 +113,20 @@ async function pick(id, manual = true) {
   }
 }
 
-async function load() {
+async function load({ force = false } = {}) {
+  const forced = force === true;
   loading.value = true;
   try {
-    sessions.value = await invoke("audit_sessions", { limit: 40 });
+    const hit = !forced ? peekCached(cacheKey.auditSessions(40), CACHE_TTL.auditSessions) : undefined;
+    sessions.value = hit !== undefined ? hit : await fetchAuditSessions(40, { force: forced });
     if (sessions.value.length) {
       const focus = props.focusSession;
       if (focus && sessions.value.some((s) => s.session_id === focus)) {
-        await pick(focus, true);
+        await pick(focus, true, { force: forced });
       } else {
         const has = sessions.value.some((s) => s.session_id === selectedId.value);
         const keep = autoFollow.value || !has ? sessions.value[0].session_id : selectedId.value;
-        await pick(keep, false);
+        await pick(keep, false, { force: forced });
       }
     } else {
       selectedId.value = null;
@@ -124,19 +143,22 @@ async function load() {
 function onLive(ev) {
   if (!ev || !ev.sessionId) return;
   if (!sessions.value.some((s) => s.session_id === ev.sessionId)) {
-    load();
+    load({ force: true });
     return;
   }
   if (ev.sessionId !== selectedId.value) {
     if (!autoFollow.value) return;
     pick(ev.sessionId, false);
   }
-  events.value = [...events.value, { ts: ev.ts, kind: ev.kind, payload: ev.payload }];
+  const next = [...events.value, { ts: ev.ts, kind: ev.kind, payload: ev.payload }];
+  events.value = next;
+  writeCached(cacheKey.auditEvents(ev.sessionId, 600), next);
   sessions.value = sessions.value.map((s) =>
     s.session_id === ev.sessionId
       ? { ...s, event_count: (s.event_count || 0) + 1, last_at: ev.ts }
       : s
   );
+  writeCached(cacheKey.auditSessions(40), sessions.value);
 }
 
 onMounted(async () => {
@@ -151,11 +173,6 @@ onUnmounted(() => {
 
 <template>
   <div :class="embedded ? 'act-embed' : 'page act-page'">
-    <LoadingOverlay
-      :show="loading || eventsLoading"
-      :label="eventsLoading ? '正在加载事件…' : '正在加载活动…'"
-      :local="embedded"
-    />
     <PageHeader v-if="!embedded" title="活动" />
 
     <PageFab v-if="!embedded">
@@ -165,7 +182,7 @@ onUnmounted(() => {
         :disabled="loading"
         :aria-label="loading ? '加载中' : '刷新活动'"
         :title="loading ? '加载中' : '刷新活动'"
-        @click="load"
+        @click="load({ force: true })"
       >
         <span
           class="material-symbols-rounded"
@@ -175,8 +192,10 @@ onUnmounted(() => {
       </m3e-fab>
     </PageFab>
 
+    <PageSkeleton v-if="loading && !sessions.length" variant="activity" />
+
     <EmptyState
-      v-if="!sessions.length && !loading"
+      v-else-if="!sessions.length"
       icon="history"
       title="还没有执行记录"
       fill
@@ -267,7 +286,9 @@ onUnmounted(() => {
             </m3e-filter-chip>
           </m3e-filter-chip-set>
 
-          <p v-if="eventsLoading" class="quiet">读取事件…</p>
+          <m3e-skeleton v-if="eventsLoading" class="ev-skeleton" animation="wave">
+            <div v-for="n in 6" :key="`ev-sk-${n}`" class="ev-sk-row"></div>
+          </m3e-skeleton>
           <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
           <TransitionGroup v-else name="list" tag="div" class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
@@ -499,6 +520,17 @@ onUnmounted(() => {
   max-height: 460px;
   overflow-y: auto;
   padding-right: 4px;
+}
+
+.ev-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ev-sk-row {
+  height: 28px;
+  border-radius: var(--r-sm);
 }
 
 .ev {
