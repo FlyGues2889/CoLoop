@@ -194,6 +194,12 @@ function referencedByOf(t) {
   return tasks.value.filter((x) => x && x.id !== t.id && Array.isArray(x.refs) && x.refs.includes(t.id));
 }
 
+/* 引用任务条目里的单行说明（与任务详情保持一致，纯文本 + 合并空白） */
+function refGoal(t) {
+  if (!t || t.title === "已删除任务") return "";
+  return markdownToPlain(t.goal || "").replace(/\s+/g, " ").trim();
+}
+
 function branchPill(b) {
   const t = taskFor(b.name);
   if (t) {
@@ -2872,7 +2878,6 @@ watch(
                         v-for="r in refsOf(sel.task)"
                         :key="`ref-${r.id}`"
                         class="ref-item"
-                        :title="taskTitle(r)"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -2884,8 +2889,11 @@ watch(
                           :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label"
                         />
-                        <span class="ref-title">{{ taskTitle(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                        <span class="ref-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
+                        <span slot="supporting-text" class="ref-meta">
+                          <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                          <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
+                        </span>
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -2896,7 +2904,6 @@ watch(
                         v-for="r in referencedByOf(sel.task)"
                         :key="`refby-${r.id}`"
                         class="ref-item"
-                        :title="taskTitle(r)"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -2908,8 +2915,11 @@ watch(
                           :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label"
                         />
-                        <span class="ref-title">{{ taskTitle(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                        <span class="ref-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
+                        <span slot="supporting-text" class="ref-meta">
+                          <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                          <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
+                        </span>
                       </m3e-list-item>
                     </m3e-list>
 
@@ -3137,7 +3147,6 @@ watch(
                         v-for="r in refsOf(sel.task)"
                         :key="`href-${r.id}`"
                         class="ref-item"
-                        :title="taskTitle(r)"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -3149,8 +3158,11 @@ watch(
                           :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label"
                         />
-                        <span class="ref-title">{{ taskTitle(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                        <span class="ref-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
+                        <span slot="supporting-text" class="ref-meta">
+                          <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                          <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
+                        </span>
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -3161,7 +3173,6 @@ watch(
                         v-for="r in referencedByOf(sel.task)"
                         :key="`hrefby-${r.id}`"
                         class="ref-item"
-                        :title="taskTitle(r)"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -3173,8 +3184,11 @@ watch(
                           :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label"
                         />
-                        <span class="ref-title">{{ taskTitle(r) }}</span>
-                        <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                        <span class="ref-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
+                        <span slot="supporting-text" class="ref-meta">
+                          <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                          <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
+                        </span>
                       </m3e-list-item>
                     </m3e-list>
                     <p v-if="sel.task.branch && !findLocalBranch(sel.task.branch)" class="tiny overview-tip">
@@ -4453,16 +4467,52 @@ watch(
 
 .ref-item {
   cursor: pointer;
+  min-width: 0;
 }
 
 .ref-title {
-  flex: 1 1 auto;
+  display: block;
+  width: 100%;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 14px;
   line-height: 20px;
+}
+
+.ref-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.ref-meta .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-meta .mono:only-child {
+  max-width: 100%;
+}
+
+.ref-goal {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 合并冲突面板 */
@@ -4641,6 +4691,11 @@ watch(
     flex: none;
     height: auto;
     max-height: none;
+  }
+
+  /* 窄屏下详情卡片高度随内容撑开：若不取消 flex-basis:0，tabs 会被压成 0 高、内容被 overflow:hidden 裁掉 */
+  .detail-tabs {
+    flex: none;
   }
 
   .detail-panel {
