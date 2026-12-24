@@ -343,7 +343,22 @@ fn put_px(buf: &mut [u8], x: i32, y: i32, rgb: (u8, u8, u8)) {
     buf[i + 3] = 255;
 }
 
-/// 3×5 点阵：数字与加号
+/// 覆盖图标字号（像素）：单字符 26，「9+」用 20 免得撑出圆面。
+const BADGE_FONT_SINGLE: i32 = 26;
+const BADGE_FONT_MULTI: i32 = 20;
+/// 排版用临时画布边长：先 2× 超采样渲染，再按墨迹包围盒裁剪并降采样回 32px 角标尺度
+const INK_CANVAS: u32 = 128;
+/// 字形超采样倍数：GDI 直接 32px 渲染时曲线边缘仍偏硬，放大 2 倍画完再盒式滤波降采样
+const INK_SUPERSAMPLE: u32 = 2;
+
+/// 一张字形墨迹：宽高 + 逐像素白色覆盖度（0–255），已裁到实际墨迹范围
+struct Ink {
+    width: u32,
+    height: u32,
+    coverage: Vec<u8>,
+}
+
+/// 3×5 点阵：数字与加号（仅作无 GDI 环境的兜底）
 fn glyph_rows(ch: char) -> Option<[u8; 5]> {
     Some(match ch {
         '0' => [0b111, 0b101, 0b101, 0b101, 0b111],
@@ -378,6 +393,175 @@ fn draw_char(buf: &mut [u8], ch: char, x0: i32, y0: i32, scale: i32) {
     }
 }
 
+/// 用系统 Segoe UI Semibold 灰度抗锯齿栅格化角标文字，返回裁剪后的墨迹覆盖度。
+/// 失败（无字体 / GDI 调用失败）时返回 None，由调用方退回点阵兜底。
+#[cfg(target_os = "windows")]
+fn rasterize_ink(label: &str, font_height: i32) -> Option<Ink> {
+    use windows::core::w;
+    use windows::Win32::Foundation::{COLORREF, RECT};
+    use windows::Win32::Graphics::Gdi::*;
+
+    unsafe {
+        let dc = CreateCompatibleDC(None);
+        let bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: INK_CANVAS as i32,
+                biHeight: -(INK_CANVAS as i32), // 负数 = 自上而下，方便按行读取
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+        let bmp = match CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+            Ok(b) if !bits.is_null() => b,
+            _ => {
+                let _ = DeleteDC(dc);
+                return None;
+            }
+        };
+        std::ptr::write_bytes(bits as *mut u8, 0, (INK_CANVAS * INK_CANVAS * 4) as usize);
+        let old_bmp = SelectObject(dc, bmp.into());
+        let _ = SetBkMode(dc, TRANSPARENT);
+        let _ = SetTextColor(dc, COLORREF(0x00FF_FFFF));
+
+        let font = CreateFontW(
+            -font_height,
+            0,
+            0,
+            0,
+            FW_SEMIBOLD.0 as i32,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_TT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            ANTIALIASED_QUALITY,
+            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+            w!("Segoe UI"),
+        );
+        let old_font = SelectObject(dc, font.into());
+        let mut wide: Vec<u16> = label.encode_utf16().collect();
+        let mut rc = RECT {
+            left: 0,
+            top: 0,
+            right: INK_CANVAS as i32,
+            bottom: INK_CANVAS as i32,
+        };
+        DrawTextW(
+            dc,
+            &mut wide,
+            &mut rc,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+        );
+
+        // 读回灰度覆盖度（黑底白字，R=G=B=覆盖度），并求墨迹包围盒
+        let pixels =
+            std::slice::from_raw_parts(bits as *const u32, (INK_CANVAS * INK_CANVAS) as usize);
+        let cov_at = |x: u32, y: u32| -> u8 {
+            ((pixels[(y * INK_CANVAS + x) as usize] >> 16) & 0xFF) as u8
+        };
+        let (mut min_x, mut min_y) = (u32::MAX, u32::MAX);
+        let (mut max_x, mut max_y) = (0u32, 0u32);
+        let mut any = false;
+        for y in 0..INK_CANVAS {
+            for x in 0..INK_CANVAS {
+                if cov_at(x, y) > 0 {
+                    any = true;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        let ink = if any {
+            let (ss, w, h) = (
+                INK_SUPERSAMPLE,
+                (max_x - min_x + 1) / INK_SUPERSAMPLE,
+                (max_y - min_y + 1) / INK_SUPERSAMPLE,
+            );
+            let mut coverage = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                for x in 0..w {
+                    let mut sum = 0u32;
+                    for sy in 0..ss {
+                        for sx in 0..ss {
+                            sum += cov_at(min_x + x * ss + sx, min_y + y * ss + sy) as u32;
+                        }
+                    }
+                    coverage.push(((sum + (ss * ss) / 2) / (ss * ss)) as u8);
+                }
+            }
+            Some(Ink {
+                width: w,
+                height: h,
+                coverage,
+            })
+        } else {
+            None
+        };
+
+        SelectObject(dc, old_font);
+        let _ = DeleteObject(font.into());
+        SelectObject(dc, old_bmp);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(dc);
+        ink
+    }
+}
+
+/// 按标签长度选字号后栅格化；非 Windows 平台没有任务栏覆盖图标，始终走点阵兜底。
+fn label_ink(label: &str) -> Option<Ink> {
+    #[cfg(target_os = "windows")]
+    {
+        let font_height = if label.chars().count() == 1 {
+            BADGE_FONT_SINGLE
+        } else {
+            BADGE_FONT_MULTI
+        };
+        rasterize_ink(label, font_height * INK_SUPERSAMPLE as i32)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = label;
+        None
+    }
+}
+
+/// 把白色墨迹按覆盖度混到 primary 圆底上：圆内颜色平滑过渡，alpha 仍保持 255，
+/// 不涉及半透明像素，避免 Windows 图标对直通/预乘 alpha 的差异。
+fn blend_ink(buf: &mut [u8], ink: &Ink) {
+    let s = BADGE_SIZE as i32;
+    let x0 = (s - ink.width as i32) / 2;
+    let y0 = (s - ink.height as i32) / 2;
+    let primary = [PRIMARY_RGB.0, PRIMARY_RGB.1, PRIMARY_RGB.2];
+    for y in 0..ink.height {
+        for x in 0..ink.width {
+            let cov = ink.coverage[(y * ink.width + x) as usize] as u32;
+            if cov == 0 {
+                continue;
+            }
+            let (px, py) = (x0 + x as i32, y0 + y as i32);
+            if px < 0 || py < 0 || px >= s || py >= s {
+                continue;
+            }
+            let i = ((py as u32 * BADGE_SIZE + px as u32) * 4) as usize;
+            if buf[i + 3] == 0 {
+                continue; // 圆外不落墨
+            }
+            for c in 0..3 {
+                let base = primary[c] as u32;
+                buf[i + c] = ((base * (255 - cov) + 255 * cov + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
 fn badge_label(count: u32) -> String {
     if count >= 10 {
         "9+".to_string()
@@ -387,6 +571,7 @@ fn badge_label(count: u32) -> String {
 }
 
 /// 生成覆盖图标：primary 实心圆底 + 居中白色纯数字（1–9 或 9+），无描边、无状态符号。
+/// 数字优先用系统 Segoe UI Semibold 抗锯齿栅格化；仅当取不到 GDI 字形时才退回 3×5 点阵。
 fn render_badge(_kind: BadgeKind, count: u32) -> Image<'static> {
     let s = BADGE_SIZE as i32;
     let mut buf = vec![0u8; (BADGE_SIZE * BADGE_SIZE * 4) as usize];
@@ -403,18 +588,22 @@ fn render_badge(_kind: BadgeKind, count: u32) -> Image<'static> {
     }
 
     let label = badge_label(count);
-    let chars: Vec<char> = label.chars().collect();
-    if chars.len() == 1 {
-        // 单数字：3×5 点阵放大 4 倍 → 12×20，居中
-        draw_char(&mut buf, chars[0], (s - 12) / 2, (s - 20) / 2, 4);
+    if let Some(ink) = label_ink(&label) {
+        blend_ink(&mut buf, &ink);
     } else {
-        // 9+：两字符按 3 倍缩放（3×5 → 9×15），间距 3，整体居中
-        let width = 9 * chars.len() as i32 + 3 * (chars.len() as i32 - 1);
-        let mut x = (s - width) / 2;
-        let y = (s - 15) / 2;
-        for ch in chars {
-            draw_char(&mut buf, ch, x, y, 3);
-            x += 12;
+        let chars: Vec<char> = label.chars().collect();
+        if chars.len() == 1 {
+            // 兜底：3×5 点阵放大 4 倍 → 12×20，居中
+            draw_char(&mut buf, chars[0], (s - 12) / 2, (s - 20) / 2, 4);
+        } else {
+            // 兜底：9+ 两字符按 3 倍缩放（3×5 → 9×15），间距 3，整体居中
+            let width = 9 * chars.len() as i32 + 3 * (chars.len() as i32 - 1);
+            let mut x = (s - width) / 2;
+            let y = (s - 15) / 2;
+            for ch in chars {
+                draw_char(&mut buf, ch, x, y, 3);
+                x += 12;
+            }
         }
     }
     Image::new_owned(buf, BADGE_SIZE, BADGE_SIZE)
@@ -522,12 +711,71 @@ mod tests {
         assert_eq!(confirm.rgba(), unread.rgba());
 
         let primary = (PRIMARY_RGB.0, PRIMARY_RGB.1, PRIMARY_RGB.2, 255);
-        let white = (ON_PRIMARY_RGB.0, ON_PRIMARY_RGB.1, ON_PRIMARY_RGB.2, 255);
         // 顶部靠边像素（旧的白色描边区域）现在应为 primary
         assert_eq!(pixel(&confirm, 16, 3), primary);
-        // 圆心区域是白色数字
-        assert_eq!(pixel(&confirm, 16, 16), white);
         // 圆外保持透明
         assert_eq!(pixel(&confirm, 0, 0).3, 0);
+        // 圆内存在接近白色的数字笔画
+        let brightest = confirm
+            .rgba()
+            .chunks_exact(4)
+            .filter(|p| p[3] == 255)
+            .map(|p| p[0])
+            .max()
+            .unwrap_or(0);
+        assert!(brightest >= 250, "badge digit should contain white pixels");
+    }
+
+    #[test]
+    fn badge_digit_is_centered_within_one_pixel() {
+        let primary = (PRIMARY_RGB.0, PRIMARY_RGB.1, PRIMARY_RGB.2);
+        for count in [1u32, 8, 10] {
+            let img = render_badge(BadgeKind::Confirm, count);
+            let rgba = img.rgba();
+            let (mut min_x, mut min_y) = (u32::MAX, u32::MAX);
+            let (mut max_x, mut max_y) = (0u32, 0u32);
+            for y in 0..BADGE_SIZE {
+                for x in 0..BADGE_SIZE {
+                    let i = ((y * BADGE_SIZE + x) * 4) as usize;
+                    let p = (rgba[i], rgba[i + 1], rgba[i + 2], rgba[i + 3]);
+                    if p.3 == 255 && (p.0, p.1, p.2) != primary {
+                        min_x = min_x.min(x);
+                        max_x = max_x.max(x);
+                        min_y = min_y.min(y);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            assert!(min_x != u32::MAX, "badge {count} has no ink");
+            let cx2 = (min_x + max_x + 1) as f32;
+            let cy2 = (min_y + max_y + 1) as f32;
+            assert!(
+                (cx2 - BADGE_SIZE as f32).abs() <= 2.0,
+                "badge {count} horizontally off-center: {min_x}..{max_x}"
+            );
+            assert!(
+                (cy2 - BADGE_SIZE as f32).abs() <= 2.0,
+                "badge {count} vertically off-center: {min_y}..{max_y}"
+            );
+            // 墨迹必须落在圆内，不能顶到透明区域
+            let i = ((min_y * BADGE_SIZE + min_x) * 4) as usize;
+            assert_eq!(rgba[i + 3], 255);
+        }
+    }
+
+    /// 仅 Windows GDI 路径会做灰度抗锯齿：边缘应存在中间灰阶，而不是 0/255 的硬像素块。
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn badge_digit_edges_are_anti_aliased() {
+        let img = render_badge(BadgeKind::Confirm, 1);
+        let rgba = img.rgba();
+        let blended = rgba
+            .chunks_exact(4)
+            .filter(|p| p[3] == 255 && p[0] > PRIMARY_RGB.0 && p[0] < 250)
+            .count();
+        assert!(
+            blended > 4,
+            "expected anti-aliased edge pixels, got {blended}"
+        );
     }
 }
