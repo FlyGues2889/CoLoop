@@ -617,8 +617,8 @@ onUnmounted(() => {
         <div class="main">
           <!-- 分页用 KeepAlive 缓存实例：切回已访问过的页面不再重建、重复拉数据；
                加载中的页面各自展示 m3e-skeleton 骨架屏 -->
-          <KeepAlive>
-            <component v-if="proj.ready" :is="VIEWS[tab]" :key="tab" />
+          <KeepAlive v-if="proj.ready">
+            <component :is="VIEWS[tab]" :key="tab" />
           </KeepAlive>
         </div>
       </main>

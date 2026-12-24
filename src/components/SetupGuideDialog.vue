@@ -6,6 +6,14 @@ import AgentLogo from "./AgentLogo.vue";
 import StatusChip from "./StatusChip.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  invalidateCached,
+  fetchCliStatus,
+} from "../composables/useInvokeCache.js";
+import {
   AUTH_LABEL,
   AUTH_TONE,
   CHECK_LABEL,
@@ -64,10 +72,18 @@ function preferStep() {
   return 3;
 }
 
-async function load({ silent = false } = {}) {
+async function load({ silent = false, force = false } = {}) {
+  if (!force) {
+    const hit = peekCached(cacheKey.cliStatus, CACHE_TTL.cli);
+    if (hit !== undefined && hit !== null) {
+      items.value = hit;
+      loading.value = false;
+      return;
+    }
+  }
   if (!silent) loading.value = true;
   try {
-    items.value = await invoke("cli_status");
+    items.value = await fetchCliStatus({ force: true });
   } catch (e) {
     showError(e);
   } finally {
@@ -80,6 +96,7 @@ async function reloadOne(id) {
     const list = await invoke("cli_status", { agent: id });
     const next = list?.[0];
     if (next) items.value = items.value.map((x) => (x.id === id ? next : x));
+    writeCached(cacheKey.cliStatus, items.value);
   } catch (e) {
     showError(e);
   }
@@ -89,7 +106,7 @@ async function refreshAll() {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    await load({ silent: true });
+    await load({ silent: true, force: true });
     showSnackbar("已刷新 CLI 状态");
   } finally {
     refreshing.value = false;
@@ -171,6 +188,8 @@ async function saveOverride(clear = false) {
       args: clear ? "" : editArgs.value,
     });
     if (next) items.value = items.value.map((x) => (x.id === id ? next : x));
+    writeCached(cacheKey.cliStatus, items.value);
+    invalidateCached(cacheKey.listAgents);
     editingId.value = "";
     emit("changed");
     showSnackbar(clear ? "已恢复自动检测" : "CLI 配置已保存，请重新自检");
@@ -187,6 +206,7 @@ async function doReset(s) {
   try {
     const rep = await invoke("cli_reset", { agent: s.id, root: proj?.root || null });
     resetId.value = "";
+    invalidateCached(cacheKey.listAgents);
     await reloadOne(s.id);
     emit("changed");
     const outcome = resetOutcome(s.display, rep);
@@ -438,7 +458,12 @@ watch(
                 <div class="row-title">
                   <b>{{ s.display }}</b>
                   <StatusChip :tone="primaryState(s, running[s.id]).tone">
-                    <span v-if="running[s.id]" class="dot accent pulse" aria-hidden="true"></span>
+                    <m3e-loading-indicator
+                      v-if="running[s.id]"
+                      class="chip-loader"
+                      variant="contained"
+                      aria-hidden="true"
+                    ></m3e-loading-indicator>
                     {{ primaryState(s, running[s.id]).text }}
                   </StatusChip>
                   <span v-if="s.checked_at" class="tiny muted">最近 {{ fmt(s.checked_at) }}</span>
@@ -842,12 +867,14 @@ watch(
   font-weight: 500;
 }
 
-.dot {
-  width: 8px;
-  height: 8px;
+/* 运行中指示器：与原圆点同位置缩放到行内尺寸，不撑破状态胶囊 */
+.chip-loader {
+  --m3e-loading-indicator-container-size: 14px;
+  --m3e-loading-indicator-active-indicator-size: 11.1px;
+  width: 14px;
+  height: 14px;
   flex: none;
-  border-radius: 50%;
-  background: var(--primary);
+  margin-right: 3px;
 }
 
 .quiet {
