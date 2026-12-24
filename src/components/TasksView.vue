@@ -1206,6 +1206,10 @@ function taskById(id) {
 function resolverOf(id) {
   return id ? taskById(id) : null;
 }
+function resolverLine(t) {
+  const r = resolverOf(t?.resolved_by);
+  return `已由任务 ${r ? refContent(r) : `#${t?.resolved_by}`} 一并完成`;
+}
 const selRefs = computed(() =>
   taskRefs(sel.value).map((id) => taskById(id) || { id, title: "已删除任务", status: "" })
 );
@@ -2740,11 +2744,11 @@ onUnmounted(() => {
                   ||
                   "label" }}</span>
                 <span class="ref-menu-main">
-                  <span class="ref-menu-title">{{ taskTitle(r) }}</span>
-                  <span class="ref-menu-content">{{ refContent(r) }}</span>
+                  <span class="ref-menu-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
+                  <span class="ref-menu-content" :title="refContent(r)">{{ refContent(r) }}</span>
                   <span class="ref-menu-meta">
-                    <span class="mono">#{{ r.id }}</span>
-                    <span v-if="r.agent">{{ agentName(r.agent) }}</span>
+                    <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                    <span v-if="r.agent" class="ref-menu-agent" :title="agentName(r.agent)">{{ agentName(r.agent) }}</span>
                   </span>
                 </span>
                 <span slot="trailing-icon" class="ref-menu-status">
@@ -3269,13 +3273,13 @@ onUnmounted(() => {
                       <span slot="trailing" class="tiny">{{ selRefs.length }}</span>
                     </m3e-list-item>
                     <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
-                      <span class="ref-title" :title="taskTitle(r)">{{ refContent(r) }}</span>
+                      <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
                       <span slot="supporting-text" class="ref-meta">
                         <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label" />
-                        <span class="mono">#{{ r.id }}</span>
-                        <span v-if="r.agent">{{ agentName(r.agent) }}</span>
+                        <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                        <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent) }}</span>
                       </span>
                     </m3e-list-item>
                   </m3e-list>
@@ -3288,30 +3292,28 @@ onUnmounted(() => {
                     </m3e-list-item>
                     <m3e-list-item v-if="sel.resolved_by" class="ref-item"
                       @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))">
-                      <span class="ref-title">
-                        已由任务 {{ resolverOf(sel.resolved_by) ? refContent(resolverOf(sel.resolved_by)) : `#${sel.resolved_by}` }}
-                        一并完成
-                      </span>
+                      <span class="ref-title" :title="resolverLine(sel)">{{ resolverLine(sel) }}</span>
                       <span slot="supporting-text" class="ref-meta">
                         <StatusChip v-if="resolverOf(sel.resolved_by)" plain class="status-pill"
                           :tone="statusOf(resolverOf(sel.resolved_by).status).cls"
                           :icon="statusOf(resolverOf(sel.resolved_by).status).icon"
                           :title="statusOf(resolverOf(sel.resolved_by).status).label"
                           :aria-label="statusOf(resolverOf(sel.resolved_by).status).label" />
-                        <span class="mono">#{{ sel.resolved_by }}</span>
-                        <span v-if="resolverOf(sel.resolved_by)?.agent">{{
+                        <span class="mono" :title="`#${sel.resolved_by}`">#{{ sel.resolved_by }}</span>
+                        <span v-if="resolverOf(sel.resolved_by)?.agent" class="ref-agent"
+                          :title="agentName(resolverOf(sel.resolved_by).agent)">{{
                           agentName(resolverOf(sel.resolved_by).agent) }}</span>
                       </span>
                     </m3e-list-item>
                     <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
                       @click="openTask(r)">
-                      <span class="ref-title" :title="taskTitle(r)">{{ refContent(r) }}</span>
+                      <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
                       <span slot="supporting-text" class="ref-meta">
                         <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
                           :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
                           :aria-label="statusOf(r.status).label" />
-                        <span class="mono">#{{ r.id }}</span>
-                        <span v-if="r.agent">{{ agentName(r.agent) }}</span>
+                        <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
+                        <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent) }}</span>
                       </span>
                     </m3e-list-item>
                   </m3e-list>
@@ -3705,6 +3707,7 @@ onUnmounted(() => {
 }
 
 .tasks-page.fixed-layout .list {
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -3714,6 +3717,7 @@ onUnmounted(() => {
 }
 
 .tasks-page.fixed-layout .detail-col {
+  min-width: 0;
   min-height: 0;
   height: 100%;
   max-height: 100%;
@@ -3757,6 +3761,8 @@ onUnmounted(() => {
   }
 
   .tasks-page.fixed-layout>.split {
+    /* 单栏时用 minmax(0, 1fr) 锁住轨道宽度：长标题/长说明无空格时不会把整列撑到几千 px */
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     overflow: visible;
   }
@@ -4369,9 +4375,18 @@ onUnmounted(() => {
   /* 菜单宽度必须显式给定：m3e 菜单项内部的 .wrapper 是 min-width:auto 的 flex 项，
      若只给 max-width，长标题会把 .wrapper 撑出菜单表面，导致文字溢出 */
   width: min(420px, calc(100vw - 48px));
-  --m3e-menu-container-min-width: 280px;
+  /* 极窄窗口下 min-width 也不能超过 视口 - 48px，否则菜单左右边缘会顶出窗口 */
+  --m3e-menu-container-min-width: min(280px, calc(100vw - 48px));
   --m3e-menu-container-max-width: min(420px, calc(100vw - 48px));
   --m3e-menu-container-max-height: min(360px, calc(100vh - 160px));
+}
+
+/* 菜单项默认固定 44px 高（单行）；引用任务项是「标题 + 说明 + 编号/Agent」三行，
+   必须放开高度，否则内容向上下各溢出 6px，被菜单的 paint containment 裁切并与相邻项重叠 */
+.ref-menu m3e-menu-item-checkbox {
+  display: block;
+  height: auto;
+  min-height: 0;
 }
 
 .ref-menu-main {
@@ -4381,6 +4396,7 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  padding-block: 6px;
 }
 
 .ref-menu-status {
@@ -4420,6 +4436,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 12px;
   line-height: 16px;
   font-weight: 400;
@@ -4427,12 +4446,23 @@ onUnmounted(() => {
 }
 
 .ref-menu-meta .mono {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.ref-menu-agent {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+m3e-menu-item-checkbox[checked] .ref-menu-content,
 m3e-menu-item-checkbox[checked] .ref-menu-meta {
   color: inherit;
   opacity: 0.82;
@@ -4445,6 +4475,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .ref-title {
   display: block;
   width: 100%;
+  max-width: 100%;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4454,13 +4485,33 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .ref-meta {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
+}
+
+/* #id / Agent 名都是不换行的长串：必须允许收缩并单行省略，否则长 #id 会把详情面板撑出横向滚动条 */
+.ref-meta .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-agent {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .branch-sub {
@@ -4744,6 +4795,8 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ref-chip {
@@ -4751,6 +4804,8 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 6px 8px;
   border-radius: 8px;
   background: var(--surface-container-high, rgba(0, 0, 0, 0.04));
@@ -5107,6 +5162,10 @@ h3 .tk-cat .material-symbols-rounded {
   align-items: flex-start;
   gap: 2px;
   margin-top: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   white-space: normal;
   overflow: visible;
 }
