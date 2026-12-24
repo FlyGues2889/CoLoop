@@ -7,6 +7,7 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
+import ItemArrow from "./ItemArrow.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import BranchCommitGraph from "./BranchCommitGraph.vue";
@@ -88,8 +89,8 @@ const gitOverview = ref({ extended: false, refs: [], state: null, error: "" });
 const gitLoading = ref(false);
 let gitReqSeq = 0;
 
-const commitFallbackNote = "当前后端未提供 commit_detail，提交详情只显示扫描缓存能关联到的文件与说明；文件 diff 需要后端支持 commit_detail / file_diff。";
-const modeNoteText = "当前后端未提供 repo_refs / repo_state 等命令，分支页以降级基础模式运行：数据来自项目扫描与 branch_log，提交图没有合并父子关系；新建、切换、重命名、暂存/提交、Stash、远端同步、标签与历史改写暂不可用。";
+const commitFallbackNote = "基础模式仅显示提交的基础信息与文件列表，文件 diff 不可用。";
+const modeNoteText = "基础模式仅提供只读视图：写操作、Stash、远端同步、标签与历史改写不可用。";
 
 const isExtended = computed(() => !!gitOverview.value.extended);
 const refs = computed(() => {
@@ -574,7 +575,7 @@ async function generateGateCfg(silent = false) {
     if (!lint && !test) {
       gateForm.value.error = "未识别到可用的检查 / 测试命令，请手工填写或留空不启用";
     } else if (!silent) {
-      showSnackbar("已生成检查 / 测试命令，可继续修改");
+      showSnackbar("已生成检查 / 测试命令");
     }
   } catch (e) {
     const msg = typeof e === "string" ? e : e?.message || String(e);
@@ -666,7 +667,7 @@ function mergeBlockReason(branch) {
     }
   }
   if (b?.ahead && gateConfigured.value) {
-    if (t && !t.gate_result) return "测试门禁尚未运行：先在下方点「运行测试」";
+    if (t && !t.gate_result) return "测试门禁尚未运行";
     if (t && !t.gate_result.passed) return "测试门禁未通过：修复后重新运行测试";
   }
   return "";
@@ -1196,7 +1197,7 @@ const graphError = computed(() => {
   if (graphState.value.error) return graphState.value.error;
   const s = sel.value;
   if (!isExtended.value && s && (s.kind === "remote" || s.kind === "tag")) {
-    return "基础模式暂不支持远端分支 / 标签的提交图，需要后端提供 commit_graph 命令";
+    return "基础模式不支持远端分支与标签的提交图";
   }
   return "";
 });
@@ -1258,7 +1259,7 @@ function fallbackDetail(hash, base) {
     fileLoading: false,
     extended: false,
     error: "",
-    noFilesNote: files.length ? "" : "扫描缓存里没有这个提交的文件列表",
+    noFilesNote: files.length ? "" : "暂无文件列表",
   };
 }
 
@@ -1518,7 +1519,7 @@ async function stagePaths(paths) {
   const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
   if (!list.length) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 stage_paths 命令");
+    showError("当前版本不支持暂存");
     return;
   }
   if (wsBusy.value.stageAll || wsBusy.value.unstageAll || wsBusy.value.commit) return;
@@ -1538,7 +1539,7 @@ async function unstagePaths(paths) {
   const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
   if (!list.length) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 unstage_paths 命令");
+    showError("当前版本不支持取消暂存");
     return;
   }
   if (wsBusy.value.stageAll || wsBusy.value.unstageAll || wsBusy.value.commit) return;
@@ -1556,7 +1557,7 @@ async function unstagePaths(paths) {
 
 async function stageAll(items) {
   if (!isExtended.value) {
-    showError("当前后端未提供 stage_paths 命令");
+    showError("当前版本不支持暂存");
     return;
   }
   if (wsBusy.value.stageAll || wsBusy.value.unstageAll || wsBusy.value.commit) return;
@@ -1581,7 +1582,7 @@ async function stageAll(items) {
 
 async function unstageAll() {
   if (!isExtended.value) {
-    showError("当前后端未提供 unstage_paths 命令");
+    showError("当前版本不支持取消暂存");
     return;
   }
   if (wsBusy.value.stageAll || wsBusy.value.unstageAll || wsBusy.value.commit) return;
@@ -1608,7 +1609,7 @@ function askDiscard(changes) {
   const items = Array.isArray(changes) ? changes : changes ? [changes] : [];
   if (!items.length) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 discard_paths 命令");
+    showError("当前版本不支持丢弃更改");
     return;
   }
   discardTarget.value = { items };
@@ -1618,7 +1619,7 @@ async function confirmDiscard() {
   const d = discardTarget.value;
   if (!d || discardBusy.value) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 discard_paths 命令");
+    showError("当前版本不支持丢弃更改");
     return;
   }
   discardBusy.value = true;
@@ -1638,7 +1639,7 @@ async function confirmDiscard() {
 
 async function doCommit() {
   if (!isExtended.value) {
-    showError("当前后端未提供 commit_staged 命令");
+    showError("当前版本不支持提交");
     return;
   }
   if (wsBusy.value.commit) return;
@@ -1663,7 +1664,7 @@ async function doCommit() {
 
 async function pushStash() {
   if (!isExtended.value) {
-    showError("当前后端未提供 stash_push 命令");
+    showError("当前版本不支持 Stash");
     return;
   }
   if (wsBusy.value.stashPush) return;
@@ -1683,7 +1684,7 @@ async function pushStash() {
 
 async function popStash(s) {
   if (!isExtended.value) {
-    showError("当前后端未提供 stash_pop 命令");
+    showError("当前版本不支持恢复 Stash");
     return;
   }
   const key = s?.ref || "stash@{0}";
@@ -1706,7 +1707,7 @@ const stashDropDlg = ref(null);
 function askDropStash(s) {
   if (!s) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 stash_drop 命令");
+    showError("当前版本不支持删除 Stash");
     return;
   }
   stashDropDlg.value = s;
@@ -1763,7 +1764,7 @@ const startOptions = computed(() => {
 
 function openNewBranch(start = "") {
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_create 命令，暂时不能新建分支");
+    showError("当前版本不支持新建分支");
     return;
   }
   const fallback = currentBranchName.value || mainBranchName.value || "HEAD";
@@ -1781,7 +1782,7 @@ async function submitNewBranch() {
   const d = branchDlg.value;
   if (!d || d.busy) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_create 命令");
+    showError("当前版本不支持新建分支");
     return;
   }
   const name = d.name.trim();
@@ -1810,7 +1811,7 @@ async function submitNewBranch() {
 async function switchToBranch(name) {
   if (!name) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_switch 命令，暂时不能切换分支");
+    showError("当前版本不支持切换分支");
     return;
   }
   if (switchBusy.value || merging.value || deleting.value) return;
@@ -1830,7 +1831,7 @@ async function switchToBranch(name) {
 async function checkoutRemote(r) {
   if (!r) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_create 命令，暂时不能检出远端分支");
+    showError("当前版本不支持检出远端分支");
     return;
   }
   if (remoteBusy.value) return;
@@ -1860,7 +1861,7 @@ async function checkoutRemote(r) {
 function openRenameDlg(name) {
   if (!name) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_rename 命令，暂时不能重命名分支");
+    showError("当前版本不支持重命名分支");
     return;
   }
   renameDlg.value = { oldName: name, name, busy: false };
@@ -1870,7 +1871,7 @@ async function submitRename() {
   const d = renameDlg.value;
   if (!d || d.busy) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 branch_rename 命令");
+    showError("当前版本不支持重命名分支");
     return;
   }
   const next = d.name.trim();
@@ -1903,7 +1904,7 @@ async function submitRename() {
 
 function openTagDlg(target = "HEAD") {
   if (!isExtended.value) {
-    showError("当前后端未提供 tag_create 命令，暂时不能新建标签");
+    showError("当前版本不支持新建标签");
     return;
   }
   tagDlg.value = { name: "", target: target || "HEAD", busy: false };
@@ -1913,7 +1914,7 @@ async function submitTag() {
   const d = tagDlg.value;
   if (!d || d.busy) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 tag_create 命令");
+    showError("当前版本不支持新建标签");
     return;
   }
   const name = d.name.trim();
@@ -1944,7 +1945,7 @@ async function submitTag() {
 function askDeleteTag(name) {
   if (!name) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 tag_delete 命令，暂时不能删除标签");
+    showError("当前版本不支持删除标签");
     return;
   }
   tagDelDlg.value = { name };
@@ -1954,7 +1955,7 @@ async function confirmDeleteTag() {
   const d = tagDelDlg.value;
   if (!d || tagDelBusy.value) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 tag_delete 命令");
+    showError("当前版本不支持删除标签");
     return;
   }
   tagDelBusy.value = true;
@@ -1979,7 +1980,7 @@ function tagTargetLabel(target) {
 /* ---------- 远端同步 / 历史改写 ---------- */
 async function doFetch() {
   if (!isExtended.value) {
-    showError("当前后端未提供 git_fetch 命令");
+    showError("当前版本不支持 Fetch");
     return;
   }
   if (syncBusy.value) return;
@@ -1997,7 +1998,7 @@ async function doFetch() {
 
 async function doPull() {
   if (!isExtended.value) {
-    showError("当前后端未提供 git_pull 命令");
+    showError("当前版本不支持拉取");
     return;
   }
   if (syncBusy.value) return;
@@ -2015,7 +2016,7 @@ async function doPull() {
 
 async function doPush() {
   if (!isExtended.value) {
-    showError("当前后端未提供 git_push 命令");
+    showError("当前版本不支持推送");
     return;
   }
   if (syncBusy.value) return;
@@ -2046,7 +2047,7 @@ function handleGraphAction(action, hash) {
     return;
   }
   if (!isExtended.value) {
-    showError("当前后端未提供该历史改写命令");
+    showError("当前版本不支持该操作");
     return;
   }
   if (action === "cherry-pick") {
@@ -2074,7 +2075,7 @@ async function runConfirmGit() {
   const d = confirmGit.value;
   if (!d || historyBusy.value) return;
   if (!isExtended.value) {
-    showError("当前后端未提供历史改写命令");
+    showError("当前版本不支持该操作");
     return;
   }
   historyBusy.value = true;
@@ -2095,7 +2096,7 @@ async function submitReset() {
   const d = resetDlg.value;
   if (!d || d.busy) return;
   if (!isExtended.value) {
-    showError("当前后端未提供 git_reset 命令");
+    showError("当前版本不支持 Reset");
     return;
   }
   d.busy = true;
@@ -2276,12 +2277,12 @@ onDeactivated(() => {
             size="small"
             class="sync-split"
             :disabled="!isExtended || !hasRemote || !!syncBusy"
-            :title="!isExtended ? '基础模式：需要后端 git_fetch / git_pull / git_push' : !hasRemote ? '没有配置远端' : '同步远端更新'"
+            :title="!isExtended ? '基础模式：暂不支持远端同步' : !hasRemote ? '没有配置远端' : '同步远端更新'"
           >
             <m3e-button
               slot="leading-button"
               :disabled="!isExtended || !hasRemote || !!syncBusy"
-              :title="!isExtended ? '基础模式：需要后端 git_fetch' : !hasRemote ? '没有配置远端' : 'Fetch 获取远端更新'"
+              :title="!isExtended ? '基础模式：暂不支持 Fetch' : !hasRemote ? '没有配置远端' : '获取远端更新'"
               @click="doFetch"
             >
               <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!syncBusy }" aria-hidden="true">{{
@@ -2303,7 +2304,7 @@ onDeactivated(() => {
             variant="tonal"
             size="small"
             :disabled="!isExtended"
-            :title="!isExtended ? '基础模式：需要后端 branch_create' : '新建本地分支'"
+            :title="!isExtended ? '基础模式：暂不支持新建分支' : '新建本地分支'"
             @click="openNewBranch()"
           >
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
@@ -2343,10 +2344,10 @@ onDeactivated(() => {
       </m3e-fab>
     </PageFab>
 
-    <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" brand fill>
+    <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
       <m3e-button variant="filled" @click="go('map')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
-        去地图
+        打开地图
       </m3e-button>
     </EmptyState>
 
@@ -2373,7 +2374,7 @@ onDeactivated(() => {
                 <span v-if="repoState.dirty_total" class="dirty-pill" :title="`${repoState.dirty_total} 个未提交改动`">
                   {{ repoState.dirty_total }} 改动
                 </span>
-                <span class="mode-pill" :class="{ ext: isExtended }" :title="isExtended ? '已连接完整 Git 命令' : '后端缺少扩展命令，降级只读'">
+                <span class="mode-pill" :class="{ ext: isExtended }" :title="isExtended ? '完整 Git 功能' : '部分 Git 功能不可用'">
                   {{ isExtended ? "完整" : "基础" }}
                 </span>
               </div>
@@ -2451,12 +2452,12 @@ onDeactivated(() => {
                       :key="it.key"
                       :value="it.key"
                       :selected="selectedKey === it.key"
-                      class="br-item"
+                      class="br-item nav-item"
                     >
                     <span class="br-item-icon material-symbols-rounded" slot="leading" aria-hidden="true">{{ it.icon }}</span>
                       <span class="br-item-top">
                         <span class="ttl mono">{{ it.label }}</span>
-                        <span class="trail" @click.stop @keydown.stop>
+                        <span class="trail">
                           <StatusChip
                             v-if="it.showPill"
                             plain
@@ -2471,11 +2472,14 @@ onDeactivated(() => {
                             width="narrow"
                             aria-label="更多操作"
                             title="更多操作"
+                            @click.stop
+                            @keydown.stop
                           >
                             <m3e-menu-trigger :for="menuId(it)">
                               <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
                             </m3e-menu-trigger>
                           </m3e-icon-button>
+                          <ItemArrow />
                         </span>
                       </span>
                       <span slot="supporting-text" class="tmeta br-meta">
@@ -2503,7 +2507,7 @@ onDeactivated(() => {
               <EmptyState
                 v-else
                 :icon="search.trim() ? 'search_off' : filter === 'history' ? 'history' : filter === 'tag' ? 'label' : filter === 'remote' ? 'cloud' : 'call_split'"
-                :title="search.trim() ? '没有匹配的分支' : filter === 'history' ? '还没有历史记录' : filter === 'tag' ? '还没有标签' : filter === 'remote' ? '没有远端分支' : filter === 'all' ? '还没有分支' : '没有该类分支'"
+                :title="search.trim() ? '没有匹配的分支' : filter === 'history' ? '暂无历史记录' : filter === 'tag' ? '暂无标签' : filter === 'remote' ? '没有远端分支' : filter === 'all' ? '暂无分支' : '没有该类分支'"
               />
             </div>
           </aside>
@@ -2556,7 +2560,7 @@ onDeactivated(() => {
                       v-if="!(sel.ref.current || sel.ref.name === currentBranchName)"
                       variant="tonal"
                       :disabled="!isExtended || !!switchBusy || !!merging || !!deleting || !!selResolve?.in_progress"
-                      :title="!isExtended ? '基础模式：需要后端 branch_switch' : '切换到该分支'"
+                      :title="!isExtended ? '基础模式：暂不支持切换分支' : '切换到该分支'"
                       @click="switchToBranch(sel.ref.name)"
                     >
                       <span
@@ -2624,13 +2628,13 @@ onDeactivated(() => {
                       @click="openTask(sel.task.id)"
                     >
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
-                      去任务
+                      打开任务
                     </m3e-button>
                     <m3e-button
                       variant="text"
                       size="extra-small"
                       :disabled="!isExtended"
-                      :title="!isExtended ? '基础模式：需要后端 tag_create' : '在当前分支新建标签'"
+                      :title="!isExtended ? '基础模式：暂不支持新建标签' : '在当前分支新建标签'"
                       @click="openTagDlg(sel.ref.name)"
                     >
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">new_label</span>
@@ -2642,7 +2646,7 @@ onDeactivated(() => {
                     <m3e-button
                       variant="filled"
                       :disabled="!isExtended || !!remoteBusy || !!merging || !!deleting"
-                      :title="!isExtended ? '基础模式：需要后端 branch_create' : `检出为本地分支并切换`"
+                      :title="!isExtended ? '基础模式：暂不支持新建分支' : `检出为本地分支并切换`"
                       @click="checkoutRemote(sel.ref)"
                     >
                       <span
@@ -2667,7 +2671,7 @@ onDeactivated(() => {
                     <m3e-button
                       variant="filled"
                       :disabled="!isExtended"
-                      :title="!isExtended ? '基础模式：需要后端 branch_create' : '从此标签创建并切换新分支'"
+                      :title="!isExtended ? '基础模式：暂不支持新建分支' : '从此标签创建并切换新分支'"
                       @click="openNewBranch(sel.ref.fullName || sel.ref.name)"
                     >
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
@@ -2695,7 +2699,7 @@ onDeactivated(() => {
                   <template v-else-if="sel.kind === 'history'">
                     <m3e-button variant="filled" @click="openTask(sel.task.id)">
                       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
-                      去任务
+                      打开任务
                     </m3e-button>
                     <m3e-icon-button
                       v-if="canMarkComplete(sel.task.status)"
@@ -2722,14 +2726,14 @@ onDeactivated(() => {
                     没有领先 {{ mainBranchName }} 的新提交，合并将直接清理该分支
                   </p>
                   <p v-if="!isExtended" class="tiny op-hint">
-                    基础模式：切换、重命名、新建标签等写操作已禁用，详见「概览」说明
+                    基础模式：写操作已禁用
                   </p>
                 </template>
                 <p v-else-if="sel.kind === 'remote' && !isExtended" class="tiny op-hint">
-                  基础模式：远端引用只读，检出为本地分支需要后端提供 branch_create 命令
+                  基础模式：远端引用只读
                 </p>
                 <p v-else-if="sel.kind === 'tag' && !isExtended" class="tiny op-hint">
-                  基础模式：标签只读，新建分支与删除标签需要后端命令
+                  基础模式：标签只读
                 </p>
               </div>
 
@@ -2756,7 +2760,7 @@ onDeactivated(() => {
                     {{ gitOverview.error }}
                   </m3e-callout>
                   <m3e-callout v-if="!isExtended" variant="secondary">
-                    <span slot="label">基础模式 · 只读增强</span>
+                    <span slot="label">基础模式</span>
                     {{ modeNoteText }}
                   </m3e-callout>
                   <m3e-callout v-if="sel.kind === 'branch' && (repoState.merging || repoState.rebasing || repoState.cherry_picking)" variant="tertiary">
@@ -2927,7 +2931,7 @@ onDeactivated(() => {
                       <m3e-list-item
                         v-for="r in refsOf(sel.task)"
                         :key="`ref-${r.id}`"
-                        class="ref-item"
+                        class="ref-item nav-item"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -2944,6 +2948,7 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
+                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -2953,7 +2958,7 @@ onDeactivated(() => {
                       <m3e-list-item
                         v-for="r in referencedByOf(sel.task)"
                         :key="`refby-${r.id}`"
-                        class="ref-item"
+                        class="ref-item nav-item"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -2970,6 +2975,7 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
+                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                     </m3e-list>
 
@@ -3033,7 +3039,7 @@ onDeactivated(() => {
                                     resolveBusy ? "progress_activity" : "auto_fix_high" }}</span>
                                   {{ resolveBusy ? "准备中…" : "让 Agent 解决冲突" }}
                                 </m3e-button>
-                                <span class="tiny">{{ agentReady(sel.task) ? "Agent 会沿用原会话解决并提交，完成后需重新运行测试" : "Agent 自检不可用，请先到设置里完成自检" }}</span>
+                                <span class="tiny">{{ agentReady(sel.task) ? "沿用原会话解决并提交，完成后需重新运行测试" : "请先到 Agent 页完成自检" }}</span>
                               </div>
                               <p v-else class="tiny resolve-line">
                                 当前任务状态（{{ statusOf(sel.task.status).label }}）暂时不能让 Agent 解决冲突。
@@ -3051,7 +3057,7 @@ onDeactivated(() => {
                                   resolveBusy ? "progress_activity" : "folder_open" }}</span>
                                 {{ resolveBusy ? "准备中…" : "在临时 worktree 中手动解决" }}
                               </m3e-button>
-                                <span class="tiny">不改主工作区，在独立目录里合并主分支并留下冲突</span>
+                                <span class="tiny">不改主工作区，在独立目录中合并主分支并保留冲突</span>
                             </div>
 
                             <template v-if="selResolve?.path">
@@ -3059,7 +3065,7 @@ onDeactivated(() => {
                                 临时 worktree：<span class="mono path-wrap"><span v-for="(seg, i) in pathSegs(selResolve.path)" :key="i" class="pseg">{{ seg }}</span></span>
                               </p>
                               <p class="tiny resolve-line">
-                                未解决：{{ (selResolve.unresolved || []).join("、") || "无（解决并提交后即可合并）" }}
+                                未解决：{{ (selResolve.unresolved || []).join("、") || "无（解决并提交后可合并）" }}
                               </p>
                               <div class="resolve-ops">
                                 <m3e-button variant="outlined" size="small" :disabled="resolveBusy" @click="closeTempResolve(sel.ref.name)">
@@ -3073,10 +3079,7 @@ onDeactivated(() => {
                       </m3e-list-item>
                     </m3e-list>
 
-                    <p class="tiny overview-tip">
-                      在「提交图」查看全部提交与文件 diff，在「更改」查看工作区改动并暂存提交。
-                    </p>
-                  </template>
+                    </template>
 
                   <!-- 远端分支概览 -->
                   <template v-else-if="sel.kind === 'remote'">
@@ -3109,7 +3112,7 @@ onDeactivated(() => {
                     </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">远端分支</span>
-                      远端引用只读，不会被本地提交移动；检出为本地分支后即可切换、提交与合并。
+                      远端引用只读；检出为本地分支后可切换、提交与合并。
                     </m3e-callout>
                   </template>
 
@@ -3139,7 +3142,7 @@ onDeactivated(() => {
                     </m3e-list>
                     <m3e-callout variant="secondary">
                       <span slot="label">标签</span>
-                      标签是只读引用；可以从此标签新建分支，或在后端支持后删除标签。
+                      标签为只读引用；可从此新建分支或删除标签。
                     </m3e-callout>
                   </template>
 
@@ -3196,7 +3199,7 @@ onDeactivated(() => {
                       <m3e-list-item
                         v-for="r in refsOf(sel.task)"
                         :key="`href-${r.id}`"
-                        class="ref-item"
+                        class="ref-item nav-item"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -3213,6 +3216,7 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
+                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -3222,7 +3226,7 @@ onDeactivated(() => {
                       <m3e-list-item
                         v-for="r in referencedByOf(sel.task)"
                         :key="`hrefby-${r.id}`"
-                        class="ref-item"
+                        class="ref-item nav-item"
                         @click="openTask(r.id)"
                       >
                         <StatusChip
@@ -3239,10 +3243,11 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
+                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                     </m3e-list>
                     <p v-if="sel.task.branch && !findLocalBranch(sel.task.branch)" class="tiny overview-tip">
-                      关联分支已清理；「提交图」只显示仍保留的提交历史。
+                      关联分支已清理，仅显示保留的提交历史。
                     </p>
                   </template>
                 </m3e-tab-panel>
@@ -3310,7 +3315,7 @@ onDeactivated(() => {
       </template>
     </template>
 
-    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="点击右下角刷新重试" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="请刷新后重试" fill />
 
     <PageSkeleton v-else class="br-skeleton" variant="branches" />
 
@@ -3422,7 +3427,7 @@ onDeactivated(() => {
         </m3e-menu-item>
         <m3e-menu-item @click="openTask(it.task.id)">
           <span slot="icon" class="material-symbols-rounded" aria-hidden="true">checklist</span>
-          去任务
+          打开任务
         </m3e-menu-item>
         <m3e-menu-item
           v-if="canMarkComplete(it.task.status)"
@@ -3482,7 +3487,7 @@ onDeactivated(() => {
 
       <div class="gate-form">
         <div class="gate-mode">
-          <span class="tiny">验证标准生成方式</span>
+          <span class="tiny">命令生成方式</span>
           <div class="row">
             <m3e-button
               :variant="gateForm.mode === 'ai' ? 'filled' : 'outlined'"
@@ -3504,7 +3509,7 @@ onDeactivated(() => {
             </m3e-button>
           </div>
           <div v-if="gateForm.mode === 'ai'" class="gate-ai-row">
-            <span class="tiny">AI 会根据项目语言、脚本和现有配置生成下方命令，生成后仍可继续修改。</span>
+            <span class="tiny">AI 根据项目语言、脚本与现有配置生成命令，生成后可修改。</span>
             <m3e-button
               variant="tonal"
               size="small"
@@ -4145,7 +4150,7 @@ onDeactivated(() => {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 0;
+  gap: 8px;
   margin-left: auto;
 }
 

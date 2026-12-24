@@ -29,11 +29,11 @@ const kindLabels = {
     <div class="detail">
       <div v-if="req.sectorOutside" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
-        <span>{{ req.sectorReason || "该操作超出当前任务的板块限制" }}。选“本会话无限制”后，本会话内跨板块访问也会自动放行。</span>
+        <span>{{ req.sectorReason || "该操作超出当前任务的板块限制" }}；选择「本会话无限制」后，本会话内跨板块访问将自动放行。</span>
       </div>
       <div v-else-if="req.dangerous" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
-        <span>{{ req.dangerReason || "高危操作" }}：选“本会话无限制”也会自动放行。</span>
+        <span>{{ req.dangerReason || "高危操作" }}；选择「本会话无限制」同样自动放行。</span>
       </div>
       <div v-if="req.title" class="line">
         <span class="k">操作</span>

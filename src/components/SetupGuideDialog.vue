@@ -133,7 +133,7 @@ async function runAll() {
   if (checkingAll.value || anyRunning.value) return;
   const targets = installed.value.slice();
   if (!targets.length) {
-    showSnackbar("还没有可自检的 CLI，请先完成第 1 步");
+    showSnackbar("暂无可自检的 CLI，请先完成第 1 步");
     return;
   }
   checkingAll.value = true;
@@ -256,7 +256,7 @@ watch(
       <div class="guide-head">
         <div>
           <div class="dlg-title">配置向导</div>
-          <div class="dlg-sub">三步把本机 CLI 接入 CoLoop，并通过安全自检后开始派发任务</div>
+          <div class="dlg-sub">接入本机 CLI，完成安全自检后即可派发任务</div>
         </div>
       </div>
     </template>
@@ -337,7 +337,7 @@ watch(
         <!-- 第 1 步：检测 / 指定 CLI -->
         <section v-if="step === 1" class="step-body">
           <p class="lead">
-            CoLoop 通过 ACP 驱动本机已安装、已登录的 CLI。自动检测不到时，可点击「指定 CLI」选择可执行文件。
+            CoLoop 通过 ACP 调用本机已安装并登录的 CLI；未检测到时可手动指定可执行文件。
           </p>
           <div v-for="s in items" :key="s.id" class="row-card" :class="{ missing: !s.exists }">
             <div class="row-main">
@@ -351,7 +351,7 @@ watch(
                 </div>
                 <div class="mono row-path" :title="s.bin">{{ s.exists ? s.bin : `默认查找位置：${s.default_bin}` }}</div>
                 <div v-if="!s.exists" class="row-hint">
-                  请先安装对应 CLI，或点击「指定 CLI」选择本机可执行文件；装好后点「刷新检测」。
+                  请安装对应 CLI，或手动指定可执行文件，然后刷新检测。
                 </div>
               </div>
               <div class="row-actions">
@@ -396,7 +396,7 @@ watch(
                 @input="editArgs = $event.target.value"
               ></m3e-text-field>
               <p class="row-hint">
-                路径留空并保存 = 恢复自动检测。保存后会清除旧自检记录。
+                路径留空并保存可恢复自动检测，同时清除旧自检记录。
               </p>
               <div class="edit-actions">
                 <m3e-button variant="text" size="extra-small" :disabled="editSaving" @click="saveOverride(true)">
@@ -415,7 +415,7 @@ watch(
         <!-- 第 2 步：登录与连接 -->
         <section v-else-if="step === 2" class="step-body">
           <p class="lead">
-            确认 CLI 已登录或已配置所需密钥。状态只读检测；登录命令可复制后在终端执行，完成后点「刷新状态」。
+            确认 CLI 已登录或已配置所需密钥；登录命令可复制到终端执行，完成后刷新状态。
           </p>
           <div v-for="s in items.filter((x) => x.exists)" :key="s.id" class="row-card">
             <div class="row-main">
@@ -439,17 +439,17 @@ watch(
               </div>
             </div>
           </div>
-          <p v-if="!installed.length" class="quiet">还没有已安装的 CLI，请先回到第 1 步。</p>
+          <p v-if="!installed.length" class="quiet">暂未检测到已安装的 CLI，请先完成第 1 步。</p>
         </section>
 
         <!-- 第 3 步：安全自检 -->
         <section v-else class="step-body">
           <p class="lead">
-            自检会验证权限回调、防篡改与绕过防护三项；通过后才能派发任务，结果 7 天内有效。
+            自检验证权限回调、防篡改与绕过防护；通过后方可派发任务，结果 7 天内有效。
           </p>
           <div v-if="readyCount > 0" class="ready-banner">
             <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
-            <span>已有 {{ readyCount }} 个 Agent 通过安全自检，可以开始派发任务</span>
+            <span>{{ readyCount }} 个 Agent 已通过自检，可开始派发任务</span>
           </div>
           <div v-for="s in installed" :key="s.id" class="row-card">
             <div class="row-main">
@@ -474,8 +474,8 @@ watch(
                   <span>{{ s.problem_detail }}</span>
                   <span v-if="s.suggestion" class="diag-sug">{{ s.suggestion }}</span>
                 </div>
-                <div v-else-if="s.problem === 'unchecked'" class="row-hint">尚未自检，点击右侧「自检」。</div>
-                <div v-else class="row-hint">三项探测全部通过，可派发任务。</div>
+                <div v-else-if="s.problem === 'unchecked'" class="row-hint">尚未自检</div>
+                <div v-else class="row-hint">全部通过，可派发任务</div>
 
                 <div v-if="s.warnings?.length" class="row-warn">
                   <span class="material-symbols-rounded" aria-hidden="true">warning</span>
@@ -572,7 +572,7 @@ watch(
               </div>
             </div>
           </div>
-          <p v-if="!installed.length" class="quiet">还没有已安装的 CLI，请先回到第 1 步。</p>
+          <p v-if="!installed.length" class="quiet">暂未检测到已安装的 CLI，请先完成第 1 步。</p>
         </section>
       </template>
     </div>

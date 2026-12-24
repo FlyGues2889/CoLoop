@@ -9,6 +9,7 @@ import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import SectorCard from "./SectorCard.vue";
+import ItemArrow from "./ItemArrow.vue";
 import SectorDetailDialog from "./SectorDetailDialog.vue";
 import MapSnapshotDialog from "./MapSnapshotDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -548,7 +549,7 @@ function crumbTo(parts) {
 /* 进入子目录卡片：有子目录就继续下钻，否则不改层级 */
 function pickDirCard(c) {
   if (c.children && c.children.length) zoomInto(c.path);
-  else showSnackbar(`${c.path} 下没有更多子目录（${c.files} 个文件）`);
+  else showSnackbar(`${c.path} 没有子目录`);
 }
 
 /* 卡片事件：执行中的板块 → 直达实时事件面板；其余打开详情 */
@@ -939,7 +940,7 @@ function staleHint() {
               toggle
               :data-focus="f.id"
               :selected="focusSel.includes(f.id)"
-              :title="f.id === 'stale' ? staleHint() : `只看${f.label}的板块`"
+              :title="f.id === 'stale' ? staleHint() : `只看${f.label}板块`"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ f.icon }}</span>
               {{ f.label }}
@@ -965,7 +966,7 @@ function staleHint() {
               toggle
               data-layer="coupling"
               :selected="showCoupling"
-              title="悬停板块时高亮常一起改的板块并连线（git 共变提交 + 任务 refs）"
+              title="高亮常一起改动的板块并连线（Git 共变提交 + 任务引用）"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">hub</span>
               关联
@@ -976,7 +977,7 @@ function staleHint() {
               toggle
               data-layer="heat"
               :selected="showHeat"
-              title="按近 7 / 30 天提交给卡片加热度色层"
+              title="按近 7 / 30 天提交标记活跃度"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">local_fire_department</span>
               活跃度
@@ -1008,14 +1009,14 @@ function staleHint() {
             {{ sectorLabel(sectors.find((s) => s.id === sid), sectors) || sid }}
           </span>
         </template>
-        <span class="wb-note">其余板块已置灰 · 点击执行中的板块直达实时事件</span>
+        <span class="wb-note">其余板块已置灰</span>
       </div>
 
       <!-- 嵌套圆角矩形项目地图 -->
       <section
         ref="atlasRef"
         class="atlas"
-        :aria-label="`${info.name} 项目地图：项目包含分组，分组包含板块，点击板块查看详情`"
+        :aria-label="`${info.name} 项目地图`"
       >
         <div class="atlas-head">
           <nav v-if="view.crumbs.length > 1" class="crumbs" aria-label="当前位置">
@@ -1060,10 +1061,10 @@ function staleHint() {
               class="grp"
               :style="{ '--grp': tintOf(bi) }"
             >
-              <button type="button" class="grp-head" :title="`放大进入 ${blk.path}`" @click="zoomInto(blk.path)">
+              <button type="button" class="grp-head nav-item" :title="`放大进入 ${blk.path}`" @click="zoomInto(blk.path)">
                 <span class="grp-name">{{ blk.name }}</span>
                 <span class="tiny">{{ blk.items.length }}</span>
-                <span class="material-symbols-rounded grp-zoom" aria-hidden="true">zoom_in</span>
+                <ItemArrow />
               </button>
               <div class="grp-kids">
                 <SectorCard
@@ -1120,9 +1121,9 @@ function staleHint() {
               v-for="c in view.dirCards"
               :key="c.path"
               type="button"
-              class="dir-card"
+              class="dir-card nav-item"
               :class="{ leaf: !(c.children || []).length }"
-              :title="(c.children || []).length ? `放大进入 ${c.path}` : `${c.path} 下没有更多子目录`"
+              :title="(c.children || []).length ? `放大进入 ${c.path}` : `${c.path} 没有子目录`"
               @click="pickDirCard(c)"
             >
               <span class="material-symbols-rounded dir-icon" aria-hidden="true">
@@ -1133,11 +1134,12 @@ function staleHint() {
                 <span class="dir-meta">{{ c.files }} 文件 · {{ size(c.bytes) }}</span>
               </span>
               <span v-if="(c.children || []).length" class="dir-sub">{{ c.children.length }} 项</span>
+              <ItemArrow v-if="(c.children || []).length" />
             </button>
           </div>
 
           <p v-if="!view.blocks.length && !view.dirCards.length" class="quiet atlas-empty">
-            这个目录下没有更多板块
+            此目录没有板块
           </p>
 
           <div v-if="!zoom.length && langRank.length" class="legend-row">
@@ -1156,18 +1158,19 @@ function staleHint() {
           </div>
           <div v-if="showCoupling" class="legend-row">
             <span class="legend-items">
-              <span class="lg"><span class="line-legend"></span>线越粗 = 越常在同一次提交里一起改；悬停板块查看</span>
+              <span class="lg"><span class="line-legend"></span>线越粗，两个板块越常一起改动</span>
             </span>
           </div>
         </div>
 
         <!-- 根目录直属文件入口 -->
         <div v-if="!zoom.length && rootSector" class="root-entry">
-          <button type="button" class="root-btn" title="根目录直属文件，点击查看详情" @click="detailId = rootSector.id">
+          <button type="button" class="root-btn nav-item" title="根目录直属文件" @click="detailId = rootSector.id">
             <span class="material-symbols-rounded" aria-hidden="true">folder_open</span>
             <span>直属文件</span>
             <span class="tiny">{{ rootSector.files }} 文件 · {{ size(rootSector.bytes) }}</span>
             <span v-if="(rootSector.dirty || []).length" class="root-dirty">{{ rootSector.dirty.length }} 处未提交</span>
+            <ItemArrow />
           </button>
         </div>
       </section>
@@ -1181,7 +1184,7 @@ function staleHint() {
         </SectionLabel>
         <m3e-card>
           <m3e-action-list variant="segmented" class="branches" aria-label="项目分支">
-            <m3e-list-action v-for="b in info.branches" :key="b.name" class="brow" @click="go('branches')">
+            <m3e-list-action v-for="b in info.branches" :key="b.name" class="brow nav-item" @click="go('branches')">
               <StatusChip
                 slot="leading"
                 class="brow-state"
@@ -1192,9 +1195,12 @@ function staleHint() {
               <span class="mono bname" :title="b.name">{{ b.name }}</span>
               <span slot="supporting-text" class="bsub">{{ b.subject || "无提交" }}</span>
               <span slot="trailing" class="brow-trail">
-                <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
-                <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
-                <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
+                <span class="brow-stats">
+                  <span v-if="b.ahead" class="tiny">领先 {{ b.ahead }}</span>
+                  <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
+                  <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
+                </span>
+                <ItemArrow />
               </span>
             </m3e-list-action>
           </m3e-action-list>
@@ -1202,7 +1208,7 @@ function staleHint() {
       </template>
     </template>
 
-    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="点击右下角刷新重试" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="请刷新后重试" fill />
     <PageSkeleton v-else variant="map" />
 
     <!-- 板块详情弹窗 -->
@@ -1441,13 +1447,15 @@ function staleHint() {
 .grp-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 36px;
-  padding: 0 2px;
+  padding: 0 4px 0 2px;
   border: none;
+  border-radius: var(--r-full);
   background: transparent;
   color: var(--on-surface-variant);
   max-width: 100%;
+  cursor: pointer;
 }
 
 .grp-name {
@@ -1459,17 +1467,6 @@ function staleHint() {
   line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.04em;
-}
-
-.grp-zoom {
-  font-size: 16px;
-  opacity: 0;
-  transition: opacity var(--dur-effects) var(--ease-effects);
-}
-
-.grp-head:hover .grp-zoom,
-.grp-head:focus-visible .grp-zoom {
-  opacity: 0.9;
 }
 
 .grp-head:hover .grp-name {
@@ -1500,13 +1497,14 @@ function staleHint() {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 170px;
-  padding: 10px 12px;
+  width: 200px;
+  padding: 10px 8px 10px 12px;
   border: none;
   border-radius: var(--r-lg);
   background: var(--well);
   color: var(--on-surface);
   text-align: left;
+  cursor: pointer;
   transition: background var(--dur-effects) var(--ease-effects);
 }
 
@@ -1610,15 +1608,16 @@ function staleHint() {
 .root-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 3px 0 12px;
   border: none;
   border-radius: var(--r-full);
   background: var(--well);
   color: var(--on-surface-variant);
   font-size: 12px;
   line-height: 16px;
+  cursor: pointer;
 }
 
 .root-btn:hover {
@@ -1675,13 +1674,20 @@ function staleHint() {
 
 .brow-trail {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
   flex: none;
   font-size: 12px;
   line-height: 16px;
   white-space: nowrap;
+}
+
+.brow-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
 }
 
 .brow-trail .tiny {

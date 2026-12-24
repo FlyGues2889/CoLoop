@@ -52,7 +52,7 @@ function confirm() {
     </template>
 
     <div class="md-body">
-      <p class="md-lead">以下文件与分支改动重叠，直接合并会覆盖本地修改，需要先处理：</p>
+      <p class="md-lead">以下文件与分支改动重叠，直接合并会覆盖本地修改：</p>
       <ul class="md-files">
         <li v-for="f in overlap" :key="f" class="mono">{{ f }}</li>
       </ul>
@@ -70,13 +70,13 @@ function confirm() {
         <m3e-list-option value="stash" :selected="action === 'stash'">
           <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">inventory_2</span>
           <span class="md-option-title">暂存这些改动，合并后自动恢复</span>
-          <span slot="supporting-text" class="tiny">用 git stash 暂存，合并完成后恢复；恢复冲突时会保留在 stash@{0}，到主工作区手动解决</span>
+          <span slot="supporting-text" class="tiny">合并前暂存，完成后恢复；恢复冲突时保留在最新 stash，需在主工作区手动解决</span>
         </m3e-list-option>
 
         <m3e-list-option value="commit" :selected="action === 'commit'">
           <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">commit</span>
           <span class="md-option-title">只提交这些文件，再合并</span>
-          <span slot="supporting-text" class="tiny">只把重叠文件提交到主分支，不代你提交其他未提交改动</span>
+          <span slot="supporting-text" class="tiny">只提交重叠文件，不提交其他改动</span>
         </m3e-list-option>
 
         <m3e-text-field
@@ -86,7 +86,6 @@ function confirm() {
           autocomplete="off"
           spellcheck="false"
           :value="commitMessage"
-          placeholder="填写提交说明"
           @input="commitMessage = $event.target.value"
         ></m3e-text-field>
       </m3e-selection-list>

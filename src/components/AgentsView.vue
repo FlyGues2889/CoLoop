@@ -352,7 +352,7 @@ onMounted(() => refresh());
                 <StatusChip
                   v-else
                   tone="neutral"
-                  :title="s.model_note || '尚未探测模型，展开后可探测'"
+                  :title="s.model_note || '尚未探测模型'"
                 >
                   模型未探测
                 </StatusChip>
@@ -383,7 +383,7 @@ onMounted(() => refresh());
               variant="filled"
               size="extra-small"
               :disabled="running[s.id] || !s.exists"
-              :title="s.exists ? '运行权限回调 / 防篡改 / 绕过三项探测' : '未安装 CLI，无法自检'"
+              :title="s.exists ? '运行三项安全探测' : '未安装 CLI，无法自检'"
               @click.stop="runOne(s)"
             >
               <span
@@ -430,7 +430,7 @@ onMounted(() => refresh());
                     variant="text"
                     size="extra-small"
                     :disabled="!!restartBusy[s.id]"
-                    title="结束该 Agent 残留或冲突的后台进程"
+                    title="结束残留或冲突的后台进程"
                     @click="restartProcesses(s)"
                   >
                     <span
@@ -605,7 +605,7 @@ onMounted(() => refresh());
               </m3e-list-item>
             </m3e-list>
             <p v-else-if="!running[s.id] && s.problem !== 'unchecked' && s.problem !== 'ok'" class="quiet">
-              还没有自检记录
+              暂无自检记录
             </p>
           </div>
         </m3e-expansion-panel>
@@ -627,7 +627,7 @@ onMounted(() => refresh());
       </template>
       <div v-if="configTarget" class="cfg-body">
         <p class="cfg-note">
-          默认路径不可用或想换一个可执行文件时在此指定。保存后会清除旧的自检记录，需要重新自检。
+          默认路径不可用时可在此指定其他可执行文件；保存后需重新自检。
         </p>
         <label class="cfg-label" for="cli-bin">可执行文件</label>
         <div class="cfg-row">
@@ -648,7 +648,7 @@ onMounted(() => refresh());
             浏览
           </m3e-button>
         </div>
-        <p class="cfg-hint">留空并保存 = 恢复自动检测（默认：<span class="mono">{{ configTarget.default_bin }}</span>）</p>
+        <p class="cfg-hint">留空并保存可恢复自动检测（默认：<span class="mono">{{ configTarget.default_bin }}</span>）</p>
 
         <label class="cfg-label" for="cli-args">启动参数（空格分隔）</label>
         <m3e-text-field
@@ -689,7 +689,7 @@ onMounted(() => refresh());
         <div class="dlg-sub">{{ resetTarget?.display }}</div>
       </template>
       <div v-if="resetTarget" class="reset-body">
-        <p class="cfg-note">将对这个 Agent 执行登出级重置：</p>
+        <p class="cfg-note">将重置以下内容：</p>
         <ul class="reset-list">
           <li class="reset-logout">{{ LOGOUT_NOTE[resetTarget.id] }}</li>
           <li>安全自检记录（重置后需重新自检才能派发）</li>

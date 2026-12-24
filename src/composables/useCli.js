@@ -98,13 +98,13 @@ export function resetOutcome(display, rep) {
   const st = rep?.logout_state;
   const details = (rep?.logout || []).filter(Boolean).join("；");
   if (st === "done") {
-    return { ok: true, text: `${display} 已退出登录并重置，请重新登录后自检` };
+    return { ok: true, text: `${display} 已退出并重置，请重新登录后自检` };
   }
   if (st === "none") {
     return { ok: true, text: `${display} 已重置，请重新自检` };
   }
   if (st === "unsupported") {
-    return { ok: true, text: `${display} 已重置，请重新自检（登录由客户端管理，未代为退出）` };
+    return { ok: true, text: `${display} 已重置，请重新自检` };
   }
   if (st === "partial") {
     return {

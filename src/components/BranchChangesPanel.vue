@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import DiffViewer from "./DiffViewer.vue";
+import ItemArrow from "./ItemArrow.vue";
 
 const props = defineProps({
   branch: { type: Object, default: null },
@@ -168,8 +169,8 @@ function isStashBusy(s) {
       </div>
 
       <m3e-callout v-if="!extended" variant="secondary" class="ch-note">
-        <span slot="label">基础模式 · 只读更改列表</span>
-        当前后端只开放项目扫描里的未提交文件；暂存、提交、丢弃与 Stash 需要后端补齐 repo_state / stage_paths / commit_staged 等命令后自动启用。
+        <span slot="label">基础模式</span>
+        仅显示未提交文件，暂存与提交不可用。
       </m3e-callout>
 
       <!-- 提交区 -->
@@ -177,7 +178,6 @@ function isStashBusy(s) {
         <m3e-textarea
           class="ch-msg"
           label="提交信息"
-          placeholder="描述这次改动（Ctrl + Enter 提交）"
           :rows="2"
           autosize
           :max-rows="5"
@@ -189,12 +189,12 @@ function isStashBusy(s) {
         ></m3e-textarea>
         <div class="ch-composer-foot">
           <span class="tiny ch-composer-hint">
-            <template v-if="!extended">需要后端提供提交命令</template>
+            <template v-if="!extended">暂不支持提交</template>
             <template v-else-if="busy.commit">
               <span class="material-symbols-rounded spin ic-inline" aria-hidden="true">progress_activity</span>正在提交…
             </template>
             <template v-else-if="stagedCount">已暂存 {{ stagedCount }} 个文件，可提交</template>
-            <template v-else>先在下方暂存要提交的更改</template>
+            <template v-else>暂存更改后可提交</template>
           </span>
           <m3e-button variant="filled" size="small" :disabled="!canCommit" @click="tryCommit">
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">check</span>
@@ -210,7 +210,7 @@ function isStashBusy(s) {
       </div>
       <div v-else-if="!changes.length" class="ch-center ch-clean">
         <span class="material-symbols-rounded ch-clean-ic" aria-hidden="true">check_circle</span>
-        <span class="tiny">工作区干净，没有未提交的更改</span>
+        <span class="tiny">工作区干净</span>
       </div>
       <template v-else>
         <div v-for="sec in sections" :key="sec.id" class="ch-sec">
@@ -248,7 +248,7 @@ function isStashBusy(s) {
             <div
               v-for="c in sec.items"
               :key="changeKey(c)"
-              class="ch-row"
+              class="ch-row nav-item"
               :class="{ clickable: extended, selected: selectedChange && selectedChange.path === c.path && selectedChange.staged === c.staged }"
               :role="extended ? 'button' : undefined"
               :tabindex="extended ? 0 : undefined"
@@ -281,7 +281,7 @@ function isStashBusy(s) {
                     variant="text"
                     size="extra-small"
                     aria-label="暂存更改"
-                    title="暂存"
+                    title="暂存更改"
                     :disabled="isPathBusy(c) || !!busy.commit"
                     @click.stop="$emit('stage', [c.path])"
                   >
@@ -298,6 +298,7 @@ function isStashBusy(s) {
                     <span class="material-symbols-rounded" aria-hidden="true">undo</span>
                   </m3e-icon-button>
                 </template>
+                <ItemArrow />
               </span>
             </div>
           </div>
@@ -345,14 +346,14 @@ function isStashBusy(s) {
             variant="filled"
             :value="stashNote"
             :disabled="!extended || !!busy.stashPush"
-            placeholder="例如：临时切分支保存的改动"
+            placeholder="例如：切换分支前暂存"
             @input="onStashInput"
           ></m3e-text-field>
           <m3e-button
             variant="tonal"
             size="small"
             :disabled="!extended || !dirtyCount || !!busy.stashPush"
-            :title="!extended ? '当前后端未提供 stash_push' : !dirtyCount ? '工作区没有可暂存的更改' : '把当前未提交改动收进 stash'"
+            :title="!extended ? '暂不支持 Stash' : !dirtyCount ? '没有可暂存的更改' : '暂存当前未提交改动'"
             @click="$emit('stash-push')"
           >
             <span class="material-symbols-rounded" slot="icon" :class="{ spin: busy.stashPush }" aria-hidden="true">{{
@@ -418,7 +419,7 @@ function isStashBusy(s) {
       </div>
       <m3e-callout variant="secondary" class="ch-note">
         <span slot="label">非当前分支</span>
-        这里显示该分支相对 {{ baseLabel }} 改动过的文件；切换到该分支后可以查看工作区更改、暂存并提交。
+        该分支相对 {{ baseLabel }} 的改动文件；切换到该分支后可暂存并提交。
       </m3e-callout>
       <div v-if="branchFilesList.length" class="ch-rows ch-branch-files">
         <div v-for="f in branchFilesList" :key="f.path" class="ch-row" :title="f.path">
@@ -681,6 +682,7 @@ function isStashBusy(s) {
   flex: none;
   display: inline-flex;
   align-items: center;
+  gap: 8px;
   margin-left: auto;
 }
 

@@ -5,6 +5,7 @@ import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventF
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
+import ItemArrow from "./ItemArrow.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
@@ -197,12 +198,12 @@ onUnmounted(() => {
     <EmptyState
       v-else-if="!sessions.length"
       icon="history"
-      title="还没有执行记录"
+      title="暂无执行记录"
       fill
     >
       <m3e-button variant="filled" @click="go('tasks')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
-        去任务
+        打开任务
       </m3e-button>
     </EmptyState>
 
@@ -213,7 +214,7 @@ onUnmounted(() => {
           <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
           板块：{{ sectorName }} · {{ filteredSessions.length }} 个会话
         </div>
-        <p v-if="sectorId && !filteredSessions.length" class="act-sector-empty">这个板块还没有执行记录</p>
+        <p v-if="sectorId && !filteredSessions.length" class="act-sector-empty">此板块暂无执行记录</p>
       <m3e-selection-list
         class="act-list"
         hide-selection-indicator
@@ -225,12 +226,16 @@ onUnmounted(() => {
           :key="s.session_id"
           :value="s.session_id"
           :selected="selectedId === s.session_id"
+          class="nav-item"
         >
           <span class="aname">{{ NAMES[s.agent] || s.agent }}</span>
           <span slot="supporting-text" class="mono">{{ s.session_id.slice(0, 8) }}…</span>
-          <StatusChip slot="trailing" :tone="s.verdict_count ? 'accent' : 'neutral'">
-            {{ s.verdict_count }} 裁决
-          </StatusChip>
+          <span slot="trailing" class="act-trail">
+            <StatusChip :tone="s.verdict_count ? 'accent' : 'neutral'">
+              {{ s.verdict_count }} 裁决
+            </StatusChip>
+            <ItemArrow />
+          </span>
         </m3e-list-option>
       </m3e-selection-list>
       </div>
@@ -264,7 +269,7 @@ onUnmounted(() => {
               <span class="tiny vreason" :title="v.reason">{{ v.reason }}</span>
             </div>
           </div>
-          <p v-else class="quiet" style="margin-top: 10px">无权限裁决</p>
+          <p v-else class="quiet" style="margin-top: 10px">暂无权限裁决</p>
         </div></m3e-card>
 
         <m3e-card class="events">
@@ -289,7 +294,7 @@ onUnmounted(() => {
           <m3e-skeleton v-if="eventsLoading" class="ev-skeleton" animation="wave">
             <div v-for="n in 6" :key="`ev-sk-${n}`" class="ev-sk-row"></div>
           </m3e-skeleton>
-          <p v-else-if="!visibleEvents.length" class="quiet">无事件</p>
+          <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
           <TransitionGroup v-else name="list" tag="div" class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
               <span class="etime mono">{{ fmtTime(e.ts) }}</span>
@@ -308,6 +313,12 @@ onUnmounted(() => {
 .quiet {
   font-size: 14px;
   line-height: 20px;
+}
+
+.act-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .act-page {

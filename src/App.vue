@@ -186,7 +186,7 @@ const proj = reactive({
     } catch (_) { }
     const cached = entryOf(root);
     proj.meta = metaOf(cached?.info);
-    if (!proj.ready) setBootProgress("正在打开项目并加载数据…");
+    if (!proj.ready) setBootProgress("正在打开项目…");
     /* 项目列表与扫描互不依赖，并行请求；扫描命中缓存时切项目也无需等待 */
     const [snapRes, listRes] = await Promise.allSettled([
       scanProject(root),

@@ -216,7 +216,7 @@ function size(b) {
                   variant="tonal"
                   size="extra-small"
                   class="task-chip"
-                  :title="`在任务页打开：${taskTitle(t)}`"
+                  :title="`打开任务：${taskTitle(t)}`"
                   @click="$emit('open-task', t.id)"
                 >
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
@@ -294,7 +294,6 @@ function size(b) {
                   :rows="2"
                   autosize
                   :max-rows="5"
-                  placeholder="这个板块负责什么？"
                   :value="charter.desc"
                   @input="charter.desc = $event.target.value"
                 ></m3e-textarea>
@@ -305,7 +304,6 @@ function size(b) {
                   :rows="2"
                   autosize
                   :max-rows="5"
-                  placeholder="允许改什么、和谁协作？"
                   :value="charter.boundary"
                   @input="charter.boundary = $event.target.value"
                 ></m3e-textarea>
@@ -316,7 +314,6 @@ function size(b) {
                   :rows="2"
                   autosize
                   :max-rows="5"
-                  placeholder="哪些东西不能动？"
                   :value="charter.forbidden"
                   @input="charter.forbidden = $event.target.value"
                 ></m3e-textarea>
@@ -324,9 +321,8 @@ function size(b) {
               <div class="row">
                 <m3e-button variant="tonal" size="small" @click="saveCharter">
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
-                  保存职责卡
+                  保存职责
                 </m3e-button>
-                <span class="tiny">职责卡随 .project-os/sectors.json 版本化</span>
               </div>
             </div>
           </m3e-list-item>
@@ -350,12 +346,12 @@ function size(b) {
             </div>
           </m3e-list-item>
           <m3e-list-item v-if="!knowledgeCount">
-            <p class="quiet">这个板块还没有专属约定（全项目通用约定对所有板块生效）</p>
+            <p class="quiet">暂无专属约定</p>
           </m3e-list-item>
           <m3e-list-item>
             <m3e-button variant="text" size="small" @click="$emit('open-knowledge')">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">library_books</span>
-              去知识库管理
+              管理知识库
             </m3e-button>
           </m3e-list-item>
         </m3e-list>
@@ -396,7 +392,7 @@ function size(b) {
                 </m3e-button>
                 <m3e-button v-if="sector.inferred" variant="text" size="small" @click="$emit('ignore')">
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">visibility_off</span>
-                  忽略此板块
+                  忽略板块
                 </m3e-button>
                 <m3e-button v-else variant="text" size="small" @click="$emit('restore')">
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
@@ -404,8 +400,7 @@ function size(b) {
                 </m3e-button>
               </div>
               <p class="tiny">
-                合并多个目录或跨目录虚拟板块（如把测试、文档、配置归为「工程基建」）：在项目
-                <code>.project-os/sectors.json</code> 的 <code>custom</code> 中声明 id、name、dirs 即可。
+                跨目录板块在 <code>.project-os/sectors.json</code> 的 <code>custom</code> 中配置。
               </p>
             </div>
           </m3e-list-item>
@@ -421,7 +416,7 @@ function size(b) {
             <span v-if="timeline.length" slot="trailing" class="tiny">{{ timeline.length }}</span>
           </m3e-list-item>
           <m3e-list-item v-if="!timeline.length">
-            <p class="quiet">还没有历史记录</p>
+            <p class="quiet">暂无历史记录</p>
           </m3e-list-item>
           <m3e-list-item v-for="(it, i) in timeline" :key="i" class="tl-item" :class="it.kind">
             <span slot="leading" class="tl-dot material-symbols-rounded" aria-hidden="true">
@@ -462,15 +457,15 @@ function size(b) {
     <template #actions>
       <m3e-button v-if="sector" variant="text" size="small" @click="$emit('open-activity')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
-        该板块活动
+        板块活动
       </m3e-button>
       <m3e-button v-if="sector && sector.dir !== '.'" variant="text" size="small" @click="$emit('open-tasks')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_list</span>
-        该板块任务
+        板块任务
       </m3e-button>
       <m3e-button variant="tonal" @click="$emit('new-task')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add_task</span>
-        在此板块新建任务
+        新建任务
       </m3e-button>
       <m3e-button variant="filled" @click="$emit('close')">关闭</m3e-button>
     </template>

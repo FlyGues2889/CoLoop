@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import AgentLogo from "./AgentLogo.vue";
+import ItemArrow from "./ItemArrow.vue";
 import { markdownToPlain } from "../lib/markdown.js";
 
 const props = defineProps({
@@ -53,7 +54,7 @@ function sizeText(b) {
 <template>
   <button
     type="button"
-    class="sec"
+    class="sec nav-item"
     :class="[
       state?.cls || '',
       { dimmed, locked, writable, highlight, live: !!live, custom: sector.custom },
@@ -111,21 +112,24 @@ function sizeText(b) {
       </span>
     </span>
 
-    <span class="sec-agents" :class="{ empty: !showAgents || !agents.length }">
-      <template v-if="showAgents && agents.length">
-        <AgentLogo
-          v-for="a in agents.slice(0, 4)"
-          :key="a.agent"
-          :agent="a.agent"
-          :size="18"
-          class="sec-agent"
-          :class="a.active ? 'active' : 'past'"
-          :title="`${agentName(a.agent)} · ${a.active ? '执行中' : '经手过'}`"
-        />
-      </template>
-      <span v-if="related" class="sec-related" :title="`关联 ${related} 个板块`">
-        <span class="material-symbols-rounded" aria-hidden="true">hub</span>{{ related }}
+    <span class="sec-agents">
+      <span class="sec-agents-info" :class="{ empty: !showAgents || !agents.length }">
+        <template v-if="showAgents && agents.length">
+          <AgentLogo
+            v-for="a in agents.slice(0, 4)"
+            :key="a.agent"
+            :agent="a.agent"
+            :size="18"
+            class="sec-agent"
+            :class="a.active ? 'active' : 'past'"
+            :title="`${agentName(a.agent)} · ${a.active ? '执行中' : '经手过'}`"
+          />
+        </template>
+        <span v-if="related" class="sec-related" :title="`关联 ${related} 个板块`">
+          <span class="material-symbols-rounded" aria-hidden="true">hub</span>{{ related }}
+        </span>
       </span>
+      <ItemArrow class="sec-arrow" />
     </span>
   </button>
 </template>
@@ -399,32 +403,45 @@ function sizeText(b) {
 .sec-agents {
   display: flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 4px;
   min-width: 0;
   height: 20px;
   margin-top: auto;
   flex: none;
 }
 
-.sec-agents.empty {
+.sec-agents-info {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.sec-agents-info.empty {
   visibility: hidden;
 }
 
-.sec-agents .sec-agent {
+.sec-arrow {
+  margin: -4px -4px -4px 0;
+}
+
+.sec-agents-info .sec-agent {
   border-radius: 5px;
   transition: opacity var(--dur-effects) var(--ease-effects),
     box-shadow var(--dur-effects) var(--ease-effects);
 }
 
-.sec-agents .sec-agent.past {
+.sec-agents-info .sec-agent.past {
   opacity: 0.42;
 }
 
-.sec-agents .sec-agent.past:hover {
+.sec-agents-info .sec-agent.past:hover {
   opacity: 0.72;
 }
 
-.sec-agents .sec-agent.active {
+.sec-agents-info .sec-agent.active {
   opacity: 1;
   box-shadow: 0 0 0 2px var(--surface-container-low), 0 0 0 3.5px var(--tertiary);
 }

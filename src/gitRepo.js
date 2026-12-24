@@ -8,7 +8,7 @@ const missingCommands = new Set();
 
 export class GitUnavailableError extends Error {
   constructor(command) {
-    super(`当前后端未提供此操作（缺少 ${command} 命令）`);
+    super("当前版本不支持该 Git 操作");
     this.name = "GitUnavailableError";
     this.command = command;
   }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed } from "vue";
 import DiffViewer from "./DiffViewer.vue";
+import ItemArrow from "./ItemArrow.vue";
 import { buildGraph, shortHash, laneClass, GRAPH_ROW_H } from "../gitGraph.js";
 import { useNow, ago, fullTime } from "../composables/useClock.js";
 
@@ -73,9 +74,9 @@ function pickFile(f) {
 
 function emptyDiffText() {
   if (!detail.value) return "没有可显示的差异";
-  if (!detail.value.extended) return "当前后端未提供提交 diff";
+  if (!detail.value.extended) return "基础模式不显示文件 diff";
   if (!detail.value.file) return "选择一个文件查看 diff";
-  return "该文件没有可显示的差异内容";
+  return "该文件没有可显示的差异";
 }
 </script>
 
@@ -153,7 +154,7 @@ function emptyDiffText() {
           <div
             v-for="c in commits"
             :key="c.hash"
-            class="cg-row"
+            class="cg-row nav-item"
             :class="{ selected: c.hash === selectedHash }"
             :style="{ paddingLeft: graph.width + 8 + 'px', height: GRAPH_ROW_H + 'px' }"
             role="button"
@@ -186,6 +187,7 @@ function emptyDiffText() {
                 <span class="material-symbols-rounded" aria-hidden="true">merge</span>合并
               </span>
             </div>
+            <ItemArrow class="cg-row-arrow" />
           </div>
         </div>
       </div>
@@ -194,7 +196,7 @@ function emptyDiffText() {
         <template v-if="!selectedHash">
           <div class="cg-center cg-detail-hint">
             <span class="material-symbols-rounded cg-empty-ic" aria-hidden="true">touch_app</span>
-            <span class="tiny">选择一个提交查看文件变更与 diff</span>
+            <span class="tiny">选择提交查看详情</span>
           </div>
         </template>
         <template v-else-if="detailLoading">
@@ -269,7 +271,7 @@ function emptyDiffText() {
             <div v-if="!detail.extended" class="cg-fallback-note">
               <m3e-callout variant="secondary">
                 <span slot="label">基础模式</span>
-                {{ fallbackNote || "当前后端未提供 commit_detail，仅显示扫描缓存能对应上的提交信息与文件列表。" }}
+                {{ fallbackNote || "当前版本仅显示提交的基础信息与文件列表。" }}
               </m3e-callout>
             </div>
 
@@ -288,7 +290,7 @@ function emptyDiffText() {
               <m3e-list-item
                 v-for="f in detail.files"
                 :key="f.path"
-                class="cg-file-row"
+                class="cg-file-row nav-item"
                 :selected="detail.file === f.path"
                 :title="f.path"
                 @click="pickFile(f)"
@@ -303,10 +305,11 @@ function emptyDiffText() {
                     <span v-if="f.deletions != null" class="del">-{{ f.deletions }}</span>
                   </span>
                 </span>
+                <ItemArrow slot="trailing" />
               </m3e-list-item>
             </m3e-list>
             <p v-else class="cg-quiet tiny">
-              {{ detail.noFilesNote || (detail.extended ? "该提交没有文件变更" : "扫描缓存里没有这个提交的文件列表") }}
+              {{ detail.noFilesNote || (detail.extended ? "该提交没有文件变更" : "暂无文件列表") }}
             </p>
 
             <div v-if="detail.file || (detail.extended && detail.files && detail.files.length)" class="cg-diff-box">
@@ -317,7 +320,7 @@ function emptyDiffText() {
                 :loading="!!detail.fileLoading"
                 :empty-text="emptyDiffText()"
               />
-              <p v-else class="cg-quiet tiny">选择上方文件查看 diff</p>
+              <p class="cg-quiet tiny">选择文件查看 diff</p>
             </div>
 
             <div v-if="canWrite" class="cg-actions">
@@ -481,13 +484,20 @@ function emptyDiffText() {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding-right: 10px;
+  padding-right: 46px;
   border-radius: var(--r-md);
   cursor: pointer;
   box-sizing: border-box;
   min-width: 0;
   outline: none;
   transition: background-color 120ms ease;
+}
+
+.cg-row-arrow {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 .cg-row:hover {
