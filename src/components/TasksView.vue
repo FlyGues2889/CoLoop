@@ -57,7 +57,9 @@ const tasks = ref([]);
 const filter = ref("all");
 const selectedId = ref(null);
 const detailTab = ref("overview");
-const hasReply = computed(() => !!String(sel.value?.last_reply || "").trim());
+const replyHistoryOpen = ref(false);
+const replyHistoryTab = ref(0);
+const hasReply = computed(() => selReplyEntries.value.length > 0);
 const detailTabs = computed(() => {
   const tabs = [
     { value: "overview", label: "概览" },
@@ -688,13 +690,50 @@ function taskListHiddenTitle(t) {
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
 
-/* 回复页：最新一轮的回复（最近一次派发结果）与更早轮保留的最终回复内容不同时才都展示，
-   用 divider 分割，最新的排在最上方 */
+/* 回复页：按时间从旧到新保存的历史回复，展示时倒序为从新到旧 */
 const selOutcomeReply = computed(() => String(selResult.value?.outcome?.assistant_text || "").trim());
-const selOlderReply = computed(() => {
-  const last = String(sel.value?.last_reply || "").trim();
-  return last && last !== selOutcomeReply.value ? last : "";
+const selReplyEntries = computed(() => {
+  const t = sel.value;
+  if (!t) return [];
+  const raw = Array.isArray(t.replies) ? t.replies : [];
+  const entries = raw
+    .map((r) => ({
+      text: String(r?.text || ""),
+      ts: Number(r?.ts) || 0,
+      status: String(r?.status || ""),
+    }))
+    .filter((r) => r.text.trim());
+  const live = selOutcomeReply.value;
+  const newest = entries[entries.length - 1];
+  if (live && (!newest || newest.text.trim() !== live)) {
+    entries.push({
+      text: live,
+      ts: Number(t.updated_at) || 0,
+      status: String(t.status || ""),
+      live: true,
+    });
+  }
+  if (!entries.length) {
+    const legacy = String(t.last_reply || "").trim();
+    if (legacy) {
+      entries.push({ text: legacy, ts: Number(t.updated_at) || 0, status: String(t.status || "") });
+    }
+  }
+  return entries.reverse();
 });
+const selLatestReply = computed(() => selReplyEntries.value[0]?.text || "");
+const replyHistoryEntry = computed(
+  () => selReplyEntries.value[replyHistoryTab.value] || selReplyEntries.value[0] || null
+);
+function openReplyHistory() {
+  replyHistoryTab.value = 0;
+  replyHistoryOpen.value = true;
+}
+function copyReplyText(text) {
+  const txt = String(text || "");
+  if (!txt) return;
+  navigator.clipboard?.writeText(txt).catch(() => { });
+}
 
 /* 详情页 Agent 信息卡：模型 / 思考强度只读展示，不提供修改入口 */
 const selModelLabel = computed(() => {
@@ -714,16 +753,16 @@ const selAgentRows = computed(() => {
   if (!t) return [];
   const rows = [];
   const tName = thoughtInfo(t.agent)?.name;
-  rows.push({ icon: "memory", k: "模型", v: selModelLabel.value });
-  rows.push({ icon: "psychology", k: tName ? `思考强度 · ${tName}` : "思考强度", v: selThoughtLabel.value });
-  if (taskCategory(t)) rows.push({ icon: "category", k: "分类", v: taskCategory(t) });
-  rows.push({ icon: "smart_toy", k: "Agent", v: agentName(t.agent) });
-  if (t.session_id) rows.push({ icon: "fingerprint", k: "Session", v: t.session_id, mono: true, long: true });
-  if (isUnattended(t.id)) rows.push({ icon: "shield", k: "权限", v: "无人值守" });
-  if (taskDuration(t) != null) rows.push({ icon: "timer", k: "耗时", v: fmtDuration(taskDuration(t)) });
-  if (t.archived) rows.push({ icon: "archive", k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
-  if (t.note) rows.push({ icon: "sticky_note_2", k: "备注", v: t.note, md: true, long: true });
-  rows.push({ icon: "update", k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  rows.push({ k: "模型", v: selModelLabel.value });
+  rows.push({ k: tName ? `思考强度 · ${tName}` : "思考强度", v: selThoughtLabel.value });
+  if (taskCategory(t)) rows.push({ k: "分类", v: taskCategory(t) });
+  rows.push({ k: "Agent", v: agentName(t.agent) });
+  if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
+  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守" });
+  if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
+  if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
+  if (t.note) rows.push({ k: "备注", v: t.note, md: true });
+  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
@@ -731,17 +770,16 @@ const selWorkRows = computed(() => {
   const t = sel.value;
   if (!t) return [];
   const rows = [];
-  if (t.changed_files?.length) rows.push({ icon: "description", k: "改动", v: `${t.changed_files.length} 个文件` });
+  if (t.changed_files?.length) rows.push({ k: "改动", v: `${t.changed_files.length} 个文件` });
   if (t.gate_result) {
     rows.push({
-      icon: "science",
       k: "测试门禁",
       v: `${t.gate_result.passed ? "通过" : "未通过"} · ${t.gate_result.note}`,
       title: t.gate_result.head ? `HEAD ${t.gate_result.head.slice(0, 10)}` : "",
     });
   }
-  if (t.created_at) rows.push({ icon: "schedule", k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
-  rows.push({ icon: "update", k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  if (t.created_at) rows.push({ k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
+  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
@@ -1175,11 +1213,14 @@ const selReferencedBy = computed(() =>
   sel.value ? tasks.value.filter((t) => taskRefs(t).includes(sel.value.id)) : []
 );
 
-/* 引用任务展示正文内容：优先显示任务说明摘要，没有说明时回退到任务标题 */
-function refLabel(t) {
+/* 引用任务展示正文内容：优先显示任务说明，没有说明时回退到任务标题 */
+function refContent(t) {
   if (t?.title === "已删除任务") return "已删除任务";
   const raw = markdownToPlain(t?.goal || "").replace(/\s+/g, " ").trim();
-  if (!raw) return taskTitle(t);
+  return raw || taskTitle(t);
+}
+function refLabel(t) {
+  const raw = refContent(t);
   const chars = Array.from(raw);
   return chars.length > 18 ? chars.slice(0, 18).join("") + "…" : raw;
 }
@@ -2255,20 +2296,24 @@ function baseName(p) {
   return i >= 0 ? s.slice(i + 1) : s;
 }
 
-function copyReply(t) {
-  const txt = t?.last_reply || "";
-  if (txt) {
-    navigator.clipboard?.writeText(txt).catch(() => { });
-  }
-}
-
 watch(selectedId, () => {
   detailTab.value = "overview";
   interjectText.value = "";
+  replyHistoryOpen.value = false;
+  replyHistoryTab.value = 0;
 });
 watch(hasReply, (ready) => {
-  if (!ready && detailTab.value === "reply") detailTab.value = "overview";
+  if (!ready) {
+    if (detailTab.value === "reply") detailTab.value = "overview";
+    replyHistoryOpen.value = false;
+  }
 });
+watch(
+  () => selReplyEntries.value.length,
+  (n) => {
+    if (replyHistoryTab.value >= n) replyHistoryTab.value = 0;
+  }
+);
 
 /* 从其他页面「去任务」跳过来：等任务列表可用后选中目标任务，并清掉挡住它的筛选 */
 let lastFocusTs = 0;
@@ -2696,8 +2741,10 @@ onUnmounted(() => {
                   "label" }}</span>
                 <span class="ref-menu-main">
                   <span class="ref-menu-title">{{ taskTitle(r) }}</span>
+                  <span class="ref-menu-content">{{ refContent(r) }}</span>
                   <span class="ref-menu-meta">
-                    <span class="mono">{{ r.id }}</span>
+                    <span class="mono">#{{ r.id }}</span>
+                    <span v-if="r.agent">{{ agentName(r.agent) }}</span>
                   </span>
                 </span>
                 <span slot="trailing-icon" class="ref-menu-status">
@@ -2973,7 +3020,6 @@ onUnmounted(() => {
                       }}</span>
                     </span>
                     <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
-                    <span class="tk-id mono" :title="`任务 ID：${t.id}`">#{{ t.id }}</span>
                   </span>
                   <span class="trail">
                     <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
@@ -2986,21 +3032,17 @@ onUnmounted(() => {
                 <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">
                   <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
                   <span class="tk-meta-line">
-                      <span>{{ agentName(t.agent) }}</span>
-                      <span v-if="taskSectors(t).length" class="mono">
-                        · {{ taskSectors(t).map(sectorName).join("、") }}
-                      </span>
-                      <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
+                      <span>#{{ t.id }} · {{ agentName(t.agent) }}</span>
                     </span>
                     <span class="tk-sub">
                       <span class="tk-metrics">
                         <span v-if="t.acceptance.length" class="tk-metric">
                           <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">fact_check</span>
-                          验收 {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
+                          {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
                         </span>
                         <span v-if="t.changed_files?.length" class="tk-metric">
                           <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">description</span>
-                          改动 {{ t.changed_files.length }}
+                          {{ t.changed_files.length }}
                         </span>
                       </span>
                       <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
@@ -3182,14 +3224,11 @@ onUnmounted(() => {
                       </StatusChip>
                     </m3e-list-item>
                     <m3e-list-item v-for="m in selAgentRows" :key="m.k">
-                      <span slot="leading" class="material-symbols-rounded meta-ic" aria-hidden="true">{{ m.icon }}</span>
                       {{ m.k }}
-                      <span v-if="!m.long" slot="trailing" class="meta-val" :class="{ mono: m.mono }"
-                        :title="m.title || undefined">{{ m.v }}</span>
-                      <MarkdownView v-if="m.long && m.md" slot="supporting-text" class="meta-val meta-sub"
+                      <MarkdownView v-if="m.md" slot="supporting-text" class="meta-val meta-sub"
                         :source="m.v" inline :links="false" />
-                      <span v-else-if="m.long" slot="supporting-text" class="meta-val meta-sub" :class="{ mono: m.mono }">{{
-                        m.v }}</span>
+                      <span v-else slot="supporting-text" class="meta-val meta-sub" :class="{ mono: m.mono }"
+                        :title="m.title || undefined">{{ m.v }}</span>
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3230,11 +3269,14 @@ onUnmounted(() => {
                       <span slot="trailing" class="tiny">{{ selRefs.length }}</span>
                     </m3e-list-item>
                     <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item" @click="openTask(r)">
-                      <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
-                        :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
-                        :aria-label="statusOf(r.status).label" />
-                      <span class="ref-title" :title="`${taskTitle(r)}${r.goal ? ' · ' + r.goal : ''}`">{{ refLabel(r) }}</span>
-                      <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      <span class="ref-title" :title="taskTitle(r)">{{ refContent(r) }}</span>
+                      <span slot="supporting-text" class="ref-meta">
+                        <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label" />
+                        <span class="mono">#{{ r.id }}</span>
+                        <span v-if="r.agent">{{ agentName(r.agent) }}</span>
+                      </span>
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3246,25 +3288,31 @@ onUnmounted(() => {
                     </m3e-list-item>
                     <m3e-list-item v-if="sel.resolved_by" class="ref-item"
                       @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))">
-                      <StatusChip v-if="resolverOf(sel.resolved_by)" slot="leading" plain class="status-pill"
-                        :tone="statusOf(resolverOf(sel.resolved_by).status).cls"
-                        :icon="statusOf(resolverOf(sel.resolved_by).status).icon"
-                        :title="statusOf(resolverOf(sel.resolved_by).status).label"
-                        :aria-label="statusOf(resolverOf(sel.resolved_by).status).label" />
-                      <span v-else slot="leading" class="material-symbols-rounded" aria-hidden="true">task_alt</span>
                       <span class="ref-title">
-                        已由任务 {{ resolverOf(sel.resolved_by) ? taskTitle(resolverOf(sel.resolved_by)) : `#${sel.resolved_by}` }}
+                        已由任务 {{ resolverOf(sel.resolved_by) ? refContent(resolverOf(sel.resolved_by)) : `#${sel.resolved_by}` }}
                         一并完成
                       </span>
-                      <span slot="trailing" class="mono tiny">#{{ sel.resolved_by }}</span>
+                      <span slot="supporting-text" class="ref-meta">
+                        <StatusChip v-if="resolverOf(sel.resolved_by)" plain class="status-pill"
+                          :tone="statusOf(resolverOf(sel.resolved_by).status).cls"
+                          :icon="statusOf(resolverOf(sel.resolved_by).status).icon"
+                          :title="statusOf(resolverOf(sel.resolved_by).status).label"
+                          :aria-label="statusOf(resolverOf(sel.resolved_by).status).label" />
+                        <span class="mono">#{{ sel.resolved_by }}</span>
+                        <span v-if="resolverOf(sel.resolved_by)?.agent">{{
+                          agentName(resolverOf(sel.resolved_by).agent) }}</span>
+                      </span>
                     </m3e-list-item>
                     <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item"
                       @click="openTask(r)">
-                      <StatusChip slot="leading" plain class="status-pill" :tone="statusOf(r.status).cls"
-                        :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
-                        :aria-label="statusOf(r.status).label" />
-                      <span class="ref-title" :title="`${taskTitle(r)}${r.goal ? ' · ' + r.goal : ''}`">{{ refLabel(r) }}</span>
-                      <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
+                      <span class="ref-title" :title="taskTitle(r)">{{ refContent(r) }}</span>
+                      <span slot="supporting-text" class="ref-meta">
+                        <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
+                          :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
+                          :aria-label="statusOf(r.status).label" />
+                        <span class="mono">#{{ r.id }}</span>
+                        <span v-if="r.agent">{{ agentName(r.agent) }}</span>
+                      </span>
                     </m3e-list-item>
                   </m3e-list>
                 </m3e-tab-panel>
@@ -3355,21 +3403,20 @@ onUnmounted(() => {
                     </m3e-list-item>
 
                     <m3e-list-item v-if="sel.branch" class="branch-nav-item" @click="go('branches')">
-                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">call_split</span>
-                      <span class="branch-line mono" :title="sel.branch">{{ sel.branch }}</span>
-                      <span slot="supporting-text" class="tiny">分支 · 点击在分支页查看</span>
-                      <span slot="trailing" class="material-symbols-rounded meta-ic" aria-hidden="true">arrow_forward</span>
+                      分支
+                      <span slot="supporting-text" class="branch-sub">
+                        <span class="branch-line mono" :title="sel.branch">{{ sel.branch }}</span>
+                        <span class="tiny">点击在分支页查看</span>
+                      </span>
                     </m3e-list-item>
                     <m3e-list-item v-if="sel.worktree">
-                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
-                      <span class="branch-line mono" :title="sel.worktree">{{ sel.worktree }}</span>
-                      <span slot="supporting-text" class="tiny">Worktree</span>
+                      Worktree
+                      <span slot="supporting-text" class="branch-line mono" :title="sel.worktree">{{ sel.worktree }}</span>
                     </m3e-list-item>
 
                     <m3e-list-item v-for="m in selWorkRows" :key="m.k">
-                      <span slot="leading" class="material-symbols-rounded meta-ic" aria-hidden="true">{{ m.icon }}</span>
                       {{ m.k }}
-                      <span slot="trailing" class="meta-val" :title="m.title || undefined">{{ m.v }}</span>
+                      <span slot="supporting-text" class="meta-val meta-sub" :title="m.title || undefined">{{ m.v }}</span>
                     </m3e-list-item>
 
                     <m3e-list-item v-if="isDispatching(sel.id) || sel.status === 'running'">
@@ -3459,13 +3506,13 @@ onUnmounted(() => {
                       带补充说明重新派发
                     </m3e-button>
                   </div>
-                  <!-- 回复：最新一轮在最上方，不同轮回答用 divider 分割 -->
+                  <!-- 回复：默认只展示最后一轮，全部消息从「更多」按 Tab 查看 -->
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
                       回复
-                      <m3e-icon-button v-if="sel.last_reply" slot="trailing" variant="standard" size="extra-small"
-                        aria-label="复制" @click="copyReply(sel)">
+                      <m3e-icon-button v-if="selLatestReply" slot="trailing" variant="standard" size="extra-small"
+                        aria-label="复制" @click="copyReplyText(selLatestReply)">
                         <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                       </m3e-icon-button>
                       <div slot="supporting-text" class="tab-block">
@@ -3481,8 +3528,8 @@ onUnmounted(() => {
                           <p v-if="selResult.outcome.error" class="err" style="margin: 0">
                             {{ selResult.outcome.error }}
                           </p>
-                          <MarkdownView v-if="selOutcomeReply" class="answer big"
-                            :source="selResult.outcome.assistant_text" />
+                          <MarkdownView v-if="selOutcomeReply || selLatestReply" class="answer big"
+                            :source="selOutcomeReply || selLatestReply" />
                           <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
                           <div v-if="selResult.outcome.perms?.length" class="verdicts">
                             <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
@@ -3496,13 +3543,9 @@ onUnmounted(() => {
                               <span class="tiny vreason">{{ p.reason }}</span>
                             </div>
                           </div>
-                          <template v-if="selOlderReply">
-                            <m3e-divider class="reply-divider"></m3e-divider>
-                            <MarkdownView class="answer" :source="selOlderReply" />
-                          </template>
                         </template>
                         <template v-else>
-                          <MarkdownView v-if="sel.last_reply" class="answer big" :source="sel.last_reply" />
+                          <MarkdownView v-if="selLatestReply" class="answer big" :source="selLatestReply" />
                           <p v-else class="quiet">
                             {{ sel.status === "running" ? "执行中" : "暂无回复" }}
                           </p>
@@ -3510,6 +3553,15 @@ onUnmounted(() => {
                         <p v-if="sel.last_error && !(selResult && selResult.outcome.error)" class="err"
                           style="margin: 0">{{ sel.last_error }}</p>
                       </div>
+                    </m3e-list-item>
+                  </m3e-list>
+
+                  <m3e-list v-if="selReplyEntries.length" variant="segmented">
+                    <m3e-list-item class="reply-more-item" @click="openReplyHistory">
+                      更多
+                      <span slot="supporting-text" class="tiny">
+                        全部消息 · 共 {{ selReplyEntries.length }} 轮，按时间从新到旧查看
+                      </span>
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3595,6 +3647,37 @@ onUnmounted(() => {
 
     <MergeDirtyDialog :open="!!mergeDlg" :branch="mergeDlg?.branch || ''" :overlap="mergeDlg?.overlap || []"
       :other-dirty="mergeDlg?.other_dirty || []" @cancel="mergeDlg = null" @confirm="confirmMergeDirty" />
+
+    <!-- 全部消息：按轮次从新到旧分 Tab 展示 -->
+    <AppDialog :open="replyHistoryOpen" dismissible width="680px" max-height="640px" aria-label="全部消息"
+      @close="replyHistoryOpen = false">
+      <template #header>
+        <div class="dlg-title">全部消息</div>
+        <div class="dlg-sub">共 {{ selReplyEntries.length }} 轮 · 从新到旧</div>
+      </template>
+      <div v-if="replyHistoryEntry" class="reply-history-body">
+        <m3e-tabs class="reply-history-tabs" variant="primary" aria-label="回复轮次">
+          <m3e-tab v-for="(r, i) in selReplyEntries" :key="`rh-tab-${i}`" :selected="replyHistoryTab === i"
+            @click="replyHistoryTab = i">
+            第 {{ selReplyEntries.length - i }} 轮
+          </m3e-tab>
+        </m3e-tabs>
+        <div class="reply-history-meta">
+          <span class="tiny">{{ replyHistoryEntry.ts ? fullTime(replyHistoryEntry.ts) : "" }}</span>
+          <span class="grow"></span>
+          <m3e-icon-button variant="standard" size="extra-small" aria-label="复制这一轮"
+            @click="copyReplyText(replyHistoryEntry.text)">
+            <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
+          </m3e-icon-button>
+        </div>
+        <div class="reply-history-content scroll-y">
+          <MarkdownView class="answer big" :source="replyHistoryEntry.text" />
+        </div>
+      </div>
+      <template #actions>
+        <m3e-button variant="text" @click="replyHistoryOpen = false">关闭</m3e-button>
+      </template>
+    </AppDialog>
   </div>
 </template>
 
@@ -4322,6 +4405,17 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+.ref-menu-content {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  color: var(--on-surface-variant);
+}
+
 .ref-menu-meta {
   display: flex;
   align-items: center;
@@ -4357,6 +4451,59 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   white-space: nowrap;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+}
+
+.ref-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.branch-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.reply-more-item {
+  cursor: pointer;
+}
+
+.reply-history-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.reply-history-tabs {
+  flex: none;
+  --m3e-tabs-container-color: transparent;
+}
+
+.reply-history-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.reply-history-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 380px;
+  overflow-y: auto;
+  padding: 1px 2px;
 }
 
 .rel-note {
@@ -4434,7 +4581,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .task-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-segmented-list-item-container-color: var(--surface-container);
   --m3e-list-item-selected-container-color: var(--secondary-container);
   --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
@@ -4969,7 +5116,6 @@ h3 .tk-cat .material-symbols-rounded {
   max-width: 100%;
   font-size: 12px;
   line-height: 16px;
-  color: var(--on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4999,6 +5145,7 @@ h3 .tk-cat .material-symbols-rounded {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
+  margin-top:0.25rem
 }
 
 .tk-meta-line>span {

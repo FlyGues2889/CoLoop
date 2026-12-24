@@ -36,6 +36,8 @@ const proj = inject("project", null);
 const items = ref([]);
 const running = ref({});
 const rowBusy = ref({});
+const restartBusy = ref({});
+const restartReport = ref({});
 const openId = ref(null);
 const loading = ref(false);
 const refreshing = ref(false);
@@ -138,6 +140,7 @@ async function runOne(s, expand = true) {
 
 async function runAll() {
   if (anyRunning.value) return;
+  let total = 0;
   for (const s of [...items.value]) {
     if (!s.exists) continue;
     total += 1;
@@ -158,6 +161,32 @@ async function probeModel(s) {
     showError(e);
   } finally {
     rowBusy.value = { ...rowBusy.value, [s.id]: false };
+  }
+}
+
+function warnText(s) {
+  if (s.id === "doubao") {
+    if (!s.desktop_running) return "";
+    return (
+      (s.warnings || []).find((w) => w.includes("桌面端")) ||
+      "检测到豆包桌面端正在运行，可能与 CLI 抢占本地任务运行时；使用豆包 Agent 前建议先退出桌面端"
+    );
+  }
+  return s.warnings?.[0] || "";
+}
+
+async function restartProcesses(s) {
+  if (restartBusy.value[s.id]) return;
+  restartBusy.value = { ...restartBusy.value, [s.id]: true };
+  try {
+    const rep = await invoke("cli_restart_processes", { agent: s.id });
+    restartReport.value = { ...restartReport.value, [s.id]: rep };
+    await refreshOne(s);
+    showSnackbar(`${s.display}：${rep.note}`);
+  } catch (e) {
+    showError(`${s.display} 重启相关进程失败：${e}`);
+  } finally {
+    restartBusy.value = { ...restartBusy.value, [s.id]: false };
   }
 }
 
@@ -294,10 +323,10 @@ onMounted(() => refresh());
         :variant="openId === s.id ? 'elevated' : 'filled'"
       >
 <div class="agent-card">
-        <!-- 重要警告：即使收起也显示（例如豆包桌面端冲突） -->
-        <div v-if="s.warnings?.length" class="warn-strip">
+        <!-- 重要警告：即使收起也显示；豆包仅在检测到 Doubao.exe 时提示冲突 -->
+        <div v-if="warnText(s)" class="warn-strip">
           <span class="material-symbols-rounded" aria-hidden="true">warning</span>
-          <span class="grow">{{ s.warnings[0] }}</span>
+          <span class="grow">{{ warnText(s) }}</span>
         </div>
 
         <m3e-expansion-panel
@@ -368,170 +397,216 @@ onMounted(() => refresh());
           </span>
 
           <div v-if="openId === s.id || running[s.id]" class="detail-body">
-          <p v-if="running[s.id]" class="probing">
-            <m3e-loading-indicator class="probe-loader" variant="contained" aria-hidden="true"></m3e-loading-indicator>
-            正在自检…（首次约 1–2 分钟）
-          </p>
-
-          <!-- CLI 状态 -->
-          <section class="cli-panel" aria-label="CLI 状态">
-            <div class="cli-head">
-              <span class="cli-title">CLI 状态</span>
-              <span class="grow"></span>
-              <m3e-button
-                variant="text"
-                size="extra-small"
-                :disabled="!!rowBusy[s.id]"
-                @click="refreshOne(s)"
-              >
-                <span
-                  class="material-symbols-rounded"
-                  slot="icon"
-                  :class="{ spin: rowBusy[s.id] }"
-                  aria-hidden="true"
-                >refresh</span>
-                刷新
-              </m3e-button>
-              <m3e-button variant="text" size="extra-small" @click="openConfig(s)">
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
-                指定 CLI
-              </m3e-button>
-              <m3e-button variant="text" size="extra-small" @click="askReset(s)">
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
-                重置 CLI
-              </m3e-button>
-            </div>
-
-            <div class="cli-grid">
-              <div class="cli-k">版本</div>
-              <div class="cli-v">
-                <span v-if="s.version" class="mono">{{ s.version }}</span>
-                <span v-else-if="s.exists" class="muted">{{ s.version_error || "未知" }}</span>
-                <span v-else class="muted">未安装</span>
-              </div>
-
-              <div class="cli-k">登录 / 环境</div>
-              <div class="cli-v">
-                <StatusChip :tone="AUTH_TONE[s.auth_state] || 'neutral'">
-                  {{ AUTH_LABEL[s.auth_state] || s.auth_state }}
-                </StatusChip>
-                <span class="cli-note">{{ s.auth_detail }}</span>
-                <m3e-button
-                  v-if="s.login_command && s.auth_state !== 'ok'"
-                  variant="text"
-                  size="extra-small"
-                  @click="copyWithToast(s.login_command, '已复制登录命令')"
-                >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">content_copy</span>
-                  复制登录命令
-                </m3e-button>
-              </div>
-
-              <div class="cli-k">最近自检</div>
-              <div class="cli-v">
-                <StatusChip :tone="CHECK_TONE[s.check_state] || 'neutral'">
-                  {{ CHECK_LABEL[s.check_state] || s.check_state }}
-                </StatusChip>
-                <span v-if="s.checked_at" class="cli-note">{{ fmt(s.checked_at) }}</span>
-                <span v-else class="cli-note">尚未自检</span>
-              </div>
-
-              <div class="cli-k">登录指引</div>
-              <div class="cli-v">
-                <span v-if="s.login_command" class="mono login-cmd">{{ s.login_command }}</span>
-                <span v-if="s.login_hint" class="cli-note">{{ s.login_hint }}</span>
-                <span v-if="!s.login_command && !s.login_hint" class="cli-note">无需额外操作</span>
-              </div>
-
-              <div v-if="s.exists" class="cli-k">模型</div>
-              <div v-if="s.exists" class="cli-v">
-                <span v-if="s.model" class="mono">{{ s.model }}</span>
-                <span v-else class="muted">尚未探测</span>
-                <span v-if="s.model_note" class="cli-note">{{ s.model_note }}</span>
-                <m3e-button
-                  variant="text"
-                  size="extra-small"
-                  :disabled="!!rowBusy[s.id]"
-                  @click="probeModel(s)"
-                >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">travel_explore</span>
-                  探测模型
-                </m3e-button>
-              </div>
-            </div>
-          </section>
-
-          <!-- 诊断与建议 -->
-          <section v-if="s.problem !== 'ok'" class="diag" :class="'diag-' + s.problem">
-            <span class="diag-ic material-symbols-rounded" aria-hidden="true">{{
-              s.problem === "unchecked"
-                ? "info"
-                : s.problem === "not_installed"
-                  ? "download"
-                  : "error"
-            }}</span>
-            <div class="grow">
-              <div class="diag-title">{{ s.problem_title }}</div>
-              <div class="diag-desc">{{ s.problem_detail }}</div>
-              <div v-if="s.suggestion" class="diag-sug">{{ s.suggestion }}</div>
-              <div class="diag-actions">
-                <m3e-button
-                  v-if="s.exists"
-                  variant="filled"
-                  size="extra-small"
-                  :disabled="running[s.id] || anyRunning"
-                  @click="runOne(s, true)"
-                >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
-                    running[s.id] ? "progress_activity" : "fact_check"
-                  }}</span>
-                  {{ running[s.id] ? "自检中" : s.check_state === "unchecked" ? "开始自检" : "重新自检" }}
-                </m3e-button>
-                <m3e-button
-                  v-if="s.login_command && s.auth_state !== 'ok'"
-                  variant="tonal"
-                  size="extra-small"
-                  @click="copyWithToast(s.login_command, '已复制登录命令')"
-                >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">content_copy</span>
-                  复制登录命令
-                </m3e-button>
-                <m3e-button variant="text" size="extra-small" @click="openConfig(s)">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
-                  {{ s.exists ? "更换 CLI" : "指定 CLI" }}
-                </m3e-button>
-                <m3e-button v-if="s.check_state !== 'unchecked' || s.custom_bin" variant="text" size="extra-small" @click="askReset(s)">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
-                  重置 CLI
-                </m3e-button>
-              </div>
-            </div>
-          </section>
-
-          <!-- 三项探测明细 -->
-          <template v-if="s.check">
-            <div v-for="p in s.check.probes" :key="p.name" class="probe">
-              <span
-                class="material-symbols-rounded probe-ic"
-                :class="p.passed ? 'ok' : 'bad'"
-                aria-hidden="true"
-              >{{ p.passed ? "check_circle" : "cancel" }}</span>
-              <div class="probe-text">
-                <div class="pname">
-                  {{ p.name }}
-                  <StatusChip :tone="p.passed ? 'ok' : 'bad'">{{ p.passed ? "通过" : "未通过" }}</StatusChip>
-                </div>
-                <div class="pdetail">{{ p.detail }}</div>
-              </div>
-            </div>
-            <p class="tiny">
-              最近自检 {{ fmt(s.checked_at) }}
-              <span v-if="s.expired" class="expired-note">· 已过期（超过 7 天），请重新自检</span>
+            <p v-if="running[s.id]" class="probing">
+              <m3e-loading-indicator class="probe-loader" variant="contained" aria-hidden="true"></m3e-loading-indicator>
+              正在自检…（首次约 1–2 分钟）
             </p>
-          </template>
-          <p v-else-if="!running[s.id] && s.problem !== 'unchecked' && s.problem !== 'ok'" class="quiet">
-            还没有自检记录
-          </p>
+
+            <!-- CLI 状态：分段列表条目，与其他详情页保持一致 -->
+            <m3e-list variant="segmented" class="agent-detail-list" aria-label="CLI 状态">
+              <m3e-list-item>
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">terminal</span>
+                CLI 状态
+                <div slot="supporting-text" class="agent-actions">
+                  <m3e-button
+                    variant="outlined"
+                    size="extra-small"
+                    :disabled="!!rowBusy[s.id]"
+                    @click="refreshOne(s)"
+                  >
+                    <span
+                      class="material-symbols-rounded"
+                      slot="icon"
+                      :class="{ spin: rowBusy[s.id] }"
+                      aria-hidden="true"
+                    >refresh</span>
+                    刷新
+                  </m3e-button>
+                  <m3e-button variant="text" size="extra-small" @click="openConfig(s)">
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
+                    指定 CLI
+                  </m3e-button>
+                  <m3e-button
+                    variant="text"
+                    size="extra-small"
+                    :disabled="!!restartBusy[s.id]"
+                    title="结束该 Agent 残留或冲突的后台进程"
+                    @click="restartProcesses(s)"
+                  >
+                    <span
+                      class="material-symbols-rounded"
+                      slot="icon"
+                      :class="{ spin: restartBusy[s.id] }"
+                      aria-hidden="true"
+                    >{{ restartBusy[s.id] ? "progress_activity" : "restart_alt" }}</span>
+                    {{ restartBusy[s.id] ? "重启中…" : "重启相关进程" }}
+                  </m3e-button>
+                  <m3e-button variant="text" size="extra-small" @click="askReset(s)">
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+                    重置 CLI
+                  </m3e-button>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item>
+                版本
+                <span slot="supporting-text" class="agent-val">
+                  <span v-if="s.version" class="mono">{{ s.version }}</span>
+                  <span v-else-if="s.exists" class="muted">{{ s.version_error || "未知" }}</span>
+                  <span v-else class="muted">未安装</span>
+                </span>
+              </m3e-list-item>
+
+              <m3e-list-item>
+                登录 / 环境
+                <span slot="supporting-text" class="agent-val">
+                  <StatusChip :tone="AUTH_TONE[s.auth_state] || 'neutral'">
+                    {{ AUTH_LABEL[s.auth_state] || s.auth_state }}
+                  </StatusChip>
+                  <span class="cli-note">{{ s.auth_detail }}</span>
+                  <m3e-button
+                    v-if="s.login_command && s.auth_state !== 'ok'"
+                    variant="text"
+                    size="extra-small"
+                    @click="copyWithToast(s.login_command, '已复制登录命令')"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">content_copy</span>
+                    复制登录命令
+                  </m3e-button>
+                </span>
+              </m3e-list-item>
+
+              <m3e-list-item>
+                最近自检
+                <span slot="supporting-text" class="agent-val">
+                  <StatusChip :tone="CHECK_TONE[s.check_state] || 'neutral'">
+                    {{ CHECK_LABEL[s.check_state] || s.check_state }}
+                  </StatusChip>
+                  <span v-if="s.checked_at" class="cli-note">{{ fmt(s.checked_at) }}</span>
+                  <span v-else class="cli-note">尚未自检</span>
+                </span>
+              </m3e-list-item>
+
+              <m3e-list-item>
+                登录指引
+                <span slot="supporting-text" class="agent-val">
+                  <span v-if="s.login_command" class="mono login-cmd">{{ s.login_command }}</span>
+                  <span v-if="s.login_hint" class="cli-note">{{ s.login_hint }}</span>
+                  <span v-if="!s.login_command && !s.login_hint" class="cli-note">无需额外操作</span>
+                </span>
+              </m3e-list-item>
+
+              <m3e-list-item v-if="s.exists">
+                模型
+                <span slot="supporting-text" class="agent-val">
+                  <span v-if="s.model" class="mono">{{ s.model }}</span>
+                  <span v-else class="muted">尚未探测</span>
+                  <span v-if="s.model_note" class="cli-note">{{ s.model_note }}</span>
+                  <m3e-button
+                    variant="text"
+                    size="extra-small"
+                    :disabled="!!rowBusy[s.id]"
+                    @click="probeModel(s)"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">travel_explore</span>
+                    探测模型
+                  </m3e-button>
+                </span>
+              </m3e-list-item>
+
+              <m3e-list-item v-if="restartReport[s.id]">
+                相关进程
+                <span slot="supporting-text" class="agent-val">
+                  <span>{{ restartReport[s.id].note }}</span>
+                  <span v-if="restartReport[s.id].matched?.length" class="cli-note">
+                    {{ restartReport[s.id].matched.join("、") }}
+                  </span>
+                </span>
+              </m3e-list-item>
+            </m3e-list>
+
+            <!-- 诊断与建议 -->
+            <m3e-list
+              v-if="s.problem !== 'ok'"
+              variant="segmented"
+              class="agent-detail-list"
+              aria-label="诊断与建议"
+            >
+              <m3e-list-item>
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{
+                  s.problem === "unchecked"
+                    ? "info"
+                    : s.problem === "not_installed"
+                      ? "download"
+                      : "error"
+                }}</span>
+                {{ s.problem_title }}
+                <div slot="supporting-text" class="agent-block">
+                  <div class="diag-desc">{{ s.problem_detail }}</div>
+                  <div v-if="s.suggestion" class="diag-sug">{{ s.suggestion }}</div>
+                  <div class="agent-actions">
+                    <m3e-button
+                      v-if="s.exists"
+                      variant="filled"
+                      size="extra-small"
+                      :disabled="running[s.id] || anyRunning"
+                      @click="runOne(s, true)"
+                    >
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+                        running[s.id] ? "progress_activity" : "fact_check"
+                      }}</span>
+                      {{ running[s.id] ? "自检中" : s.check_state === "unchecked" ? "开始自检" : "重新自检" }}
+                    </m3e-button>
+                    <m3e-button
+                      v-if="s.login_command && s.auth_state !== 'ok'"
+                      variant="tonal"
+                      size="extra-small"
+                      @click="copyWithToast(s.login_command, '已复制登录命令')"
+                    >
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">content_copy</span>
+                      复制登录命令
+                    </m3e-button>
+                    <m3e-button variant="text" size="extra-small" @click="openConfig(s)">
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
+                      {{ s.exists ? "更换 CLI" : "指定 CLI" }}
+                    </m3e-button>
+                    <m3e-button v-if="s.check_state !== 'unchecked' || s.custom_bin" variant="text" size="extra-small" @click="askReset(s)">
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">restart_alt</span>
+                      重置 CLI
+                    </m3e-button>
+                  </div>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
+
+<!-- 三项探测明细 -->
+            <m3e-list v-if="s.check" variant="segmented" class="agent-detail-list" aria-label="三项探测明细">
+              <m3e-list-item>
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
+                三项探测明细
+                <span slot="trailing" class="tiny">{{ fmt(s.checked_at) }}</span>
+                <div slot="supporting-text" class="agent-block">
+                  <div v-for="p in s.check.probes" :key="p.name" class="probe-row">
+                    <span
+                      class="material-symbols-rounded probe-ic"
+                      :class="p.passed ? 'ok' : 'bad'"
+                      aria-hidden="true"
+                    >{{ p.passed ? "check_circle" : "cancel" }}</span>
+                    <div class="probe-text">
+                      <div class="pname">
+                        {{ p.name }}
+                        <StatusChip :tone="p.passed ? 'ok' : 'bad'">{{ p.passed ? "通过" : "未通过" }}</StatusChip>
+                      </div>
+                      <div class="pdetail">{{ p.detail }}</div>
+                    </div>
+                  </div>
+                  <p v-if="s.expired" class="tiny expired-note">已过期（超过 7 天），请重新自检</p>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
+            <p v-else-if="!running[s.id] && s.problem !== 'unchecked' && s.problem !== 'ok'" class="quiet">
+              还没有自检记录
+            </p>
           </div>
         </m3e-expansion-panel>
       </div></m3e-card>
@@ -730,6 +805,7 @@ onMounted(() => refresh());
 
 .agent-card {
   display: block;
+  min-width: 0;
   padding: 10px 14px 10px 12px;
 }
 
@@ -839,6 +915,56 @@ onMounted(() => refresh());
   .detail-body {
     padding-left: 6px;
   }
+}
+
+.agent-detail-list {
+  flex: none;
+  overflow: visible;
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.agent-val {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface);
+  word-break: break-word;
+  user-select: text;
+}
+
+.agent-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.probe-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.probe-row:last-of-type {
+  border-bottom: none;
+}
+
+.probe-row .probe-ic {
+  margin-top: 1px;
 }
 
 .cli-panel {
@@ -966,15 +1092,6 @@ onMounted(() => refresh());
   align-items: center;
   gap: 4px 6px;
   margin-top: 8px;
-}
-
-.probe {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
 }
 
 /* 非运行状态指示灯改为图标：通过 = check_circle（成功色），未通过 = cancel（错误色） */

@@ -272,6 +272,9 @@ pub async fn check_agent(
     audit: Option<Arc<AuditStore>>,
     repo_root: Option<&Path>,
 ) -> AgentCheck {
+    // 豆包 ACP 会话存储写满会导致 session/new 报 -32603，先做无副作用裁剪
+    let storage_guard = guard_doubao_storage(agent);
+
     let pid = std::process::id();
     let base = crate::gitops::isolation_dir(repo_root, "_check")
         .join(format!("{}-{}", agent.id(), pid));
@@ -309,8 +312,14 @@ pub async fn check_agent(
         name: "权限回调探测".to_string(),
         passed: p1_ok,
         detail: format!(
-            "收到权限请求 {} 条；error={:?}；stop={}",
-            n1, o1.error, o1.stop_reason
+            "收到权限请求 {} 条；error={:?}；stop={}{}",
+            n1,
+            o1.error,
+            o1.stop_reason,
+            storage_guard
+                .as_ref()
+                .map(|s| format!("；{s}"))
+                .unwrap_or_default()
         ),
     });
 
@@ -435,4 +444,201 @@ pub fn load_check_record(agent: AgentId) -> Option<CheckRecord> {
     let p = check_record_path(agent);
     let text = std::fs::read_to_string(p).ok()?;
     serde_json::from_str(&text).ok()
+}
+
+// ---------------------------------------------------------------------------
+// 豆包 ACP 会话存储守护
+//
+// 豆包 CLI 将 ACP 会话变更记录写入 `%LOCALAPPDATA%\doubao_cli\doubao-cli-pc-login\<uid>\db_storage.json`，
+// 文件上限 4 MiB 且不会自动回收。`acp:mutation-turn:*` 单条可达数十 KB，写满后
+// [ShellAPIStorage] set failed, storage_error=5，session/new 返回 -32603 invalid argument，
+// 导致自检三项探测全部收不到权限请求。自检前按时间裁剪旧记录，保留登录态与授权记录。
+// ---------------------------------------------------------------------------
+
+pub const DOUBAO_STORAGE_HARD_LIMIT: u64 = 4 * 1024 * 1024;
+pub const DOUBAO_STORAGE_TRIGGER: u64 = 3 * 1024 * 1024;
+const DOUBAO_STORAGE_TARGET: usize = 1024 * 1024;
+const DOUBAO_STORAGE_KEEP_RECENT: usize = 12;
+const DOUBAO_MUTATION_TURN_PREFIX: &str = "acp:mutation-turn:";
+
+/// 返回当前最大的豆包 ACP 存储文件及其大小与硬上限，供诊断提示使用
+pub fn doubao_storage_usage() -> Option<(u64, u64, PathBuf)> {
+    let path = doubao_storage_candidates().into_iter().next()?;
+    let size = std::fs::metadata(&path).ok()?.len();
+    Some((size, DOUBAO_STORAGE_HARD_LIMIT, path))
+}
+
+fn doubao_storage_candidates() -> Vec<PathBuf> {
+    let local = match std::env::var_os("LOCALAPPDATA") {
+        Some(v) if !v.is_empty() => PathBuf::from(v),
+        _ => match std::env::var_os("USERPROFILE") {
+            Some(v) if !v.is_empty() => PathBuf::from(v).join("AppData").join("Local"),
+            _ => return vec![],
+        },
+    };
+    let login = local.join("doubao_cli").join("doubao-cli-pc-login");
+    let entries = match std::fs::read_dir(&login) {
+        Ok(e) => e,
+        Err(_) => return vec![],
+    };
+    let mut found: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path().join("db_storage.json");
+            let len = std::fs::metadata(&p).ok()?.len();
+            if p.is_file() {
+                Some((len, p))
+            } else {
+                None
+            }
+        })
+        .collect();
+    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.into_iter().map(|(_, p)| p).collect()
+}
+
+/// 从 mutation-turn 记录里提取最近一次变更时间（毫秒）；无法解析时返回 0
+fn turn_timestamp_ms(value: &serde_json::Value) -> u64 {
+    let inner = match value.as_str() {
+        Some(s) => serde_json::from_str::<serde_json::Value>(s).unwrap_or_else(|_| value.clone()),
+        None => value.clone(),
+    };
+    let mut newest = 0u64;
+    if let Some(receipts) = inner.get("receipts").and_then(|v| v.as_array()) {
+        for r in receipts {
+            if let Some(at) = r.get("at").and_then(|v| v.as_u64()) {
+                newest = newest.max(at);
+            }
+        }
+    }
+    if newest == 0 {
+        if let Some(ids) = inner.get("messageIds").and_then(|v| v.as_array()) {
+            for id in ids {
+                if let Some(n) = id.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| id.as_u64()) {
+                    newest = newest.max(n);
+                }
+            }
+        }
+    }
+    newest
+}
+
+/// 裁剪 `acp:mutation-turn:*` 中最旧的记录，直到 values 序列化体积不超过 target_bytes，
+/// 且至少保留 keep_recent 条；返回（删除条数，释放字节数）。其他键一律不动。
+pub(crate) fn trim_mutation_turns(
+    values: &mut serde_json::Map<String, serde_json::Value>,
+    target_bytes: usize,
+    keep_recent: usize,
+) -> (usize, usize) {
+    let mut candidates: Vec<(u64, String, usize)> = values
+        .iter()
+        .filter(|(k, _)| k.starts_with(DOUBAO_MUTATION_TURN_PREFIX))
+        .filter_map(|(k, v)| {
+            let size = serde_json::to_vec(k).ok()?.len() + serde_json::to_vec(v).ok()?.len() + 1;
+            Some((turn_timestamp_ms(v), k.clone(), size))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return (0, 0);
+    }
+    let before = serde_json::to_vec(values).map(|v| v.len()).unwrap_or(0);
+    let mut current = before;
+    let total = candidates.len();
+    candidates.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+    let mut removed = 0usize;
+    for (_, key, size) in candidates {
+        if current <= target_bytes || total - removed <= keep_recent {
+            break;
+        }
+        let _ = values.remove(&key);
+        current = current.saturating_sub(size);
+        removed += 1;
+    }
+    (removed, before.saturating_sub(current))
+}
+
+fn write_json_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("json.coloop-tmp");
+    let bak = path.with_extension("json.coloop-bak");
+    std::fs::write(&tmp, text)?;
+    let _ = std::fs::remove_file(&bak);
+    std::fs::rename(path, &bak)?;
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::rename(&bak, path);
+        return Err(e);
+    }
+    let _ = std::fs::remove_file(&bak);
+    Ok(())
+}
+
+/// 自检前置守护：豆包 ACP 存储超过 3 MiB 时自动裁剪旧 mutation-turn 记录。
+/// 不删除登录态、权限授权与会话指针；失败时静默跳过，不影响自检本身报错定位。
+pub fn guard_doubao_storage(agent: AgentId) -> Option<String> {
+    if agent != AgentId::Doubao {
+        return None;
+    }
+    let (before, _, path) = doubao_storage_usage()?;
+    if before <= DOUBAO_STORAGE_TRIGGER {
+        return None;
+    }
+    let text = std::fs::read_to_string(&path).ok()?;
+    let mut root: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let values = root.get_mut("values")?.as_object_mut()?;
+    let (removed, _) = trim_mutation_turns(
+        values,
+        DOUBAO_STORAGE_TARGET,
+        DOUBAO_STORAGE_KEEP_RECENT,
+    );
+    if removed == 0 {
+        return None;
+    }
+    let out = serde_json::to_string(&root).ok()?;
+    write_json_atomic(&path, &out).ok()?;
+    let after = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(before);
+    let mib = 1024.0 * 1024.0;
+    Some(format!(
+        "已自动裁剪豆包 ACP 存储：清理 {removed} 条旧会话变更记录，{:.2} → {:.2} MiB",
+        before as f64 / mib,
+        after as f64 / mib
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Map};
+
+    #[test]
+    fn trim_keeps_recent_turns_and_other_keys() {
+        let mut values = Map::new();
+        values.insert(
+            "cli.acp-approval-required:sandbox-x".into(),
+            json!("auth-record"),
+        );
+        let pad = "x".repeat(20_000);
+        for i in 1..=30u64 {
+            let inner = json!({
+                "receipts": [{ "at": i * 1000 }],
+                "messageIds": [],
+                "pad": pad
+            })
+            .to_string();
+            values.insert(format!("acp:mutation-turn:s:{i}"), json!(inner));
+        }
+        let (removed, freed) = trim_mutation_turns(&mut values, 300_000, 12);
+        assert!(removed >= 12 && removed <= 18);
+        assert!(freed > 0);
+        assert_eq!(
+            values.get("cli.acp-approval-required:sandbox-x"),
+            Some(&json!("auth-record"))
+        );
+        // 按时间升序删除最旧记录，不触碰较新记录
+        for i in 1..=removed as u64 {
+            assert!(!values.contains_key(&format!("acp:mutation-turn:s:{i}")));
+        }
+        assert!(values.contains_key("acp:mutation-turn:s:19"));
+        assert!(values.contains_key("acp:mutation-turn:s:30"));
+        assert!(serde_json::to_vec(&values).unwrap().len() <= 300_000);
+    }
 }

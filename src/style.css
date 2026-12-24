@@ -434,9 +434,18 @@ select:focus-visible {
   padding-left: 2px;
 }
 
+/* ---------- 卡片：filled 卡片统一底色 ---------- */
+m3e-card {
+  --m3e-filled-card-container-color: var(--surface-container-high);
+}
+
 /* ---------- Snackbar：圆角取 M3 大圆角（库默认 extra-small 只有 4px，几乎看不出圆角） ---------- */
 m3e-snackbar {
   --m3e-snackbar-container-shape: var(--r-lg);
+  /* 宿主是 popover，浏览器默认会铺一层矩形 Canvas 底色，透出圆角外；清掉只留内部圆角容器 */
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 /* ---------- 表单控件：默认撑满容器（m3e form-field 默认固定 270px，在弹窗双栏里会溢出） ---------- */

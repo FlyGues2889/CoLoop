@@ -66,6 +66,17 @@ pub struct MergeState {
     pub started_at: i64,
 }
 
+/// 任务某一次执行结束时保存的最终回复
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ReplyEntry {
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub ts: i64,
+    #[serde(default)]
+    pub status: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct TaskMeta {
     #[serde(default)]
@@ -88,6 +99,9 @@ pub struct TaskMeta {
     /// 最近一次自动预检（提交后同步主分支时刷新）
     #[serde(default)]
     pub precheck: Option<PrecheckInfo>,
+    /// 多轮执行的历史回复（按时间从旧到新追加）
+    #[serde(default)]
+    pub replies: Vec<ReplyEntry>,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -222,6 +236,26 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
     let category = effective_category(&task.title, &meta.category).unwrap_or_default();
     let title = clean_title(&task.title, &task.goal, &category);
     let display = display_title_with(task, meta);
+    let replies: Vec<ReplyEntry> = if !meta.replies.is_empty() {
+        meta.replies
+            .iter()
+            .filter(|r| !r.text.trim().is_empty())
+            .cloned()
+            .collect()
+    } else {
+        task.last_reply
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|text| {
+                vec![ReplyEntry {
+                    text: text.to_string(),
+                    ts: task.updated_at,
+                    status: task.status.clone(),
+                }]
+            })
+            .unwrap_or_default()
+    };
     let mut v = serde_json::to_value(task).unwrap_or(Value::Null);
     if let Some(o) = v.as_object_mut() {
         o.insert("title".into(), json!(title));
@@ -233,6 +267,7 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
         o.insert("ended_at".into(), json!(meta.ended_at));
         o.insert("gate_result".into(), json!(meta.gate_result));
         o.insert("merge_state".into(), json!(meta.merge_state));
+        o.insert("replies".into(), json!(replies));
     }
     v
 }
