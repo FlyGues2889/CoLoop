@@ -68,9 +68,11 @@ watch(filteredSessions, (list) => {
   }
 });
 
-const visibleEvents = computed(() =>
-  kindFilter.value === "all" ? events.value : events.value.filter((e) => e.kind === kindFilter.value)
-);
+/* 最新事件始终在最上方：从新到旧展示 */
+const visibleEvents = computed(() => {
+  const list = kindFilter.value === "all" ? events.value : events.value.filter((e) => e.kind === kindFilter.value);
+  return [...list].reverse();
+});
 
 const kindCounts = computed(() => {
   const m = {};

@@ -8,11 +8,9 @@ import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import AppDialog from "./AppDialog.vue";
 import MergeDirtyDialog from "./MergeDirtyDialog.vue";
-import FieldRow from "./FieldRow.vue";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import MetaList from "./MetaList.vue";
 import MarkdownView from "./MarkdownView.vue";
 import LoadingOverlay from "./LoadingOverlay.vue";
 import PageFab from "./PageFab.vue";
@@ -289,7 +287,7 @@ function tailCapped(prev, add, max) {
 function resetLive(taskId) {
   lives.value = {
     ...lives.value,
-    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "", asking: null },
+    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", replySegs: [], thought: "", interjects: [], last: "", asking: null },
   };
 }
 
@@ -300,7 +298,7 @@ function pushLive(ev) {
     /* 页面重新挂载 / 切页回来：任务仍在执行时重新接上实时面板 */
     const running = tasks.value.some((t) => t.id === ev.taskId && t.status === "running");
     if (!running) return;
-    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", thought: "", interjects: [], last: "", asking: null };
+    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", replySegs: [], thought: "", interjects: [], last: "", asking: null };
   }
   if (ev.kind === "elicitation_request") {
     const d = parsePayload(ev.payload) || {};
@@ -338,11 +336,21 @@ function pushLive(ev) {
     return;
   }
   if (ev.kind === "agent_message") {
+    /* 同一轮回复（连续的 agent_message 分片）合并到一段；中间插入了工具调用 / 思考等事件
+       则视为新一轮回答，另起一段，展示时用 divider 分割 */
+    const segs = [...(l.replySegs || [])];
+    const text = textOf(ev.payload);
+    if (l.last === "agent_message" && segs.length) {
+      segs[segs.length - 1] = tailCapped(segs[segs.length - 1], text, LIVE_REPLY_MAX);
+    } else {
+      segs.push(tailCapped("", text, LIVE_REPLY_MAX));
+    }
     lives.value = {
       ...lives.value,
       [ev.taskId]: {
         ...l,
-        reply: tailCapped(l.reply, textOf(ev.payload), LIVE_REPLY_MAX),
+        replySegs: segs,
+        reply: segs.join(""),
         last: "agent_message",
       },
     };
@@ -412,6 +420,10 @@ function liveElapsedOf(l) {
 const selLive = computed(() => (sel.value ? lives.value[sel.value.id] || null : null));
 const selLiveStatus = computed(() => (sel.value && selLive.value ? liveStatusText(sel.value.id, selLive.value) : ""));
 const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
+/* 最新内容在最上：实时事件 / 插话从新到旧展示 */
+const selLiveEventsDesc = computed(() => [...(selLive.value?.events || [])].reverse());
+const selLiveInterjectsDesc = computed(() => [...(selLive.value?.interjects || [])].reverse());
+const selLiveReplySegsDesc = computed(() => [...(selLive.value?.replySegs || [])].reverse());
 const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
 
 const STATUS = {
@@ -661,35 +673,60 @@ function taskListHiddenTitle(t) {
 
 const sel = computed(() => tasks.value.find((t) => t.id === selectedId.value) || null);
 
-const selAgentMeta = computed(() => {
+/* 回复页：最新一轮的回复（最近一次派发结果）与更早轮保留的最终回复内容不同时才都展示，
+   用 divider 分割，最新的排在最上方 */
+const selOutcomeReply = computed(() => String(selResult.value?.outcome?.assistant_text || "").trim());
+const selOlderReply = computed(() => {
+  const last = String(sel.value?.last_reply || "").trim();
+  return last && last !== selOutcomeReply.value ? last : "";
+});
+
+/* 详情页 Agent 信息卡：模型 / 思考强度只读展示，不提供修改入口 */
+const selModelLabel = computed(() => {
+  const t = sel.value;
+  if (!t) return "";
+  return modelSelectOptions(t.agent).find((o) => o.value === (t.model || DEFAULT_OPT))?.label || "平台默认";
+});
+
+const selThoughtLabel = computed(() => {
+  const t = sel.value;
+  if (!t) return "";
+  return thoughtSelectOptions(t.agent).find((o) => o.value === (t.thought_level || DEFAULT_OPT))?.label || "平台默认";
+});
+
+const selAgentRows = computed(() => {
   const t = sel.value;
   if (!t) return [];
   const rows = [];
-  if (taskCategory(t)) rows.push({ k: "分类", v: taskCategory(t) });
-  rows.push({ k: "Agent", v: agentName(t.agent) });
-  if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
-  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守" });
-  if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
-  if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
-  if (t.note) rows.push({ k: "备注", v: t.note, md: true });
-  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  const tName = thoughtInfo(t.agent)?.name;
+  rows.push({ icon: "memory", k: "模型", v: selModelLabel.value });
+  rows.push({ icon: "psychology", k: tName ? `思考强度 · ${tName}` : "思考强度", v: selThoughtLabel.value });
+  if (taskCategory(t)) rows.push({ icon: "category", k: "分类", v: taskCategory(t) });
+  rows.push({ icon: "smart_toy", k: "Agent", v: agentName(t.agent) });
+  if (t.session_id) rows.push({ icon: "fingerprint", k: "Session", v: t.session_id, mono: true, long: true });
+  if (isUnattended(t.id)) rows.push({ icon: "shield", k: "权限", v: "无人值守" });
+  if (taskDuration(t) != null) rows.push({ icon: "timer", k: "耗时", v: fmtDuration(taskDuration(t)) });
+  if (t.archived) rows.push({ icon: "archive", k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
+  if (t.note) rows.push({ icon: "sticky_note_2", k: "备注", v: t.note, md: true, long: true });
+  rows.push({ icon: "update", k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
-const selWorkMeta = computed(() => {
+const selWorkRows = computed(() => {
   const t = sel.value;
   if (!t) return [];
   const rows = [];
-  if (t.changed_files?.length) rows.push({ k: "改动", v: `${t.changed_files.length} 个文件` });
+  if (t.changed_files?.length) rows.push({ icon: "description", k: "改动", v: `${t.changed_files.length} 个文件` });
   if (t.gate_result) {
     rows.push({
+      icon: "science",
       k: "测试门禁",
       v: `${t.gate_result.passed ? "通过" : "未通过"} · ${t.gate_result.note}`,
       title: t.gate_result.head ? `HEAD ${t.gate_result.head.slice(0, 10)}` : "",
     });
   }
-  if (t.created_at) rows.push({ k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
-  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  if (t.created_at) rows.push({ icon: "schedule", k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
+  rows.push({ icon: "update", k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
@@ -938,17 +975,6 @@ function thoughtOptions(id) {
   return thoughtInfo(id)?.options || [];
 }
 
-function setTaskThought(t, raw) {
-  const value = actualValue(raw);
-  const cfg = t.thought_config_id || thoughtInfo(t.agent)?.id || null;
-  saveTask({
-    ...t,
-    thought_level: value || null,
-    thought_config_id: value ? cfg : null,
-  });
-  rememberAgentPref(t.agent, { thought_level: value || null, thought_config_id: value ? cfg : null });
-}
-
 function defaultHint(id) {
   const a = agents.value.find((x) => x.id === id);
   return a?.model ? `（${a.model}）` : "";
@@ -1003,12 +1029,6 @@ function pickAgent(a) {
   editing.value.thoughtLevel = pref.thought_level || "";
   ensureModels(a.id);
   rememberChoices();
-}
-
-function setTaskModel(t, raw) {
-  const value = actualValue(raw);
-  saveTask({ ...t, model: value || null });
-  rememberAgentPref(t.agent, { model: value || null });
 }
 
 function setSectorMode(mode) {
@@ -1197,18 +1217,36 @@ function hasDraftContent(e) {
   );
 }
 
+/* 验收标准条目切分：有些 Agent 会把整段 Markdown 列表（- / * / 1. / 1、/ （1）/ 一、）
+   塞进一个返回项里，不能按返回项直接当一条；统一按行拆开并剥掉列表标记 */
+function splitAcceptanceLines(raw) {
+  const text = String(raw ?? "").replace(/\r\n?/g, "\n");
+  const items = [];
+  for (const line0 of text.split("\n")) {
+    let line = line0.trim();
+    if (!line || /^```/.test(line)) continue;
+    line = line
+      .replace(/^[-*•·—]+\s*/, "")
+      .replace(/^[（(]\d{1,2}[)）]\s*/, "")
+      .replace(/^\d{1,2}\s*[.、)）]\s*/, "")
+      .replace(/^[一二三四五六七八九十]+\s*[、.]\s*/, "")
+      .replace(/^["“'「]+/, "")
+      .replace(/["”'」]+$/, "")
+      .replace(/[,，]+$/, "")
+      .trim();
+    if (line) items.push(line);
+  }
+  return items;
+}
+
 function parseAcceptance(text, prev = []) {
   const prevMap = new Map((prev || []).map((a) => [a.text, a]));
-  return text
-    .split("\n")
-    .map((x) => x.trim())
-    .filter(Boolean)
-    .map((t) => {
-      const old = prevMap.get(t);
-      const item = { text: t, done: old?.done ?? false };
-      if (old?.note) item.note = old.note;
-      return item;
-    });
+  return splitAcceptanceLines(text).map((t) => {
+    const old = prevMap.get(t);
+    const item = { text: t, done: old?.done ?? false };
+    if (old?.note) item.note = old.note;
+    return item;
+  });
 }
 
 function draftTask(e) {
@@ -1337,9 +1375,8 @@ async function generateAcceptance(silent = false, target = null) {
       sectors: (e.sectorMode || "fixed") === "agent" ? [] : e.sectors || [],
       agent: e.agent || null,
     }, TASK_ACCEPTANCE_TIMEOUT_MS, "AI 生成验收标准超时，可切换到「手工填写」后重试");
-    const lines = (Array.isArray(items) ? items : [])
-      .map((x) => String(x || "").trim())
-      .filter(Boolean);
+    const lines = splitAcceptanceLines((Array.isArray(items) ? items : []).join("\n"))
+      .filter((t, i, arr) => arr.indexOf(t) === i);
     e.acceptanceText = lines.join("\n");
     if (!silent) showSnackbar("已由 AI 生成验收标准");
     return lines.length > 0;
@@ -3112,8 +3149,28 @@ onUnmounted(() => {
                   {{ t.label }}
                 </m3e-tab>
 
-                <!-- 概览：提示词 + Agent 信息 -->
+                <!-- 概览：Agent 信息（只读）+ 提示词 + 验收标准 -->
                 <m3e-tab-panel id="task-tab-overview" class="detail-panel scroll-y">
+                  <m3e-list variant="segmented">
+                    <m3e-list-item>
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                      Agent 信息
+                      <StatusChip v-if="taskCategory(sel)" slot="trailing" tone="neutral">
+                        {{ taskCategory(sel) }}
+                      </StatusChip>
+                    </m3e-list-item>
+                    <m3e-list-item v-for="m in selAgentRows" :key="m.k">
+                      <span slot="leading" class="material-symbols-rounded meta-ic" aria-hidden="true">{{ m.icon }}</span>
+                      {{ m.k }}
+                      <span v-if="!m.long" slot="trailing" class="meta-val" :class="{ mono: m.mono }"
+                        :title="m.title || undefined">{{ m.v }}</span>
+                      <MarkdownView v-if="m.long && m.md" slot="supporting-text" class="meta-val meta-sub"
+                        :source="m.v" inline :links="false" />
+                      <span v-else-if="m.long" slot="supporting-text" class="meta-val meta-sub" :class="{ mono: m.mono }">{{
+                        m.v }}</span>
+                    </m3e-list-item>
+                  </m3e-list>
+
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">subject</span>
@@ -3131,14 +3188,16 @@ onUnmounted(() => {
                       <span slot="trailing" class="tiny">
                         {{ sel.acceptance.filter((a) => a.done).length }}/{{ sel.acceptance.length }}
                       </span>
-                    </m3e-list-item>
-                    <m3e-list-item v-for="(a, i) in sel.acceptance" :key="i" class="acc-row"
-                      :class="{ done: a.done }" :title="a.note ? `AI 验证：${a.note}` : ''"
-                      @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
-                      <m3e-checkbox slot="leading" :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
-                        @change="toggleAcceptance(sel, i)"></m3e-checkbox>
-                      <MarkdownView class="atext" :source="a.text" inline :links="false" />
-                      <span v-if="a.note" slot="supporting-text" class="tiny acc-note">{{ a.note }}</span>
+                      <div slot="supporting-text" class="tab-block acc-block">
+                        <div v-for="(a, i) in sel.acceptance" :key="i" class="acc-line" :class="{ done: a.done }"
+                          :title="a.note ? `AI 验证：${a.note}` : ''"
+                          @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
+                          <m3e-checkbox :checked="a.done" :disabled="taskBusy(sel.id)" @click.stop
+                            @change="toggleAcceptance(sel, i)"></m3e-checkbox>
+                          <MarkdownView class="atext" :source="a.text" inline :links="false" />
+                          <span v-if="a.note" class="tiny acc-note">{{ a.note }}</span>
+                        </div>
+                      </div>
                     </m3e-list-item>
                   </m3e-list>
 
@@ -3184,40 +3243,6 @@ onUnmounted(() => {
                         :aria-label="statusOf(r.status).label" />
                       <span class="ref-title" :title="`${taskTitle(r)}${r.goal ? ' · ' + r.goal : ''}`">{{ refLabel(r) }}</span>
                       <span slot="trailing" class="mono tiny">#{{ r.id }}</span>
-                    </m3e-list-item>
-                  </m3e-list>
-
-                  <m3e-list variant="segmented">
-                    <m3e-list-item>
-                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
-                      Agent 信息
-                      <div slot="supporting-text" class="tab-block">
-                        <div class="two model-row">
-                          <FieldRow class="model-field" label="模型">
-                            <m3e-dropdown label="模型" hide-label :value="sel.model || DEFAULT_OPT" :disabled="taskBusy(sel.id) || sel.status === 'running' || sel.status === 'merged'
-                              " @change="setTaskModel(sel, $event.target.value)">
-                              <m3e-option v-for="o in modelSelectOptions(sel.agent)" :key="o.value" :value="o.value"
-                                :disabled="o.disabled">
-                                {{ o.label }}
-                              </m3e-option>
-                            </m3e-dropdown>
-                          </FieldRow>
-                          <FieldRow class="model-field"
-                            :label="`思考强度${thoughtInfo(sel.agent)?.name ? ` · ${thoughtInfo(sel.agent).name}` : ''}`">
-                            <m3e-dropdown label="思考强度" hide-label :value="sel.thought_level || DEFAULT_OPT" :disabled="taskBusy(sel.id) ||
-                              sel.status === 'running' ||
-                              sel.status === 'merged' ||
-                              !thoughtOptions(sel.agent).length
-                              " @change="setTaskThought(sel, $event.target.value)">
-                              <m3e-option v-for="o in thoughtSelectOptions(sel.agent)" :key="o.value" :value="o.value"
-                                :disabled="o.disabled">
-                                {{ o.label }}
-                              </m3e-option>
-                            </m3e-dropdown>
-                          </FieldRow>
-                        </div>
-                        <MetaList :items="selAgentMeta" label-width="72px" />
-                      </div>
                     </m3e-list-item>
                   </m3e-list>
                 </m3e-tab-panel>
@@ -3293,80 +3318,89 @@ onUnmounted(() => {
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">monitor_heart</span>
                       工作状态
-                      <div slot="supporting-text" class="tab-block">
-                        <div class="row status-row">
-                          <StatusChip plain class="status-pill" :tone="statusOf(sel.status).cls"
-                            :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
-                            :aria-label="statusOf(sel.status).label" />
-                          <span class="tiny">
-                            {{
-                              sel.status === "running"
-                                ? "Agent 正在执行"
-                                : sel.updated_at
-                                  ? `最后更新 ${ago(sel.updated_at)}`
-                                  : ""
-                            }}
-                          </span>
-                        </div>
-                        <div v-if="sel.branch || sel.worktree" class="task-branch-list"
-                          role="group" aria-label="分支与工作区">
-                          <div v-if="sel.branch" class="task-branch-item">
-                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">call_split</span>
-                            <span class="mono task-branch-name" :title="sel.branch">{{ sel.branch }}</span>
-                            <span class="task-branch-label">分支</span>
-                          </div>
-                          <div v-if="sel.worktree" class="task-branch-item">
-                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">folder_open</span>
-                            <span class="mono task-branch-name" :title="sel.worktree">{{ sel.worktree }}</span>
-                            <span class="task-branch-label">Worktree</span>
-                          </div>
-                          <button v-if="sel.branch" type="button" class="task-branch-item task-branch-action"
-                            @click="go('branches')">
-                            <span class="material-symbols-rounded task-branch-ic" aria-hidden="true">alt_route</span>
-                            <span class="task-branch-action-text">在分支页查看</span>
-                            <span class="material-symbols-rounded task-branch-go" aria-hidden="true">arrow_forward</span>
-                          </button>
-                        </div>
-                        <MetaList :items="selWorkMeta" label-width="72px" />
+                      <StatusChip slot="trailing" plain class="status-pill" :tone="statusOf(sel.status).cls"
+                        :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
+                        :aria-label="statusOf(sel.status).label" />
+                      <span slot="supporting-text" class="tiny">
+                        {{
+                          sel.status === "running"
+                            ? "Agent 正在执行"
+                            : sel.updated_at
+                              ? `最后更新 ${ago(sel.updated_at)}`
+                              : ""
+                        }}
+                      </span>
+                    </m3e-list-item>
 
-                        <Transition name="expand">
-                          <div v-if="(isDispatching(sel.id) || sel.status === 'running') && selLive" class="live">
-                            <div class="row live-head">
-                              <span class="dot pulse" aria-hidden="true"></span>
-                              <span class="grow">{{ selLiveStatus }}</span>
-                              <span class="tiny">{{ agentName(sel.agent) }}</span>
-                              <span class="mono tiny">{{ selLiveElapsed }}</span>
-                            </div>
-                            <div v-if="selLive.asking" class="live-asking">
-                              <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
-                              <span class="grow">{{ selLive.asking }}</span>
-                            </div>
-                            <div v-if="selLive.thought" class="live-box live-box-thought">
-                              <MarkdownView class="live-thought" :source="selLive.thought" streaming />
-                            </div>
-                            <div v-if="selLive.reply" class="live-box live-box-reply">
-                              <MarkdownView class="live-reply" :source="selLive.reply" streaming />
-                            </div>
-                            <div v-if="selLive.interjects?.length" class="live-list">
-                              <div v-for="(x, i) in selLive.interjects" :key="`ij-${i}`" class="live-row">
+                    <m3e-list-item v-if="sel.branch" class="branch-nav-item" @click="go('branches')">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">call_split</span>
+                      <span class="branch-line mono" :title="sel.branch">{{ sel.branch }}</span>
+                      <span slot="supporting-text" class="tiny">分支 · 点击在分支页查看</span>
+                      <span slot="trailing" class="material-symbols-rounded meta-ic" aria-hidden="true">arrow_forward</span>
+                    </m3e-list-item>
+                    <m3e-list-item v-if="sel.worktree">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>
+                      <span class="branch-line mono" :title="sel.worktree">{{ sel.worktree }}</span>
+                      <span slot="supporting-text" class="tiny">Worktree</span>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-for="m in selWorkRows" :key="m.k">
+                      <span slot="leading" class="material-symbols-rounded meta-ic" aria-hidden="true">{{ m.icon }}</span>
+                      {{ m.k }}
+                      <span slot="trailing" class="meta-val" :title="m.title || undefined">{{ m.v }}</span>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-if="isDispatching(sel.id) || sel.status === 'running'">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">radar</span>
+                      实时动态
+                      <div slot="supporting-text" class="tab-block live-block">
+                        <template v-if="selLive">
+                          <div class="row live-head">
+                            <span class="dot pulse" aria-hidden="true"></span>
+                            <span class="grow">{{ selLiveStatus }}</span>
+                            <span class="tiny">{{ agentName(sel.agent) }}</span>
+                            <span class="mono tiny">{{ selLiveElapsed }}</span>
+                          </div>
+                          <div v-if="selLive.asking" class="live-asking">
+                            <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
+                            <span class="grow">{{ selLive.asking }}</span>
+                          </div>
+                          <div v-if="selLive.thought" class="live-box live-box-thought">
+                            <MarkdownView class="live-thought" :source="selLive.thought" streaming />
+                          </div>
+                          <!-- 不同轮回答用 divider 分割，最新一轮在最上方 -->
+                          <div v-if="selLiveReplySegsDesc.length" class="live-box live-box-reply">
+                            <template v-for="(seg, i) in selLiveReplySegsDesc" :key="`rseg-${i}`">
+                              <m3e-divider v-if="i > 0" class="reply-divider"></m3e-divider>
+                              <MarkdownView class="live-reply" :source="seg" streaming />
+                            </template>
+                          </div>
+                          <div v-if="selLiveInterjectsDesc.length" class="live-list">
+                            <template v-for="(x, i) in selLiveInterjectsDesc" :key="`ij-${i}`">
+                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
+                              <div class="live-row">
                                 <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
                                 <MarkdownView class="live-text" :source="x.text" inline />
                                 <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
                               </div>
-                            </div>
-                            <div v-if="selLive.events.length" class="live-list">
-                              <div v-for="(e, i) in selLive.events" :key="i" class="live-row">
+                            </template>
+                          </div>
+                          <div v-if="selLiveEventsDesc.length" class="live-list">
+                            <template v-for="(e, i) in selLiveEventsDesc" :key="e.id || `${e.ts}-${i}`">
+                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
+                              <div class="live-row">
                                 <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
                                 </StatusChip>
                                 <span class="live-text" :title="e.text">{{ e.text }}</span>
                                 <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
                               </div>
-                            </div>
-                            <p v-else-if="!selLive.reply && !selLive.thought && !selLive.interjects?.length"
-                              class="quiet">
-                              暂无事件</p>
+                            </template>
                           </div>
-                        </Transition>
+                          <p v-else-if="!selLive.reply && !selLive.thought && !selLiveInterjectsDesc.length"
+                            class="quiet">
+                            暂无事件</p>
+                        </template>
+                        <p v-else class="quiet">暂无事件</p>
                         <div v-if="sel.status === 'running'" class="interject">
                           <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
                             spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
@@ -3384,7 +3418,7 @@ onUnmounted(() => {
                   </m3e-list>
                 </m3e-tab-panel>
 
-                <!-- 回复：最终回复 -->
+                <!-- 回复：按轮次从新到旧 -->
                 <m3e-tab-panel v-if="hasReply" id="task-tab-reply" class="detail-panel scroll-y">
                   <div v-if="sel.status === 'review'" class="followup-hint">
                     <span class="material-symbols-rounded" aria-hidden="true">quickreply</span>
@@ -3403,20 +3437,56 @@ onUnmounted(() => {
                       带补充说明重新派发
                     </m3e-button>
                   </div>
+                  <!-- 回复：最新一轮在最上方，不同轮回答用 divider 分割 -->
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
-                      最终回复
+                      回复
                       <m3e-icon-button v-if="sel.last_reply" slot="trailing" variant="standard" size="extra-small"
                         aria-label="复制" @click="copyReply(sel)">
                         <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                       </m3e-icon-button>
                       <div slot="supporting-text" class="tab-block">
-                        <MarkdownView v-if="sel.last_reply" class="answer big" :source="sel.last_reply" />
-                        <p v-else class="quiet">
-                          {{ sel.status === "running" ? "执行中" : "暂无回复" }}
-                        </p>
-                        <p v-if="sel.last_error" class="err" style="margin: 0">{{ sel.last_error }}</p>
+                        <template v-if="selResult">
+                          <div class="row">
+                            <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
+                              :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
+                              :aria-label="stopMeta(selResult.outcome).label" />
+                            <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
+                            <span class="grow"></span>
+                            <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
+                          </div>
+                          <p v-if="selResult.outcome.error" class="err" style="margin: 0">
+                            {{ selResult.outcome.error }}
+                          </p>
+                          <MarkdownView v-if="selOutcomeReply" class="answer big"
+                            :source="selResult.outcome.assistant_text" />
+                          <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
+                          <div v-if="selResult.outcome.perms?.length" class="verdicts">
+                            <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
+                              <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
+                                :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
+                                :aria-label="decisionMeta(p.decision).label" />
+                              <span class="vtext">
+                                {{ p.tool || p.kind }}
+                                <span class="muted">{{ p.title || p.command || "" }}</span>
+                              </span>
+                              <span class="tiny vreason">{{ p.reason }}</span>
+                            </div>
+                          </div>
+                          <template v-if="selOlderReply">
+                            <m3e-divider class="reply-divider"></m3e-divider>
+                            <MarkdownView class="answer" :source="selOlderReply" />
+                          </template>
+                        </template>
+                        <template v-else>
+                          <MarkdownView v-if="sel.last_reply" class="answer big" :source="sel.last_reply" />
+                          <p v-else class="quiet">
+                            {{ sel.status === "running" ? "执行中" : "暂无回复" }}
+                          </p>
+                        </template>
+                        <p v-if="sel.last_error && !(selResult && selResult.outcome.error)" class="err"
+                          style="margin: 0">{{ sel.last_error }}</p>
                       </div>
                     </m3e-list-item>
                   </m3e-list>
@@ -3435,42 +3505,6 @@ onUnmounted(() => {
                           </span>
                         </div>
                         <p v-else class="quiet">无改动</p>
-                      </div>
-                    </m3e-list-item>
-                  </m3e-list>
-
-                  <!-- 最近一次派发结果 -->
-                  <m3e-list v-if="selResult" variant="segmented">
-                    <m3e-list-item>
-                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">history</span>
-                      最近一次派发结果
-                      <div slot="supporting-text" class="tab-block result">
-                        <div class="row">
-                          <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
-                            :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
-                            :aria-label="stopMeta(selResult.outcome).label" />
-                          <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
-                          <span class="grow"></span>
-                          <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
-                        </div>
-                        <p v-if="selResult.outcome.error" class="err" style="margin: 0">
-                          {{ selResult.outcome.error }}
-                        </p>
-                        <MarkdownView v-if="selResult.outcome.assistant_text" class="answer"
-                          :source="selResult.outcome.assistant_text" />
-                        <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
-                        <div v-if="selResult.outcome.perms?.length" class="verdicts">
-                          <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
-                            <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
-                              :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
-                              :aria-label="decisionMeta(p.decision).label" />
-                            <span class="vtext">
-                              {{ p.tool || p.kind }}
-                              <span class="muted">{{ p.title || p.command || "" }}</span>
-                            </span>
-                            <span class="tiny vreason">{{ p.reason }}</span>
-                          </div>
-                        </div>
                       </div>
                     </m3e-list-item>
                   </m3e-list>
@@ -3657,17 +3691,9 @@ onUnmounted(() => {
   margin-top: 12px;
 }
 
-/* 派发中的实时面板 */
-.live {
-  display: flex;
-  flex-direction: column;
+/* 派发中的实时面板（嵌在「实时动态」list-item 的 supporting-text 里） */
+.live-block {
   gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: var(--r-md);
-  background: var(--well);
 }
 
 .live-head {
@@ -3729,7 +3755,7 @@ onUnmounted(() => {
 .live-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   flex: none;
   min-width: 0;
   max-height: 220px;
@@ -3737,6 +3763,11 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
+}
+
+/* 过程消息行间分隔线 */
+.live-row-divider {
+  margin: 3px 0;
 }
 
 .live-row {
@@ -3777,14 +3808,6 @@ onUnmounted(() => {
   flex: none;
 }
 
-.model-row {
-  margin: 0 0 10px;
-}
-
-.model-row .model-field {
-  margin: 0;
-}
-
 /* 操作行在窄宽下换行，避免按钮挤压 */
 .action-row {
   flex-wrap: wrap;
@@ -3809,10 +3832,6 @@ onUnmounted(() => {
   min-width: 0;
 }
 
-.status-row {
-  gap: 8px;
-}
-
 /* 状态徽标：无底色、图标+文字，按内容自适应宽度；仅图标时仍由 min-width 保持 24px 占位对齐 */
 .status-pill {
   justify-content: center;
@@ -3820,68 +3839,38 @@ onUnmounted(() => {
   padding: 0;
 }
 
-/* 任务详情：分支与 worktree 在 supporting-text 插槽内用普通行展示 */
-.task-branch-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.task-branch-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px 12px;
-  border: none;
-  border-radius: var(--r-sm);
-  background: var(--well);
-  color: var(--on-surface);
-  font-size: 13px;
-  line-height: 20px;
-  text-align: left;
-}
-
-.task-branch-action {
-  cursor: pointer;
-  transition: background var(--dur-effects) var(--ease-effects);
-}
-
-.task-branch-action:hover {
-  background: var(--surface-container-high);
-}
-
-.task-branch-ic {
+/* 详情页 list-item 化的信息行：行首小图标 + 标签 + 右对齐值 */
+.meta-ic {
   flex: none;
   font-size: 18px;
   color: var(--on-surface-variant);
 }
 
-.task-branch-name {
+.meta-val {
+  max-width: 100%;
+  word-break: break-all;
+  text-align: right;
+  color: var(--on-surface);
+  user-select: text;
+}
+
+.meta-sub {
+  text-align: left;
+  line-height: 18px;
+}
+
+.branch-nav-item {
+  cursor: pointer;
+}
+
+.branch-line {
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.task-branch-label {
-  flex: none;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.task-branch-action-text {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.task-branch-go {
-  flex: none;
-  font-size: 18px;
-  color: var(--on-surface-variant);
+  font-size: 13px;
+  line-height: 20px;
 }
 
 .proposal-actions {
@@ -3895,12 +3884,6 @@ onUnmounted(() => {
   overflow-y: auto;
   color: var(--on-surface-variant);
   user-select: text;
-}
-
-.two {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
 }
 
 /* 新建任务弹窗：板块按文件夹分组，组内 chip 正常横向换行 */
@@ -3982,12 +3965,6 @@ onUnmounted(() => {
 .kb-cand-actions {
   flex-wrap: wrap;
   gap: 6px;
-}
-
-@media (max-width: 780px) {
-  .two {
-    grid-template-columns: 1fr;
-  }
 }
 
 .ttl {
@@ -4075,18 +4052,28 @@ onUnmounted(() => {
   user-select: text;
 }
 
-.acc {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+/* 验收标准：所有验证项集中在一个 list-item 里，逐行勾选 */
+.acc-block {
+  gap: 2px;
 }
 
-.acc-row {
+.acc-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
   cursor: pointer;
 }
 
-.acc-row m3e-checkbox {
+.acc-line:hover {
+  background: var(--surface-container-high);
+}
+
+.acc-line m3e-checkbox {
   pointer-events: auto;
+  flex: none;
 }
 
 .box {
@@ -4124,11 +4111,20 @@ onUnmounted(() => {
 
 .atext {
   transition: color 180ms var(--ease-effects);
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.acc-row.done .atext {
+.acc-line.done .atext {
   color: var(--on-surface-variant);
   text-decoration: line-through;
+}
+
+.acc-note {
+  flex: 1 1 100%;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
 }
 
 .acc-check {
@@ -4155,17 +4151,16 @@ onUnmounted(() => {
   flex: none;
 }
 
-.result {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .sid {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: text;
+}
+
+/* 回复区分轮分割线 */
+.reply-divider {
+  margin: 4px 0;
 }
 
 .answer {
