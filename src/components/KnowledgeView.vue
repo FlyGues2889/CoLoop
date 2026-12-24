@@ -764,28 +764,15 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
 .kb-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-segment-gap: 6px;
   --m3e-segmented-list-item-container-color: var(--surface-container-low);
   --m3e-list-item-selected-container-color: var(--secondary-container);
   --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 12px;
-  --m3e-list-item-one-line-top-space: 10px;
-  --m3e-list-item-one-line-bottom-space: 10px;
-  --m3e-list-item-two-line-top-space: 10px;
-  --m3e-list-item-two-line-bottom-space: 10px;
-  --m3e-list-item-three-line-top-space: 10px;
-  --m3e-list-item-three-line-bottom-space: 10px;
-  --m3e-list-item-one-line-height: 0px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-three-line-height: 0px;
   --m3e-list-item-font-size: 14px;
   --m3e-list-item-line-height: 20px;
   --m3e-list-item-font-weight: 400;
   --m3e-list-item-tracking: normal;
-  --m3e-list-item-between-space: 10px;
 }
 
 .kb-item {

@@ -1611,17 +1611,8 @@ function staleHint() {
 .branches {
   display: flex;
   flex-direction: column;
-  gap: 2px;
   overflow: visible;
-  --m3e-segmented-list-segment-gap: 2px;
   --m3e-segmented-list-item-container-color: transparent;
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 12px;
-  --m3e-list-item-one-line-height: 40px;
-  --m3e-list-item-two-line-top-space: 8px;
-  --m3e-list-item-two-line-bottom-space: 8px;
-  --m3e-list-item-two-line-height: 0px;
-  --m3e-list-item-between-space: 10px;
 }
 
 .brow {
