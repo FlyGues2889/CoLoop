@@ -4,7 +4,7 @@ use agent_client_protocol::v1::schema::{
     EnvVariable, HttpHeader, McpServer, McpServerHttp, McpServerSse, McpServerStdio,
     NewSessionRequest,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -17,11 +17,95 @@ const AGENT_OPENCODE: &str = "OpenCode";
 const AGENT_WORKBUDDY: &str = "WorkBuddy";
 const AGENT_DSH: &str = "DSH";
 const AGENT_DOUBAO: &str = "豆包";
+const AGENT_CLAUDE: &str = "Claude Code";
+const AGENT_CODEX: &str = "Codex";
+const AGENT_GEMINI: &str = "Gemini";
+
+const ID_OPENCODE: &str = "opencode";
+const ID_WORKBUDDY: &str = "workbuddy";
+const ID_DSH: &str = "dsh";
+const ID_DOUBAO: &str = "doubao";
+const ID_CLAUDE: &str = "claude";
+const ID_CODEX: &str = "codex";
+const ID_GEMINI: &str = "gemini";
+
+#[derive(Debug, Clone, Copy)]
+struct PlatformDef {
+    id: &'static str,
+    name: &'static str,
+}
+
+const PLATFORM_DEFS: &[PlatformDef] = &[
+    PlatformDef { id: ID_OPENCODE, name: AGENT_OPENCODE },
+    PlatformDef { id: ID_WORKBUDDY, name: AGENT_WORKBUDDY },
+    PlatformDef { id: ID_DSH, name: AGENT_DSH },
+    PlatformDef { id: ID_DOUBAO, name: AGENT_DOUBAO },
+    PlatformDef { id: ID_CLAUDE, name: AGENT_CLAUDE },
+    PlatformDef { id: ID_CODEX, name: AGENT_CODEX },
+    PlatformDef { id: ID_GEMINI, name: AGENT_GEMINI },
+];
+
+fn platform_name(id: &str) -> &'static str {
+    PLATFORM_DEFS
+        .iter()
+        .find(|p| p.id == id)
+        .map(|p| p.name)
+        .unwrap_or("未知平台")
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PlatformSource {
+    pub platform_id: String,
+    pub platform_name: String,
+    /// 该平台上的配置或 Skill 目录位置（不含 env / header 等凭据）
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PlatformInfo {
+    pub id: String,
+    pub name: String,
+    /// 本机是否探测到该 Agent 平台（配置目录、配置文件或 Skill 目录存在）
+    pub available: bool,
+    /// 探测到的配置位置
+    pub paths: Vec<String>,
+    pub mcp_count: usize,
+    pub skill_count: usize,
+    pub warning_count: usize,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SharedMcp {
+    pub name: String,
+    pub transport: String,
+    /// 提供该 MCP 的平台显示名（与 sources 对应）
+    pub platforms: Vec<String>,
+    pub sources: Vec<PlatformSource>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SharedSkill {
+    pub name: String,
+    /// 提供该 Skill 的平台显示名（与 sources 对应）
+    pub platforms: Vec<String>,
+    pub sources: Vec<PlatformSource>,
+}
+
+/// 知识库「共享 MCP / Skill」数据：全部来自本机探测，前端不做硬编码。
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct SharedIntegrations {
+    pub platforms: Vec<PlatformInfo>,
+    pub mcps: Vec<SharedMcp>,
+    pub skills: Vec<SharedSkill>,
+    pub warnings: Vec<String>,
+    pub scanned_at: i64,
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct SkillInfo {
     pub name: String,
     pub agents: Vec<String>,
+    pub sources: Vec<PlatformSource>,
     pub dir: PathBuf,
 }
 
@@ -30,12 +114,14 @@ pub struct McpInfo {
     pub name: String,
     pub transport: String,
     pub agents: Vec<String>,
+    pub sources: Vec<PlatformSource>,
     pub from_machine: bool,
     pub from_extra: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct MachineScan {
+    pub platforms: Vec<PlatformInfo>,
     pub skills: Vec<SkillInfo>,
     pub mcps: Vec<McpInfo>,
     pub warnings: Vec<String>,
@@ -133,7 +219,7 @@ pub fn load_project_config(root: &Path) -> Result<Option<ProjectIntegrations>, S
     Ok(Some(cfg))
 }
 
-/// 扫描本机四家 Agent 的 MCP / Skill 配置（只取元信息，不保留 env / header）。
+/// 扫描本机所有已知 Agent 平台的 MCP / Skill 配置（只取元信息，不保留 env / header）。
 pub fn detect_machine() -> MachineScan {
     let (scan, _raw) = scan_machine(&default_home(), &default_local_app_data());
     for w in &scan.warnings {
@@ -146,21 +232,96 @@ pub fn detect_machine_in(home: &Path, local_app_data: &Path) -> MachineScan {
     scan_machine(home, local_app_data).0
 }
 
+/// 汇总所有 Agent 平台的共享 MCP / Skill 列表（用于知识库页面展示）。
+pub fn detect_shared() -> SharedIntegrations {
+    let (scan, _raw) = scan_machine(&default_home(), &default_local_app_data());
+    for w in &scan.warnings {
+        eprintln!("[integrations] 警告：{w}");
+    }
+    shared_from_scan(&scan, chrono::Utc::now().timestamp())
+}
+
+pub fn detect_shared_in(home: &Path, local_app_data: &Path) -> SharedIntegrations {
+    let (scan, _raw) = scan_machine(home, local_app_data);
+    shared_from_scan(&scan, chrono::Utc::now().timestamp())
+}
+
+pub fn shared_from_scan(scan: &MachineScan, scanned_at: i64) -> SharedIntegrations {
+    SharedIntegrations {
+        platforms: scan.platforms.clone(),
+        mcps: scan
+            .mcps
+            .iter()
+            .map(|m| SharedMcp {
+                name: m.name.clone(),
+                transport: m.transport.clone(),
+                platforms: m.sources.iter().map(|s| s.platform_name.clone()).collect(),
+                sources: m.sources.clone(),
+            })
+            .collect(),
+        skills: scan
+            .skills
+            .iter()
+            .map(|s| SharedSkill {
+                name: s.name.clone(),
+                platforms: s.sources.iter().map(|s| s.platform_name.clone()).collect(),
+                sources: s.sources.clone(),
+            })
+            .collect(),
+        warnings: scan.warnings.clone(),
+        scanned_at,
+    }
+}
+
 fn push_agent(agents: &mut Vec<String>, agent: &str) {
     if !agents.iter().any(|a| a == agent) {
         agents.push(agent.to_string());
     }
 }
 
+fn push_source(sources: &mut Vec<PlatformSource>, source: &PlatformSource) {
+    if !sources.iter().any(|s| s.platform_id == source.platform_id) {
+        sources.push(source.clone());
+    }
+}
+
 struct Accumulator {
+    platforms: BTreeMap<String, PlatformInfo>,
     skills: BTreeMap<String, SkillInfo>,
     mcps: BTreeMap<String, McpInfo>,
     raw: BTreeMap<String, RawMcp>,
     warnings: Vec<String>,
 }
 
+fn register_platform(acc: &mut Accumulator, platform_id: &str, evidence: &[PathBuf]) {
+    let existing: Vec<String> = evidence
+        .iter()
+        .filter(|p| p.exists())
+        .map(|p| p.to_string_lossy().to_string())
+        .collect();
+    let available = !existing.is_empty();
+    acc.platforms
+        .entry(platform_id.to_string())
+        .and_modify(|info| {
+            info.available = info.available || available;
+            for path in &existing {
+                if !info.paths.contains(path) {
+                    info.paths.push(path.clone());
+                }
+            }
+        })
+        .or_insert_with(|| PlatformInfo {
+            id: platform_id.to_string(),
+            name: platform_name(platform_id).to_string(),
+            available,
+            paths: existing,
+            ..Default::default()
+        });
+}
+
 fn scan_machine(home: &Path, local_app_data: &Path) -> (MachineScan, BTreeMap<String, RawMcp>) {
     let mut acc = Accumulator {
+        platforms: BTreeMap::new(),
         skills: BTreeMap::new(),
         mcps: BTreeMap::new(),
         raw: BTreeMap::new(),
@@ -168,40 +329,47 @@ fn scan_machine(home: &Path, local_app_data: &Path) -> (MachineScan, BTreeMap<St
     };
 
     // OpenCode
-    let opencode_cfg = home.join(".config").join("opencode").join("opencode.json");
-    merge_mcp_source(
+    let opencode_dir = home.join(".config").join("opencode");
+    let opencode_cfg = opencode_dir.join("opencode.json");
+    let opencode_skills = opencode_dir.join("skills");
+    register_platform(
         &mut acc,
-        AGENT_OPENCODE,
-        parse_opencode(&opencode_cfg),
-        &opencode_cfg,
+        ID_OPENCODE,
+        &[opencode_dir.clone(), opencode_cfg.clone(), opencode_skills.clone()],
     );
-    scan_skill_dir(
-        &mut acc,
-        AGENT_OPENCODE,
-        &home.join(".config").join("opencode").join("skills"),
-    );
+    merge_mcp_source(&mut acc, ID_OPENCODE, parse_opencode(&opencode_cfg), &opencode_cfg);
+    scan_skill_dir(&mut acc, ID_OPENCODE, &opencode_skills);
 
     // WorkBuddy
-    let workbuddy_cfg = home.join(".workbuddy").join("mcp.json");
-    merge_mcp_source(
+    let workbuddy_dir = home.join(".workbuddy");
+    let workbuddy_cfg = workbuddy_dir.join("mcp.json");
+    let workbuddy_skills = workbuddy_dir.join("skills");
+    register_platform(
         &mut acc,
-        AGENT_WORKBUDDY,
-        parse_workbuddy(&workbuddy_cfg),
-        &workbuddy_cfg,
+        ID_WORKBUDDY,
+        &[workbuddy_dir.clone(), workbuddy_cfg.clone(), workbuddy_skills.clone()],
     );
-    scan_skill_dir(&mut acc, AGENT_WORKBUDDY, &home.join(".workbuddy").join("skills"));
+    merge_mcp_source(&mut acc, ID_WORKBUDDY, parse_workbuddy(&workbuddy_cfg), &workbuddy_cfg);
+    scan_skill_dir(&mut acc, ID_WORKBUDDY, &workbuddy_skills);
 
     // DSH
-    let dsh_cfg = home
-        .join(".dsh")
+    let dsh_dir = home.join(".dsh");
+    let dsh_cfg = dsh_dir
         .join("profiles")
         .join("desktop")
         .join("cordis.patch.yml");
-    merge_mcp_source(&mut acc, AGENT_DSH, parse_dsh(&dsh_cfg), &dsh_cfg);
-    scan_skill_dir(&mut acc, AGENT_DSH, &home.join(".dsh").join("skills"));
+    let dsh_skills = dsh_dir.join("skills");
+    register_platform(
+        &mut acc,
+        ID_DSH,
+        &[dsh_dir.clone(), dsh_cfg.clone(), dsh_skills.clone()],
+    );
+    merge_mcp_source(&mut acc, ID_DSH, parse_dsh(&dsh_cfg), &dsh_cfg);
+    scan_skill_dir(&mut acc, ID_DSH, &dsh_skills);
 
     // 豆包：只扫描用户级 Skill，不列平台内置 Skill
     let agent_mode = local_app_data.join("doubao_cli").join("agent_mode");
+    register_platform(&mut acc, ID_DOUBAO, &[agent_mode.clone()]);
     if let Ok(entries) = std::fs::read_dir(&agent_mode) {
         let mut dirs: Vec<PathBuf> = entries
             .flatten()
@@ -212,13 +380,74 @@ fn scan_machine(home: &Path, local_app_data: &Path) -> (MachineScan, BTreeMap<St
         for dir in dirs {
             scan_skill_dir(
                 &mut acc,
-                AGENT_DOUBAO,
+                ID_DOUBAO,
                 &dir.join("workspace").join(".user_skills"),
             );
         }
     }
 
+    // Claude Code
+    let claude_dir = home.join(".claude");
+    let claude_json = home.join(".claude.json");
+    let claude_skills = claude_dir.join("skills");
+    register_platform(
+        &mut acc,
+        ID_CLAUDE,
+        &[claude_dir.clone(), claude_json.clone(), claude_skills.clone()],
+    );
+    merge_mcp_source(&mut acc, ID_CLAUDE, parse_claude(&claude_json), &claude_json);
+    scan_skill_dir(&mut acc, ID_CLAUDE, &claude_skills);
+
+    // Codex
+    let codex_dir = home.join(".codex");
+    let codex_cfg = codex_dir.join("config.toml");
+    let codex_skills = codex_dir.join("skills");
+    register_platform(
+        &mut acc,
+        ID_CODEX,
+        &[codex_dir.clone(), codex_cfg.clone(), codex_skills.clone()],
+    );
+    merge_mcp_source(&mut acc, ID_CODEX, parse_codex(&codex_cfg), &codex_cfg);
+    scan_skill_dir(&mut acc, ID_CODEX, &codex_skills);
+
+    // Gemini
+    let gemini_dir = home.join(".gemini");
+    let gemini_cfg = gemini_dir.join("config").join("mcp_config.json");
+    let gemini_settings = gemini_dir.join("settings.json");
+    let gemini_skills = gemini_dir.join("skills");
+    register_platform(
+        &mut acc,
+        ID_GEMINI,
+        &[
+            gemini_dir.clone(),
+            gemini_cfg.clone(),
+            gemini_settings.clone(),
+            gemini_skills.clone(),
+        ],
+    );
+    merge_mcp_source(&mut acc, ID_GEMINI, parse_gemini(&gemini_cfg), &gemini_cfg);
+    merge_mcp_source(
+        &mut acc,
+        ID_GEMINI,
+        parse_gemini(&gemini_settings),
+        &gemini_settings,
+    );
+    scan_skill_dir(&mut acc, ID_GEMINI, &gemini_skills);
+
+    let platforms: Vec<PlatformInfo> = PLATFORM_DEFS
+        .iter()
+        .map(|def| {
+            acc.platforms.remove(def.id).unwrap_or_else(|| PlatformInfo {
+                id: def.id.to_string(),
+                name: def.name.to_string(),
+                available: false,
+                ..Default::default()
+            })
+        })
+        .collect();
+
     let scan = MachineScan {
+        platforms,
         skills: acc.skills.into_values().collect(),
         mcps: acc.mcps.into_values().collect(),
         warnings: acc.warnings,
@@ -228,35 +457,53 @@ fn scan_machine(home: &Path, local_app_data: &Path) -> (MachineScan, BTreeMap<St
 
 fn merge_mcp_source(
     acc: &mut Accumulator,
-    agent: &str,
+    platform_id: &str,
     parsed: Result<BTreeMap<String, RawMcp>, String>,
     path: &Path,
 ) {
+    let platform = platform_name(platform_id);
     match parsed {
         Ok(map) => {
+            let count = map.len();
+            if let Some(info) = acc.platforms.get_mut(platform_id) {
+                info.mcp_count += count;
+            }
+            let source = PlatformSource {
+                platform_id: platform_id.to_string(),
+                platform_name: platform.to_string(),
+                path: path.to_string_lossy().to_string(),
+            };
             for (name, raw) in map {
                 let transport = raw.normalized_transport();
                 acc.mcps
                     .entry(name.clone())
                     .and_modify(|m| {
-                        push_agent(&mut m.agents, agent);
+                        push_agent(&mut m.agents, platform);
+                        push_source(&mut m.sources, &source);
                         m.from_machine = true;
                     })
                     .or_insert_with(|| McpInfo {
                         name: name.clone(),
                         transport: transport.clone(),
-                        agents: vec![agent.to_string()],
+                        agents: vec![platform.to_string()],
+                        sources: vec![source.clone()],
                         from_machine: true,
                         from_extra: false,
                     });
                 acc.raw.entry(name).or_insert(raw);
             }
         }
-        Err(e) => acc.warnings.push(format!("{}：{e}", path.display())),
+        Err(e) => {
+            if let Some(info) = acc.platforms.get_mut(platform_id) {
+                info.warning_count += 1;
+            }
+            acc.warnings.push(format!("{}：{e}", path.display()));
+        }
     }
 }
 
-fn scan_skill_dir(acc: &mut Accumulator, agent: &str, dir: &Path) {
+fn scan_skill_dir(acc: &mut Accumulator, platform_id: &str, dir: &Path) {
+    let platform = platform_name(platform_id);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -276,12 +523,24 @@ fn scan_skill_dir(acc: &mut Accumulator, agent: &str, dir: &Path) {
         .collect();
     names.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, p) in names {
+        if let Some(info) = acc.platforms.get_mut(platform_id) {
+            info.skill_count += 1;
+        }
+        let source = PlatformSource {
+            platform_id: platform_id.to_string(),
+            platform_name: platform.to_string(),
+            path: p.to_string_lossy().to_string(),
+        };
         acc.skills
             .entry(name.clone())
-            .and_modify(|s| push_agent(&mut s.agents, agent))
+            .and_modify(|s| {
+                push_agent(&mut s.agents, platform);
+                push_source(&mut s.sources, &source);
+            })
             .or_insert_with(|| SkillInfo {
                 name,
-                agents: vec![agent.to_string()],
+                agents: vec![platform.to_string()],
+                sources: vec![source.clone()],
                 dir: p,
             });
     }
@@ -341,7 +600,12 @@ fn raw_from_json(val: &Value, opencode: bool) -> RawMcp {
         raw.args
             .extend(args.iter().filter_map(|v| v.as_str().map(str::to_string)));
     }
-    if let Some(url) = val.get("url").and_then(|v| v.as_str()) {
+    if let Some(url) = val
+        .get("url")
+        .or_else(|| val.get("httpUrl"))
+        .or_else(|| val.get("serverUrl"))
+        .and_then(|v| v.as_str())
+    {
         raw.url = Some(url.to_string());
     }
     let env_key = if opencode { "environment" } else { "env" };
@@ -369,6 +633,239 @@ fn json_scalar(v: &Value) -> Option<String> {
         Value::Bool(b) => Some(b.to_string()),
         _ => None,
     }
+}
+
+// ---------------- Claude / Codex / Gemini 配置解析 ----------------
+
+fn parse_claude(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("读取失败：{e}"))?;
+    if text.trim().is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let root: Value = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    let Some(servers) = root.get("mcpServers") else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(servers) = servers.as_object() else {
+        return Err("mcpServers 不是对象".to_string());
+    };
+    let mut out = BTreeMap::new();
+    for (name, val) in servers {
+        out.insert(name.clone(), raw_from_json(val, false));
+    }
+    Ok(out)
+}
+
+fn parse_gemini(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("读取失败：{e}"))?;
+    if text.trim().is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let root: Value = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{e}"))?;
+    let servers = root
+        .get("mcpServers")
+        .or_else(|| root.get("mcp").and_then(|m| m.get("servers")));
+    let Some(servers) = servers else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(servers) = servers.as_object() else {
+        return Err("mcpServers 不是对象".to_string());
+    };
+    let mut out = BTreeMap::new();
+    for (name, val) in servers {
+        out.insert(name.clone(), raw_from_json(val, false));
+    }
+    Ok(out)
+}
+
+fn unquote_toml_key(s: &str) -> String {
+    let s = s.trim();
+    if s.len() >= 2
+        && ((s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')))
+    {
+        return s[1..s.len() - 1].to_string();
+    }
+    s.to_string()
+}
+
+fn split_toml_key_path(s: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    for c in s.chars() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else {
+                    cur.push(c);
+                }
+            }
+            None => {
+                if c == '"' || c == '\'' {
+                    quote = Some(c);
+                } else if c == '.' {
+                    parts.push(cur.trim().to_string());
+                    cur.clear();
+                } else {
+                    cur.push(c);
+                }
+            }
+        }
+    }
+    parts.push(cur.trim().to_string());
+    parts
+        .into_iter()
+        .map(|p| unquote_toml_key(&p))
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+fn toml_string(val: &str) -> Option<String> {
+    let s = val.trim();
+    if s.len() >= 2 && s.starts_with('\'') && s.ends_with('\'') {
+        return Some(s[1..s.len() - 1].to_string());
+    }
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        let inner = &s[1..s.len() - 1];
+        let mut out = String::new();
+        let mut chars = inner.chars();
+        while let Some(c) = chars.next() {
+            if c != '\\' {
+                out.push(c);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => out.push(other),
+                None => {}
+            }
+        }
+        return Some(out);
+    }
+    None
+}
+
+fn toml_string_array(val: &str) -> Result<Vec<String>, String> {
+    let s = val.trim().trim_end_matches(',').trim();
+    let Some(inner) = s.strip_prefix('[').and_then(|x| x.strip_suffix(']')) else {
+        return Err(format!("数组格式无效：{s}"));
+    };
+    let mut out = Vec::new();
+    for part in split_flow(inner, ',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        match toml_string(p) {
+            Some(v) => out.push(v),
+            None => return Err(format!("数组项不是字符串：{p}")),
+        }
+    }
+    Ok(out)
+}
+
+fn parse_codex(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
+    if !path.exists() {
+        return Ok(BTreeMap::new());
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("读取失败：{e}"))?;
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let mut out: BTreeMap<String, RawMcp> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    let mut env_section: Option<String> = None;
+    let mut i = 0;
+    while i < raw_lines.len() {
+        let line = strip_yaml_comment(raw_lines[i]).trim().to_string();
+        let line_no = i + 1;
+        i += 1;
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            if line.starts_with("[[") {
+                current = None;
+                env_section = None;
+                continue;
+            }
+            let Some(inner) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+                return Err(format!("TOML 解析失败：第 {line_no} 行节头未闭合"));
+            };
+            let parts = split_toml_key_path(inner);
+            if parts.first().map(|s| s.as_str()) == Some("mcp_servers") && parts.len() >= 2 {
+                let name = parts[1].clone();
+                if parts.len() == 2 {
+                    out.entry(name.clone()).or_default();
+                    current = Some(name);
+                    env_section = None;
+                } else if parts.get(2).map(|s| s.as_str()) == Some("env") {
+                    out.entry(name.clone()).or_default();
+                    env_section = Some(name);
+                    current = None;
+                } else {
+                    current = None;
+                    env_section = None;
+                }
+            } else {
+                current = None;
+                env_section = None;
+            }
+            continue;
+        }
+        let Some(eq) = line.find('=') else {
+            continue;
+        };
+        let key = unquote_toml_key(line[..eq].trim());
+        let mut val = line[eq + 1..].trim().to_string();
+        if val.starts_with('[') && !val.ends_with(']') {
+            while i < raw_lines.len() {
+                let next = strip_yaml_comment(raw_lines[i]).trim().to_string();
+                i += 1;
+                val.push(' ');
+                val.push_str(&next);
+                if next.trim_end_matches(',').ends_with(']') {
+                    break;
+                }
+            }
+        }
+        if let Some(name) = &env_section {
+            if let Some(s) = toml_string(&val) {
+                out.entry(name.clone()).or_default().env.push((key, s));
+            }
+        } else if let Some(name) = &current {
+            let raw = out.entry(name.clone()).or_default();
+            match key.as_str() {
+                "command" => {
+                    if let Some(s) = toml_string(&val) {
+                        raw.command = Some(s);
+                    }
+                }
+                "args" => raw.args = toml_string_array(&val)?,
+                "url" => {
+                    if let Some(s) = toml_string(&val) {
+                        raw.url = Some(s);
+                    }
+                }
+                "transport" | "type" => {
+                    if let Some(s) = toml_string(&val) {
+                        raw.transport = s;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(out)
 }
 
 // ---------------- DSH YAML patch 解析 ----------------
@@ -850,6 +1347,7 @@ pub fn render_section(
                     name: name.clone(),
                     transport,
                     agents: Vec::new(),
+                    sources: Vec::new(),
                     from_machine: false,
                     from_extra: true,
                 });
@@ -1616,6 +2114,169 @@ mod tests {
         assert_eq!(raw.normalized_transport(), "sse");
         assert_eq!(raw.url.as_deref(), Some("https://example.test/sse"));
         assert!(raw.headers.iter().any(|(k, v)| k == "X-Key" && v == "v"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn add_other_platforms(home: &Path) {
+        write(
+            &home.join(".claude.json"),
+            r#"{"mcpServers":{"claude-mcp":{"command":"node","args":["claude-mcp.js"],"env":{"CLAUDE_SECRET":"secret-claude-value"}}}}"#,
+        );
+        write(&home.join(".claude/skills/claude-only/SKILL.md"), "claude");
+        write(&home.join(".claude/skills/apple-design/SKILL.md"), "claude-apple");
+        write(
+            &home.join(".codex/config.toml"),
+            r#"model = "gpt"
+[mcp_servers.codex-mcp]
+command = 'node'
+args = ["codex-mcp.js", "--flag"]
+startup_timeout_sec = 30
+[mcp_servers.codex-mcp.env]
+CODEX_SECRET = "secret-codex-value"
+[mcp_servers.remote]
+url = "https://example.test/mcp"
+"#,
+        );
+        write(&home.join(".codex/skills/apple-design/SKILL.md"), "codex");
+        write(&home.join(".codex/skills/.system/SKILL.md"), "hidden");
+        write(
+            &home.join(".gemini/config/mcp_config.json"),
+            r#"{"mcpServers":{"gemini-mcp":{"command":"npx","args":["-y","gem"],"env":{"GEMINI_SECRET":"secret-gemini-value"}}}}"#,
+        );
+        write(&home.join(".gemini/skills/gemini-only/SKILL.md"), "gemini");
+    }
+
+    #[test]
+    fn shared_lists_detect_all_platforms_with_attribution() {
+        let (home, local) = machine_fixture();
+        add_other_platforms(&home);
+        let shared = detect_shared_in(&home, &local);
+        assert!(shared.warnings.is_empty(), "warnings: {:?}", shared.warnings);
+        assert!(shared.scanned_at > 0);
+
+        let available: Vec<&str> = shared
+            .platforms
+            .iter()
+            .filter(|p| p.available)
+            .map(|p| p.id.as_str())
+            .collect();
+        assert_eq!(
+            available,
+            vec!["opencode", "workbuddy", "dsh", "doubao", "claude", "codex", "gemini"]
+        );
+
+        let m3e = shared.mcps.iter().find(|m| m.name == "m3e").unwrap();
+        let m3e_platforms: Vec<&str> = m3e.sources.iter().map(|s| s.platform_id.as_str()).collect();
+        assert_eq!(m3e_platforms, vec!["opencode", "workbuddy", "dsh"]);
+        assert_eq!(m3e.platforms, vec!["OpenCode", "WorkBuddy", "DSH"]);
+        assert!(!m3e.sources[0].path.is_empty());
+
+        let codex_mcp = shared.mcps.iter().find(|m| m.name == "codex-mcp").unwrap();
+        assert_eq!(codex_mcp.transport, "stdio");
+        assert_eq!(codex_mcp.sources[0].platform_id, "codex");
+        let remote = shared.mcps.iter().find(|m| m.name == "remote").unwrap();
+        assert_eq!(remote.transport, "http");
+        assert!(shared
+            .mcps
+            .iter()
+            .any(|m| m.name == "claude-mcp" && m.sources[0].platform_id == "claude"));
+        assert!(shared
+            .mcps
+            .iter()
+            .any(|m| m.name == "gemini-mcp" && m.sources[0].platform_id == "gemini"));
+
+        let apple = shared.skills.iter().find(|s| s.name == "apple-design").unwrap();
+        let apple_platforms: Vec<&str> = apple.sources.iter().map(|s| s.platform_id.as_str()).collect();
+        assert_eq!(
+            apple_platforms,
+            vec!["opencode", "workbuddy", "dsh", "claude", "codex"]
+        );
+        assert!(apple.sources.iter().all(|s| !s.path.is_empty()));
+        assert!(shared
+            .skills
+            .iter()
+            .any(|s| s.name == "doubao-skill" && s.sources[0].platform_id == "doubao"));
+        assert!(shared.skills.iter().any(|s| s.name == "gemini-only"));
+        assert!(!shared.skills.iter().any(|s| s.name == ".system"));
+
+        let oc = shared.platforms.iter().find(|p| p.id == "opencode").unwrap();
+        assert_eq!(oc.mcp_count, 2);
+        assert_eq!(oc.skill_count, 2);
+        assert!(!oc.paths.is_empty());
+
+        let json = serde_json::to_string(&shared).unwrap();
+        for secret in [
+            "secret-env-value",
+            "secret-token-value",
+            "secret-claude-value",
+            "secret-codex-value",
+            "secret-gemini-value",
+        ] {
+            assert!(!json.contains(secret), "共享结果不应包含密钥：{secret}");
+        }
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn shared_lists_surface_parse_failures_without_breaking_others() {
+        let (home, local) = machine_fixture();
+        add_other_platforms(&home);
+        write(&home.join(".claude.json"), "{ broken json");
+        write(&home.join(".gemini/config/mcp_config.json"), "{ not json");
+        let shared = detect_shared_in(&home, &local);
+        assert_eq!(shared.warnings.len(), 2, "warnings: {:?}", shared.warnings);
+        assert!(shared.warnings.iter().any(|w| w.contains(".claude.json")));
+        assert!(shared.warnings.iter().any(|w| w.contains("mcp_config.json")));
+        assert!(shared.mcps.iter().any(|m| m.name == "codex-mcp"));
+        assert!(shared.mcps.iter().any(|m| m.name == "desk"));
+        let claude = shared.platforms.iter().find(|p| p.id == "claude").unwrap();
+        assert!(claude.available);
+        assert_eq!(claude.warning_count, 1);
+        let _ = std::fs::remove_dir_all(home.parent().unwrap());
+    }
+
+    #[test]
+    fn shared_lists_empty_when_no_platforms() {
+        let root = temp_root("shared-empty");
+        let shared = detect_shared_in(&root.join("home"), &root.join("local"));
+        assert!(shared.platforms.iter().all(|p| !p.available));
+        assert!(shared.mcps.is_empty());
+        assert!(shared.skills.is_empty());
+        assert!(shared.warnings.is_empty());
+        let json = serde_json::to_string(&shared).unwrap();
+        assert!(json.contains("\"mcps\":[]"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_codex_toml_multiline_and_quoted_names() {
+        let root = temp_root("codex");
+        let path = root.join("config.toml");
+        write(
+            &path,
+            r#"# comment
+[mcp_servers."my.server"]
+command = "npx"
+args = [
+  "-y",
+  "@scope/server",
+]
+[mcp_servers.http_one]
+url = 'https://example.test/mcp'
+"#,
+        );
+        let parsed = parse_codex(&path).unwrap();
+        assert_eq!(parsed.len(), 2);
+        let s = parsed.get("my.server").unwrap();
+        assert_eq!(s.command.as_deref(), Some("npx"));
+        assert_eq!(s.args, vec!["-y", "@scope/server"]);
+        assert_eq!(s.normalized_transport(), "stdio");
+        let h = parsed.get("http_one").unwrap();
+        assert_eq!(h.url.as_deref(), Some("https://example.test/mcp"));
+        assert_eq!(h.normalized_transport(), "http");
+
+        write(&path, "[mcp_servers.bad\ntransport = 1");
+        assert!(parse_codex(&path).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

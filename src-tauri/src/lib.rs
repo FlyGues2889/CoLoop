@@ -138,6 +138,8 @@ struct AppState {
     taskbar: Arc<taskbar::TaskbarCenter>,
     /// 本进程已做过一次重型维护（恢复孤立任务、清理 worktree、写快照）的项目根
     maintained: Arc<Mutex<std::collections::HashSet<String>>>,
+    /// 启动时后台探测到的各 Agent 平台共享 MCP / Skill 列表
+    integrations: Arc<Mutex<Option<integrations::SharedIntegrations>>>,
 }
 
 /// 任务执行槽位守卫：任务收尾（含提前失败返回）时自动从运行表 / 连接表移除，
@@ -4820,6 +4822,28 @@ async fn git_reset(
 
 // ---------------- 知识 ----------------
 
+/// 共享 MCP / Skill 列表：默认返回启动时后台探测的缓存，force = true 时重新扫描本机所有 Agent 平台
+#[tauri::command]
+async fn integrations_shared(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> Result<integrations::SharedIntegrations, String> {
+    if !force.unwrap_or(false) {
+        if let Ok(guard) = state.integrations.lock() {
+            if let Some(hit) = guard.clone() {
+                return Ok(hit);
+            }
+        }
+    }
+    let scanned = tauri::async_runtime::spawn_blocking(integrations::detect_shared)
+        .await
+        .map_err(|e| format!("探测本机 Agent 平台失败：{e}"))?;
+    if let Ok(mut guard) = state.integrations.lock() {
+        *guard = Some(scanned.clone());
+    }
+    Ok(scanned)
+}
+
 #[tauri::command]
 fn knowledge_list(root: String) -> Vec<KnowledgeItem> {
     knowledge::load_knowledge(&clean_dir(&root))
@@ -4998,6 +5022,16 @@ pub fn run() {
             ) {
                 eprintln!("[scope] {e}");
             }
+            // 启动后立即在后台探测本机所有 Agent 平台的 MCP / Skill，结果缓存供知识库共享列表展示
+            let integrations_slot = state.integrations.clone();
+            let integrations_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let result = integrations::detect_shared();
+                if let Ok(mut slot) = integrations_slot.lock() {
+                    *slot = Some(result.clone());
+                }
+                let _ = integrations_handle.emit("integrations-updated", result);
+            });
             // 兜底：前端异常没机会调用 app_ready 时，超时后也要把窗口亮出来，避免应用隐身
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -5149,6 +5183,7 @@ pub fn run() {
             cherry_pick,
             revert,
             git_reset,
+            integrations_shared,
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,

@@ -28,6 +28,7 @@ import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
 import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
 import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
+import { ensureIntegrations, applyIntegrations } from "./composables/useIntegrations.js";
 import {
   entryOf,
   scanProject,
@@ -77,6 +78,7 @@ let unlistenElicit = null;
 let unlistenElicitDone = null;
 let unlistenTaskEvent = null;
 let unlistenBoot = null;
+let unlistenIntegrations = null;
 let unWinState = null;
 
 /* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
@@ -440,6 +442,12 @@ onMounted(async () => {
   /* 先订阅后台启动阶段事件，再执行后续步骤，保证 project_open 的实时进度不丢 */
   setBootProgress("正在连接后台事件通道…");
   unlistenBoot = await listenBootProgress();
+  /* 启动自动探测：后端启动后台扫描所有 Agent 平台，完成后推送 integrations-updated；
+     前端同时主动拉取一次，确保扫描已完成时立即拿到结果，失败也不影响其它功能 */
+  unlistenIntegrations = await listen("integrations-updated", (event) => {
+    applyIntegrations(event.payload);
+  });
+  ensureIntegrations().catch(() => { });
   setBootProgress("正在注册后台事件监听…");
   unlisten = await listen("permission-request", (event) => {
     enqueueDialog("perm", permQueue, event.payload);
@@ -533,6 +541,7 @@ onUnmounted(() => {
   if (unlistenElicitDone) unlistenElicitDone();
   if (unlistenTaskEvent) unlistenTaskEvent();
   if (unlistenBoot) unlistenBoot();
+  if (unlistenIntegrations) unlistenIntegrations();
   if (unWinState) unWinState();
   stopProjectPoller();
 });
