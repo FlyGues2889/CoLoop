@@ -342,12 +342,34 @@ fn diagnosis(
                     "桌面端与豆包 CLI 共用本地任务运行时，导致 CLI 会话启动失败".into(),
                     Some("退出豆包桌面端（托盘退出，确认任务管理器没有 Doubao.exe）后重新自检".into()),
                 ),
-                "cli_internal" => (
-                    "cli_internal".into(),
-                    "豆包 CLI 无法启动任务".into(),
-                    "CLI 返回内部参数错误（-32603），通常与桌面端冲突或本地运行时状态有关".into(),
-                    Some("先退出豆包桌面端并重新自检；仍失败则点击「重置 CLI」后重试".into()),
-                ),
+                "cli_internal" => {
+                    let storage_hint = crate::check::doubao_storage_usage().and_then(
+                        |(used, limit, path)| {
+                            if used >= crate::check::DOUBAO_STORAGE_TRIGGER {
+                                let mib = 1024.0 * 1024.0;
+                                Some(format!(
+                                    "ACP 会话存储接近上限（{:.2}/{:.0} MiB：{}），点击「自检」会自动裁剪旧记录",
+                                    used as f64 / mib,
+                                    limit as f64 / mib,
+                                    path.display()
+                                ))
+                            } else {
+                                None
+                            }
+                        },
+                    );
+                    let detail = match &storage_hint {
+                        Some(h) => format!(
+                            "CLI 返回内部参数错误（-32603）；{}",
+                            h
+                        ),
+                        None => "CLI 返回内部参数错误（-32603），通常与桌面端冲突或本地运行时状态有关".into(),
+                    };
+                    let suggestion = storage_hint.unwrap_or_else(|| {
+                        "先退出豆包桌面端并重新自检；仍失败则点击「重置 CLI」后重试".into()
+                    });
+                    ("cli_internal".into(), "豆包 CLI 无法启动任务".into(), detail, Some(suggestion))
+                }
                 "auth" => (
                     "auth".into(),
                     "CLI 未登录或登录已过期".into(),
