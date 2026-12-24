@@ -18,8 +18,7 @@ defineProps({
       aria-label="CoLoop 正在启动，正在加载项目与工作区界面"
     >
       <m3e-loading-indicator class="gl-indicator" variant="contained"></m3e-loading-indicator>
-      <p class="gl-title">CoLoop 正在启动</p>
-      <p class="gl-desc">正在加载项目与工作区界面，请稍候…</p>
+      <p class="gl-title">正在加载项目界面</p>
     </div>
   </Transition>
 </template>
@@ -34,32 +33,23 @@ defineProps({
   align-items: center;
   justify-content: center;
   gap: 14px;
-  /* 与首帧加载器 / 内容区中心对齐：左侧让出导航轨宽度 */
-  padding-left: var(--rail-w, 236px);
-  background: var(--surface);
+  background: var(--surface-container-low);
   color: var(--on-surface);
   user-select: none;
 }
 
 .gl-indicator {
   flex: none;
+
+  scale: 1.2;
 }
 
 .gl-title {
-  margin: 4px 0 0;
+  margin: 1rem 0 0;
   font-size: 17px;
   line-height: 24px;
-  font-weight: 600;
   letter-spacing: 0.01em;
   color: var(--on-surface);
-}
-
-.gl-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  letter-spacing: 0.02em;
-  color: var(--on-surface-variant);
 }
 
 .gl-fade-enter-active,
