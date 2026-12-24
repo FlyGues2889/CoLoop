@@ -12,7 +12,7 @@ use coloop_core::audit::{AuditStore, EventRow, SessionSummary, VerdictStats};
 use coloop_core::check::{
     check_agent, data_dir, load_check_record, save_check_record, setup_env, AgentCheck, CheckRecord,
 };
-use coloop_core::cli::{self, CliStatus, ResetReport};
+use coloop_core::cli::{self, CliStatus, ProcessRestartReport, ResetReport};
 use coloop_core::gitops;
 use coloop_core::gitops::{
     abort_worktree_merge, branch_exists, branch_merge, branch_precheck,
@@ -1173,6 +1173,15 @@ async fn cli_reset(agent: String, root: Option<String>) -> Result<ResetReport, S
     tokio::task::spawn_blocking(move || cli::reset(id, root_p.as_deref()))
         .await
         .map_err(|e| format!("重置 CLI 失败：{e}"))
+}
+
+/// 结束某个 Agent 残留或冲突的后台进程，便于重新自检 / 派发
+#[tauri::command]
+async fn cli_restart_processes(agent: String) -> Result<ProcessRestartReport, String> {
+    let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
+    tokio::task::spawn_blocking(move || cli::restart_processes(id))
+        .await
+        .map_err(|e| format!("重启相关进程失败：{e}"))?
 }
 
 /// 选择本机 CLI 可执行文件
@@ -3152,8 +3161,27 @@ async fn task_dispatch_impl(
         }
     })?
     .ok_or_else(|| format!("任务不存在或已被删除：{id}"))?;
+    let ended_ts = chrono::Utc::now().timestamp();
+    let prev_reply = t.last_reply.as_deref().map(str::trim).unwrap_or("").to_string();
+    let prev_reply_ts = t.updated_at;
+    let prev_status = t.status.clone();
     let _ = taskmeta::update(&root_p, &id, |m| {
-        m.ended_at = chrono::Utc::now().timestamp();
+        if !reply.is_empty() {
+            if m.replies.is_empty() && !prev_reply.is_empty() {
+                let ts = if m.ended_at > 0 { m.ended_at } else { prev_reply_ts };
+                m.replies.push(taskmeta::ReplyEntry {
+                    text: prev_reply.clone(),
+                    ts,
+                    status: prev_status.clone(),
+                });
+            }
+            m.replies.push(taskmeta::ReplyEntry {
+                text: reply.clone(),
+                ts: ended_ts,
+                status: next_status.to_string(),
+            });
+        }
+        m.ended_at = ended_ts;
     });
     state.taskbar.running_remove(&app, &id);
     emit_task_changed(&app, &root_p, "task_finished", Some(&id));
@@ -4943,6 +4971,7 @@ pub fn run() {
             cli_status,
             cli_override_save,
             cli_reset,
+            cli_restart_processes,
             pick_cli_file,
             run_task,
             answer_permission,

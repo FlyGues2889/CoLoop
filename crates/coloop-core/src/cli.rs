@@ -5,6 +5,7 @@ use crate::agent::{self, AgentId};
 use crate::check::{self, load_check_record, record_expired, AgentCheck, CHECK_TTL_DAYS};
 use crate::models;
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -44,6 +45,25 @@ pub struct CliStatus {
     pub warnings: Vec<String>,
     pub model: Option<String>,
     pub model_note: Option<String>,
+    /// 豆包桌面端进程是否在后台运行（其他 Agent 恒为 false）
+    pub desktop_running: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProcessRestartReport {
+    pub agent: String,
+    pub display: String,
+    pub matched: Vec<String>,
+    pub killed: Vec<String>,
+    pub failed: Vec<String>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone)]
+struct ProcessEntry {
+    name: String,
+    pid: u32,
+    command_line: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,14 +135,45 @@ fn quote_bin(bin: &str) -> String {
     }
 }
 
+fn parse_tasklist_csv_rows(output: &str) -> Vec<(String, u32)> {
+    let mut rows = vec![];
+    for line in output.lines() {
+        let l = line.trim().trim_start_matches('\u{feff}');
+        let Some(rest) = l.strip_prefix('"') else {
+            continue;
+        };
+        let Some(name_end) = rest.find('"') else {
+            continue;
+        };
+        let name = rest[..name_end].to_string();
+        let Some(pid_rest) = rest[name_end + 1..].strip_prefix(",\"") else {
+            continue;
+        };
+        let Some(pid_end) = pid_rest.find('"') else {
+            continue;
+        };
+        if let Ok(pid) = pid_rest[..pid_end].parse::<u32>() {
+            rows.push((name, pid));
+        }
+    }
+    rows
+}
+
+fn tasklist_has_process(output: &str, image: &str) -> bool {
+    let target = image.trim().trim_matches('"');
+    parse_tasklist_csv_rows(output)
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(target))
+}
+
 #[cfg(windows)]
 fn process_running(image: &str) -> bool {
     let mut cmd = crate::project::hidden_command("tasklist");
-    cmd.args(["/FI", &format!("IMAGENAME eq {image}"), "/NH"]);
+    cmd.args(["/FI", &format!("IMAGENAME eq {image}"), "/NH", "/FO", "CSV"]);
     match cmd.output() {
         Ok(o) => {
-            let s = String::from_utf8_lossy(&o.stdout).to_ascii_lowercase();
-            s.contains(&image.to_ascii_lowercase())
+            let s = String::from_utf8_lossy(&o.stdout);
+            tasklist_has_process(&s, image)
         }
         Err(_) => false,
     }
@@ -131,6 +182,219 @@ fn process_running(image: &str) -> bool {
 #[cfg(not(windows))]
 fn process_running(_image: &str) -> bool {
     false
+}
+
+fn parse_process_json(text: &str) -> Result<Vec<ProcessEntry>, String> {
+    let trimmed = text.trim().trim_start_matches('\u{feff}');
+    if trimmed.is_empty() {
+        return Ok(vec![]);
+    }
+    let value: serde_json::Value =
+        serde_json::from_str(trimmed).map_err(|e| format!("解析进程列表失败：{e}"))?;
+    let items = match value {
+        serde_json::Value::Array(a) => a,
+        serde_json::Value::Object(_) => vec![value],
+        _ => vec![],
+    };
+    let mut out = vec![];
+    for item in items {
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let name = obj
+            .get("Name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let pid = obj
+            .get("ProcessId")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
+        if pid == 0 || name.is_empty() {
+            continue;
+        }
+        let command_line = obj
+            .get("CommandLine")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        out.push(ProcessEntry {
+            name,
+            pid,
+            command_line,
+        });
+    }
+    Ok(out)
+}
+
+fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    let c = cmdline.trim().to_ascii_lowercase();
+    let cmd_has = |s: &str| !c.is_empty() && c.contains(s);
+    match agent {
+        AgentId::OpenCode => {
+            n == "opencode.exe"
+                || n == "opencode-cli.exe"
+                || n == "opencode-desktop.exe"
+                || cmd_has("opencode-cli")
+                || cmd_has("opencode.exe")
+                || cmd_has("opencode.cmd")
+                || cmd_has("ai.opencode.desktop")
+                || cmd_has("\\opencode\\")
+                || cmd_has("/opencode/")
+        }
+        AgentId::WorkBuddy => {
+            n == "workbuddy.exe"
+                || n == "codebuddy.exe"
+                || n == "codebuddy-acp-server.exe"
+                || cmd_has("codebuddy-acp-server")
+                || cmd_has("@tencent-ai/codebuddy-code")
+                || cmd_has("codebuddy-code")
+                || cmd_has("workbuddycli")
+                || cmd_has("workbuddy\\binaries")
+                || cmd_has("/workbuddy/")
+        }
+        AgentId::Dsh => {
+            n == "dsh.exe"
+                || cmd_has("dsh.cmd")
+                || cmd_has("dsh.exe")
+                || cmd_has("\\dsh\\")
+                || cmd_has("/dsh/")
+                || cmd_has("dsh --profile")
+        }
+        AgentId::Doubao => {
+            n == "doubao.exe"
+                || n == "doubao-cli.exe"
+                || n == "doubaohelper.exe"
+                || n.starts_with("doubao")
+                || cmd_has("doubao-cli")
+                || cmd_has("doubao.cmd")
+                || cmd_has("\\doubao\\")
+                || cmd_has("/doubao/")
+        }
+    }
+}
+
+fn is_coloop_process(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    n == "coloop.exe" || n == "coloop"
+}
+
+#[cfg(windows)]
+fn list_processes() -> Result<Vec<ProcessEntry>, String> {
+    let script = "[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Get-CimInstance Win32_Process | Select-Object Name,ProcessId,CommandLine | ConvertTo-Json -Compress";
+    let args: Vec<String> = ["-NoProfile", "-NonInteractive", "-Command", script]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let (_, out) = run_capture("powershell", &args, Duration::from_secs(20))?;
+    if out.trim().is_empty() {
+        return Err("读取进程列表失败".to_string());
+    }
+    parse_process_json(&out)
+}
+
+#[cfg(not(windows))]
+fn list_processes() -> Result<Vec<ProcessEntry>, String> {
+    Ok(vec![])
+}
+
+#[cfg(windows)]
+fn kill_process_tree(pid: u32) {
+    let mut cmd = crate::project::hidden_command("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/T", "/F"]);
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+}
+
+/// 结束某个 Agent 残留或冲突的后台进程，便于重新自检 / 派发
+pub fn restart_processes(agent: AgentId) -> Result<ProcessRestartReport, String> {
+    let display = agent.display().to_string();
+    #[cfg(not(windows))]
+    {
+        return Ok(ProcessRestartReport {
+            agent: agent.id().to_string(),
+            display,
+            matched: vec![],
+            killed: vec![],
+            failed: vec![],
+            note: "当前系统不支持自动结束进程".to_string(),
+        });
+    }
+    #[cfg(windows)]
+    {
+        let self_pid = std::process::id();
+        let matched: Vec<ProcessEntry> = list_processes()?
+            .into_iter()
+            .filter(|p| {
+                p.pid != self_pid
+                    && !is_coloop_process(&p.name)
+                    && process_matches_agent(agent, &p.name, &p.command_line)
+            })
+            .collect();
+        let label = |p: &ProcessEntry| format!("{} ({})", p.name, p.pid);
+        if matched.is_empty() {
+            return Ok(ProcessRestartReport {
+                agent: agent.id().to_string(),
+                display,
+                matched: vec![],
+                killed: vec![],
+                failed: vec![],
+                note: "没有发现需要结束的相关进程".to_string(),
+            });
+        }
+        for p in &matched {
+            kill_process_tree(p.pid);
+        }
+        std::thread::sleep(Duration::from_millis(180));
+        let survivors: Option<HashSet<u32>> = list_processes()
+            .ok()
+            .map(|list| list.into_iter().map(|p| p.pid).collect());
+        let killed: Vec<String> = matched
+            .iter()
+            .filter(|p| match &survivors {
+                Some(ids) => !ids.contains(&p.pid),
+                None => true,
+            })
+            .map(label)
+            .collect();
+        let failed: Vec<String> = matched
+            .iter()
+            .filter(|p| match &survivors {
+                Some(ids) => ids.contains(&p.pid),
+                None => false,
+            })
+            .map(label)
+            .collect();
+        let note = if survivors.is_none() {
+            format!(
+                "已尝试结束 {} 个相关进程，但未能复核结果，请刷新状态确认",
+                matched.len()
+            )
+        } else if failed.is_empty() {
+            format!("已结束 {} 个相关进程", killed.len())
+        } else if killed.is_empty() {
+            format!("{} 个相关进程未能结束，可能需要管理员权限", failed.len())
+        } else {
+            format!(
+                "已结束 {} 个相关进程，{} 个未能结束（可能需要管理员权限）",
+                killed.len(),
+                failed.len()
+            )
+        };
+        Ok(ProcessRestartReport {
+            agent: agent.id().to_string(),
+            display,
+            matched: matched.iter().map(label).collect(),
+            killed,
+            failed,
+            note,
+        })
+    }
 }
 
 fn probe_version(agent: AgentId, bin: &str) -> (Option<String>, Option<String>) {
@@ -472,6 +736,7 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         warnings,
         model,
         model_note,
+        desktop_running,
     }
 }
 
@@ -812,6 +1077,77 @@ mod tests {
         assert!(parse_opencode_credentials("[]").is_empty());
         assert!(parse_opencode_credentials("not json").is_empty());
         assert!(parse_opencode_credentials("[{\"id\":\"x\",\"connections\":[{\"type\":\"env\"}]}]").is_empty());
+    }
+
+    #[test]
+    fn tasklist_parser_only_matches_real_csv_rows() {
+        let none = "信息: 没有运行的任务匹配指定标准。\r\n";
+        assert!(!tasklist_has_process(none, "Doubao.exe"));
+        let one = "\"Doubao.exe\",\"4321\",\"Console\",\"1\",\"120,000 K\"\r\n";
+        assert!(tasklist_has_process(one, "Doubao.exe"));
+        assert!(tasklist_has_process(one, "doubao.EXE"));
+        assert!(!tasklist_has_process(one, "Doubao.exe.bak"));
+        let many = "\"node.exe\",\"10\",\"Console\",\"1\",\"1 K\"\r\n\"DoubaoHelper.exe\",\"20\",\"Console\",\"1\",\"1 K\"\r\n";
+        assert!(!tasklist_has_process(many, "Doubao.exe"));
+        assert!(tasklist_has_process(many, "node.exe"));
+    }
+
+    #[test]
+    fn parses_process_json_single_and_array() {
+        let single = r#"{"Name":"Doubao.exe","ProcessId":42,"CommandLine":"D:\\Doubao\\Doubao.exe"}"#;
+        let list = parse_process_json(single).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].pid, 42);
+        assert_eq!(list[0].name, "Doubao.exe");
+
+        let arr = r#"[{"Name":"node.exe","ProcessId":7,"CommandLine":null},{"Name":"x","ProcessId":0,"CommandLine":""}]"#;
+        let list = parse_process_json(arr).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].command_line, "");
+        assert!(parse_process_json(" ").unwrap().is_empty());
+    }
+
+    #[test]
+    fn process_matching_covers_all_agents() {
+        assert!(process_matches_agent(
+            AgentId::OpenCode,
+            "opencode-cli.exe",
+            ""
+        ));
+        assert!(process_matches_agent(
+            AgentId::OpenCode,
+            "node.exe",
+            "C:/tools/opencode.cmd"
+        ));
+        assert!(!process_matches_agent(
+            AgentId::OpenCode,
+            "node.exe",
+            "C:/tools/other.cmd"
+        ));
+
+        assert!(process_matches_agent(
+            AgentId::WorkBuddy,
+            "node.exe",
+            "node D:/workbuddycli/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy-acp-server"
+        ));
+        assert!(process_matches_agent(AgentId::WorkBuddy, "WorkBuddy.exe", ""));
+        assert!(!process_matches_agent(AgentId::WorkBuddy, "node.exe", "vite"));
+
+        assert!(process_matches_agent(
+            AgentId::Dsh,
+            "cmd.exe",
+            "cmd /c D:\\DSH\\resources\\runtime\\cli\\bin\\dsh.cmd --profile acp"
+        ));
+        assert!(process_matches_agent(AgentId::Dsh, "dsh.exe", ""));
+        assert!(!process_matches_agent(AgentId::Dsh, "cmd.exe", "npm test"));
+
+        assert!(process_matches_agent(AgentId::Doubao, "Doubao.exe", ""));
+        assert!(process_matches_agent(
+            AgentId::Doubao,
+            "node.exe",
+            "node D:/doubao-cli/node_modules/.bin/doubao.cmd acp serve"
+        ));
+        assert!(!process_matches_agent(AgentId::Doubao, "node.exe", "vite"));
     }
 
     #[test]
