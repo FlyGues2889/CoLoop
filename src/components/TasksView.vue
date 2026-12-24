@@ -1269,13 +1269,7 @@ function onCategoryChange(e) {
 }
 
 function hasDraftContent(e) {
-  return !!(
-    e &&
-    (String(e.category || "").trim() ||
-      e.title.trim() ||
-      e.goal.trim() ||
-      e.acceptanceText.trim())
-  );
+  return !!(e && String(e.goal || "").trim());
 }
 
 /* 验收标准条目切分：有些 Agent 会把整段 Markdown 列表（- / * / 1. / 1、/ （1）/ 一、）
@@ -2489,7 +2483,7 @@ onUnmounted(() => {
     <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
 
     <template v-else>
-      <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" fill>
+      <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" brand fill>
         <m3e-button variant="filled" @click="go('map')">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
           去地图

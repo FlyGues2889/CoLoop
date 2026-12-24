@@ -346,7 +346,13 @@ onMounted(load);
       />
     </div></m3e-card>
 
-    <p class="about tiny">CoLoop v0.2.0</p>
+    <div class="about">
+      <img class="about-logo" src="/appIcon.svg" alt="" aria-hidden="true" />
+      <div class="about-text">
+        <b class="about-name">CoLoop</b>
+        <span class="tiny">v0.3.0 · 本地优先的个人多 Agent 协作桌面端</span>
+      </div>
+    </div>
     </template>
 
     <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
@@ -463,6 +469,30 @@ onMounted(load);
 
 .about {
   margin: 24px 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-logo {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  object-fit: contain;
+}
+
+.about-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.about-name {
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--on-surface);
 }
 
 .spin {

@@ -345,6 +345,7 @@ watch(() => proj.root, (r) => load(r), { immediate: true });
       v-if="!proj.root"
       icon="folder_open"
       title="还没有项目"
+      brand
       fill
     >
       <m3e-button variant="filled" @click="go('map')">

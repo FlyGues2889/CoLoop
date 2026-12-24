@@ -2337,7 +2337,7 @@ onDeactivated(() => {
       </m3e-fab>
     </PageFab>
 
-    <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" fill>
+    <EmptyState v-if="!proj.root" icon="folder_open" title="还没有项目" brand fill>
       <m3e-button variant="filled" @click="go('map')">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
         去地图
@@ -3864,11 +3864,6 @@ onDeactivated(() => {
   overflow: hidden;
 }
 
-/* 给右下角 FAB 留出安全区，卡片底部按钮不被遮住 */
-.br-page.fixed-layout .detail-col {
-  padding-bottom: 88px;
-}
-
 .hdr-actions {
   display: flex;
   align-items: center;
@@ -4287,7 +4282,7 @@ onDeactivated(() => {
   flex-direction: column;
   align-self: stretch;
   gap: 14px;
-  padding: 14px 18px 96px;
+  padding: 14px 18px;
   min-height: 0;
   overscroll-behavior: contain;
 }
