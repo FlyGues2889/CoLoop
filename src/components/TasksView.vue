@@ -2998,7 +2998,6 @@ onUnmounted(() => {
                       }}</span>
                     </span>
                     <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
-                    <span class="tk-id mono" :title="`任务 ID：${t.id}`">#{{ t.id }}</span>
                   </span>
                   <span class="trail">
                     <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
@@ -3011,21 +3010,17 @@ onUnmounted(() => {
                 <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">
                   <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
                   <span class="tk-meta-line">
-                      <span>{{ agentName(t.agent) }}</span>
-                      <span v-if="taskSectors(t).length" class="mono">
-                        · {{ taskSectors(t).map(sectorName).join("、") }}
-                      </span>
-                      <span v-else-if="t.sector_mode === 'agent'" class="mono">· Agent 决定</span>
+                      <span>#{{ t.id }} · {{ agentName(t.agent) }}</span>
                     </span>
                     <span class="tk-sub">
                       <span class="tk-metrics">
                         <span v-if="t.acceptance.length" class="tk-metric">
                           <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">fact_check</span>
-                          验收 {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
+                          {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
                         </span>
                         <span v-if="t.changed_files?.length" class="tk-metric">
                           <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">description</span>
-                          改动 {{ t.changed_files.length }}
+                          {{ t.changed_files.length }}
                         </span>
                       </span>
                       <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
@@ -4554,7 +4549,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 .task-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-segmented-list-item-container-color: var(--surface-container);
   --m3e-list-item-selected-container-color: var(--secondary-container);
   --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
   --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
@@ -5089,7 +5084,6 @@ h3 .tk-cat .material-symbols-rounded {
   max-width: 100%;
   font-size: 12px;
   line-height: 16px;
-  color: var(--on-surface-variant);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5119,6 +5113,7 @@ h3 .tk-cat .material-symbols-rounded {
   font-size: 12px;
   line-height: 16px;
   color: var(--on-surface-variant);
+  margin-top:0.25rem
 }
 
 .tk-meta-line>span {
