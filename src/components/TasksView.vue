@@ -3189,8 +3189,10 @@ onUnmounted(() => {
                 </div>
 
                 <div v-if="sel.merge_state" class="resolve-banner">
-                  <span class="material-symbols-rounded" :class="{ spin: sel.status === 'running' }"
-                    aria-hidden="true">call_merge</span>
+                  <m3e-loading-indicator v-if="sel.status === 'running'" class="resolve-banner-loader"
+                    aria-label="正在解决冲突"></m3e-loading-indicator>
+                  <span v-else class="material-symbols-rounded" aria-hidden="true">{{
+                    sel.status === "failed" ? "error" : "call_merge" }}</span>
                   <div class="grow resolve-banner-text">
                     <b>解决冲突中</b>
                     <span class="tiny">已解决 {{ Math.max(0, selResolveConflicts.length - selResolveUnresolved.length) }} /
@@ -3202,9 +3204,9 @@ onUnmounted(() => {
                   </div>
                   <m3e-button variant="outlined" size="small" :disabled="!!abortingResolve[sel.id]"
                     @click="abortResolve(sel)">
-                    <span class="material-symbols-rounded" slot="icon" :class="{ spin: !!abortingResolve[sel.id] }"
-                      aria-hidden="true">{{
-                        abortingResolve[sel.id] ? "progress_activity" : "undo" }}</span>
+                    <m3e-loading-indicator v-if="abortingResolve[sel.id]" slot="icon" class="resolve-banner-btn-loader"
+                      aria-hidden="true"></m3e-loading-indicator>
+                    <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">undo</span>
                     {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
                   </m3e-button>
                 </div>
@@ -3556,10 +3558,8 @@ onUnmounted(() => {
                           style="margin: 0">{{ sel.last_error }}</p>
                       </div>
                     </m3e-list-item>
-                  </m3e-list>
 
-                  <m3e-list v-if="selReplyEntries.length" variant="segmented">
-                    <m3e-list-item class="reply-more-item" @click="openReplyHistory">
+                    <m3e-list-item v-if="selReplyEntries.length" class="reply-more-item" @click="openReplyHistory">
                       更多
                       <span slot="supporting-text" class="tiny">
                         全部消息 · 共 {{ selReplyEntries.length }} 轮，按时间从新到旧查看
@@ -3658,7 +3658,7 @@ onUnmounted(() => {
         <div class="dlg-sub">共 {{ selReplyEntries.length }} 轮 · 从新到旧</div>
       </template>
       <div v-if="replyHistoryEntry" class="reply-history-body">
-        <m3e-tabs class="reply-history-tabs" variant="primary" aria-label="回复轮次">
+        <m3e-tabs class="reply-history-tabs density-3" variant="primary" aria-label="回复轮次">
           <m3e-tab v-for="(r, i) in selReplyEntries" :key="`rh-tab-${i}`" :selected="replyHistoryTab === i"
             @click="replyHistoryTab = i">
             第 {{ selReplyEntries.length - i }} 轮
@@ -3672,7 +3672,7 @@ onUnmounted(() => {
             <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
           </m3e-icon-button>
         </div>
-        <div class="reply-history-content scroll-y">
+        <div class="reply-history-content">
           <MarkdownView class="answer big" :source="replyHistoryEntry.text" />
         </div>
       </div>
@@ -4542,6 +4542,10 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   --m3e-tabs-container-color: transparent;
 }
 
+.reply-history-tabs.density-3 {
+  --md-sys-density-scale: -3;
+}
+
 .reply-history-meta {
   display: flex;
   align-items: center;
@@ -4550,10 +4554,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 }
 
 .reply-history-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: 380px;
-  overflow-y: auto;
+  min-width: 0;
   padding: 1px 2px;
 }
 
@@ -5424,11 +5425,28 @@ h3 .tk-cat .material-symbols-rounded {
   min-width: 0;
 }
 
-.resolve-banner>.material-symbols-rounded {
+.resolve-banner>.material-symbols-rounded,
+.resolve-banner>.resolve-banner-loader {
   flex: none;
   font-size: 20px;
   line-height: 24px;
   color: var(--error);
+}
+
+.resolve-banner>.resolve-banner-loader {
+  --m3e-loading-indicator-container-size: 20px;
+  --m3e-loading-indicator-active-indicator-size: 15.8px;
+  --m3e-loading-indicator-active-indicator-color: var(--error);
+  width: 20px;
+  height: 20px;
+}
+
+.resolve-banner-btn-loader {
+  --m3e-loading-indicator-container-size: 18px;
+  --m3e-loading-indicator-active-indicator-size: 14.2px;
+  width: 18px;
+  height: 18px;
+  flex: none;
 }
 
 .resolve-banner-text {

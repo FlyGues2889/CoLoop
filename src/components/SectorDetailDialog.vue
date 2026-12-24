@@ -136,7 +136,7 @@ function size(b) {
     </template>
 
     <div v-if="sector" class="dlg-body">
-      <m3e-tabs class="sect-tabs" variant="primary" aria-label="板块详情分区">
+      <m3e-tabs class="sect-tabs density-3" variant="primary" aria-label="板块详情分区">
         <m3e-tab
           v-for="t in [
             { id: 'overview', label: '概览' },
@@ -506,6 +506,10 @@ function size(b) {
 .sect-tabs {
   flex: none;
   --m3e-tabs-container-color: transparent;
+}
+
+.sect-tabs.density-3 {
+  --md-sys-density-scale: -3;
 }
 
 .tab-block {
