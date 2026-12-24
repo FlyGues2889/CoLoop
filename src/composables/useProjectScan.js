@@ -77,24 +77,37 @@ export function entryOf(root) {
   return scanStore.roots[key] || null;
 }
 
+/* 非强制扫描的新鲜期：切页 / 多视图同时挂载时直接复用刚扫过的结果，
+   只有超过这个时间才真正回后端重扫（手动刷新与新建项目传 force 绕过） */
+export const SCAN_FRESH_MS = 8000;
+
 /* 扫描并写入缓存；同一 root 的并发调用合并成一次 */
-export function scanProject(root, { force = false } = {}) {
+export function scanProject(root, { force = false, freshMs = SCAN_FRESH_MS } = {}) {
   const path = normPath(root);
   if (!path) return Promise.resolve(null);
   const key = keyOf(path);
   hydrate();
-  if (!force && inflight.has(key)) return inflight.get(key);
+  if (!force) {
+    if (inflight.has(key)) return inflight.get(key);
+    const cur = scanStore.roots[key];
+    if (cur && cur.info && freshMs > 0 && Date.now() - (cur.at || 0) < freshMs) {
+      return Promise.resolve(cur);
+    }
+  }
   const p = (async () => {
     try {
-      const info = await invoke("project_open", { root: path });
-      const tasks = await invoke("tasks_list", { root: path });
+      /* 整仓扫描与任务列表互不依赖，并行发出去省掉一次串行往返 */
+      const [info, tasks] = await Promise.all([
+        invoke("project_open", { root: path }),
+        invoke("tasks_list", { root: path }),
+      ]);
       const at = Date.now();
       const snap = put(path, { info, tasks, at });
       const k2 = keyOf(info?.root);
       if (k2 && k2 !== key) put(info.root, { info, tasks, at });
       return snap;
     } finally {
-      inflight.delete(key);
+      if (inflight.get(key) === p) inflight.delete(key);
     }
   })();
   inflight.set(key, p);

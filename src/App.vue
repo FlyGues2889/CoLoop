@@ -8,6 +8,7 @@ import {
   onUnmounted,
   watch,
   nextTick,
+  KeepAlive,
 } from "vue";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
@@ -22,9 +23,10 @@ import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import ElicitationDialog from "./components/ElicitationDialog.vue";
 import AppDialog from "./components/AppDialog.vue";
-import LoadingOverlay from "./components/LoadingOverlay.vue";
+import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
+import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
 import {
   entryOf,
   scanProject,
@@ -182,22 +184,28 @@ const proj = reactive({
     } catch (_) { }
     const cached = entryOf(root);
     proj.meta = metaOf(cached?.info);
-    try {
-      const snap = await scanProject(root);
-      if (proj.root === root) proj.meta = metaOf(snap?.info);
-      proj.projects = await invoke("projects_list");
-    } catch (e) {
-      if (!cached) {
-        proj.meta = null;
-        showError(e);
-      }
+    /* 项目列表与扫描互不依赖，并行请求；扫描命中缓存时切项目也无需等待 */
+    const [snapRes, listRes] = await Promise.allSettled([
+      scanProject(root),
+      invoke("projects_list"),
+    ]);
+    if (proj.root !== root) return;
+    if (listRes.status === "fulfilled") proj.projects = listRes.value;
+    if (snapRes.status === "fulfilled") {
+      proj.meta = metaOf(snapRes.value?.info) || proj.meta;
+    } else if (!cached) {
+      proj.meta = null;
+      showError(snapRes.reason);
     }
   },
   async add(path) {
     const r = (path || "").trim();
     if (!r) return;
-    const snap = await scanProject(r, { force: true });
-    proj.projects = await invoke("projects_list");
+    const [snap, list] = await Promise.all([
+      scanProject(r, { force: true }),
+      invoke("projects_list"),
+    ]);
+    proj.projects = list;
     proj.root = snap?.info?.root || r;
     proj.meta = metaOf(snap?.info);
     try {
@@ -479,12 +487,13 @@ onMounted(async () => {
     proj.ready = true;
     /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
     startProjectPoller(() => proj.root);
+    scheduleWarmCaches();
   }
   /* 首次启动引导：本地没有配置完成的记录，且当前没有任何可控 Agent 时打开向导 */
   try {
     const seen = localStorage.getItem("coloop.setupSeen") === "1";
     if (!seen) {
-      const st = await invoke("cli_status");
+      const st = await fetchCliStatus();
       const anyReady = Array.isArray(st)
         && st.some((s) => s.exists && s.check_state === "ok" && s.auth_state !== "missing");
       if (anyReady) localStorage.setItem("coloop.setupSeen", "1");
@@ -493,7 +502,22 @@ onMounted(async () => {
   } catch (_) { }
 });
 
+/* 空闲时预热其它分页的数据缓存：不阻塞首屏，首次切页也能直接出内容 */
+let warmTimer = 0;
+function scheduleWarmCaches() {
+  const run = () => {
+    warmTimer = 0;
+    warmPageCaches(proj.root);
+  };
+  if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(run, { timeout: 2000 });
+  } else {
+    warmTimer = setTimeout(run, 600);
+  }
+}
+
 onUnmounted(() => {
+  if (warmTimer) clearTimeout(warmTimer);
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();
   if (unlistenElicit) unlistenElicit();
@@ -591,13 +615,16 @@ onUnmounted(() => {
 
       <main class="stage">
         <div class="main">
-          <Transition name="view" mode="out-in">
+          <!-- 分页用 KeepAlive 缓存实例：切回已访问过的页面不再重建、重复拉数据；
+               加载中的页面各自展示 m3e-skeleton 骨架屏 -->
+          <KeepAlive>
             <component v-if="proj.ready" :is="VIEWS[tab]" :key="tab" />
-          </Transition>
+          </KeepAlive>
         </div>
-        <!-- 程序初始化（读取项目列表 + 首次扫描）期间只显示遮罩，不先渲染页面内容 -->
-        <LoadingOverlay :show="!proj.ready" label="正在加载项目…" />
       </main>
+
+      <!-- 全局加载器：应用首次启动、窗口元素尚未渲染完成时覆盖整个应用区，元素就绪后自动隐藏 -->
+      <GlobalLoader :show="!proj.ready" />
     </div>
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
@@ -722,6 +749,7 @@ onUnmounted(() => {
 }
 
 .app {
+  position: relative;
   display: flex;
   flex: 1;
   min-height: 0;

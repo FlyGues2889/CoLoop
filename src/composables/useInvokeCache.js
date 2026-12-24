@@ -1,0 +1,187 @@
+import { invoke } from "@tauri-apps/api/core";
+
+/* 页面数据缓存：TTL + 并发合并（同一 key 同一时刻只发一次请求）。
+   分页首屏和切页都先读缓存直接渲染，避免每次挂载重复 invoke；手动刷新用 force 绕过缓存。 */
+
+const store = new Map(); // key -> { value, at }
+const inflight = new Map(); // key -> Promise
+
+export function rootKey(root) {
+  return String(root || "")
+    .trim()
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+export const cacheKey = {
+  cliStatus: "cli_status",
+  listAgents: "list_agents",
+  auditStats: "audit_stats",
+  auditSessions: (limit) => `audit_sessions:${limit}`,
+  auditEvents: (sessionId, limit) => `audit_events:${sessionId}:${limit}`,
+  knowledgeList: (root) => `knowledge_list:${rootKey(root)}`,
+  sectorConfig: (root) => `sector_config:${rootKey(root)}`,
+  policyInfo: (root) => `policy_info:${rootKey(root)}`,
+  appPaths: (root) => `app_paths:${rootKey(root)}`,
+  unattended: (root) => `task_unattended:${rootKey(root)}`,
+  tasksList: (root) => `tasks_list:${rootKey(root)}`,
+};
+
+export const CACHE_TTL = {
+  cli: 30000,
+  agents: 15000,
+  knowledge: 8000,
+  sectorConfig: 15000,
+  policy: 15000,
+  paths: 30000,
+  auditStats: 10000,
+  auditSessions: 10000,
+  auditEvents: 5000,
+  unattended: 15000,
+  tasks: 8000,
+};
+
+export function peekCached(key, ttl = 0) {
+  const hit = store.get(key);
+  if (!hit) return undefined;
+  if (ttl > 0 && Date.now() - hit.at > ttl) return undefined;
+  return hit.value;
+}
+
+export function writeCached(key, value) {
+  store.set(key, { value, at: Date.now() });
+  return value;
+}
+
+export function invalidateCached(key) {
+  store.delete(key);
+  inflight.delete(key);
+}
+
+export function cachedInvoke(key, command, args, { ttl = 0, force = false } = {}) {
+  if (!force) {
+    const hit = peekCached(key, ttl);
+    if (hit !== undefined) return Promise.resolve(hit);
+    if (inflight.has(key)) return inflight.get(key);
+  }
+  const p = Promise.resolve()
+    .then(() => invoke(command, args))
+    .then((value) => {
+      writeCached(key, value);
+      return value;
+    })
+    .finally(() => {
+      if (inflight.get(key) === p) inflight.delete(key);
+    });
+  if (!force) inflight.set(key, p);
+  return p;
+}
+
+/* ---------- 各分页共用的数据请求（全部走缓存，避免重复请求） ---------- */
+
+export function fetchCliStatus({ force = false } = {}) {
+  return cachedInvoke(cacheKey.cliStatus, "cli_status", undefined, { ttl: CACHE_TTL.cli, force });
+}
+
+export function fetchListAgents({ force = false } = {}) {
+  return cachedInvoke(cacheKey.listAgents, "list_agents", undefined, { ttl: CACHE_TTL.agents, force });
+}
+
+export function fetchKnowledgeList(root, { force = false } = {}) {
+  if (!root) return Promise.resolve([]);
+  return cachedInvoke(cacheKey.knowledgeList(root), "knowledge_list", { root }, {
+    ttl: CACHE_TTL.knowledge,
+    force,
+  });
+}
+
+export function fetchSectorConfig(root, { force = false } = {}) {
+  if (!root) return Promise.resolve(null);
+  return cachedInvoke(cacheKey.sectorConfig(root), "sector_config_get", { root }, {
+    ttl: CACHE_TTL.sectorConfig,
+    force,
+  });
+}
+
+export function fetchPolicyInfo(root, { force = false } = {}) {
+  if (!root) return Promise.resolve(null);
+  return cachedInvoke(cacheKey.policyInfo(root), "policy_info", { root }, {
+    ttl: CACHE_TTL.policy,
+    force,
+  });
+}
+
+export function fetchAppPaths(root, { force = false } = {}) {
+  return cachedInvoke(cacheKey.appPaths(root), "app_paths", { root: root || null }, {
+    ttl: CACHE_TTL.paths,
+    force,
+  });
+}
+
+export function fetchTaskUnattended(root, { force = false } = {}) {
+  if (!root) return Promise.resolve([]);
+  return cachedInvoke(cacheKey.unattended(root), "task_unattended_list", { root }, {
+    ttl: CACHE_TTL.unattended,
+    force,
+  });
+}
+
+export function fetchAuditStats({ force = false } = {}) {
+  return cachedInvoke(cacheKey.auditStats, "audit_stats", undefined, {
+    ttl: CACHE_TTL.auditStats,
+    force,
+  });
+}
+
+export function fetchAuditSessions(limit, { force = false } = {}) {
+  return cachedInvoke(cacheKey.auditSessions(limit), "audit_sessions", { limit }, {
+    ttl: CACHE_TTL.auditSessions,
+    force,
+  });
+}
+
+export function fetchAuditEvents(sessionId, limit = 600, { force = false } = {}) {
+  if (!sessionId) return Promise.resolve([]);
+  return cachedInvoke(cacheKey.auditEvents(sessionId, limit), "audit_events", { sessionId, limit }, {
+    ttl: CACHE_TTL.auditEvents,
+    force,
+  });
+}
+
+/* 孤立任务回收每次会话每个项目只跑一次（结果对页面展示无影响，重复跑只会拖慢首屏） */
+const orphansRecovered = new Set();
+
+export function recoverOrphansOnce(root) {
+  const k = rootKey(root);
+  if (!k || orphansRecovered.has(k)) return Promise.resolve();
+  orphansRecovered.add(k);
+  return invoke("task_recover_orphans", { root }).catch((err) => {
+    orphansRecovered.delete(k);
+    throw err;
+  });
+}
+
+/* 应用就绪后的空闲预热：把其余分页首屏要用的数据提前拉进缓存，首次切页也能立刻渲染。
+   只做 best-effort，任何失败都吞掉，不影响当前页面。 */
+export function warmPageCaches(root) {
+  const jobs = [
+    fetchCliStatus(),
+    fetchListAgents(),
+    fetchAuditStats(),
+    fetchAuditSessions(1),
+    fetchAuditSessions(40).then((list) => {
+      const first = list?.[0]?.session_id;
+      if (first) return fetchAuditEvents(first, 600);
+    }),
+  ];
+  if (root) {
+    jobs.push(
+      fetchKnowledgeList(root),
+      fetchSectorConfig(root),
+      fetchPolicyInfo(root),
+      fetchAppPaths(root)
+    );
+  }
+  return Promise.allSettled(jobs);
+}

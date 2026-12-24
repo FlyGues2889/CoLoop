@@ -6,7 +6,7 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import LoadingOverlay from "./LoadingOverlay.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import SectorCard from "./SectorCard.vue";
 import SectorDetailDialog from "./SectorDetailDialog.vue";
@@ -14,6 +14,14 @@ import MapSnapshotDialog from "./MapSnapshotDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  fetchKnowledgeList,
+  fetchSectorConfig,
+} from "../composables/useInvokeCache.js";
 import { sectorLabel } from "../sectorLayout.js";
 import { summarize } from "../eventFormat.js";
 import {
@@ -50,6 +58,7 @@ const knowledge = ref([]);
 const sectorCfg = ref(null);
 const busy = ref(false);
 const refreshing = ref(false);
+const loadError = ref("");
 const adding = ref(false);
 const detailId = ref(null);
 const snapOpen = ref(false);
@@ -598,6 +607,7 @@ async function persistConfig(cfg) {
   try {
     const next = await invoke("sector_config_save", { root: proj.root, config: cfg });
     sectorCfg.value = cfg;
+    writeCached(cacheKey.sectorConfig(proj.root), cfg);
     if (next) {
       applySnap({ info: next, tasks: tasks.value });
       await loadKnowledge();
@@ -686,25 +696,35 @@ function applySnap(snap) {
   tick.value = Date.now();
 }
 
-async function loadKnowledge() {
+async function loadKnowledge({ force = false } = {}) {
   if (!proj.root) {
     knowledge.value = [];
     return;
   }
+  const hit = peekCached(cacheKey.knowledgeList(proj.root), CACHE_TTL.knowledge);
+  if (!force && hit !== undefined) {
+    knowledge.value = hit || [];
+    return;
+  }
   try {
-    knowledge.value = (await invoke("knowledge_list", { root: proj.root })) || [];
+    knowledge.value = (await fetchKnowledgeList(proj.root, { force })) || [];
   } catch {
     knowledge.value = [];
   }
 }
 
-async function loadConfig() {
+async function loadConfig({ force = false } = {}) {
   if (!proj.root) {
     sectorCfg.value = null;
     return;
   }
+  const hit = peekCached(cacheKey.sectorConfig(proj.root), CACHE_TTL.sectorConfig);
+  if (!force && hit !== undefined) {
+    sectorCfg.value = hit;
+    return;
+  }
   try {
-    sectorCfg.value = await invoke("sector_config_get", { root: proj.root });
+    sectorCfg.value = await fetchSectorConfig(proj.root, { force });
   } catch {
     sectorCfg.value = null;
   }
@@ -718,10 +738,17 @@ async function scan({ manual = false } = {}) {
   if (manual) refreshing.value = true;
   else if (!info.value) busy.value = true;
   try {
-    applySnap(await scanProject(r));
-    await loadKnowledge();
-    await loadConfig();
+    /* 扫描、知识库、板块配置互不依赖：并行请求，扫描命中新鲜缓存时整页立即就绪 */
+    const [snap] = await Promise.all([
+      scanProject(r, { force: manual }),
+      loadKnowledge({ force: manual }),
+      loadConfig({ force: manual }),
+    ]);
+    if (proj.root !== r) return;
+    loadError.value = "";
+    applySnap(snap);
   } catch (e) {
+    if (proj.root === r && !cached) loadError.value = String(e?.message || e || "扫描项目失败");
     showError(e);
   } finally {
     busy.value = false;
@@ -766,10 +793,10 @@ watch(
     else {
       info.value = null;
       tasks.value = [];
+      loadError.value = "";
     }
     if (r) {
-      loadKnowledge();
-      loadConfig();
+      /* 知识库与板块配置由 scan() 并行加载，不再在 watch 里重复请求 */
       scan();
     } else knowledge.value = [];
   },
@@ -824,7 +851,6 @@ function staleHint() {
 
 <template>
   <div class="page map-page">
-    <LoadingOverlay :show="busy" label="正在扫描项目…" />
     <PageHeader title="地图">
       <template #actions>
         <div v-if="liveFirst" class="live-head">
@@ -1176,7 +1202,8 @@ function staleHint() {
       </template>
     </template>
 
-    <EmptyState v-else title="正在扫描…" icon="manage_search" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="点击右下角刷新重试" fill />
+    <PageSkeleton v-else variant="map" />
 
     <!-- 板块详情弹窗 -->
     <SectorDetailDialog
