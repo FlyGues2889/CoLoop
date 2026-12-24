@@ -3376,19 +3376,25 @@ onUnmounted(() => {
                             </template>
                           </div>
                           <div v-if="selLiveInterjectsDesc.length" class="live-list">
-                            <div v-for="(x, i) in selLiveInterjectsDesc" :key="`ij-${i}`" class="live-row">
-                              <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
-                              <MarkdownView class="live-text" :source="x.text" inline />
-                              <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
-                            </div>
+                            <template v-for="(x, i) in selLiveInterjectsDesc" :key="`ij-${i}`">
+                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
+                              <div class="live-row">
+                                <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
+                                <MarkdownView class="live-text" :source="x.text" inline />
+                                <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
+                              </div>
+                            </template>
                           </div>
                           <div v-if="selLiveEventsDesc.length" class="live-list">
-                            <div v-for="(e, i) in selLiveEventsDesc" :key="e.id || `${e.ts}-${i}`" class="live-row">
-                              <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
-                              </StatusChip>
-                              <span class="live-text" :title="e.text">{{ e.text }}</span>
-                              <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
-                            </div>
+                            <template v-for="(e, i) in selLiveEventsDesc" :key="e.id || `${e.ts}-${i}`">
+                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
+                              <div class="live-row">
+                                <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
+                                </StatusChip>
+                                <span class="live-text" :title="e.text">{{ e.text }}</span>
+                                <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
+                              </div>
+                            </template>
                           </div>
                           <p v-else-if="!selLive.reply && !selLive.thought && !selLiveInterjectsDesc.length"
                             class="quiet">
@@ -3749,7 +3755,7 @@ onUnmounted(() => {
 .live-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   flex: none;
   min-width: 0;
   max-height: 220px;
@@ -3757,6 +3763,11 @@ onUnmounted(() => {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding-right: 2px;
+}
+
+/* 过程消息行间分隔线 */
+.live-row-divider {
+  margin: 3px 0;
 }
 
 .live-row {
