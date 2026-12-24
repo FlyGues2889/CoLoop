@@ -26,6 +26,7 @@ import AppDialog from "./components/AppDialog.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
+import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
 import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
 import {
   entryOf,
@@ -75,6 +76,7 @@ let unlistenScope = null;
 let unlistenElicit = null;
 let unlistenElicitDone = null;
 let unlistenTaskEvent = null;
+let unlistenBoot = null;
 let unWinState = null;
 
 /* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
@@ -184,6 +186,7 @@ const proj = reactive({
     } catch (_) { }
     const cached = entryOf(root);
     proj.meta = metaOf(cached?.info);
+    if (!proj.ready) setBootProgress("正在打开项目并加载数据…");
     /* 项目列表与扫描互不依赖，并行请求；扫描命中缓存时切项目也无需等待 */
     const [snapRes, listRes] = await Promise.allSettled([
       scanProject(root),
@@ -434,6 +437,10 @@ function dismissElicit() {
 }
 
 onMounted(async () => {
+  /* 先订阅后台启动阶段事件，再执行后续步骤，保证 project_open 的实时进度不丢 */
+  setBootProgress("正在连接后台事件通道…");
+  unlistenBoot = await listenBootProgress();
+  setBootProgress("正在注册后台事件监听…");
   unlisten = await listen("permission-request", (event) => {
     enqueueDialog("perm", permQueue, event.payload);
   });
@@ -472,6 +479,7 @@ onMounted(async () => {
     } catch (_) { }
   }
   try {
+    setBootProgress("正在读取已保存的项目列表…");
     proj.projects = await invoke("projects_list");
     let last = "";
     try {
@@ -484,6 +492,7 @@ onMounted(async () => {
   } catch (e) {
     console.error(e);
   } finally {
+    setBootProgress("正在准备界面…");
     proj.ready = true;
     /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
     startProjectPoller(() => proj.root);
@@ -523,13 +532,14 @@ onUnmounted(() => {
   if (unlistenElicit) unlistenElicit();
   if (unlistenElicitDone) unlistenElicitDone();
   if (unlistenTaskEvent) unlistenTaskEvent();
+  if (unlistenBoot) unlistenBoot();
   if (unWinState) unWinState();
   stopProjectPoller();
 });
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'is-booting': !proj.ready }">
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
@@ -622,10 +632,10 @@ onUnmounted(() => {
           </KeepAlive>
         </div>
       </main>
-
-      <!-- 全局加载器：应用首次启动、窗口元素尚未渲染完成时覆盖整个应用区，元素就绪后自动隐藏 -->
-      <GlobalLoader :show="!proj.ready" />
     </div>
+
+    <!-- 全局加载器：挂在 .shell 下（与标题栏平级），覆盖包括标题栏在内的整个窗口 -->
+    <GlobalLoader :show="!proj.ready" :text="bootProgress.text" />
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
     <ScopeRequestDialog v-if="scopeReq" :key="scopeReq.id" :req="scopeReq" @answer="answerScope" />
@@ -661,9 +671,15 @@ onUnmounted(() => {
 
 <style scoped>
 .shell {
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+
+/* 启动遮罩未撤下前，标题栏/侧栏/主区一律不参与绘制，杜绝首帧内部元素露出 */
+.shell.is-booting > :not(.global-loader) {
+  visibility: hidden;
 }
 
 /* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */

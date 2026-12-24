@@ -237,7 +237,7 @@ impl TaskbarCenter {
 
         // Toast 行为与原来保持一致：无论前后台都弹
         #[cfg(windows)]
-        sysnotify::show_toast(title, body);
+        sysnotify::show_toast(kind, title, body);
         #[cfg(not(windows))]
         sysnotify::show_plugin(app, title, body);
 

@@ -7,73 +7,18 @@
     <link rel="icon" type="image/png" href="/appIcon.png" />
     <title>CoLoop</title>
     <style>
-      /* 首帧加载器：内联在 HTML 里，不依赖任何 JS/CSS 模块；配色对齐 m3e-theme(#3f6e91) 生成的 surface / primary */
+      /* 首帧底色与 GlobalLoader.vue 一致（m3e-theme #3f6e91 的 surface-container-low），
+         避免窗口唤出瞬间露出白屏/黑屏；加载器只由 Vue 的 GlobalLoader 渲染，避免两个加载器交替 */
       html,
       body {
         height: 100%;
         margin: 0;
         overflow: hidden;
-        background: #f8f9fd;
-      }
-      .boot {
-        position: fixed;
-        inset: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 14px;
-        /* 与 Vue 接管后的布局对齐：标题栏 40px + 侧栏 236px，加载器位置不跳动 */
-        box-sizing: border-box;
-        padding: 40px 0 0 236px;
-        background: #f8f9fd;
-      }
-      /* 首帧加载器与 Vue 全局加载器同构：m3e-loading-indicator[contained] + 应用名文字。
-         组件 JS 接管前（:not(:defined)）先画一个同尺寸的 contained 圆形占位，避免空白。 */
-      m3e-loading-indicator.boot-loader {
-        display: inline-block;
-        width: 48px;
-        height: 48px;
-        flex: none;
-      }
-      m3e-loading-indicator.boot-loader:not(:defined) {
-        border-radius: 50%;
-        background: #d3e4f4;
-      }
-      .boot-title {
-        margin: 4px 0 0;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-          "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-        font-size: 17px;
-        line-height: 24px;
-        font-weight: 600;
-        letter-spacing: 0.01em;
-        color: #1a1c1e;
-        user-select: none;
-      }
-      .boot-text {
-        margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-          "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-        font-size: 13px;
-        line-height: 20px;
-        letter-spacing: 0.02em;
-        color: #596067;
-        user-select: none;
+        background: #f1f4f9;
       }
       html[data-theme="dark"],
-      html[data-theme="dark"] body,
-      html[data-theme="dark"] .boot {
-        background: #0b0f11;
-      }
-      html[data-theme="dark"] m3e-loading-indicator.boot-loader:not(:defined) {
-        background: #2a4453;
-      }
-      html[data-theme="dark"] .boot-title {
-        color: #e2e2e6;
-      }
-      html[data-theme="dark"] .boot-text {
-        color: #a5acb3;
+      html[data-theme="dark"] body {
+        background: #101418;
       }
     </style>
   </head>
@@ -116,17 +61,11 @@
           }
         })();
       </script>
-      <div id="app">
-        <div class="boot" role="status" aria-live="polite" aria-busy="true" aria-label="CoLoop 正在启动，正在加载项目与工作区界面">
-          <m3e-loading-indicator class="boot-loader" variant="contained" aria-hidden="true"></m3e-loading-indicator>
-          <p class="boot-title">CoLoop 正在启动</p>
-          <p class="boot-text">正在加载项目与工作区界面，请稍候…</p>
-        </div>
-      </div>
+      <div id="app"></div>
     </m3e-theme>
     <script>
       /* 窗口以隐藏状态创建：这里同步唤出，不等 rAF / 定时器（隐藏窗口里它们可能被挂起）；
-         此时加载器 DOM 与内联样式已解析完，窗口亮起第一眼就是加载器 */
+         首帧底色已由内联样式确定，Vue 挂载后由 GlobalLoader 覆盖并显示实时启动文案 */
       (function () {
         var shown = false;
         var timer = 0;

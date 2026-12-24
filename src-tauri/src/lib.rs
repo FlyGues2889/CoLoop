@@ -251,7 +251,7 @@ fn taskbar_notify(
     if let Some(tb) = app.try_state::<AppState>().map(|s| s.taskbar.clone()) {
         tb.notify(app, kind, tag, title, body);
     } else {
-        sysnotify::show_toast(title, body);
+        sysnotify::show_toast(kind, title, body);
     }
 }
 
@@ -1507,16 +1507,25 @@ async fn project_open(
         maintained.insert(root_p.to_string_lossy().to_string())
     };
     if first_time {
+        emit_boot_progress(&app, "正在回收上次中断的任务…");
         let _ = recover_orphans(&app, state.inner(), &root_p);
     }
+    let dir_name = root_p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| root_p.to_string_lossy().to_string());
+    emit_boot_progress(&app, &format!("正在扫描项目「{dir_name}」的目录与板块…"));
     let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let app_scan = app.clone();
     tokio::task::spawn_blocking(move || {
         let p = root_p;
         let mut info = scan_project(&p);
         let info_root = std::path::PathBuf::from(&info.root);
+        emit_boot_progress(&app_scan, "正在读取任务与会话记录…");
         let tasks = task::load_tasks(&info_root);
         if is_git_repo(&info_root) {
             if first_time {
+                emit_boot_progress(&app_scan, "正在整理 Git 工作树与运行态文件…");
                 // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
                 let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
                 // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
@@ -1538,6 +1547,7 @@ async fn project_open(
                 let _ = prune_stale_worktrees(&info_root, &keep);
             }
         }
+        emit_boot_progress(&app_scan, "正在汇总项目状态…");
         project::record_snapshot(&info_root, &mut info, &tasks);
         let _ = remember_project(&info_root);
         Ok(info)
@@ -4953,6 +4963,11 @@ fn app_paths(root: Option<String>) -> serde_json::Value {
         "probe_dir": sandbox_dir("_probe"),
         "check_dir": sandbox_dir("_check"),
     })
+}
+
+/// 启动进度：把当前真实执行的后台步骤发给前端全局加载器（实时文案）
+fn emit_boot_progress(app: &AppHandle, text: &str) {
+    let _ = app.emit("boot-progress", serde_json::json!({ "text": text }));
 }
 
 /// 前端首帧加载器就绪后显示主窗口（窗口在配置里以隐藏状态创建，避免先露出白屏）
