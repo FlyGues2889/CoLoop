@@ -450,6 +450,20 @@ m3e-number-field {
   max-width: 100%;
 }
 
+/* ---------- 筛选区域的下拉选择框：去外边框（描边透明，悬停 / 聚焦也不画框、不填底色） ---------- */
+
+.filter-row m3e-dropdown,
+.filter-row m3e-select,
+.side-filter-row m3e-dropdown,
+.side-filter-row m3e-select,
+.map-bar m3e-dropdown,
+.map-bar m3e-select {
+  --m3e-form-field-outline-color: transparent;
+  --m3e-form-field-focused-outline-color: transparent;
+  --m3e-form-field-container-color: transparent;
+  --m3e-form-field-hover-container-color: transparent;
+}
+
 /* ---------- 过滤 / 选择片容器 ---------- */
 
 .chips {
