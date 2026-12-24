@@ -2661,6 +2661,19 @@ fn branch_log(root: String, branch: String, limit: Option<usize>) -> Vec<CommitI
     project::branch_log(&root_p, &branch, limit.unwrap_or(30))
 }
 
+/// 继续会话 / 重新派发时可选覆盖的执行配置（Agent 平台、模型、思考强度）。
+/// 未传的字段保持任务原值；字符串为空表示改回平台默认。
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskRunOverrides {
+    agent: Option<String>,
+    model: Option<String>,
+    #[serde(alias = "thought_config_id")]
+    thought_config_id: Option<String>,
+    #[serde(alias = "thought_level")]
+    thought_level: Option<String>,
+}
+
 /// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行。
 /// `resume_note = Some(note)` 表示用 `session/load` 在原会话里续聊（note 为可选的补充说明）。
 /// `redispatch = true` 表示「带补充说明重新派发」：保留原任务书与上一次回复作为引用，开新会话。
@@ -2675,6 +2688,7 @@ async fn task_dispatch_impl(
     note: Option<String>,
     redispatch: bool,
     pre_reserved: bool,
+    overrides: Option<TaskRunOverrides>,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
@@ -2683,19 +2697,73 @@ async fn task_dispatch_impl(
     if CLOSING.load(Ordering::SeqCst) {
         return Err("应用正在关闭，无法派发任务".to_string());
     }
-    let resume_mode = resume_note.is_some();
+    let resume_requested = resume_note.is_some();
+    let mut resume_note = resume_note;
+    let mut note = note;
+    let mut redispatch = redispatch;
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     if !pre_reserved && state.running.lock().unwrap().contains_key(&id) {
         return Err("任务正在执行中".to_string());
     }
+    let original_agent = t.agent.clone();
+    if let Some(ov) = overrides {
+        if let Some(a) = ov.agent.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
+            t.agent = a.to_string();
+        }
+        let agent_changed = t.agent.trim() != original_agent.trim();
+        if agent_changed {
+            // 旧平台的模型与思考强度配置不能沿用到新平台，未显式指定时回退平台默认
+            t.model = None;
+            t.thought_config_id = None;
+            t.thought_level = None;
+        }
+        if let Some(m) = ov.model {
+            let m = m.trim();
+            t.model = if m.is_empty() { None } else { Some(m.to_string()) };
+        }
+        if let Some(level) = ov.thought_level {
+            let level = level.trim();
+            if level.is_empty() {
+                t.thought_level = None;
+                t.thought_config_id = None;
+            } else {
+                t.thought_level = Some(level.to_string());
+                if let Some(cfg) = ov.thought_config_id {
+                    let cfg = cfg.trim();
+                    t.thought_config_id = if cfg.is_empty() { None } else { Some(cfg.to_string()) };
+                } else if agent_changed {
+                    t.thought_config_id = None;
+                }
+            }
+        } else if let Some(cfg) = ov.thought_config_id {
+            let cfg = cfg.trim();
+            if t.thought_level.as_deref().map(str::trim).unwrap_or("").is_empty() || cfg.is_empty() {
+                t.thought_config_id = None;
+            } else {
+                t.thought_config_id = Some(cfg.to_string());
+            }
+        }
+    }
+    let agent_changed = t.agent.trim() != original_agent.trim();
+    if resume_requested && agent_changed {
+        // 旧 session 属于原平台，切换 Agent 平台后无法再 session/load：
+        // 改为在任务原分支上开新会话，并把原任务说明、上一次回复与补充信息一并带入。
+        if let Some(extra) = resume_note.take().and_then(|v| v) {
+            note = Some(extra);
+        }
+        resume_note = None;
+        redispatch = true;
+    }
+    let resume_mode = resume_note.is_some();
     if !resume_mode && taskmeta::get(&root_p, &id).merge_state.is_some() {
         return Err("任务正在解决合并冲突，请先放弃解决冲突或使用「继续会话」让 Agent 继续".to_string());
     }
-    if resume_mode {
+    if resume_requested {
         if !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
             return Err("只有失败、已终止或待审查的任务可以继续会话".to_string());
         }
-        if !pre_reserved
+        if resume_mode
+            && !pre_reserved
             && t.session_id
                 .as_deref()
                 .map(|s| s.trim().is_empty())
@@ -2715,8 +2783,8 @@ async fn task_dispatch_impl(
 
     // 询问分类：只读回答，不修改文件、不涉及板块、不建分支
     let inquiry = taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category);
-    // 前置任务校验：引用的任务必须全部已合并或已完成，才允许派发（继续会话不受限，便于处理遗留问题）
-    if !inquiry && !resume_mode {
+    // 前置任务校验：引用的任务必须全部已合并或已完成，才允许派发（继续会话 / 切换平台继续不受限，便于处理遗留问题）
+    if !inquiry && !resume_requested {
         let all = task::load_tasks(&root_p);
         if let Some(reason) = taskmeta::refs_block_reason(&all, &t) {
             return Err(reason);
@@ -3353,10 +3421,11 @@ async fn task_dispatch(
     ask_timeout: Option<u64>,
     note: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, note, false, false).await
+    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, note, false, false, None).await
 }
 
 /// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查任务可用，可带补充说明）
+/// 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。
 #[tauri::command]
 async fn task_resume(
     app: AppHandle,
@@ -3365,12 +3434,26 @@ async fn task_resume(
     id: String,
     ask_timeout: Option<u64>,
     note: Option<String>,
+    overrides: Option<TaskRunOverrides>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, Some(note), None, false, false).await
+    task_dispatch_impl(
+        app,
+        state.inner(),
+        root,
+        id,
+        ask_timeout,
+        Some(note),
+        None,
+        false,
+        false,
+        overrides,
+    )
+    .await
 }
 
 /// 带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。
 /// 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。
+/// 同样支持覆盖 Agent 平台、模型与思考强度。
 #[tauri::command]
 async fn task_redispatch(
     app: AppHandle,
@@ -3379,6 +3462,7 @@ async fn task_redispatch(
     id: String,
     ask_timeout: Option<u64>,
     note: Option<String>,
+    overrides: Option<TaskRunOverrides>,
 ) -> Result<serde_json::Value, String> {
     task_dispatch_impl(
         app,
@@ -3390,6 +3474,7 @@ async fn task_redispatch(
         Some(note.unwrap_or_default()),
         true,
         false,
+        overrides,
     )
     .await
 }
@@ -4152,6 +4237,7 @@ async fn task_resolve_conflict(
         None,
         false,
         true,
+        None,
     )
     .await;
     // 派发在插入新取消令牌前就失败时，清掉占位令牌

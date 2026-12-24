@@ -78,6 +78,18 @@ function armEditDd() {
     editDdReady.value = true;
   });
 }
+function armResumeDd() {
+  resumeDdReady.value = false;
+  nextTick(() => {
+    resumeDdReady.value = true;
+  });
+}
+function armRedispatchDd() {
+  redispatchDdReady.value = false;
+  nextTick(() => {
+    redispatchDdReady.value = true;
+  });
+}
 const unattendedIds = ref([]);
 const activitySession = ref("");
 const activitySector = ref("");
@@ -103,9 +115,11 @@ const confirmPurge = ref(false);
 /* 取消执行 / 继续会话 / 带补充说明重新派发 */
 const cancelling = ref({});
 const resumeFor = ref("");
-const resumeNote = ref("");
+const resumeForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
+const resumeDdReady = ref(false);
 const redispatchFor = ref("");
-const redispatchNote = ref("");
+const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
+const redispatchDdReady = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
 const merging = ref({});
@@ -1927,10 +1941,59 @@ function resumeBlockReason(t) {
   if (!t || canResumeAgent(t)) return "";
   return `${agentName(t.agent)} 不支持恢复历史会话（未声明 session/load 能力），请改用「重新派发」`;
 }
+function runFormOf(t) {
+  return {
+    note: "",
+    agent: t.agent || "",
+    model: t.model || "",
+    thoughtLevel: t.thought_level || "",
+    thoughtConfigId: t.thought_config_id || null,
+  };
+}
+function pickRunAgent(formRef, a) {
+  if (!a || !(a.exists && a.ok === true)) return;
+  const f = formRef.value;
+  f.agent = a.id;
+  const pref = agentPref(a.id);
+  f.model = pref.model || "";
+  f.thoughtLevel = pref.thought_level || "";
+  f.thoughtConfigId = pref.thought_config_id || null;
+  ensureModels(a.id);
+}
+function runOverridesOf(t, form) {
+  const agent = String(form.agent || t.agent || "").trim();
+  if (!agent) {
+    showError("请选择执行 Agent");
+    return null;
+  }
+  const picked = agents.value.find((a) => a.id === agent);
+  if (picked && !(picked.exists && picked.ok === true)) {
+    const why = picked.expired ? "自检已过期，请先到 Agent 页重新自检" : "尚未通过自检，请先到 Agent 页完成自检";
+    showError(`${picked.display || agentName(agent)} ${why}`);
+    return null;
+  }
+  const model = String(form.model || "").trim();
+  const thoughtLevel = String(form.thoughtLevel || "").trim();
+  const thoughtConfigId = thoughtLevel
+    ? (thoughtInfo(agent)?.id || form.thoughtConfigId || (agent === t.agent ? t.thought_config_id : null) || null)
+    : null;
+  return { agent, model, thoughtConfigId, thoughtLevel };
+}
+function pickResumeAgent(a) {
+  pickRunAgent(resumeForm, a);
+}
+function setResumeModel(raw) {
+  resumeForm.value.model = actualValue(raw);
+}
+function setResumeThought(raw) {
+  resumeForm.value.thoughtLevel = actualValue(raw);
+}
 function askResume(t) {
   if (!canResume(t) || !canResumeAgent(t)) return;
   resumeFor.value = t.id;
-  resumeNote.value = "";
+  resumeForm.value = runFormOf(t);
+  armResumeDd();
+  ensureModels(resumeForm.value.agent);
 }
 
 /* ---- 降级路径：带补充说明重新派发（不依赖 session/load，不支持或缺少 session_id 的 Agent 使用） ---- */
@@ -1959,10 +2022,21 @@ const redispatchReplyRef = computed(() => {
   const chars = Array.from(s);
   return chars.length > 1200 ? `${chars.slice(0, 1200).join("")}…（引用已截断，完整回复见回复区）` : s;
 });
+function pickRedispatchAgent(a) {
+  pickRunAgent(redispatchForm, a);
+}
+function setRedispatchModel(raw) {
+  redispatchForm.value.model = actualValue(raw);
+}
+function setRedispatchThought(raw) {
+  redispatchForm.value.thoughtLevel = actualValue(raw);
+}
 function askRedispatch(t) {
   if (!canRedispatch(t)) return;
   redispatchFor.value = t.id;
-  redispatchNote.value = "";
+  redispatchForm.value = runFormOf(t);
+  armRedispatchDd();
+  ensureModels(redispatchForm.value.agent);
 }
 function confirmRedispatch() {
   const t = redispatchTarget.value;
@@ -1970,25 +2044,34 @@ function confirmRedispatch() {
     redispatchFor.value = "";
     return;
   }
-  const note = redispatchNote.value.trim() || null;
-  redispatchFor.value = "";
+  const form = redispatchForm.value;
+  const note = form.note.trim() || null;
   if (isDispatching(t.id) || taskBusy(t.id)) {
     showError("任务正在处理中，请稍候");
     return;
   }
-  void startRedispatch(t, note);
+  const overrides = runOverridesOf(t, form);
+  if (!overrides) return;
+  redispatchFor.value = "";
+  void startRedispatch(t, note, overrides);
 }
-async function startRedispatch(t, note) {
+async function startRedispatch(t, note, overrides) {
   const root = proj.root;
   setResult(t.id, null);
   setDispatching(t.id, "redispatch");
-  quickPatchTask(t.id, { status: "running" });
+  quickPatchTask(t.id, {
+    status: "running",
+    agent: overrides.agent,
+    model: overrides.model || null,
+    thought_config_id: overrides.thoughtConfigId || null,
+    thought_level: overrides.thoughtLevel || null,
+  });
   selectedId.value = t.id;
   resetLive(t.id);
-  rememberTask(t);
+  rememberTask({ ...t, agent: overrides.agent });
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
+    const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
     setResult(t.id, res);
     try {
       const list = await syncTasksSafe(root);
@@ -1999,7 +2082,7 @@ async function startRedispatch(t, note) {
         await rescanSafe();
       } catch (_) { }
     }
-    showSnackbar("已带补充说明重新派发");
+    showSnackbar(overrides.agent !== t.agent ? "已切换平台并重新派发" : "已带补充说明重新派发");
   } catch (e) {
     showError(e);
   } finally {
@@ -2019,8 +2102,8 @@ function confirmResume() {
     resumeFor.value = "";
     return;
   }
-  const note = resumeNote.value.trim() || null;
-  resumeFor.value = "";
+  const form = resumeForm.value;
+  const note = form.note.trim() || null;
   if (!canResumeAgent(t)) {
     showError(resumeBlockReason(t) || "该 Agent 不支持继续会话");
     return;
@@ -2029,19 +2112,28 @@ function confirmResume() {
     showError("任务正在处理中，请稍候");
     return;
   }
-  void startResume(t, note);
+  const overrides = runOverridesOf(t, form);
+  if (!overrides) return;
+  resumeFor.value = "";
+  void startResume(t, note, overrides);
 }
-async function startResume(t, note) {
+async function startResume(t, note, overrides) {
   const root = proj.root;
   setResult(t.id, null);
   setDispatching(t.id, "resume");
-  quickPatchTask(t.id, { status: "running" });
+  quickPatchTask(t.id, {
+    status: "running",
+    agent: overrides.agent,
+    model: overrides.model || null,
+    thought_config_id: overrides.thoughtConfigId || null,
+    thought_level: overrides.thoughtLevel || null,
+  });
   selectedId.value = t.id;
   resetLive(t.id);
-  rememberTask(t);
+  rememberTask({ ...t, agent: overrides.agent });
   const askTimeout = memory.value.ask_timeout_secs || null;
   try {
-    const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
+    const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
     setResult(t.id, res);
     try {
       const list = await syncTasksSafe(root);
@@ -2052,7 +2144,7 @@ async function startResume(t, note) {
         await rescanSafe();
       } catch (_) { }
     }
-    showSnackbar("已继续上次会话");
+    showSnackbar(overrides.agent !== t.agent ? "已切换平台，新会话已开始执行" : "已继续上次会话");
   } catch (e) {
     showError(e);
   } finally {
@@ -2872,15 +2964,82 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
-        <!-- 继续会话确认 -->
-        <AppDialog :open="!!resumeTarget" dismissible max-width="560px" @close="resumeFor = ''">
+        <!-- 继续会话确认：沿用新建 / 编辑任务弹窗的分段表单与原生输入框 -->
+        <AppDialog :open="!!resumeTarget" dismissible width="760px" max-height="760px" @close="resumeFor = ''">
           <template #header>
             <div class="dlg-title">继续会话</div>
             <div class="dlg-sub">{{ resumeTarget ? taskTitle(resumeTarget) : "" }}</div>
           </template>
-          <div v-if="resumeTarget" class="resume-body">
-            <m3e-text-field label="补充说明（可选）" variant="filled" autocomplete="off" spellcheck="false" :value="resumeNote"
-              placeholder="例如：先修复失败的测试" @input="resumeNote = $event.target.value"></m3e-text-field>
+          <div v-if="resumeTarget" class="task-form resume-form">
+            <m3e-list variant="segmented" class="form-list" aria-label="继续会话设置">
+              <m3e-list-item class="form-item goal-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                <h3 class="fl-title">补充信息</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
+                    placeholder="例如：先修复失败的测试" :value="resumeForm.note"
+                    @input="resumeForm.note = $event.target.value"></textarea>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                <h3 class="fl-title">执行 Agent</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
+                    @change="pickResumeAgent(agents.find((a) => a.id === $event.target.value))">
+                    <label v-for="a in agents" :key="a.id" class="agent-radio"
+                      :class="{ on: resumeForm.agent === a.id, off: !(a.exists && a.ok === true) }"
+                      :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
+                      <m3e-radio :value="a.id" :checked="resumeForm.agent === a.id"
+                        :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                      <span class="agent-radio-name">{{ a.display }}</span>
+                    </label>
+                  </m3e-radio-group>
+                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
+                    还没有通过自检的 Agent，先到 Agent 页自检。
+                  </p>
+                  <p v-else-if="resumeForm.agent && resumeForm.agent !== resumeTarget.agent" class="agent-hint">
+                    切换平台后会开启新会话，原任务说明与上一次回复会作为上下文带入。
+                  </p>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">memory</span>
+                <h3 class="fl-title">模型</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-dropdown label="模型" hide-label hide-subscript="always"
+                    :value="resumeForm.model || DEFAULT_OPT" @change="setResumeModel($event.target.value)">
+                    <template v-if="resumeDdReady">
+                      <m3e-option v-for="o in modelSelectOptions(resumeForm.agent)" :key="o.value" :value="o.value"
+                        :disabled="o.disabled">
+                        {{ o.label }}
+                      </m3e-option>
+                    </template>
+                  </m3e-dropdown>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">psychology</span>
+                <h3 class="fl-title">
+                  思考强度{{ thoughtInfo(resumeForm.agent)?.name ? ` · ${thoughtInfo(resumeForm.agent).name}` : "" }}
+                </h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-dropdown label="思考强度" hide-label hide-subscript="always"
+                    :value="resumeForm.thoughtLevel || DEFAULT_OPT" :disabled="!thoughtOptions(resumeForm.agent).length"
+                    @change="setResumeThought($event.target.value)">
+                    <template v-if="resumeDdReady">
+                      <m3e-option v-for="o in thoughtSelectOptions(resumeForm.agent)" :key="o.value" :value="o.value"
+                        :disabled="o.disabled">
+                        {{ o.label }}
+                      </m3e-option>
+                    </template>
+                  </m3e-dropdown>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
           </div>
           <template #actions>
             <m3e-button variant="text" @click="resumeFor = ''">
@@ -2894,25 +3053,91 @@ onUnmounted(() => {
         </AppDialog>
 
         <!-- 带补充说明重新派发（不支持 session/load 或缺少 session_id 的降级路径） -->
-        <AppDialog :open="!!redispatchTarget" dismissible max-width="620px" @close="redispatchFor = ''">
+        <AppDialog :open="!!redispatchTarget" dismissible width="760px" max-height="760px" @close="redispatchFor = ''">
           <template #header>
             <div class="dlg-title">带补充说明重新派发</div>
             <div class="dlg-sub">{{ redispatchTarget ? taskTitle(redispatchTarget) : "" }}</div>
           </template>
-          <div v-if="redispatchTarget" class="resume-body">
-            <p class="tiny dlg-hint">
+          <div v-if="redispatchTarget" class="task-form resume-form">
+            <p class="tiny dlg-hint resume-hint">
               将开新会话重新执行：原任务说明与上一次回复会作为引用一并带入，不依赖 session/load。
             </p>
-            <div class="redispatch-ref">
-              <div class="ref-label">原任务说明</div>
-              <MarkdownView class="ref-text" :source="redispatchTarget.goal || '（无任务说明）'" />
+            <div class="redispatch-refs">
+              <div class="redispatch-ref">
+                <div class="ref-label">原任务说明</div>
+                <MarkdownView class="ref-text" :source="redispatchTarget.goal || '（无任务说明）'" />
+              </div>
+              <div v-if="redispatchReplyRef" class="redispatch-ref">
+                <div class="ref-label">上一次回复（引用）</div>
+                <div class="ref-text ref-reply">{{ redispatchReplyRef }}</div>
+              </div>
             </div>
-            <div v-if="redispatchReplyRef" class="redispatch-ref">
-              <div class="ref-label">上一次回复（引用）</div>
-              <div class="ref-text ref-reply">{{ redispatchReplyRef }}</div>
-            </div>
-            <m3e-text-field label="补充说明" variant="filled" autocomplete="off" spellcheck="false" :value="redispatchNote"
-              placeholder="说明要修正、补充或继续的方向" @input="redispatchNote = $event.target.value"></m3e-text-field>
+            <m3e-list variant="segmented" class="form-list" aria-label="重新派发设置">
+              <m3e-list-item class="form-item goal-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                <h3 class="fl-title">补充信息</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
+                    placeholder="说明要修正、补充或继续的方向" :value="redispatchForm.note"
+                    @input="redispatchForm.note = $event.target.value"></textarea>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                <h3 class="fl-title">执行 Agent</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
+                    @change="pickRedispatchAgent(agents.find((a) => a.id === $event.target.value))">
+                    <label v-for="a in agents" :key="a.id" class="agent-radio"
+                      :class="{ on: redispatchForm.agent === a.id, off: !(a.exists && a.ok === true) }"
+                      :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
+                      <m3e-radio :value="a.id" :checked="redispatchForm.agent === a.id"
+                        :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                      <span class="agent-radio-name">{{ a.display }}</span>
+                    </label>
+                  </m3e-radio-group>
+                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
+                    还没有通过自检的 Agent，先到 Agent 页自检。
+                  </p>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">memory</span>
+                <h3 class="fl-title">模型</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-dropdown label="模型" hide-label hide-subscript="always"
+                    :value="redispatchForm.model || DEFAULT_OPT" @change="setRedispatchModel($event.target.value)">
+                    <template v-if="redispatchDdReady">
+                      <m3e-option v-for="o in modelSelectOptions(redispatchForm.agent)" :key="o.value" :value="o.value"
+                        :disabled="o.disabled">
+                        {{ o.label }}
+                      </m3e-option>
+                    </template>
+                  </m3e-dropdown>
+                </div>
+              </m3e-list-item>
+
+              <m3e-list-item class="form-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">psychology</span>
+                <h3 class="fl-title">
+                  思考强度{{ thoughtInfo(redispatchForm.agent)?.name ? ` · ${thoughtInfo(redispatchForm.agent).name}` : "" }}
+                </h3>
+                <div slot="supporting-text" class="fl-body">
+                  <m3e-dropdown label="思考强度" hide-label hide-subscript="always"
+                    :value="redispatchForm.thoughtLevel || DEFAULT_OPT" :disabled="!thoughtOptions(redispatchForm.agent).length"
+                    @change="setRedispatchThought($event.target.value)">
+                    <template v-if="redispatchDdReady">
+                      <m3e-option v-for="o in thoughtSelectOptions(redispatchForm.agent)" :key="o.value" :value="o.value"
+                        :disabled="o.disabled">
+                        {{ o.label }}
+                      </m3e-option>
+                    </template>
+                  </m3e-dropdown>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
           </div>
           <template #actions>
             <m3e-button variant="text" @click="redispatchFor = ''">
@@ -5270,10 +5495,15 @@ h3 .tk-cat .material-symbols-rounded {
 }
 
 /* 继续会话 / 带补充说明重新派发弹窗 */
-.resume-body {
+.resume-hint.dlg-hint {
+  margin-bottom: 10px;
+}
+
+.redispatch-refs {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  margin-bottom: 12px;
   min-width: 0;
 }
 
