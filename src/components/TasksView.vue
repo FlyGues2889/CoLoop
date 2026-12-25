@@ -16,7 +16,7 @@ import MarkdownView from "./MarkdownView.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { markdownToPlain } from "../lib/markdown.js";
-import { KINDS, summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayload } from "../eventFormat.js";
+import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayload } from "../eventFormat.js";
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -451,6 +451,14 @@ function pushLive(ev) {
     ts: ev.ts,
     id: toolCallId(ev.payload),
   };
+  /* 工具阶段短文案用工具类型（read / edit / execute…），没有类型时退回截短的工具标题 */
+  if (ev.kind === "tool_call" || ev.kind === "tool_call_update") {
+    const d = parsePayload(ev.payload) || {};
+    const kind = String(d.kind || "").trim();
+    const title = String(d.title || "").trim();
+    const tool = kind || (title ? (title.length > 14 ? `${title.slice(0, 14)}…` : title) : "");
+    if (tool) item.tool = tool;
+  }
   const list = [...l.events];
   const merge =
     (ev.kind === "tool_call" || ev.kind === "tool_call_update") && item.id
@@ -463,29 +471,41 @@ function pushLive(ev) {
   lives.value = { ...lives.value, [ev.taskId]: { ...l, events: list.slice(-40), last: ev.kind } };
 }
 
+function liveToolName(l) {
+  const list = l?.events || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (e.kind !== "tool_call" && e.kind !== "tool_call_update") continue;
+    if (e.tool) return e.tool;
+  }
+  return "";
+}
+
 function liveStatusText(taskId, l) {
-  if (!l) return "执行中";
-  if (l.asking) return "等待你的回答";
+  if (l?.asking) return "等待回答";
   if (elicit?.value && elicit.value.taskId && elicit.value.taskId === taskId) {
-    return "等待你的回答";
+    return "等待回答";
   }
   if (perm?.value && perm.value.taskId && perm.value.taskId === taskId) {
     return "等待权限确认";
   }
+  if (!l) return "等待响应";
   switch (l.last) {
     case "tool_call":
-    case "tool_call_update":
-      return "执行中 · 正在调用工具";
+    case "tool_call_update": {
+      const name = liveToolName(l);
+      return name ? `工具 · ${name}` : "工具 · 调用";
+    }
     case "agent_message":
-      return "执行中 · 正在回复";
+      return "正在回复";
     case "agent_thought":
-      return "执行中 · 思考中";
+      return "思考中";
     case "permission_request":
-      return "执行中 · 权限已裁决";
+      return "权限已裁决";
     case "usage":
-      return "执行中";
+      return "运行中";
     default:
-      return "执行中 · 等待 Agent 响应";
+      return "等待响应";
   }
 }
 
@@ -495,13 +515,54 @@ function liveElapsedOf(l) {
   return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 }
 
+/* 实时面板折叠状态：切任务时重置为默认收起 */
+const liveReplyOpen = ref(false);
+const liveEventsOpen = ref(false);
+const liveThoughtOpen = ref(false);
+const LIVE_EVENTS_PREVIEW = 5;
+const LIVE_EVENTS_LIMIT = 40;
+
 const selLive = computed(() => (sel.value ? lives.value[sel.value.id] || null : null));
-const selLiveStatus = computed(() => (sel.value && selLive.value ? liveStatusText(sel.value.id, selLive.value) : ""));
+const selLiveActive = computed(() => !!sel.value && sel.value.status === "running");
+const selLiveStatus = computed(() => (sel.value ? liveStatusText(sel.value.id, selLive.value) : ""));
 const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
-/* 最新内容在最上：实时事件 / 插话从新到旧展示 */
-const selLiveEventsDesc = computed(() => [...(selLive.value?.events || [])].reverse());
-const selLiveInterjectsDesc = computed(() => [...(selLive.value?.interjects || [])].reverse());
 const selLiveReplySegsDesc = computed(() => [...(selLive.value?.replySegs || [])].reverse());
+const selLiveEarlierReplies = computed(() => selLiveReplySegsDesc.value.slice(1));
+/* 过程事件：工具 / 权限 / 提问等事件与插话按时间倒序合成一条时间线，最多保留 40 条 */
+const selLiveTimeline = computed(() => {
+  const l = selLive.value;
+  if (!l) return [];
+  const rows = [];
+  for (const e of l.events || []) {
+    rows.push({ key: `ev-${e.id || ""}-${e.ts}-${rows.length}`, ts: e.ts, kind: e.kind, text: e.text || "" });
+  }
+  for (const x of l.interjects || []) {
+    rows.push({
+      key: `ij-${x.ts}-${rows.length}`,
+      ts: x.ts,
+      kind: "user_interject",
+      text: markdownToPlain(x.text || "").replace(/\s+/g, " ").trim(),
+    });
+  }
+  rows.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+  return rows.slice(0, LIVE_EVENTS_LIMIT);
+});
+const selLiveTimelineTotal = computed(() => selLiveTimeline.value.length);
+const selLiveTimelineShown = computed(() =>
+  liveEventsOpen.value ? selLiveTimeline.value : selLiveTimeline.value.slice(0, LIVE_EVENTS_PREVIEW)
+);
+/* 思考过程：默认只显示最近约 2 行纯文本预览，展开后显示完整 Markdown */
+const selThoughtPlain = computed(() => markdownToPlain(selLive.value?.thought || ""));
+const selThoughtExpandable = computed(() => {
+  const raw = String(selLive.value?.thought || "");
+  const lines = raw.split(/\r?\n/).filter((s) => s.trim());
+  return lines.length > 2 || selThoughtPlain.value.length > 64;
+});
+const selThoughtPreview = computed(() => {
+  const raw = String(selLive.value?.thought || "");
+  const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  return markdownToPlain(lines.slice(-2).join("\n")) || selThoughtPlain.value;
+});
 const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
 
 const STATUS = {
@@ -672,10 +733,6 @@ function normalizeTask(t) {
   const cur = Array.isArray(t.refs) ? t.refs : [];
   if (cur.length === refs.length && cur.every((x, i) => x === refs[i])) return t;
   return { ...t, refs };
-}
-
-function kindIcon(kind) {
-  return KINDS.find((x) => x[0] === kind)?.[2] || "circle";
 }
 
 function toggleSector(id) {
@@ -1920,21 +1977,39 @@ async function purgeArchived() {
   }
 }
 
-/* ---- 执行中插话：补充指令立即注入当前会话，打断当前回合并在同一上下文里继续 ---- */
-const interjectText = ref("");
+/* ---- 执行中插话：复用继续会话弹窗（只保留补充信息），发送后立即注入当前会话 ---- */
+const interjectFor = ref("");
+const interjectNote = ref("");
 const sendingInterject = ref(false);
-function onInterjectEnter(e, t) {
-  if (e.isComposing || e.keyCode === 229) return;
-  e.preventDefault();
-  void sendInterject(t);
+const interjectTarget = computed(() => tasks.value.find((t) => t.id === interjectFor.value) || null);
+function askInterject(t) {
+  if (!t || t.status !== "running" || sendingInterject.value) return;
+  interjectFor.value = t.id;
+  interjectNote.value = "";
 }
-async function sendInterject(t) {
-  const text = interjectText.value.trim();
-  if (!t || !text || sendingInterject.value) return;
+function closeInterject() {
+  if (sendingInterject.value) return;
+  interjectFor.value = "";
+  interjectNote.value = "";
+}
+async function confirmInterject() {
+  const t = interjectTarget.value;
+  const text = interjectNote.value.trim();
+  if (!t) {
+    interjectFor.value = "";
+    return;
+  }
+  if (!text) {
+    showError("请输入要补充的信息");
+    return;
+  }
+  if (sendingInterject.value) return;
   sendingInterject.value = true;
   try {
     await invokeSafe("task_interject", { root: proj.root, id: t.id, text }, TASK_PREP_TIMEOUT_MS, "发送指令超时，请重试");
-    interjectText.value = "";
+    interjectNote.value = "";
+    interjectFor.value = "";
+    showSnackbar("已发送插话");
   } catch (e) {
     showError(e);
   } finally {
@@ -2439,9 +2514,13 @@ function baseName(p) {
 
 watch(selectedId, () => {
   detailTab.value = "overview";
-  interjectText.value = "";
+  interjectFor.value = "";
+  interjectNote.value = "";
   replyHistoryOpen.value = false;
   replyHistoryTab.value = 0;
+  liveReplyOpen.value = false;
+  liveEventsOpen.value = false;
+  liveThoughtOpen.value = false;
 });
 watch(hasReply, (ready) => {
   if (!ready) {
@@ -3105,6 +3184,38 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
+        <!-- 执行中插话：复用继续会话窗口样式，只保留补充信息 -->
+        <AppDialog :open="!!interjectTarget" :dismissible="!sendingInterject" width="760px" max-height="760px"
+          @close="closeInterject">
+          <template #header>
+            <div class="dlg-title">继续会话</div>
+            <div class="dlg-sub">{{ interjectTarget ? taskTitle(interjectTarget) : "" }}</div>
+          </template>
+          <div v-if="interjectTarget" class="task-form resume-form">
+            <m3e-list variant="segmented" class="form-list" aria-label="继续会话设置">
+              <m3e-list-item class="form-item goal-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                <h3 class="fl-title">补充信息</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
+                    placeholder="输入要补充给当前会话的信息" :value="interjectNote" :disabled="sendingInterject"
+                    @input="interjectNote = $event.target.value"></textarea>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
+          </div>
+          <template #actions>
+            <m3e-button variant="text" :disabled="sendingInterject" @click="closeInterject">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
+            <m3e-button variant="filled" :disabled="sendingInterject || !interjectNote.trim()" @click="confirmInterject">
+              <span class="material-symbols-rounded" slot="icon" :class="{ spin: sendingInterject }" aria-hidden="true">{{
+                sendingInterject ? "progress_activity" : "send" }}</span>
+              {{ sendingInterject ? "发送中…" : "发送插话" }}
+            </m3e-button>
+          </template>
+        </AppDialog>
+
         <!-- 带补充说明重新派发（不支持 session/load 或缺少 session_id 的降级路径） -->
         <AppDialog :open="!!redispatchTarget" dismissible width="760px" max-height="760px" @close="redispatchFor = ''">
           <template #header>
@@ -3698,68 +3809,108 @@ onUnmounted(() => {
                       <span slot="supporting-text" class="meta-val meta-sub" :title="m.title || undefined">{{ m.v }}</span>
                     </m3e-list-item>
 
-                    <m3e-list-item v-if="sel.status === 'running'">
+<m3e-list-item v-if="sel.status === 'running'">
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">radar</span>
                       实时动态
                       <div slot="supporting-text" class="tab-block live-block">
-                        <template v-if="selLive">
-                          <div class="row live-head">
+                        <div class="live-panel">
+                          <div class="live-head">
                             <m3e-loading-indicator class="live-run" aria-label="正在执行"></m3e-loading-indicator>
-                            <span class="grow">{{ selLiveStatus }}</span>
-                            <span class="tiny">{{ agentName(sel.agent) }}</span>
+                            <span class="live-stage grow">{{ selLiveStatus }}</span>
+                            <span class="live-agent tiny" :title="agentName(sel.agent)">{{ agentName(sel.agent) }}</span>
                             <span class="mono tiny">{{ selLiveElapsed }}</span>
                           </div>
-                          <div v-if="selLive.asking" class="live-asking">
+                          <div v-if="selLive && selLive.asking" class="live-asking">
                             <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
                             <span class="grow">{{ selLive.asking }}</span>
                           </div>
-                          <div v-if="selLive.thought" class="live-box live-box-thought">
+                        </div>
+                      </div>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-if="selLiveActive && sel.status === 'running'">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">campaign</span>
+                      插话
+                      <div slot="supporting-text" class="tab-block">
+                        <div class="interject">
+                          <m3e-button variant="tonal" size="small" :disabled="sendingInterject"
+                            @click="askInterject(sel)">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
+                            补充信息
+                          </m3e-button>
+                        </div>
+                      </div>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-if="selLiveActive && selLive && selLiveReplySegsDesc.length">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
+                      实时回复
+                      <div slot="supporting-text" class="tab-block">
+                        <div class="live-box">
+                          <MarkdownView class="live-reply" :source="selLiveReplySegsDesc[0]" streaming />
+                        </div>
+                        <template v-if="selLiveEarlierReplies.length">
+                          <div class="live-more">
+                            <m3e-button variant="text" size="small" @click="liveReplyOpen = !liveReplyOpen">
+                              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+                                liveReplyOpen ? "expand_less" : "expand_more" }}</span>
+                              {{ liveReplyOpen ? "收起" : `展开前 ${selLiveEarlierReplies.length} 轮` }}
+                            </m3e-button>
+                          </div>
+                          <template v-if="liveReplyOpen">
+                            <template v-for="(seg, i) in selLiveEarlierReplies" :key="`rseg-${i}`">
+                              <m3e-divider class="reply-divider"></m3e-divider>
+                              <div class="live-box">
+                                <MarkdownView class="live-reply" :source="seg" streaming />
+                              </div>
+                            </template>
+                          </template>
+                        </template>
+                      </div>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-if="selLiveActive">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">timeline</span>
+                      过程事件
+                      <span v-if="selLiveTimelineTotal" slot="trailing" class="tiny">{{ selLiveTimelineTotal }}</span>
+                      <div slot="supporting-text" class="tab-block">
+                        <div v-if="selLiveTimeline.length" class="live-timeline">
+                          <div v-for="e in selLiveTimelineShown" :key="e.key" class="live-ev">
+                            <span class="live-etime mono">{{ fmtTime(e.ts) }}</span>
+                            <StatusChip :tone="kindCls(e.kind)" class="live-chip">{{ kindLabel(e.kind) }}</StatusChip>
+                            <span class="live-etext" :title="e.text">{{ e.text }}</span>
+                          </div>
+                        </div>
+                        <p v-else class="quiet">暂无事件</p>
+                        <div v-if="selLiveTimelineTotal > LIVE_EVENTS_PREVIEW" class="live-more">
+                          <m3e-button variant="text" size="small" @click="liveEventsOpen = !liveEventsOpen">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+                              liveEventsOpen ? "expand_less" : "expand_more" }}</span>
+                            {{ liveEventsOpen ? "收起" : `展开全部 ${selLiveTimelineTotal} 条` }}
+                          </m3e-button>
+                        </div>
+                      </div>
+                    </m3e-list-item>
+
+                    <m3e-list-item v-if="selLiveActive && selLive && selLive.thought">
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">psychology</span>
+                      思考过程
+                      <div slot="supporting-text" class="tab-block">
+                        <template v-if="selThoughtExpandable">
+                          <p v-if="!liveThoughtOpen" class="live-thought-preview">{{ selThoughtPreview }}</p>
+                          <div v-else class="live-box">
                             <MarkdownView class="live-thought" :source="selLive.thought" streaming />
                           </div>
-                          <!-- 不同轮回答用 divider 分割，最新一轮在最上方 -->
-                          <div v-if="selLiveReplySegsDesc.length" class="live-box live-box-reply">
-                            <template v-for="(seg, i) in selLiveReplySegsDesc" :key="`rseg-${i}`">
-                              <m3e-divider v-if="i > 0" class="reply-divider"></m3e-divider>
-                              <MarkdownView class="live-reply" :source="seg" streaming />
-                            </template>
+                          <div class="live-more">
+                            <m3e-button variant="text" size="small" @click="liveThoughtOpen = !liveThoughtOpen">
+                              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+                                liveThoughtOpen ? "expand_less" : "expand_more" }}</span>
+                              {{ liveThoughtOpen ? "收起" : "展开全文" }}
+                            </m3e-button>
                           </div>
-                          <div v-if="selLiveInterjectsDesc.length" class="live-list">
-                            <template v-for="(x, i) in selLiveInterjectsDesc" :key="`ij-${i}`">
-                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
-                              <div class="live-row">
-                                <StatusChip plain tone="accent" icon="campaign">插话</StatusChip>
-                                <MarkdownView class="live-text" :source="x.text" inline />
-                                <span class="tiny mono">{{ fmtTime(x.ts) }}</span>
-                              </div>
-                            </template>
-                          </div>
-                          <div v-if="selLiveEventsDesc.length" class="live-list">
-                            <template v-for="(e, i) in selLiveEventsDesc" :key="e.id || `${e.ts}-${i}`">
-                              <m3e-divider v-if="i > 0" class="live-row-divider"></m3e-divider>
-                              <div class="live-row">
-                                <StatusChip plain :tone="kindCls(e.kind)" :icon="kindIcon(e.kind)">{{ kindLabel(e.kind) }}
-                                </StatusChip>
-                                <span class="live-text" :title="e.text">{{ e.text }}</span>
-                                <span class="tiny mono">{{ fmtTime(e.ts) }}</span>
-                              </div>
-                            </template>
-                          </div>
-                          <p v-else-if="!selLive.reply && !selLive.thought && !selLiveInterjectsDesc.length"
-                            class="quiet">
-                            暂无事件</p>
                         </template>
-                        <p v-else class="quiet">暂无事件</p>
-                        <div v-if="sel.status === 'running'" class="interject">
-                          <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
-                            spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
-                            @input="interjectText = $event.target.value"
-                            @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
-                          <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
-                            :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
-                            <span class="material-symbols-rounded" :class="{ spin: sendingInterject }"
-                              aria-hidden="true">{{
-                                sendingInterject ? "progress_activity" : "send" }}</span>
-                          </m3e-icon-button>
+                        <div v-else class="live-box">
+                          <MarkdownView class="live-thought" :source="selLive.thought" streaming />
                         </div>
                       </div>
                     </m3e-list-item>
@@ -4044,23 +4195,62 @@ onUnmounted(() => {
   }
 }
 
-/* 执行中插话输入行 */
+/* 执行中插话入口（位于「插话」list-item 内） */
 .interject {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 12px;
+  min-width: 0;
 }
 
-/* 派发中的实时面板（嵌在「实时动态」list-item 的 supporting-text 里） */
+/* 实时动态：tertiary-container 容器承载阶段文案、Agent、计时与等待回答提示 */
 .live-block {
   gap: 8px;
 }
 
-.live-head {
+.live-panel {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
   font-size: 14px;
   line-height: 20px;
+}
+
+.live-head > :last-child {
+  flex: none;
+}
+
+/* 计时 / Agent 名沿用 tertiary-container 的前景色，避免 .tiny 的弱化色对比不足 */
+.live-panel .tiny {
+  color: inherit;
+}
+
+.live-stage {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-agent {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.8;
 }
 
 /* 运行中指示器：按原 8px 圆点占位缩放到与行高一致（16px），不撑破实时动态行 */
@@ -4080,24 +4270,11 @@ onUnmounted(() => {
   flex-direction: column;
 }
 
-/* 流式 Markdown 的滚动容器：用普通 div 兜底，内容再长也被限制在自己的高度内滚动，
-   不会溢出到下方事件列表上造成文字重叠 */
+/* 实时回复 / 思考过程：高度由折叠控制，不再设内部滚动，统一交给详情面板滚动 */
 .live-box {
   flex: none;
   min-width: 0;
   max-width: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  contain: paint;
-}
-
-.live-box-thought {
-  max-height: 112px;
-}
-
-.live-box-reply {
-  max-height: 220px;
 }
 
 .live-box :deep(pre),
@@ -4124,66 +4301,77 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
+.live-thought-preview {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .live-reply {
   font-size: 14px;
   line-height: 20px;
   user-select: text;
 }
 
-.live-list {
+.live-more {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+/* 过程事件：时间 + 类型 chip + 单行摘要，沿用活动页事件行样式 */
+.live-timeline {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: none;
   min-width: 0;
-  max-height: 220px;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
 }
 
-/* 过程消息行间分隔线 */
-.live-row-divider {
-  margin: 3px 0;
-}
-
-.live-row {
+.live-ev {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
-  min-width: 0;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
   font-size: 12px;
   line-height: 16px;
-  animation: live-row-in 200ms var(--ease-effects) both;
+  min-width: 0;
+  color: var(--on-surface);
+  transition: background var(--spring-effects);
 }
 
-@keyframes live-row-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.live-ev:hover {
+  background: var(--surface-container-high);
 }
 
-.live-text {
+.live-etime {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.live-chip {
+  flex: none;
+}
+
+.live-etext {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 16px;
-}
-
-/* 行首徽标 / 时间不被长摘要挤压变形 */
-.live-row > :first-child,
-.live-row > :last-child {
-  flex: none;
+  user-select: text;
 }
 
 /* 操作行在窄宽下换行，避免按钮挤压 */
@@ -5570,16 +5758,15 @@ h3 .tk-cat .material-symbols-rounded {
   line-height: 18px;
 }
 
-/* 实时面板：等待你的回答摘要 */
+/* 实时动态：等待你的回答提示（位于 tertiary-container 容器内） */
 .live-asking {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin: 4px 0 6px;
   padding: 6px 8px;
   border-radius: var(--r-sm);
-  background: var(--surface-container-high);
-  color: var(--on-surface);
+  background: color-mix(in srgb, var(--on-tertiary-container) 12%, transparent);
+  color: var(--on-tertiary-container);
   font-size: 12px;
   line-height: 16px;
   overflow-wrap: anywhere;
@@ -5588,7 +5775,7 @@ h3 .tk-cat .material-symbols-rounded {
 .live-asking > .material-symbols-rounded {
   flex: none;
   font-size: 16px;
-  color: var(--primary);
+  color: inherit;
 }
 
 
