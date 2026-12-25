@@ -51,13 +51,13 @@ const sections = computed(() => {
   if (!isCurrent.value) return [];
   if (grouped.value) {
     return [
-      { id: "staged", label: "暂存的更改", kind: "staged", items: staged.value },
-      { id: "unstaged", label: "更改", kind: "unstaged", items: unstaged.value },
-      { id: "untracked", label: "未跟踪", kind: "untracked", items: untracked.value },
+      { id: "staged", label: "暂存的更改", kind: "staged", icon: "inventory_2", items: staged.value },
+      { id: "unstaged", label: "更改", kind: "unstaged", icon: "edit_note", items: unstaged.value },
+      { id: "untracked", label: "未跟踪", kind: "untracked", icon: "fiber_new", items: untracked.value },
     ].filter((s) => s.items.length);
   }
   if (!changes.value.length) return [];
-  return [{ id: "all", label: "未提交的更改", kind: "flat", items: changes.value }];
+  return [{ id: "all", label: "未提交的更改", kind: "flat", icon: "description", items: changes.value }];
 });
 
 const dirtyCount = computed(() => props.state?.dirty_total ?? changes.value.length);
@@ -98,6 +98,11 @@ function changeKey(c) {
 
 function isPathBusy(c) {
   return !!props.busy?.paths?.[changeKey(c)];
+}
+
+function isSelected(c) {
+  const sel = props.selectedChange;
+  return !!sel && sel.path === c.path && !!sel.staged === !!c.staged;
 }
 
 function tryCommit() {
@@ -212,95 +217,110 @@ function isStashBusy(s) {
         <span class="tiny">工作区干净</span>
       </div>
       <template v-else>
-        <div v-for="sec in sections" :key="sec.id" class="ch-sec">
-          <div class="ch-sec-head">
-            <span class="material-symbols-rounded ch-sec-chev" aria-hidden="true">{{
-              sec.id === "staged" ? "inventory_2" : sec.id === "untracked" ? "fiber_new" : sec.id === "unstaged" ? "edit_note" : "description"
-            }}</span>
-            <span class="ch-sec-name">{{ sec.label }}</span>
-            <span class="ch-sec-count">{{ sec.items.length }}</span>
-            <span class="grow"></span>
-            <m3e-icon-button
-              v-if="extended && sec.id === 'staged'"
-              variant="text"
-              size="extra-small"
-              aria-label="取消全部暂存"
-              title="全部取消暂存"
-              :disabled="!!busy.unstageAll || !!busy.commit"
-              @click="$emit('unstage-all')"
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">remove_done</span>
-            </m3e-icon-button>
-            <m3e-icon-button
-              v-if="extended && sec.id !== 'staged'"
-              variant="text"
-              size="extra-small"
-              aria-label="暂存此组全部文件"
-              title="全部暂存"
-              :disabled="!!busy.stageAll || !!busy.commit"
-              @click="$emit('stage-all', sec.items)"
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
-            </m3e-icon-button>
-          </div>
-          <div class="ch-rows">
-            <div
-              v-for="c in sec.items"
-              :key="changeKey(c)"
-              class="ch-row nav-item"
-              :class="{ clickable: extended, selected: selectedChange && selectedChange.path === c.path && selectedChange.staged === c.staged }"
-              :role="extended ? 'button' : undefined"
-              :tabindex="extended ? 0 : undefined"
-              :title="c.path"
-              @click="rowClick(c)"
-              @keydown.enter.prevent="rowClick(c)"
-            >
+        <m3e-list
+          v-for="sec in sections"
+          :key="sec.id"
+          variant="segmented"
+          class="ch-list"
+          :aria-label="sec.label"
+        >
+          <m3e-list-item class="ch-group">
+            <span slot="leading" class="material-symbols-rounded ch-group-ic" aria-hidden="true">{{ sec.icon }}</span>
+            <span class="ch-group-name">{{ sec.label }}</span>
+            <span slot="trailing" class="ch-group-trail">
+              <span class="ch-sec-count">{{ sec.items.length }}</span>
+              <m3e-icon-button
+                v-if="extended && sec.id === 'staged'"
+                variant="text"
+                size="extra-small"
+                width="narrow"
+                aria-label="取消全部暂存"
+                title="全部取消暂存"
+                :disabled="!!busy.unstageAll || !!busy.commit"
+                @click.stop="$emit('unstage-all')"
+              >
+                <span class="material-symbols-rounded" aria-hidden="true">remove_done</span>
+              </m3e-icon-button>
+              <m3e-icon-button
+                v-if="extended && sec.id !== 'staged'"
+                variant="text"
+                size="extra-small"
+                width="narrow"
+                aria-label="暂存此组全部文件"
+                title="全部暂存"
+                :disabled="!!busy.stageAll || !!busy.commit"
+                @click.stop="$emit('stage-all', sec.items)"
+              >
+                <span class="material-symbols-rounded" aria-hidden="true">done_all</span>
+              </m3e-icon-button>
+            </span>
+          </m3e-list-item>
+
+          <m3e-list-item
+            v-for="c in sec.items"
+            :key="changeKey(c)"
+            class="ch-item nav-item"
+            :class="{ clickable: extended, selected: isSelected(c), 'is-busy': isPathBusy(c) }"
+            :selected="isSelected(c) ? '' : undefined"
+            :title="c.path"
+            :role="extended ? 'button' : undefined"
+            :tabindex="extended ? 0 : undefined"
+            :aria-pressed="extended ? isSelected(c) : undefined"
+            :aria-busy="isPathBusy(c) ? 'true' : undefined"
+            @click="rowClick(c)"
+            @keydown.enter.prevent="rowClick(c)"
+            @keydown.space.prevent="rowClick(c)"
+          >
+            <span class="mono ch-path">{{ c.path }}</span>
+            <span slot="supporting-text" class="ch-meta">
               <span class="ch-status mono" :class="'st-' + statusKey(c.status)">{{ statusLetter(c.status, c.untracked) }}</span>
-              <span class="mono ch-path">{{ c.path }}</span>
-              <span v-if="c.sector" class="ch-sector">{{ c.sector }}</span>
+              <span v-if="c.sector" class="ch-sector" :title="c.sector">{{ c.sector }}</span>
               <span v-if="extended && (c.additions != null || c.deletions != null)" class="ch-stat mono">
                 <span v-if="c.additions != null" class="add">+{{ c.additions }}</span>
                 <span v-if="c.deletions != null" class="del">-{{ c.deletions }}</span>
               </span>
-              <span v-if="extended" class="ch-actions">
-                <template v-if="sec.id === 'staged' || c.staged === true">
-                  <m3e-icon-button
-                    variant="text"
-                    size="extra-small"
-                    aria-label="取消暂存"
-                    title="取消暂存"
-                    :disabled="isPathBusy(c) || !!busy.commit"
-                    @click.stop="$emit('unstage', [c.path])"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">remove</span>
-                  </m3e-icon-button>
-                </template>
-                <template v-else>
-                  <m3e-icon-button
-                    variant="text"
-                    size="extra-small"
-                    aria-label="暂存更改"
-                    title="暂存更改"
-                    :disabled="isPathBusy(c) || !!busy.commit"
-                    @click.stop="$emit('stage', [c.path])"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">add</span>
-                  </m3e-icon-button>
-                  <m3e-icon-button
-                    variant="text"
-                    size="extra-small"
-                    aria-label="丢弃更改"
-                    title="丢弃更改"
-                    :disabled="isPathBusy(c) || !!busy.commit"
-                    @click.stop="$emit('discard', [c])"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">undo</span>
-                  </m3e-icon-button>
-                </template>
-              </span>
-            </div>
-          </div>
-        </div>
+            </span>
+            <span v-if="extended" slot="trailing" class="ch-actions" @keydown.stop>
+              <template v-if="sec.id === 'staged' || c.staged === true">
+                <m3e-icon-button
+                  variant="text"
+                  size="extra-small"
+                  width="narrow"
+                  aria-label="取消暂存"
+                  title="取消暂存"
+                  :disabled="isPathBusy(c) || !!busy.commit"
+                  @click.stop="$emit('unstage', [c.path])"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">remove</span>
+                </m3e-icon-button>
+              </template>
+              <template v-else>
+                <m3e-icon-button
+                  variant="text"
+                  size="extra-small"
+                  width="narrow"
+                  aria-label="暂存更改"
+                  title="暂存更改"
+                  :disabled="isPathBusy(c) || !!busy.commit"
+                  @click.stop="$emit('stage', [c.path])"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">add</span>
+                </m3e-icon-button>
+                <m3e-icon-button
+                  variant="text"
+                  size="extra-small"
+                  width="narrow"
+                  aria-label="丢弃更改"
+                  title="丢弃更改"
+                  :disabled="isPathBusy(c) || !!busy.commit"
+                  @click.stop="$emit('discard', [c])"
+                >
+                  <span class="material-symbols-rounded" aria-hidden="true">undo</span>
+                </m3e-icon-button>
+              </template>
+            </span>
+          </m3e-list-item>
+        </m3e-list>
         <p v-if="state.dirty_capped" class="tiny ch-capped">
           仅列出前 {{ changes.length }} 个未提交文件，共 {{ state.dirty_total }} 个
         </p>
@@ -330,45 +350,50 @@ function isStashBusy(s) {
       </div>
 
       <!-- Stash -->
-      <div class="ch-sec ch-stash">
-        <div class="ch-sec-head">
-          <span class="material-symbols-rounded ch-sec-chev" aria-hidden="true">inventory</span>
-          <span class="ch-sec-name">Stash</span>
-          <span class="ch-sec-count">{{ stashes.length }}</span>
-          <span class="grow"></span>
-        </div>
-        <div class="ch-stash-form">
-          <m3e-text-field
-            class="ch-stash-field"
-            label="Stash 说明（可选）"
-            variant="filled"
-            :value="stashNote"
-            :disabled="!extended || !!busy.stashPush"
-            placeholder="例如：切换分支前暂存"
-            @input="onStashInput"
-          ></m3e-text-field>
-          <m3e-button
-            variant="tonal"
-            size="small"
-            :disabled="!extended || !dirtyCount || !!busy.stashPush"
-            :title="!extended ? '暂不支持 Stash' : !dirtyCount ? '没有可暂存的更改' : '暂存当前未提交改动'"
-            @click="$emit('stash-push')"
+      <div class="ch-stash">
+        <m3e-list variant="segmented" class="ch-list" aria-label="Stash">
+          <m3e-list-item class="ch-group ch-stash-head">
+            <span slot="leading" class="material-symbols-rounded ch-group-ic" aria-hidden="true">inventory</span>
+            <span class="ch-group-name">Stash</span>
+            <span slot="trailing" class="ch-sec-count">{{ stashes.length }}</span>
+            <div slot="supporting-text" class="ch-stash-form">
+              <m3e-text-field
+                class="ch-stash-field"
+                label="Stash 说明（可选）"
+                variant="filled"
+                :value="stashNote"
+                :disabled="!extended || !!busy.stashPush"
+                placeholder="例如：切换分支前暂存"
+                @input="onStashInput"
+              ></m3e-text-field>
+              <m3e-button
+                variant="tonal"
+                size="small"
+                :disabled="!extended || !dirtyCount || !!busy.stashPush"
+                :title="!extended ? '暂不支持 Stash' : !dirtyCount ? '没有可暂存的更改' : '暂存当前未提交改动'"
+                @click="$emit('stash-push')"
+              >
+                <span class="material-symbols-rounded" slot="icon" :class="{ spin: busy.stashPush }" aria-hidden="true">{{
+                  busy.stashPush ? "progress_activity" : "archive"
+                }}</span>
+                暂存工作区
+              </m3e-button>
+            </div>
+          </m3e-list-item>
+          <m3e-list-item
+            v-for="s in stashes"
+            :key="s.ref"
+            class="ch-stash-item"
+            :class="{ 'is-busy': isStashBusy(s) }"
           >
-            <span class="material-symbols-rounded" slot="icon" :class="{ spin: busy.stashPush }" aria-hidden="true">{{
-              busy.stashPush ? "progress_activity" : "archive"
-            }}</span>
-            暂存工作区
-          </m3e-button>
-        </div>
-        <div v-if="stashes.length" class="ch-rows">
-          <div v-for="s in stashes" :key="s.ref" class="ch-row ch-stash-row">
-            <span class="material-symbols-rounded ch-stash-ic" aria-hidden="true">inventory_2</span>
-            <span class="mono ch-stash-ref">{{ s.ref }}</span>
-            <span class="ch-stash-msg">{{ s.message || "（无说明）" }}</span>
-            <span class="ch-actions">
+            <span slot="leading" class="material-symbols-rounded ch-stash-ic" aria-hidden="true">inventory_2</span>
+            <span class="mono ch-stash-ref" :title="s.ref">{{ s.ref }}</span>
+            <span slot="supporting-text" class="ch-stash-msg" :title="s.message || '（无说明）'">{{ s.message || "（无说明）" }}</span>
+            <span slot="trailing" class="ch-actions" @keydown.stop>
               <m3e-icon-button
                 variant="text"
                 size="extra-small"
+                width="narrow"
                 aria-label="恢复并移除该 Stash"
                 title="Pop（恢复并移除）"
                 :disabled="!extended || isStashBusy(s)"
@@ -379,6 +404,7 @@ function isStashBusy(s) {
               <m3e-icon-button
                 variant="text"
                 size="extra-small"
+                width="narrow"
                 aria-label="删除该 Stash"
                 title="Drop（删除）"
                 :disabled="!extended || isStashBusy(s)"
@@ -387,9 +413,9 @@ function isStashBusy(s) {
                 <span class="material-symbols-rounded" aria-hidden="true">delete</span>
               </m3e-icon-button>
             </span>
-          </div>
-        </div>
-        <p v-else class="tiny ch-quiet">暂无 Stash</p>
+          </m3e-list-item>
+        </m3e-list>
+        <p v-if="!stashes.length" class="tiny ch-quiet">暂无 Stash</p>
       </div>
     </template>
 
@@ -419,17 +445,23 @@ function isStashBusy(s) {
         <span slot="label">非当前分支</span>
         该分支相对 {{ baseLabel }} 的改动文件；切换到该分支后可暂存并提交。
       </m3e-callout>
-      <div v-if="branchFilesList.length" class="ch-rows ch-branch-files">
-        <div v-for="f in branchFilesList" :key="f.path" class="ch-row" :title="f.path">
-          <span class="ch-status mono" :class="'st-' + statusKey(f.status)">{{ statusLetter(f.status) }}</span>
-          <span class="mono ch-path">{{ f.path }}</span>
-          <span v-if="f.sector" class="ch-sector">{{ f.sector }}</span>
-        </div>
+      <div v-if="loading && !branchFilesList.length" class="ch-center">
+        <span class="material-symbols-rounded spin ch-big-spin" aria-hidden="true">progress_activity</span>
+        <span class="tiny">读取分支改动…</span>
       </div>
-      <div v-else class="ch-center ch-clean">
+      <div v-else-if="!branchFilesList.length" class="ch-center ch-clean">
         <span class="material-symbols-rounded ch-clean-ic" aria-hidden="true">check_circle</span>
         <span class="tiny">没有相对 {{ baseLabel }} 的改动文件</span>
       </div>
+      <m3e-list v-else variant="segmented" class="ch-list ch-branch-files" aria-label="改动文件">
+        <m3e-list-item v-for="f in branchFilesList" :key="f.path" class="ch-item" :title="f.path">
+          <span class="mono ch-path">{{ f.path }}</span>
+          <span slot="supporting-text" class="ch-meta">
+            <span class="ch-status mono" :class="'st-' + statusKey(f.status)">{{ statusLetter(f.status) }}</span>
+            <span v-if="f.sector" class="ch-sector" :title="f.sector">{{ f.sector }}</span>
+          </span>
+        </m3e-list-item>
+      </m3e-list>
     </template>
   </div>
 </template>
@@ -543,32 +575,46 @@ function isStashBusy(s) {
   color: var(--primary);
 }
 
-.ch-sec {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.ch-list {
+  flex: none;
+  overflow: visible;
   min-width: 0;
+  --m3e-list-item-font-size: 13px;
+  --m3e-list-item-line-height: 18px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+  --m3e-list-item-supporting-text-font-size: 12px;
+  --m3e-list-item-supporting-text-line-height: 16px;
+  --m3e-list-item-one-line-height: 40px;
+  --m3e-list-item-two-line-height: 56px;
 }
 
-.ch-sec-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.ch-group {
+  --m3e-list-item-one-line-height: 40px;
+}
+
+.ch-group-ic {
+  font-size: 20px;
+}
+
+.ch-group-name {
+  display: block;
   min-width: 0;
-  padding: 0 2px;
-}
-
-.ch-sec-chev {
-  font-size: 16px;
-  color: var(--on-surface-variant);
-}
-
-.ch-sec-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 12px;
   line-height: 16px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--on-surface-variant);
+}
+
+.ch-group-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
 }
 
 .ch-sec-count {
@@ -583,42 +629,52 @@ function isStashBusy(s) {
   font-weight: 600;
 }
 
-.ch-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--r-md);
-  background: var(--well);
+.ch-item {
   min-width: 0;
 }
 
-.ch-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-width: 0;
-  min-height: 34px;
-  padding: 4px 6px 4px 8px;
-  border-radius: var(--r-sm);
-  outline: none;
-}
-
-.ch-row.clickable {
+.ch-item.clickable {
   cursor: pointer;
 }
 
-.ch-row.clickable:hover {
-  background: var(--surface-container-low);
+.ch-item.clickable:not(.selected):hover {
+  --m3e-list-item-container-color: color-mix(in srgb, var(--on-surface) 8%, transparent);
 }
 
-.ch-row.clickable:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--primary);
+.ch-item.selected {
+  --m3e-list-item-container-color: var(--secondary-container);
+  --m3e-list-item-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-leading-color: var(--on-secondary-container);
+  --m3e-list-item-trailing-color: var(--on-secondary-container);
 }
 
-.ch-row.selected {
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
+.ch-item.clickable:focus-visible {
+  outline-offset: -2px;
+}
+
+.ch-item.is-busy .ch-path,
+.ch-item.is-busy .ch-meta {
+  opacity: 0.55;
+}
+
+.ch-path {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.ch-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
 }
 
 .ch-status {
@@ -636,25 +692,14 @@ function isStashBusy(s) {
 .ch-status.st-ren { color: var(--primary); }
 .ch-status.st-untracked { color: var(--tertiary); }
 
-.ch-path {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 17px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
 .ch-sector {
-  flex: none;
-  max-width: 90px;
+  flex: 0 1 auto;
+  max-width: 96px;
   padding: 0 6px;
   border-radius: var(--r-full);
   background: var(--surface-container-high);
   color: var(--on-surface-variant);
-  font-size: 12px;
+  font-size: 11px;
   line-height: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -680,8 +725,7 @@ function isStashBusy(s) {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-left: auto;
+  gap: 2px;
 }
 
 .ch-capped {
@@ -724,9 +768,17 @@ function isStashBusy(s) {
 }
 
 .ch-stash {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  padding-top: 4px;
+  min-width: 0;
+  padding-top: 8px;
   border-top: 1px solid var(--outline-variant);
+}
+
+.ch-stash-head {
+  --m3e-list-item-three-line-top-space: 10px;
+  --m3e-list-item-three-line-bottom-space: 12px;
 }
 
 .ch-stash-form {
@@ -734,32 +786,45 @@ function isStashBusy(s) {
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 8px;
+  width: 100%;
   min-width: 0;
 }
 
 .ch-stash-field {
-  flex: 1 1 220px;
+  flex: 1 1 200px;
   min-width: 0;
 }
 
+.ch-stash-item {
+  min-width: 0;
+}
+
+.ch-stash-item.is-busy .ch-stash-ref,
+.ch-stash-item.is-busy .ch-stash-msg {
+  opacity: 0.55;
+}
+
 .ch-stash-ic {
-  flex: none;
-  font-size: 17px;
-  color: var(--on-surface-variant);
+  font-size: 20px;
 }
 
 .ch-stash-ref {
-  flex: none;
-  font-size: 11px;
-  line-height: 16px;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
   color: var(--primary);
 }
 
 .ch-stash-msg {
-  flex: 1 1 auto;
+  display: block;
+  width: 100%;
   min-width: 0;
-  font-size: 12px;
-  line-height: 17px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -767,7 +832,7 @@ function isStashBusy(s) {
 
 .ch-quiet {
   margin: 0;
-  padding: 2px 4px;
+  padding: 0 16px;
   color: var(--on-surface-variant);
 }
 
