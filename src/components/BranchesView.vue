@@ -4003,7 +4003,6 @@ onDeactivated(() => {
 .br-search {
   width: 100%;
   min-width: 0;
-  --m3e-search-bar-container-color: var(--well);
   --m3e-search-bar-container-height: 40px;
 }
 
@@ -4132,10 +4131,11 @@ onDeactivated(() => {
 
 .br-item-top {
   display: flex;
-  align-items: top;
+  align-items: center;
   gap: 6px;
   min-width: 0;
   width: 100%;
+  margin-top: -4px;
 }
 
 .br-item-icon {
@@ -4147,7 +4147,7 @@ onDeactivated(() => {
 .ttl {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: 0.8rem;
+  font-size: 0.9rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

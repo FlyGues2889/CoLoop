@@ -439,7 +439,7 @@ select:focus-visible {
 
 /* ---------- 卡片：filled 卡片统一底色 ---------- */
 m3e-card {
-  --m3e-filled-card-container-color: var(--surface-container-high);
+  --m3e-filled-card-container-color: var(--surface-container);
 }
 
 /* ---------- Snackbar：圆角取 M3 大圆角（库默认 extra-small 只有 4px，几乎看不出圆角） ---------- */
