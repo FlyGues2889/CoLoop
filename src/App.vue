@@ -632,15 +632,13 @@ onUnmounted(() => {
         </div>
       </aside>
 
-      <main class="stage">
-        <div class="main">
-          <!-- 分页用 KeepAlive 缓存实例：切回已访问过的页面不再重建、重复拉数据；
-               加载中的页面各自展示 m3e-skeleton 骨架屏 -->
-          <KeepAlive v-if="proj.ready">
-            <component :is="VIEWS[tab]" :key="tab" />
-          </KeepAlive>
-        </div>
-      </main>
+      <m3e-content-pane class="stage">
+        <!-- 分页用 KeepAlive 缓存实例：切回已访问过的页面不再重建、重复拉数据；
+             加载中的页面各自展示 m3e-skeleton 骨架屏 -->
+        <KeepAlive v-if="proj.ready">
+          <component :is="VIEWS[tab]" :key="tab" />
+        </KeepAlive>
+      </m3e-content-pane>
     </div>
 
     <!-- 全局加载器：挂在 .shell 下（与标题栏平级），覆盖包括标题栏在内的整个窗口 -->
@@ -977,27 +975,16 @@ onUnmounted(() => {
   color: var(--on-surface-variant);
 }
 
-/* 内容区舞台：不滚动，承载滚动区 .main 与加载遮罩（遮罩绝对定位铺满舞台） */
+/* 内容区舞台：m3e-content-pane 承载圆角表面与纵向滚动，加载遮罩绝对定位铺满舞台 */
 .stage {
   position: relative;
   flex: 1;
   min-width: 0;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
-  border-radius: var(--r-2xl);
   margin: 0 0.5rem 0.5rem 0;
-  background: var(--surface);
+  --m3e-content-pane-container-shape: var(--r-2xl);
+  --m3e-content-pane-container-color: var(--surface);
+  --m3e-content-pane-container-padding: 0px;
   /* 页面内布局按内容区实际宽度响应（侧栏占掉宽度后窗口媒体查询不再准确） */
   container-type: inline-size;
   container-name: stage;

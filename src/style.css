@@ -248,7 +248,6 @@ select:focus-visible {
 }
 
 /* 禁用滚动回弹与过滚动链（WebView 内不出现果冻回弹） */
-.main,
 .scroll-y {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -256,7 +255,11 @@ select:focus-visible {
 
 /* ---------- 页面排版 ---------- */
 
+/* 各页根容器是 m3e-content-pane：只提供语义化根节点，表面 / 留白 / 滚动由外层 .stage 与 .page 自己控制 */
 .page {
+  --m3e-content-pane-container-color: transparent;
+  --m3e-content-pane-container-shape: 0px;
+  --m3e-content-pane-container-padding: 0px;
   position: relative;
   max-width: var(--page-max);
   margin: 0 auto;

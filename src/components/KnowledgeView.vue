@@ -401,7 +401,8 @@ watch(
 </script>
 
 <template>
-  <div class="page kb-page" :class="{ 'fixed-layout': !!proj.root }">
+  <m3e-content-pane class="page kb-page" :class="{ 'fixed-layout': !!proj.root }">
+    <div class="kb-body">
     <PageHeader title="知识库" />
 
     <!-- 右下角 FAB：主动作（添加条目）在上，辅助动作（刷新）其次 -->
@@ -919,7 +920,8 @@ watch(
         </m3e-button>
       </template>
     </AppDialog>
-  </div>
+    </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>
@@ -927,13 +929,19 @@ watch(
 .kb-page.fixed-layout {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
   padding-bottom: 0;
 }
 
-.kb-page.fixed-layout > * {
+/* 固定布局的 flex 列放在内容面板内部：m3e-content-pane 的滚动容器是普通块级流 */
+.kb-page.fixed-layout > .kb-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kb-page.fixed-layout > .kb-body > * {
   flex: none;
 }
 
@@ -946,7 +954,7 @@ watch(
   min-width: 0;
 }
 
-.kb-page.fixed-layout > .kb-layout {
+.kb-page.fixed-layout > .kb-body > .kb-layout {
   flex: 1 1 0;
   min-height: 0;
 }
@@ -978,7 +986,7 @@ watch(
 }
 
 /* 右侧布局：共享面板与知识列表并排 */
-.kb-page.fixed-layout > .kb-layout.pos-side {
+.kb-page.fixed-layout > .kb-body > .kb-layout.pos-side {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
   align-items: stretch;
@@ -1010,7 +1018,7 @@ watch(
 }
 
 @container stage (max-width: 900px) {
-  .kb-page.fixed-layout > .kb-layout.pos-side {
+  .kb-page.fixed-layout > .kb-body > .kb-layout.pos-side {
     display: flex;
     flex-direction: column;
   }
@@ -1029,12 +1037,16 @@ watch(
 @container stage (max-width: 620px) {
   .kb-page.fixed-layout {
     height: auto;
-    display: block;
-    overflow: visible;
     padding-bottom: 64px;
   }
 
-  .kb-page.fixed-layout > .kb-layout {
+  .kb-page.fixed-layout > .kb-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .kb-page.fixed-layout > .kb-body > .kb-layout {
     display: flex;
     flex-direction: column;
     height: auto;

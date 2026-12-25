@@ -172,7 +172,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div :class="embedded ? 'act-embed' : 'page act-page'">
+  <component :is="embedded ? 'div' : 'm3e-content-pane'" :class="embedded ? 'act-embed' : 'page act-page'">
     <PageHeader v-if="!embedded" title="活动" />
 
     <PageFab v-if="!embedded">
@@ -303,7 +303,7 @@ onUnmounted(() => {
         </div></m3e-card>
       </div>
     </div>
-  </div>
+  </component>
 </template>
 
 <style scoped>

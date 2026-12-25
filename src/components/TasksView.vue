@@ -2682,7 +2682,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="page tasks-page" :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
+  <m3e-content-pane class="page tasks-page" :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
+    <div class="tasks-body">
     <PageHeader title="任务">
       <template #actions>
         <m3e-button-group class="mode-bar" variant="connected" aria-label="任务视图"
@@ -4080,7 +4081,8 @@ onUnmounted(() => {
         <m3e-button variant="text" @click="replyHistoryOpen = false">关闭</m3e-button>
       </template>
     </AppDialog>
-  </div>
+    </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>
@@ -4088,17 +4090,23 @@ onUnmounted(() => {
 .tasks-page.fixed-layout {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
   padding-bottom: 0;
 }
 
-.tasks-page.fixed-layout>* {
+/* 固定布局的 flex 列放在内容面板内部：m3e-content-pane 的滚动容器是普通块级流 */
+.tasks-page.fixed-layout>.tasks-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tasks-page.fixed-layout>.tasks-body>* {
   flex: none;
 }
 
-.tasks-page.fixed-layout>.split {
+.tasks-page.fixed-layout>.tasks-body>.split {
   flex: 1 1 0;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
@@ -4144,7 +4152,7 @@ onUnmounted(() => {
 }
 
 /* 活动页（嵌入）：页头固定，左侧会话列表占满剩余高度并在内部滚动 */
-.tasks-page.fixed-layout>.act-embed {
+.tasks-page.fixed-layout>.tasks-body>.act-embed {
   flex: 1 1 0;
   min-height: 0;
   display: flex;
@@ -4155,12 +4163,16 @@ onUnmounted(() => {
 @container stage (max-width: 680px) {
   .tasks-page.fixed-layout {
     height: auto;
-    display: block;
-    overflow: visible;
     padding-bottom: 64px;
   }
 
-  .tasks-page.fixed-layout>.split {
+  .tasks-page.fixed-layout>.tasks-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .tasks-page.fixed-layout>.tasks-body>.split {
     /* 单栏时用 minmax(0, 1fr) 锁住轨道宽度：长标题/长说明无空格时不会把整列撑到几千 px */
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
@@ -4189,7 +4201,7 @@ onUnmounted(() => {
     overflow: visible;
   }
 
-  .tasks-page.fixed-layout>.act-embed {
+  .tasks-page.fixed-layout>.tasks-body>.act-embed {
     flex: none;
     overflow: visible;
   }

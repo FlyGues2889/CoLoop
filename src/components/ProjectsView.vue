@@ -850,7 +850,7 @@ function staleHint() {
 </script>
 
 <template>
-  <div class="page map-page">
+  <m3e-content-pane class="page map-page">
     <PageHeader title="地图">
       <template #actions>
         <div v-if="liveFirst" class="live-head">
@@ -1236,8 +1236,7 @@ function staleHint() {
       @close="snapOpen = false"
       @export="exportMap"
     />
-
-    </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>

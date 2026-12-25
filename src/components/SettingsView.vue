@@ -65,18 +65,17 @@ function readSettingsPage() {
 
 const activePage = ref(readSettingsPage());
 const currentPage = computed(() => PAGES.find((p) => p.id === activePage.value) || PAGES[0]);
-const paneRef = ref(null);
+const detailPanelRef = ref(null);
 
-function scrollPaneTop() {
-  const sc = paneRef.value?.shadowRoot?.querySelector(".scroll-container");
-  if (sc) sc.scrollTop = 0;
+function scrollDetailTop() {
+  if (detailPanelRef.value) detailPanelRef.value.scrollTop = 0;
 }
 
 watch(activePage, (page) => {
   try {
     localStorage.setItem(SETTINGS_PAGE_KEY, page);
   } catch (_) {}
-  nextTick(scrollPaneTop);
+  nextTick(scrollDetailTop);
 });
 
 /* ---------- 外观：主题模式存本机（coloop.theme），切换后立即生效并跟随系统变化 ---------- */
@@ -289,108 +288,144 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="settings-shell">
-    <div class="settings-main-view">
-      <!-- 左侧设置导航：单级分组列表 -->
-      <aside class="settings-nav" aria-label="设置导航">
-        <div class="settings-nav-header">设置</div>
-        <div class="settings-nav-scroll">
-          <m3e-action-list class="settings-action-list">
-            <m3e-list-action
+  <m3e-content-pane class="page settings-page fixed-layout">
+    <div class="settings-body">
+      <PageHeader title="设置" />
+
+      <!-- 右下角 FAB：刷新设置 -->
+      <PageFab>
+        <m3e-fab
+          variant="secondary-container"
+          size="small"
+          :disabled="loading"
+          :aria-label="loading ? '刷新中' : '刷新设置'"
+          :title="loading ? '刷新中' : '刷新设置'"
+          @click="load({ force: true })"
+        >
+          <span class="material-symbols-rounded" :class="{ spin: loading }" aria-hidden="true">{{
+            loading ? "progress_activity" : "refresh"
+          }}</span>
+        </m3e-fab>
+      </PageFab>
+
+      <div class="split">
+        <!-- 左侧：设置分组导航（与任务页左列同一套 segmented list） -->
+        <div class="list">
+          <m3e-selection-list
+            variant="segmented"
+            hide-selection-indicator
+            class="settings-nav-list"
+            aria-label="设置导航"
+            @change="activePage = $event.target.value"
+          >
+            <m3e-list-option
               v-for="page in PAGES"
               :key="page.id"
-              class="settings-nav-item"
-              :class="{ 'is-active': activePage === page.id }"
+              :value="page.id"
+              :selected="activePage === page.id"
+              class="nav-item"
               :aria-current="activePage === page.id ? 'page' : undefined"
-              @click="activePage = page.id"
             >
-              <span
-                slot="leading"
-                :class="activePage === page.id ? 'material-symbols-rounded-fill' : 'material-symbols-rounded'"
-                aria-hidden="true"
-              >{{ page.icon }}</span>
-              <span class="settings-nav-label">{{ page.label }}</span>
-            </m3e-list-action>
-          </m3e-action-list>
+              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{ page.icon }}</span>
+              {{ page.label }}
+            </m3e-list-option>
+          </m3e-selection-list>
         </div>
-      </aside>
 
-      <!-- 右侧正文：只渲染当前分组 -->
-      <m3e-content-pane ref="paneRef" class="settings-content-pane">
-        <div class="settings-content-wrapper">
-          <PageHeader :title="currentPage.label" :subtitle="currentPage.subtitle" />
-
-          <div v-if="loadError && !loading" class="settings-alert" role="alert">
-            <span class="material-symbols-rounded" aria-hidden="true">error</span>
-            <div class="grow">
-              <b>部分设置数据加载失败</b>
-              <span class="settings-alert-detail">{{ loadError }}</span>
-            </div>
-            <m3e-button variant="tonal" size="small" @click="load({ force: true })">重试</m3e-button>
-          </div>
-
-          <PageSkeleton v-if="loading && !loaded" variant="settings" />
-
-          <!-- 接入：初始化步骤 + 配置向导 -->
-          <div v-else-if="activePage === 'setup'" class="settings-page settings-page--setup">
-            <section class="settings-group">
-              <div class="settings-group-head">
-                <h3 class="settings-group-title">初始化步骤</h3>
-                <div class="settings-group-trailing">
-                  <span class="settings-count">{{ doneCount }}/{{ steps.length }}</span>
-                  <m3e-button variant="tonal" size="small" @click="guideOpen = true">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
-                    配置向导
-                  </m3e-button>
+        <!-- 右侧：当前分组内容（与任务页详情一致的卡片 + 固定头部 + 滚动正文） -->
+        <div class="detail-col">
+          <m3e-card class="detail">
+            <div class="detail-fixed">
+              <div class="detail-head">
+                <div class="grow">
+                  <h3>{{ currentPage.label }}</h3>
+                  <div class="detail-sub">{{ currentPage.subtitle }}</div>
                 </div>
+                <StatusChip
+                  v-if="activePage === 'setup'"
+                  plain
+                  tone="neutral"
+                  icon="rocket_launch"
+                >{{ doneCount }}/{{ steps.length }}</StatusChip>
+                <StatusChip
+                  v-else-if="activePage === 'agents' && cliItems.length"
+                  plain
+                  tone="neutral"
+                  icon="smart_toy"
+                >{{ installed.length }}/{{ cliItems.length }} 已安装</StatusChip>
               </div>
-              <m3e-linear-progress-indicator
-                class="setup-track"
-                :value="doneCount"
-                :max="steps.length"
-                aria-label="接入进度"
-              ></m3e-linear-progress-indicator>
-              <m3e-list variant="segmented">
-                <m3e-list-item v-for="s in steps" :key="s.n" class="setup-step">
-                  <span slot="leading" class="step-no" :class="{ done: s.done }" aria-hidden="true">
-                    <span v-if="s.done" class="material-symbols-rounded-fill step-check">check</span>
-                    <span v-else class="step-num">{{ s.n }}</span>
-                  </span>
-                  <div class="row-main">
-                    <span class="row-label">{{ s.title }}</span>
-                    <div class="row-control">
-                      <m3e-button
-                        v-if="s.n === 4 && !s.done && proj.root"
-                        variant="filled"
-                        size="small"
-                        @click="initPolicy"
-                      >
-                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
-                        生成模板
-                      </m3e-button>
-                      <m3e-button v-else-if="s.action" variant="text" size="small" @click="go(s.tab)">
-                        {{ s.action }}
-                      </m3e-button>
-                    </div>
-                  </div>
-                  <span slot="supporting-text" class="row-desc">{{ s.desc }}</span>
-                </m3e-list-item>
-              </m3e-list>
-            </section>
-          </div>
 
-          <!-- 行为：权限确认超时（项目记忆 / 本机兜底） -->
-          <div v-else-if="activePage === 'behavior'" class="settings-page settings-page--behavior">
-            <section class="settings-group">
-              <h3 class="settings-group-title">权限与项目记忆</h3>
-              <m3e-list variant="segmented">
+              <div v-if="loadError && !loading" class="detail-alert bad" role="alert">
+                <span class="material-symbols-rounded" aria-hidden="true">error</span>
+                <div class="grow detail-alert-text">
+                  <b>部分设置数据加载失败</b>
+                  <span class="tiny">{{ loadError }}</span>
+                </div>
+                <m3e-button variant="tonal" size="small" @click="load({ force: true })">重试</m3e-button>
+              </div>
+
+              <div v-if="activePage === 'setup'" class="row action-row">
+                <m3e-button variant="tonal" size="small" @click="guideOpen = true">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
+                  配置向导
+                </m3e-button>
+              </div>
+            </div>
+
+            <div ref="detailPanelRef" class="detail-panel settings-detail-panel">
+              <PageSkeleton v-if="loading && !loaded" variant="settings" />
+
+              <!-- 接入：初始化步骤 + 配置向导 -->
+              <template v-else-if="activePage === 'setup'">
+                <m3e-list variant="segmented" aria-label="接入进度">
+                  <m3e-list-item>
+                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">rocket_launch</span>
+                    初始化步骤
+                    <m3e-linear-progress-indicator
+                      slot="supporting-text"
+                      :value="doneCount"
+                      :max="steps.length"
+                      aria-label="接入进度"
+                    ></m3e-linear-progress-indicator>
+                  </m3e-list-item>
+                </m3e-list>
+
+                <m3e-list variant="segmented" aria-label="初始化步骤">
+                  <m3e-list-item v-for="s in steps" :key="s.n">
+                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{
+                      s.done ? "check_circle" : "radio_button_unchecked"
+                    }}</span>
+                    {{ s.title }}
+                    <m3e-button
+                      v-if="s.n === 4 && !s.done && proj.root"
+                      slot="trailing"
+                      variant="filled"
+                      size="small"
+                      @click="initPolicy"
+                    >
+                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
+                      生成模板
+                    </m3e-button>
+                    <m3e-button
+                      v-else-if="s.action"
+                      slot="trailing"
+                      variant="text"
+                      size="small"
+                      @click="go(s.tab)"
+                    >{{ s.action }}</m3e-button>
+                    <span slot="supporting-text">{{ s.desc }}</span>
+                  </m3e-list-item>
+                </m3e-list>
+              </template>
+
+              <!-- 行为：权限确认超时 -->
+              <m3e-list v-else-if="activePage === 'behavior'" variant="segmented" aria-label="权限与项目记忆">
                 <m3e-list-item>
                   <span slot="leading" class="material-symbols-rounded" aria-hidden="true">timer</span>
-                  <div class="row-main">
-                    <span class="row-label">权限确认超时</span>
-                    <div class="row-control timeout-control">
+                  权限确认超时
+                  <div slot="supporting-text">
+                    <div class="control-row">
                       <m3e-number-field
-                        class="num"
                         label="权限确认超时秒数"
                         hide-label
                         variant="filled"
@@ -400,35 +435,27 @@ onMounted(load);
                         :max="600"
                         @input="askTimeout = $event.target.value"
                       ></m3e-number-field>
-                      <span class="unit">秒</span>
+                      <span>秒</span>
                       <m3e-button variant="filled" size="small" @click="saveTimeout">
                         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
                         保存
                       </m3e-button>
                     </div>
+                    <div>10–600 秒，超时拒绝 · {{ proj.root ? "随项目记忆保存" : "未选择项目时保存在本机" }}</div>
                   </div>
-                  <span slot="supporting-text" class="row-desc">
-                    10–600 秒，超时拒绝 · {{ proj.root ? "随项目记忆保存" : "未选择项目时保存在本机" }}
-                  </span>
                 </m3e-list-item>
               </m3e-list>
-            </section>
-          </div>
 
-          <!-- 外观：主题模式 -->
-          <div v-else-if="activePage === 'appearance'" class="settings-page settings-page--appearance">
-            <section class="settings-group">
-              <h3 class="settings-group-title">外观与配色</h3>
-              <m3e-list variant="segmented">
+              <!-- 外观：主题模式 -->
+              <m3e-list v-else-if="activePage === 'appearance'" variant="segmented" aria-label="外观与配色">
                 <m3e-list-item>
                   <span slot="leading" class="material-symbols-rounded" aria-hidden="true">contrast</span>
-                  <div class="row-main">
-                    <span class="row-label">主题模式</span>
-                    <div class="row-control">
+                  主题模式
+                  <div slot="supporting-text">
+                    <div class="control-row">
                       <m3e-button-group
                         variant="connected"
                         size="small"
-                        class="settings-btn-group"
                         aria-label="主题模式"
                         @change="pickTheme($event.target.dataset.theme)"
                       >
@@ -443,51 +470,38 @@ onMounted(load);
                           :selected="themeMode === m.value"
                           :title="m.label"
                           :aria-label="m.label"
-                        ><span class="theme-long">{{ m.label }}</span><span class="theme-short">{{ m.shortLabel }}</span></m3e-button>
+                        >{{ m.label }}</m3e-button>
                       </m3e-button-group>
                     </div>
+                    <div>跟随系统明暗自动切换</div>
                   </div>
-                  <span slot="supporting-text" class="row-desc">跟随系统明暗自动切换</span>
                 </m3e-list-item>
               </m3e-list>
-            </section>
-          </div>
 
-          <!-- Agent：CLI 检测结果 -->
-          <div v-else-if="activePage === 'agents'" class="settings-page settings-page--agents">
-            <section class="settings-group">
-              <div class="settings-group-head">
-                <h3 class="settings-group-title">CLI 检测</h3>
-                <span v-if="cliItems.length" class="settings-count">
-                  {{ installed.length }}/{{ cliItems.length }} 已安装
-                </span>
-              </div>
-              <m3e-list v-if="agents.length" variant="segmented">
-                <m3e-list-item v-for="a in agents" :key="a.id">
-                  <span slot="leading" class="agent-logo">
-                    <AgentLogo :agent="a.id" :size="24" />
-                  </span>
-                  <div class="row-main agent-head">
-                    <div class="agent-title">
-                      <b class="row-label">{{ a.display }}</b>
-                      <StatusChip :tone="a.exists ? 'ok' : 'bad'">
-                        {{ a.exists ? "已安装" : "未安装" }}
-                      </StatusChip>
-                      <StatusChip v-if="a.model" tone="neutral" mono>{{ a.model }}</StatusChip>
-                    </div>
-                  </div>
-                  <span slot="supporting-text" class="agent-meta">
+              <!-- Agent：CLI 检测 -->
+              <template v-else-if="activePage === 'agents'">
+                <m3e-list v-if="agents.length" variant="segmented" aria-label="CLI 检测">
+                  <m3e-list-item v-for="a in agents" :key="a.id">
+                    <AgentLogo slot="leading" :agent="a.id" :size="24" />
+                    {{ a.display }}
+                    <StatusChip
+                      slot="trailing"
+                      plain
+                      :tone="a.exists ? 'ok' : 'bad'"
+                      :icon="a.exists ? 'check_circle' : 'cancel'"
+                    >{{ a.exists ? "已安装" : "未安装" }}</StatusChip>
                     <MetaList
+                      slot="supporting-text"
                       :items="[
+                        ...(a.model ? [{ k: '模型', v: a.model, mono: true }] : []),
                         { k: '可执行', v: a.bin || '—', mono: true },
                         { k: '参数', v: (a.args || []).join(' ') || '—', mono: true },
                       ]"
                     />
-                  </span>
-                </m3e-list-item>
-              </m3e-list>
-              <div v-else class="settings-empty">
+                  </m3e-list-item>
+                </m3e-list>
                 <EmptyState
+                  v-else
                   icon="smart_toy"
                   title="未检测到 Agent"
                   sub="本机暂未发现可检测的 CLI，可打开配置向导手动指定可执行文件。"
@@ -495,441 +509,238 @@ onMounted(load);
                   <m3e-button variant="tonal" size="small" @click="guideOpen = true">打开配置向导</m3e-button>
                   <m3e-button variant="text" size="small" @click="go('agents')">去 Agent 页</m3e-button>
                 </EmptyState>
-              </div>
-            </section>
-          </div>
+              </template>
 
-          <!-- 存储：本地数据路径 -->
-          <div v-else-if="activePage === 'storage'" class="settings-page settings-page--storage">
-            <section class="settings-group">
-              <h3 class="settings-group-title">本地存储路径</h3>
-              <m3e-list v-if="pathRows.length" variant="segmented">
-                <m3e-list-item v-for="p in pathRows" :key="p.k">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{ p.icon }}</span>
-                  <span class="row-label">{{ p.k }}</span>
-                  <span slot="supporting-text" class="row-desc path-value mono" :title="p.v">{{ p.v }}</span>
-                </m3e-list-item>
-              </m3e-list>
-              <div v-else class="settings-empty">
-                <EmptyState icon="folder_off" title="暂无存储路径" sub="接入项目或刷新设置后显示本机存储位置。">
+              <!-- 存储：本地路径 -->
+              <template v-else-if="activePage === 'storage'">
+                <m3e-list v-if="pathRows.length" variant="segmented" aria-label="本地存储路径">
+                  <m3e-list-item v-for="p in pathRows" :key="p.k">
+                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{ p.icon }}</span>
+                    {{ p.k }}
+                    <span slot="supporting-text">{{ p.v }}</span>
+                  </m3e-list-item>
+                </m3e-list>
+                <EmptyState
+                  v-else
+                  icon="folder_off"
+                  title="暂无存储路径"
+                  sub="接入项目或刷新设置后显示本机存储位置。"
+                >
                   <m3e-button variant="tonal" size="small" @click="load({ force: true })">刷新设置</m3e-button>
                 </EmptyState>
-              </div>
-            </section>
-          </div>
+              </template>
 
-          <!-- 关于 -->
-          <div v-else class="settings-page settings-page--about">
-            <section class="settings-group">
-              <h3 class="settings-group-title">关于应用</h3>
-              <m3e-list variant="segmented">
+              <!-- 关于 -->
+              <m3e-list v-else variant="segmented" aria-label="关于应用">
                 <m3e-list-item>
-                  <span slot="leading" class="about-logo">
-                    <img src="/appIcon.svg" alt="" aria-hidden="true" />
-                  </span>
-                  <div class="row-main">
-                    <span class="row-label">CoLoop</span>
-                    <div class="row-control">
-                      <span class="about-version">v0.3.0</span>
-                    </div>
-                  </div>
-                  <span slot="supporting-text" class="row-desc">本地优先的个人多 Agent 协作桌面端</span>
+                  <img slot="leading" src="/appIcon.svg" alt="" aria-hidden="true" />
+                  CoLoop
+                  <span slot="trailing">v0.3.0</span>
+                  <span slot="supporting-text">本地优先的个人多 Agent 协作桌面端</span>
                 </m3e-list-item>
               </m3e-list>
-            </section>
-          </div>
+            </div>
+          </m3e-card>
         </div>
-      </m3e-content-pane>
+      </div>
+
+      <Teleport to="body">
+        <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
+      </Teleport>
     </div>
-
-    <!-- 右下角 FAB：刷新设置 -->
-    <PageFab>
-      <m3e-fab
-        variant="secondary-container"
-        size="small"
-        :disabled="loading"
-        :aria-label="loading ? '加载中' : '刷新设置'"
-        :title="loading ? '加载中' : '刷新设置'"
-        @click="load({ force: true })"
-      >
-        <span
-          class="material-symbols-rounded"
-          :class="{ spin: loading }"
-          aria-hidden="true"
-        >{{ loading ? "progress_activity" : "refresh" }}</span>
-      </m3e-fab>
-    </PageFab>
-
-    <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
-  </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>
-.settings-shell {
-  width: 100%;
+/* 设置页对齐任务页：固定布局（左导航 + 右详情），内容面板内部承载 flex 列 */
+.settings-page.fixed-layout {
   height: 100%;
-  overflow: hidden;
+  min-height: 0;
+  padding-bottom: 0;
 }
 
-.settings-main-view {
-  display: flex;
-  width: 100%;
+.settings-page.fixed-layout > .settings-body {
   height: 100%;
-  overflow: hidden;
-  position: relative;
-  background-color: var(--surface-container-low);
-}
-
-/* 左侧导航：与正文同一套 M3 List 令牌，选中项走 secondary-container */
-.settings-nav {
-  width: 232px;
-  min-width: 232px;
-  height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background-color: var(--surface-container-low);
-  user-select: none;
+  overflow: hidden;
 }
 
-.settings-nav-header {
-  height: 48px;
-  padding: 0 16px;
-  display: flex;
-  align-items: center;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 700;
-  color: var(--on-surface);
+.settings-page.fixed-layout > .settings-body > * {
+  flex: none;
 }
 
-.settings-nav-scroll {
-  flex: 1;
+.settings-page.fixed-layout > .settings-body > .split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.settings-page.fixed-layout .list {
+  min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  overflow-x: hidden;
-  padding: 4px 12px 16px;
-  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
 }
 
-.settings-action-list {
-  width: 100%;
+/* 左侧导航沿用任务列表的 segmented list 令牌（容器色 / 选中态 / 字阶） */
+.settings-nav-list {
+  flex: none;
   overflow: visible;
-  --m3e-list-item-one-line-height: 2.75rem;
-  --m3e-list-item-one-line-top-space: 0px;
-  --m3e-list-item-one-line-bottom-space: 0px;
-  --m3e-list-item-font-size: 15px;
-  --m3e-list-item-icon-size: 20px;
-  --m3e-list-item-leading-space: 12px;
-  --m3e-list-item-trailing-space: 8px;
-  --m3e-list-item-between-space: 8px;
-  --m3e-list-item-container-color: transparent;
-  --m3e-list-item-container-shape: 4px;
-  --m3e-list-item-hover-container-shape: 8px;
-  --m3e-list-item-focus-container-shape: 8px;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
 }
 
-.settings-nav-item {
-  --m3e-list-item-label-text-color: var(--on-surface-variant);
-  --m3e-list-item-leading-color: var(--on-surface-variant);
-}
-
-.settings-nav-item.is-active {
-  --m3e-list-item-container-color: var(--secondary-container);
-  --_list-item-container-color: var(--secondary-container);
-  --m3e-list-item-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-leading-color: var(--on-secondary-container);
-  --m3e-list-item-container-shape: 16px;
-  --m3e-list-item-hover-container-shape: 16px;
-  --m3e-list-item-focus-container-shape: 16px;
-  --m3e-list-item-font-weight: 600;
-}
-
-.settings-nav-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* 右侧正文：内容面独立滚动，背景与左侧形成层次 */
-.settings-content-pane {
-  flex: 1;
+.settings-page.fixed-layout .detail-col {
   min-width: 0;
   min-height: 0;
   height: 100%;
-  margin: 0 12px 0;
-  --m3e-content-pane-container-shape: 1rem;
-  --m3e-content-pane-container-color: var(--surface);
-  --m3e-content-pane-container-padding: 32px;
-  -webkit-user-select: text;
-  user-select: text;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.settings-content-wrapper {
-  width: 100%;
-  max-width: 56rem;
-  margin: 0 auto;
-  padding-bottom: 64px;
+/* 右侧详情：固定头部 + 独立滚动的正文，与任务页详情一致 */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  margin-bottom: 1rem;
+  overflow: hidden;
 }
 
-.settings-content-wrapper :deep(.page-head) {
-  margin-bottom: 24px;
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
 }
 
-.settings-alert {
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.detail-head h3 {
+  margin: 0;
+  min-width: 0;
+  line-height: 28px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.detail-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.action-row {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0.5rem 0;
+}
+
+.detail-alert {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  background: var(--error-container);
-  color: var(--on-error-container);
-  font-size: 13px;
-  line-height: 18px;
+  padding: 10px 12px;
+  margin: 0.75rem 0;
+  border-radius: var(--r-md);
+  background: var(--surface-container-high);
 }
 
-.settings-alert > .material-symbols-rounded {
-  font-size: 20px;
+.detail-alert.bad {
+  background: color-mix(in srgb, var(--error-container) 70%, var(--surface));
 }
 
-.settings-alert b {
-  display: block;
-  font-weight: 600;
-}
-
-.settings-alert-detail {
-  display: block;
-  overflow-wrap: anywhere;
-  opacity: 0.9;
-}
-
-.settings-page {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-width: 0;
-}
-
-.settings-group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-.settings-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-width: 0;
-}
-
-.settings-group-trailing {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.detail-alert > .material-symbols-rounded {
   flex: none;
-}
-
-.settings-group-title {
-  margin: 0;
-  padding: 0 4px;
-  font-size: 13px;
-  line-height: 18px;
-  font-weight: 600;
-  color: var(--secondary);
-  letter-spacing: 0.02em;
-}
-
-.settings-group-head .settings-group-title {
-  padding: 0;
-}
-
-.settings-count {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-
-/* segmented 列表：条目底色比正文面深一档，拉开层次 */
-.settings-content-wrapper m3e-list {
-  width: 100%;
-  min-width: 0;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
-}
-
-.settings-page :deep(m3e-list-item) > [slot="leading"] {
   font-size: 22px;
-  color: var(--on-surface-variant);
+  color: var(--error);
 }
 
-.row-main {
+.detail-alert-text {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  width: 100%;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
 }
 
-.row-label {
+.detail-alert-text b {
   font-size: 14px;
   line-height: 20px;
-  font-weight: 500;
-  color: var(--on-surface);
-}
-
-.row-control {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  flex: none;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.row-desc {
-  display: block;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
-  overflow-wrap: anywhere;
-}
-
-.setup-track {
-  --m3e-linear-progress-indicator-thickness: 6px;
-  --m3e-linear-progress-indicator-shape: var(--r-full);
-  display: block;
-  width: 100%;
-}
-
-.step-no {
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 50%;
-  background: var(--surface-container-highest);
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 16px;
   font-weight: 600;
 }
 
-.step-no.done {
-  background: var(--primary);
+.detail-alert-text .tiny {
+  overflow-wrap: anywhere;
 }
 
-.step-check {
-  color: var(--on-primary);
-  font-size: 16px;
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  padding: 16px 20px 96px;
 }
 
-.step-num {
-  color: var(--on-surface-variant);
+.detail-panel > m3e-list {
+  flex: none;
+  overflow: visible;
 }
 
-.timeout-control {
+.settings-detail-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  /* 关于页应用图标与其它条目 leading 图标同尺寸（24px） */
+  --m3e-list-item-image-width: 24px;
+  --m3e-list-item-image-height: 24px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
   flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
 }
 
-.num {
+.settings-detail-panel m3e-number-field {
   --m3e-form-field-width: 148px;
   flex: none;
 }
 
-.unit {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.settings-btn-group {
-  max-width: 100%;
-}
-
-.theme-short {
-  display: none;
-}
-
-.agent-logo {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.agent-head {
-  min-width: 0;
-}
-
-.agent-title {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 8px;
-  min-width: 0;
-}
-
-.agent-meta {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.agent-meta :deep(.meta-list) {
-  max-width: 100%;
-}
-
-.path-value {
-  word-break: normal;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.settings-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-low);
-}
-
-.about-logo {
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.about-logo img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
-.about-version {
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
-  font-variant-numeric: tabular-nums;
-}
-
 .spin {
-  animation: set-spin 0.9s linear infinite;
+  animation: set-spin 900ms linear infinite;
 }
 
 @keyframes set-spin {
@@ -938,76 +749,39 @@ onMounted(load);
   }
 }
 
-/* 窄窗口：导航收窄、正文留白收紧，行内控件自动换行，不出现横向溢出 */
-@container stage (max-width: 900px) {
-  .settings-nav {
-    width: 184px;
-    min-width: 184px;
-  }
-
-  .settings-nav-scroll {
-    padding: 4px 8px 12px;
-  }
-
-  .settings-content-pane {
-    margin: 0 8px 0;
-    --m3e-content-pane-container-padding: 24px;
-  }
-}
-
 @container stage (max-width: 680px) {
-  .settings-nav {
-    width: 116px;
-    min-width: 116px;
+  .settings-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
   }
 
-  .settings-nav-header {
-    padding: 0 10px;
-    height: 44px;
-    font-size: 15px;
+  .settings-page.fixed-layout > .settings-body {
+    height: auto;
+    display: block;
+    overflow: visible;
   }
 
-  .settings-nav-scroll {
-    padding: 4px 6px 12px;
+  .settings-page.fixed-layout > .settings-body > .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
   }
 
-  .settings-action-list {
-    --m3e-list-item-font-size: 13px;
-    --m3e-list-item-icon-size: 18px;
-    --m3e-list-item-leading-space: 8px;
-    --m3e-list-item-trailing-space: 6px;
-    --m3e-list-item-between-space: 6px;
+  .settings-page.fixed-layout .list,
+  .settings-page.fixed-layout .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
   }
 
-  .settings-content-pane {
-    margin: 0 6px 0;
-    --m3e-content-pane-container-padding: 18px;
+  .detail {
+    flex: none;
+    height: auto;
   }
 
-  .settings-content-wrapper :deep(.page-head) {
-    margin-bottom: 18px;
-  }
-
-  .row-control {
-    justify-content: flex-start;
-  }
-
-  .settings-btn-group m3e-button {
-    --m3e-button-small-label-text-font-size: 12px;
-    --m3e-button-small-leading-space: 10px;
-    --m3e-button-small-trailing-space: 10px;
-  }
-
-  .theme-long {
-    display: none;
-  }
-
-  .theme-short {
-    display: inline;
-  }
-
-  .num {
-    --m3e-form-field-width: 136px;
+  .settings-detail-panel {
+    overflow: visible;
   }
 }
 

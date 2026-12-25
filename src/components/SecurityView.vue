@@ -167,7 +167,7 @@ onMounted(() => load());
 </script>
 
 <template>
-  <div :class="embedded ? 'sec-embed' : 'page sec-page'">
+  <component :is="embedded ? 'div' : 'm3e-content-pane'" :class="embedded ? 'sec-embed' : 'page sec-page'">
     <PageHeader v-if="!embedded" title="安全" />
 
     <PageFab v-if="!embedded">
@@ -244,7 +244,7 @@ onMounted(() => load());
     </div></m3e-card>
     <p v-else class="quiet">选择项目后显示其策略</p>
     </template>
-  </div>
+  </component>
 </template>
 
 <style scoped>
