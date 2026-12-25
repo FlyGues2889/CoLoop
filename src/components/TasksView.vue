@@ -3811,9 +3811,9 @@ onUnmounted(() => {
                         <m3e-list-item>
                           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
                           关联任务
-                          <span slot="trailing" class="tiny">{{ selReferencedBy.length }}</span>
+                          <span slot="trailing">{{ selReferencedBy.length }}</span>
                         </m3e-list-item>
-                        <m3e-list-item v-if="sel.resolved_by" class="ref-item nav-item"
+                        <m3e-list-action v-if="sel.resolved_by" class="ref-item nav-item"
                           @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))">
                           <span class="ref-title" :title="resolverLine(sel)">{{ resolverLine(sel) }}</span>
                           <span slot="supporting-text" class="ref-meta">
@@ -3828,8 +3828,8 @@ onUnmounted(() => {
                                 agentName(resolverOf(sel.resolved_by).agent) }}</span>
                           </span>
                           <ItemArrow v-if="resolverOf(sel.resolved_by)" slot="trailing" />
-                        </m3e-list-item>
-                        <m3e-list-item v-for="r in selReferencedBy" :key="r.id" class="ref-item nav-item"
+                        </m3e-list-action>
+                        <m3e-list-action v-for="r in selReferencedBy" :key="r.id" class="ref-item nav-item"
                           @click="openTask(r)">
                           <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
                           <span slot="supporting-text" class="ref-meta">
@@ -3841,7 +3841,7 @@ onUnmounted(() => {
                             }}</span>
                           </span>
                           <ItemArrow slot="trailing" />
-                        </m3e-list-item>
+                        </m3e-list-action>
                       </m3e-list>
                     </m3e-tab-panel>
 
