@@ -6,7 +6,6 @@ import EmptyState from "./EmptyState.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import ItemArrow from "./ItemArrow.vue";
-import StatusChip from "./StatusChip.vue";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
@@ -70,14 +69,9 @@ const confirmDel = ref(null);
 
 /* 知识库三类展示（参考设置页的左导航 + 右详情）：规范与共识条目 / MCP / Skill */
 const KB_PAGES = [
-  {
-    id: "knowledge",
-    label: "规范与共识",
-    icon: "library_books",
-    sub: "项目共同规范和共识条目，派发任务时随任务书交给 Agent 遵守",
-  },
-  { id: "mcp", label: "MCP", icon: "extension", sub: "本机各 Agent 平台共享的 MCP 配置" },
-  { id: "skill", label: "Skill", icon: "auto_awesome", sub: "本机各 Agent 平台共享的 Skill" },
+  { id: "knowledge", label: "规范与共识", icon: "library_books" },
+  { id: "mcp", label: "MCP", icon: "extension" },
+  { id: "skill", label: "Skill", icon: "auto_awesome" },
 ];
 const KB_PAGE_KEY = "coloop.kbPage";
 function loadKbPage() {
@@ -93,7 +87,6 @@ watch(kbPage, (v) => {
     localStorage.setItem(KB_PAGE_KEY, v);
   } catch (_) {}
 });
-const currentPage = computed(() => KB_PAGES.find((p) => p.id === kbPage.value) || KB_PAGES[0]);
 
 const sharedData = computed(() => integrationsState.data);
 const sharedPlatforms = computed(() => sharedData.value?.platforms || []);
@@ -460,20 +453,9 @@ watch(
 
         <div class="detail-col">
           <m3e-card class="detail kb-detail">
-            <div class="detail-fixed">
-              <div class="detail-head">
-                <div class="grow">
-                  <h3>{{ currentPage.label }}</h3>
-                  <div class="detail-sub">{{ currentPage.sub }}</div>
-                </div>
-                <StatusChip v-if="kbPage === 'knowledge'" tone="neutral">{{ counts.all }} 条</StatusChip>
-                <StatusChip v-else tone="neutral">
-                  {{ kbPage === "mcp" ? `${sharedMcps.length} 个 MCP` : `${sharedSkills.length} 个 Skill` }}
-                </StatusChip>
-              </div>
-
+            <div v-if="kbPage === 'knowledge'" class="detail-fixed">
               <!-- 规范与共识：搜索 / 筛选 / 排序，与任务页一致 -->
-              <div v-if="kbPage === 'knowledge'" class="kb-tools">
+              <div class="kb-tools">
         <div class="list-tools">
           <m3e-search-bar
             class="kb-search"
@@ -983,27 +965,6 @@ watch(
   flex-direction: column;
   gap: 8px;
   padding: 18px 20px 0;
-}
-
-.kb-detail .detail-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.kb-detail .detail-head h3 {
-  margin: 0;
-  min-width: 0;
-  line-height: 28px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.kb-detail .detail-sub {
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
 }
 
 .kb-detail .kb-tools {

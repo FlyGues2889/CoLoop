@@ -47,12 +47,12 @@ let projectSeq = 0;
 /* ---------- 分组导航：左侧列表，右侧只渲染当前分组 ---------- */
 const SETTINGS_PAGE_KEY = "coloop.settingsPage";
 const PAGES = [
-  { id: "setup", icon: "rocket_launch", label: "接入", subtitle: "初始化步骤与配置向导" },
-  { id: "behavior", icon: "tune", label: "行为", subtitle: "权限确认超时与项目记忆" },
-  { id: "appearance", icon: "palette", label: "外观", subtitle: "主题模式与显示" },
-  { id: "agents", icon: "smart_toy", label: "Agent", subtitle: "本机 Agent 与 CLI 检测" },
-  { id: "storage", icon: "folder", label: "存储", subtitle: "本地数据与存储路径" },
-  { id: "about", icon: "info", label: "关于", subtitle: "版本信息" },
+  { id: "setup", icon: "rocket_launch", label: "接入" },
+  { id: "behavior", icon: "tune", label: "行为" },
+  { id: "appearance", icon: "palette", label: "外观" },
+  { id: "agents", icon: "smart_toy", label: "Agent" },
+  { id: "storage", icon: "folder", label: "存储" },
+  { id: "about", icon: "info", label: "关于" },
 ];
 
 function readSettingsPage() {
@@ -64,7 +64,6 @@ function readSettingsPage() {
 }
 
 const activePage = ref(readSettingsPage());
-const currentPage = computed(() => PAGES.find((p) => p.id === activePage.value) || PAGES[0]);
 const detailPanelRef = ref(null);
 
 function scrollDetailTop() {
@@ -335,26 +334,7 @@ onMounted(load);
         <!-- 右侧：当前分组内容（与任务页详情一致的卡片 + 固定头部 + 滚动正文） -->
         <div class="detail-col">
           <m3e-card class="detail">
-            <div class="detail-fixed">
-              <div class="detail-head">
-                <div class="grow">
-                  <h3>{{ currentPage.label }}</h3>
-                  <div class="detail-sub">{{ currentPage.subtitle }}</div>
-                </div>
-                <StatusChip
-                  v-if="activePage === 'setup'"
-                  plain
-                  tone="neutral"
-                  icon="rocket_launch"
-                >{{ doneCount }}/{{ steps.length }}</StatusChip>
-                <StatusChip
-                  v-else-if="activePage === 'agents' && cliItems.length"
-                  plain
-                  tone="neutral"
-                  icon="smart_toy"
-                >{{ installed.length }}/{{ cliItems.length }} 已安装</StatusChip>
-              </div>
-
+            <div v-if="activePage === 'setup' || (loadError && !loading)" class="detail-fixed">
               <div v-if="loadError && !loading" class="detail-alert bad" role="alert">
                 <span class="material-symbols-rounded" aria-hidden="true">error</span>
                 <div class="grow detail-alert-text">
@@ -633,28 +613,6 @@ onMounted(load);
   flex-direction: column;
   gap: 4px;
   padding: 18px 20px 0;
-}
-
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-
-.detail-head h3 {
-  margin: 0;
-  min-width: 0;
-  line-height: 28px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
-
-.detail-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  flex-wrap: wrap;
 }
 
 .action-row {

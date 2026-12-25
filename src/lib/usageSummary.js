@@ -387,21 +387,41 @@ export function buildUsageSummary(sessionUsages, { tasks = [], agentNames = {} }
 
 function trimFloat(n) {
   if (!Number.isFinite(n)) return "";
-  /* 只抹掉浮点累加的尾差（如 0.1 + 0.2），保留成本本身的有效数字 */
+  /* 只抹掉浮点累加的尾差（如 0.1 + 0.2） */
   const rounded = Number(n.toPrecision(12));
   return String(Object.is(rounded, -0) ? 0 : rounded);
 }
 
+/* 简写计数：千位 k、万位 w、亿位 亿；保留两位小数并去掉无意义的尾随 0 */
+function compactNumber(n, decimals = 2) {
+  const abs = Math.abs(n);
+  if (abs >= 1e8) return `${trimFloat(Number((n / 1e8).toFixed(decimals)))}亿`;
+  if (abs >= 1e4) return `${trimFloat(Number((n / 1e4).toFixed(decimals)))}w`;
+  if (abs >= 1e3) return `${trimFloat(Number((n / 1e3).toFixed(decimals)))}k`;
+  return null;
+}
+
 export function formatTokens(tokens) {
   if (tokens == null || !Number.isFinite(tokens)) return USAGE_PLACEHOLDER;
-  return trimFloat(tokens);
+  return compactNumber(tokens) ?? trimFloat(tokens);
+}
+
+/* 成本同样使用 k / w 简写；常规金额保留两位小数，小于 1 的金额保留三位有效数字 */
+export function formatCostAmount(amount) {
+  if (amount == null || !Number.isFinite(amount)) return USAGE_PLACEHOLDER;
+  const compact = compactNumber(amount);
+  if (compact) return compact;
+  const abs = Math.abs(amount);
+  if (abs === 0) return "0";
+  if (abs < 1) return trimFloat(Number(amount.toPrecision(abs < 0.001 ? 2 : 3)));
+  return trimFloat(Number(amount.toFixed(2)));
 }
 
 export function formatCost(costParts) {
   if (!Array.isArray(costParts) || !costParts.length) return USAGE_PLACEHOLDER;
   const parts = costParts
     .filter((p) => p && Number.isFinite(p.amount))
-    .map((p) => `${trimFloat(p.amount)}${p.currency ? ` ${p.currency}` : ""}`);
+    .map((p) => `${formatCostAmount(p.amount)}${p.currency ? ` ${p.currency}` : ""}`);
   return parts.length ? parts.join(" + ") : USAGE_PLACEHOLDER;
 }
 

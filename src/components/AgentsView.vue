@@ -7,7 +7,6 @@ import AgentLogo from "./AgentLogo.vue";
 import PageHeader from "./PageHeader.vue";
 import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
-import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -377,9 +376,26 @@ onMounted(() => {
 </script>
 
 <template>
-  <m3e-content-pane class="page agents-page">
+  <m3e-content-pane class="page agents-page fixed-layout">
+    <div class="agents-body">
     <PageHeader title="Agent">
       <template #actions>
+        <m3e-button
+          v-if="items.length"
+          variant="tonal"
+          size="small"
+          :disabled="anyBusy"
+          :title="anyRunning ? '自检中' : '全部自检'"
+          @click="runAll"
+        >
+          <span
+            class="material-symbols-rounded"
+            slot="icon"
+            :class="{ spin: anyRunning }"
+            aria-hidden="true"
+          >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
+          {{ anyRunning ? "自检中" : "全部自检" }}
+        </m3e-button>
         <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refreshPage">
           <span
             class="material-symbols-rounded"
@@ -400,23 +416,7 @@ onMounted(() => {
       </template>
     </PageHeader>
 
-    <!-- 右下角 FAB：全部自检 -->
-    <PageFab v-if="items.length">
-      <m3e-fab
-        variant="primary"
-        :disabled="anyBusy"
-        :aria-label="anyRunning ? '自检中' : '全部自检'"
-        :title="anyRunning ? '自检中' : '全部自检'"
-        @click="runAll"
-      >
-        <span
-          class="material-symbols-rounded"
-          :class="{ spin: anyRunning }"
-          aria-hidden="true"
-        >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
-      </m3e-fab>
-    </PageFab>
-
+    <div class="agents-scroll">
     <!-- 用量与成本汇总：直接汇总审计库 usage_update 事件 -->
     <UsageSummary ref="usageRef" />
 
@@ -765,6 +765,7 @@ onMounted(() => {
     </div>
 
     <SecurityView embedded />
+    </div>
 
     <!-- 添加 / 编辑自定义 ACP -->
     <AppDialog
@@ -1004,6 +1005,7 @@ onMounted(() => {
       @close="guideOpen = false"
       @changed="refresh({ silent: true })"
     />
+    </div>
   </m3e-content-pane>
 </template>
 
@@ -1013,13 +1015,61 @@ onMounted(() => {
   line-height: 20px;
 }
 
-.agents-page {
+/* 固定布局：页头固定、内容区独立滚动（与任务 / 分支 / 知识库页一致） */
+.agents-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.agents-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.agents-body > * {
+  flex: none;
+}
+
+.agents-scroll {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding-bottom: 96px;
+  scroll-padding-bottom: 64px;
 }
 
 .agents-page :deep(.page-head) {
   flex-wrap: wrap;
   gap: 10px;
+}
+
+@media (min-width: 1500px) {
+  .agents-page.fixed-layout {
+    max-width: var(--page-max-wide);
+  }
+}
+
+@container stage (max-width: 680px) {
+  .agents-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
+  }
+
+  .agents-page.fixed-layout > .agents-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .agents-page.fixed-layout .agents-scroll {
+    overflow: visible;
+    padding-bottom: 0;
+  }
 }
 
 .onboard-card {

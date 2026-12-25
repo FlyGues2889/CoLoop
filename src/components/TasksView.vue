@@ -904,9 +904,9 @@ const selWorkRows = computed(() => {
   return rows;
 });
 
-/* 任务表单只列受管与已安装的通用 ACP，避免 17 个未安装目录条目撑长弹窗 */
+/* 执行配置只列出可用且已配置完成的 Agent；未安装或未通过自检的不出现在列表内 */
 const selectableAgents = computed(() =>
-  agents.value.filter((a) => a.managed !== false || a.exists)
+  agents.value.filter((a) => a.exists && a.ok === true)
 );
 
 const editingCanSave = computed(
@@ -2868,16 +2868,11 @@ onUnmounted(() => {
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickAgent(agents.find((a) => a.id === $event.target.value))">
                     <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
-                      :class="{ on: editing.agent === a.id, off: !(a.exists && a.ok === true) }"
-                      :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
-                      <m3e-radio :value="a.id" :checked="editing.agent === a.id"
-                        :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                      :class="{ on: editing.agent === a.id }">
+                      <m3e-radio :value="a.id" :checked="editing.agent === a.id"></m3e-radio>
                       <span class="agent-radio-name">{{ a.display }}</span>
                     </label>
                   </m3e-radio-group>
-                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    暂无通过自检的 Agent，请到 Agent 页自检
-                  </p>
                 </div>
               </m3e-list-item>
               <m3e-list-item class="form-item">
@@ -3130,17 +3125,12 @@ onUnmounted(() => {
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickResumeAgent(agents.find((a) => a.id === $event.target.value))">
                     <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
-                      :class="{ on: resumeForm.agent === a.id, off: !(a.exists && a.ok === true) }"
-                      :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
-                      <m3e-radio :value="a.id" :checked="resumeForm.agent === a.id"
-                        :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                      :class="{ on: resumeForm.agent === a.id }">
+                      <m3e-radio :value="a.id" :checked="resumeForm.agent === a.id"></m3e-radio>
                       <span class="agent-radio-name">{{ a.display }}</span>
                     </label>
                   </m3e-radio-group>
-                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    暂无通过自检的 Agent，请到 Agent 页自检
-                  </p>
-                  <p v-else-if="resumeForm.agent && resumeForm.agent !== resumeTarget.agent" class="agent-hint">
+                  <p v-if="resumeForm.agent && resumeForm.agent !== resumeTarget.agent" class="agent-hint">
                     切换平台后会开启新会话，原任务说明与上一次回复会作为上下文带入。
                   </p>
                 </div>
@@ -3263,16 +3253,11 @@ onUnmounted(() => {
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickRedispatchAgent(agents.find((a) => a.id === $event.target.value))">
                     <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
-                      :class="{ on: redispatchForm.agent === a.id, off: !(a.exists && a.ok === true) }"
-                      :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
-                      <m3e-radio :value="a.id" :checked="redispatchForm.agent === a.id"
-                        :disabled="!(a.exists && a.ok === true)"></m3e-radio>
+                      :class="{ on: redispatchForm.agent === a.id }">
+                      <m3e-radio :value="a.id" :checked="redispatchForm.agent === a.id"></m3e-radio>
                       <span class="agent-radio-name">{{ a.display }}</span>
                     </label>
                   </m3e-radio-group>
-                  <p v-if="!agents.some((a) => a.exists && a.ok === true)" class="agent-hint">
-                    暂无通过自检的 Agent，请到 Agent 页自检
-                  </p>
                 </div>
               </m3e-list-item>
 
