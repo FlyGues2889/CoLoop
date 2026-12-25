@@ -242,64 +242,28 @@ defineProps({
       </div>
     </template>
 
-    <!-- 设置：接入 / 行为 / 外观 / Agent / 存储 5 组 -->
+    <!-- 设置：页面标题 + 分组列表行 -->
     <template v-else-if="variant === 'settings'">
       <div class="sk-stack">
         <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 56px; height: 18px"></div>
+          <div class="sk-bar" style="width: 96px; height: 26px"></div>
+          <div class="sk-bar" style="width: 180px; height: 16px"></div>
+        </m3e-skeleton>
+        <m3e-skeleton animation="wave">
+          <div class="sk-bar" style="width: 72px; height: 16px"></div>
         </m3e-skeleton>
         <div class="sk-card-panel">
           <m3e-skeleton animation="wave">
-            <div class="sk-bar" style="width: 100%; height: 6px; border-radius: var(--r-full)"></div>
-            <div v-for="n in 4" :key="`st-${n}`" class="sk-short-row"></div>
+            <div v-for="n in 4" :key="`st-${n}`" class="sk-settings-row"></div>
           </m3e-skeleton>
         </div>
 
         <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 56px; height: 18px"></div>
-        </m3e-skeleton>
-        <div class="sk-card-panel">
-          <div class="sk-flex">
-            <m3e-skeleton animation="wave">
-              <div class="sk-bar" style="width: 120px; height: 18px"></div>
-              <span class="sk-grow"></span>
-              <div class="sk-pill" style="width: 88px; height: 40px"></div>
-              <div class="sk-pill" style="width: 64px; height: 32px"></div>
-            </m3e-skeleton>
-          </div>
-        </div>
-
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 56px; height: 18px"></div>
-        </m3e-skeleton>
-        <div class="sk-card-panel">
-          <div class="sk-flex">
-            <m3e-skeleton animation="wave">
-              <div class="sk-bar" style="width: 90px; height: 18px"></div>
-              <span class="sk-grow"></span>
-              <div class="sk-pill" style="width: 168px; height: 32px"></div>
-            </m3e-skeleton>
-          </div>
-        </div>
-
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 64px; height: 18px"></div>
+          <div class="sk-bar" style="width: 64px; height: 16px"></div>
         </m3e-skeleton>
         <div class="sk-card-panel">
           <m3e-skeleton animation="wave">
-            <div v-for="n in 4" :key="`sa-${n}`" class="sk-short-row"></div>
-          </m3e-skeleton>
-        </div>
-
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 56px; height: 18px"></div>
-        </m3e-skeleton>
-        <div class="sk-card-panel">
-          <m3e-skeleton animation="wave">
-            <div class="sk-bar" style="width: 92%; height: 16px"></div>
-            <div class="sk-bar" style="width: 76%; height: 16px"></div>
-            <div class="sk-bar" style="width: 84%; height: 16px"></div>
-            <div class="sk-bar" style="width: 64%; height: 16px"></div>
+            <div v-for="n in 3" :key="`st2-${n}`" class="sk-settings-row"></div>
           </m3e-skeleton>
         </div>
       </div>
@@ -481,6 +445,11 @@ defineProps({
 
 .sk-settings {
   padding-bottom: 24px;
+}
+
+.sk-settings-row {
+  height: 64px;
+  border-radius: var(--r-lg);
 }
 
 @media (max-width: 760px) {
