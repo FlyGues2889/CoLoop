@@ -1,7 +1,6 @@
 <script setup>
 import { computed } from "vue";
 import AgentLogo from "./AgentLogo.vue";
-import ItemArrow from "./ItemArrow.vue";
 import { markdownToPlain } from "../lib/markdown.js";
 
 const props = defineProps({
@@ -129,7 +128,6 @@ function sizeText(b) {
           <span class="material-symbols-rounded" aria-hidden="true">hub</span>{{ related }}
         </span>
       </span>
-      <ItemArrow class="sec-arrow" />
     </span>
   </button>
 </template>
@@ -423,9 +421,6 @@ function sizeText(b) {
   visibility: hidden;
 }
 
-.sec-arrow {
-  margin: -4px -4px -4px 0;
-}
 
 .sec-agents-info .sec-agent {
   border-radius: 5px;

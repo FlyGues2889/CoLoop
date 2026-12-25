@@ -5,7 +5,6 @@ import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventF
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import ItemArrow from "./ItemArrow.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
@@ -234,7 +233,6 @@ onUnmounted(() => {
             <StatusChip :tone="s.verdict_count ? 'accent' : 'neutral'">
               {{ s.verdict_count }} 裁决
             </StatusChip>
-            <ItemArrow />
           </span>
         </m3e-list-option>
       </m3e-selection-list>
