@@ -12,6 +12,7 @@ pub mod memory;
 pub mod models;
 pub mod policy;
 pub mod project;
+pub mod reply;
 pub mod runner;
 pub mod scope_mcp;
 pub mod task;

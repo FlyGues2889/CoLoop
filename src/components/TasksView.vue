@@ -123,6 +123,10 @@ const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", t
 const redispatchDdReady = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
+/* 发起评估前的板块建议快照（按任务 id）：建议有变化就说明本轮评估已产出待审批结果 */
+const dispatchProposalBase = new Map();
+/* 已收到后端「执行结束」推送的任务：此前本地乐观置为执行中的状态不允许被旧快照盖回去 */
+const dispatchEnded = new Set();
 const merging = ref({});
 const mergeDlg = ref(null);
 /* 未配置测试门禁时合并前的警告确认 */
@@ -174,10 +178,24 @@ function rescanSafe() {
 
 function setDispatching(id, kind) {
   if (!id) return;
+  if (kind === "propose") {
+    const p = taskById(id)?.proposal;
+    dispatchProposalBase.set(id, {
+      at: p?.at || 0,
+      raw: p?.raw || "",
+      sectors: JSON.stringify(p?.sectors || []),
+    });
+  } else {
+    dispatchProposalBase.delete(id);
+  }
+  dispatchEnded.delete(id);
   dispatching.value = { ...dispatching.value, [id]: kind || true };
 }
 function clearDispatching(id) {
-  if (!id || !(id in dispatching.value)) return;
+  if (!id) return;
+  dispatchProposalBase.delete(id);
+  dispatchEnded.delete(id);
+  if (!(id in dispatching.value)) return;
   const next = { ...dispatching.value };
   delete next[id];
   dispatching.value = next;
@@ -188,14 +206,41 @@ function dispatchKind(id) {
 function isDispatching(id) {
   return !!dispatching.value[id];
 }
+/* 任务的权威状态已经切到本次操作的结果态时，按钮就不能再显示加载中：
+   后端可能还在做耗时收尾（自动同步 / AI 验收等）或命令还没返回，加载态必须与状态同步结束 */
+function dispatchReachedResult(id, kind) {
+  if (kind === "save") return false; // 短操作，按命令返回结束（由 finally 清除）
+  const t = taskById(id);
+  if (!t) return true;
+  if (kind === "propose") {
+    const p = t.proposal;
+    if (!p) return false;
+    const base = dispatchProposalBase.get(id);
+    if (!base) return t.status === "awaiting_approval";
+    return (
+      p.at !== base.at ||
+      p.raw !== base.raw ||
+      JSON.stringify(p.sectors || []) !== base.sectors
+    );
+  }
+  if (kind === "approve") return !!t.sector_approved;
+  if (kind === "dispatch" || kind === "resume" || kind === "redispatch") {
+    return t.status !== "running";
+  }
+  return false;
+}
+function actionBusy(id, kinds) {
+  const kind = dispatchKind(id);
+  return kinds.includes(kind) && !dispatchReachedResult(id, kind);
+}
 function isPrimaryBusy(id) {
-  return ["dispatch", "approve", "propose", "save"].includes(dispatchKind(id));
+  return actionBusy(id, ["dispatch", "approve", "propose", "save"]);
 }
 function isResumeBusy(id) {
-  return dispatchKind(id) === "resume";
+  return actionBusy(id, ["resume"]);
 }
 function isRedispatchBusy(id) {
-  return dispatchKind(id) === "redispatch";
+  return actionBusy(id, ["redispatch"]);
 }
 function isMerging(id) {
   return !!merging.value[id];
@@ -302,6 +347,7 @@ function showPrimaryDispatch(t) {
 const lives = ref({});
 const now = ref(Date.now());
 let unlisten = null;
+let unlistenChanged = null;
 let timer = null;
 
 /* 实时预览的累积文本必须有上限：整段 diff / 超长回复无限拼接会让 Markdown 区块持续膨胀，
@@ -477,9 +523,7 @@ const LIVE_EVENTS_PREVIEW = 5;
 const LIVE_EVENTS_LIMIT = 40;
 
 const selLive = computed(() => (sel.value ? lives.value[sel.value.id] || null : null));
-const selLiveActive = computed(
-  () => !!sel.value && (isDispatching(sel.value.id) || sel.value.status === "running")
-);
+const selLiveActive = computed(() => !!sel.value && sel.value.status === "running");
 const selLiveStatus = computed(() => (sel.value ? liveStatusText(sel.value.id, selLive.value) : ""));
 const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
 const selLiveReplySegsDesc = computed(() => [...(selLive.value?.replySegs || [])].reverse());
@@ -796,6 +840,9 @@ const selReplyEntries = computed(() => {
   return entries.reverse();
 });
 const selLatestReply = computed(() => selReplyEntries.value[0]?.text || "");
+/* 回复卡片只展示最新一轮回答：本轮结果优先，没有本轮结果时取最后一条历史回复 */
+const selFinalReply = computed(() => selOutcomeReply.value || selLatestReply.value);
+const selOutcomeError = computed(() => String(selResult.value?.outcome?.error || ""));
 const replyHistoryEntry = computed(
   () => selReplyEntries.value[replyHistoryTab.value] || selReplyEntries.value[0] || null
 );
@@ -959,40 +1006,41 @@ const editPrimaryAction = computed(() => {
   return { label: "派发", icon: "send" };
 });
 
-function stopLabel(s) {
-  if (!s) return "结束";
-  if (s.startsWith("EndTurn")) return "已完成";
-  if (s.startsWith("Cancelled")) return "已取消";
-  if (s.startsWith("MaxTokens")) return "超出 Token";
-  return s;
-}
-
-function stopMeta(outcome) {
-  const label = stopLabel(outcome.stop_reason);
-  if (outcome.stop_reason?.startsWith("EndTurn")) return { cls: "ok", icon: "task_alt", label };
-  if (outcome.error) return { cls: "bad", icon: "error", label };
-  if (outcome.stop_reason?.startsWith("Cancelled")) return { cls: "warn", icon: "cancel", label };
-  if (outcome.stop_reason?.startsWith("MaxTokens")) return { cls: "warn", icon: "data_usage", label };
-  return { cls: "warn", icon: "flag", label };
-}
-
 function sectorApprovalMeta(t) {
   if (t.sector_approved) return { cls: "ok", icon: "check_circle", label: "已审批" };
   if (t.proposal) return { cls: "warn", icon: "pending_actions", label: "待审批" };
   return { cls: "neutral", icon: "radio_button_unchecked", label: "未评估" };
 }
 
-function decisionMeta(decision) {
-  return decision === "allow"
-    ? { cls: "ok", icon: "check_circle", label: "已允许" }
-    : { cls: "bad", icon: "block", label: "已拒绝" };
-}
-
 /* 扫描结果落到页面：后台静默扫描回来后直接替换，不打断当前操作 */
 function applySnap(snap) {
   if (!snap) return;
   if (snap.info) info.value = snap.info;
-  if (snap.tasks) tasks.value = snap.tasks.map(normalizeTask);
+  if (snap.tasks) {
+    const running = ["dispatch", "resume", "redispatch"];
+    const active = Object.keys(dispatching.value).filter((id) => {
+      const k = dispatching.value[id];
+      return running.includes(k) && !dispatchEnded.has(id);
+    });
+    const list = snap.tasks.map(normalizeTask);
+    /* 派发启动阶段本地已先切到执行中：后端还没把 running 落盘前，别让旧快照把状态盖回去 */
+    tasks.value = active.length
+      ? list.map((t) => (active.includes(t.id) && t.status !== "running" ? { ...t, status: "running" } : t))
+      : list;
+  }
+  /* 任务已离开运行态：清掉残留的「取消中」标记（任务结束 / 被终止） */
+  if (Object.keys(cancelling.value).length) {
+    let changed = false;
+    const next = { ...cancelling.value };
+    for (const id of Object.keys(next)) {
+      const t = tasks.value.find((x) => x.id === id);
+      if (!t || t.status !== "running") {
+        delete next[id];
+        changed = true;
+      }
+    }
+    if (changed) cancelling.value = next;
+  }
   syncNow();
 }
 
@@ -2612,6 +2660,11 @@ onMounted(async () => {
   loadAgents();
   timer = setInterval(() => (now.value = Date.now()), 1000);
   unlisten = await listen("task-event", (e) => pushLive(e.payload));
+  /* 后端推送「执行结束」：解除对本地乐观执行中状态的保护，下一次同步会把最终状态落下来 */
+  unlistenChanged = await listen("task-changed", (e) => {
+    const p = e?.payload || {};
+    if (p.taskId && String(p.reason || "") === "task_finished") dispatchEnded.add(p.taskId);
+  });
 });
 
 onUnmounted(() => {
@@ -2621,6 +2674,7 @@ onUnmounted(() => {
     void requestDraftSave();
   }
   if (unlisten) unlisten();
+  if (unlistenChanged) unlistenChanged();
   if (timer) clearInterval(timer);
   stopResolvePoll();
 });
@@ -3755,7 +3809,7 @@ onUnmounted(() => {
                       <span slot="supporting-text" class="meta-val meta-sub" :title="m.title || undefined">{{ m.v }}</span>
                     </m3e-list-item>
 
-                    <m3e-list-item v-if="selLiveActive">
+<m3e-list-item v-if="sel.status === 'running'">
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">radar</span>
                       实时动态
                       <div slot="supporting-text" class="tab-block live-block">
@@ -3882,51 +3936,24 @@ onUnmounted(() => {
                       重新派发
                     </m3e-button>
                   </div>
-                  <!-- 回复：默认只展示最后一轮，全部消息从「更多」按 Tab 查看 -->
+                  <!-- 回复卡片：只展示最新一轮回答，不展示权限审批 / 工具调用等过程信息 -->
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
                       回复
-                      <m3e-icon-button v-if="selLatestReply" slot="trailing" variant="standard" size="extra-small"
-                        aria-label="复制" @click="copyReplyText(selLatestReply)">
+                      <m3e-icon-button v-if="selFinalReply" slot="trailing" variant="standard" size="extra-small"
+                        aria-label="复制" @click="copyReplyText(selFinalReply)">
                         <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                       </m3e-icon-button>
                       <div slot="supporting-text" class="tab-block">
-                        <template v-if="selResult">
-                          <div class="row">
-                            <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
-                              :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
-                              :aria-label="stopMeta(selResult.outcome).label" />
-                            <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
-                            <span class="grow"></span>
-                            <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
-                          </div>
-                          <p v-if="selResult.outcome.error" class="err" style="margin: 0">
-                            {{ selResult.outcome.error }}
-                          </p>
-                          <MarkdownView v-if="selOutcomeReply || selLatestReply" class="answer big"
-                            :source="selOutcomeReply || selLatestReply" />
-                          <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
-                          <div v-if="selResult.outcome.perms?.length" class="verdicts">
-                            <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
-                              <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
-                                :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
-                                :aria-label="decisionMeta(p.decision).label" />
-                              <span class="vtext">
-                                {{ p.tool || p.kind }}
-                                <span class="muted">{{ p.title || p.command || "" }}</span>
-                              </span>
-                              <span class="tiny vreason">{{ p.reason }}</span>
-                            </div>
-                          </div>
-                        </template>
-                        <template v-else>
-                          <MarkdownView v-if="selLatestReply" class="answer big" :source="selLatestReply" />
-                          <p v-else class="quiet">
-                            {{ sel.status === "running" ? "执行中" : "暂无回复" }}
-                          </p>
-                        </template>
-                        <p v-if="sel.last_error && !(selResult && selResult.outcome.error)" class="err"
+                        <p v-if="selOutcomeError" class="err" style="margin: 0">
+                          {{ selOutcomeError }}
+                        </p>
+                        <MarkdownView v-if="selFinalReply" class="answer big" :source="selFinalReply" />
+                        <p v-else-if="selResult && !selOutcomeError" class="quiet">无文字回复</p>
+                        <p v-else-if="!selResult && sel.status === 'running'" class="quiet">执行中</p>
+                        <p v-else-if="!selResult" class="quiet">暂无回复</p>
+                        <p v-if="sel.last_error && !selOutcomeError" class="err"
                           style="margin: 0">{{ sel.last_error }}</p>
                       </div>
                     </m3e-list-item>
@@ -4682,13 +4709,6 @@ onUnmounted(() => {
   }
 }
 
-.sid {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
 /* 回复区分轮分割线 */
 .reply-divider {
   margin: 4px 0;
@@ -4703,31 +4723,6 @@ onUnmounted(() => {
   max-height: 260px;
   overflow-y: auto;
   user-select: text;
-}
-
-.verdicts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.verdict {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.vtext {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vreason {
-  flex: none;
 }
 
 .acc-check {
