@@ -1,11 +1,8 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import PageHeader from "./PageHeader.vue";
-import SectionLabel from "./SectionLabel.vue";
 import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
-import PageFab from "./PageFab.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import {
   CACHE_TTL,
@@ -19,7 +16,6 @@ import {
 
 defineProps({ embedded: { type: Boolean, default: false } });
 const proj = inject("project");
-const go = inject("go", () => {});
 
 const agents = ref([]);
 const stats = ref({ allow: 0, deny: 0, total: 0 });
@@ -84,13 +80,6 @@ const layers = computed(() => {
   ];
 });
 
-function agentState(a) {
-  if (!a.exists) return { cls: "neutral", text: "未安装" };
-  if (a.ok === true) return { cls: "ok", text: "可控" };
-  if (a.ok === false) return { cls: "bad", text: "未通过" };
-  return { cls: "neutral", text: "未自检" };
-}
-
 function actionCls(a) {
   if (a === "allow") return "ok";
   if (a === "deny") return "bad";
@@ -101,6 +90,12 @@ function actionLabel(a) {
   if (a === "allow") return "放行";
   if (a === "deny") return "拒绝";
   return "询问";
+}
+
+function ruleIcon(a) {
+  if (a === "allow") return "check_circle";
+  if (a === "deny") return "block";
+  return "help";
 }
 
 async function loadPolicy(r, { force = false } = {}) {
@@ -150,6 +145,10 @@ function load({ force = false } = {}) {
     });
 }
 
+function reload(force = true) {
+  return load({ force });
+}
+
 async function initPolicy() {
   if (!proj.root) return;
   try {
@@ -164,128 +163,92 @@ async function initPolicy() {
 
 watch(() => proj.root, (r) => loadPolicy(r));
 onMounted(() => load());
+
+defineExpose({ reload, loading });
 </script>
 
 <template>
-  <component :is="embedded ? 'div' : 'm3e-content-pane'" :class="embedded ? 'sec-embed' : 'page sec-page'">
-    <PageHeader v-if="!embedded" title="安全" />
-
-    <PageFab v-if="!embedded">
-      <m3e-fab
-        variant="secondary-container"
-        size="small"
-        :disabled="loading"
-        :aria-label="loading ? '刷新中' : '刷新安全信息'"
-        :title="loading ? '刷新中' : '刷新安全信息'"
-        @click="load({ force: true })"
-      >
-        <span
-          class="material-symbols-rounded"
-          :class="{ spin: loading }"
-          aria-hidden="true"
-        >{{ loading ? "progress_activity" : "refresh" }}</span>
-      </m3e-fab>
-    </PageFab>
-
+  <div class="sec-embed">
     <PageSkeleton v-if="loading && !agents.length" variant="security" />
 
     <template v-else>
-    <!-- 防线 -->
-    <SectionLabel title="防线">
-      <template #trailing>
-        <span class="tiny">{{ okCount }}/{{ agents.length || 3 }} 通过自检</span>
-      </template>
-    </SectionLabel>
-    <m3e-card>
-<div class="layer-panel">
-      <div v-for="l in layers" :key="l.lv" class="layer">
-        <span class="lv" :class="l.cls">{{ l.lv }}</span>
-        <div class="grow">
-          <div class="lhead">
-            <b class="ltitle">{{ l.title }}</b>
-            <StatusChip :tone="l.cls">{{ l.tag }}</StatusChip>
-            <span v-if="l.extra" class="tiny">{{
-              l.lv === "L0" ? l.extra.replace(/ 通过$/, "") + " 通过" : l.extra
-            }}</span>
-          </div>
-          <p class="ltext">{{ l.text }}</p>
-        </div>
-      </div>
-    </div></m3e-card>
+      <m3e-list variant="segmented" class="seg-list" aria-label="安全防线">
+        <m3e-list-item v-for="l in layers" :key="l.lv">
+          <span slot="leading" class="lv" :class="l.cls" aria-hidden="true">{{ l.lv }}</span>
+          <span class="sec-title">{{ l.title }}</span>
+          <StatusChip slot="trailing" :tone="l.cls">{{ l.tag }}</StatusChip>
+          <span slot="supporting-text" class="sec-support">
+            <span>{{ l.text }}</span>
+            <span v-if="l.extra" class="sec-extra">{{ l.extra }}</span>
+          </span>
+        </m3e-list-item>
+      </m3e-list>
 
-    <!-- 策略 -->
-    <SectionLabel title="策略">
-      <template #trailing>
-        <span v-if="pinfo" class="tiny">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</span>
-      </template>
-    </SectionLabel>
-    <m3e-card v-if="pinfo">
-<div class="pol">
-      <div class="row" style="flex-wrap: wrap">
-        <span class="mono ppath grow">{{ pinfo.path }}</span>
-        <m3e-button
-          v-if="!pinfo.exists"
-          variant="filled"
-          size="extra-small"
-          @click="initPolicy"
-        >
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
-          生成模板
-        </m3e-button>
-      </div>
-      <p class="tiny" style="margin: 0">默认{{ actionLabel(pinfo.policy.default) }}</p>
-      <div class="rules">
-        <div v-for="(r, i) in pinfo.policy.rules" :key="i" class="rule">
-          <StatusChip :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</StatusChip>
-          <span class="rtool mono">{{ r.tool || "任意" }}</span>
-          <span class="rtarget mono">{{ r.path || r.command || "任意" }}</span>
-        </div>
-      </div>
-    </div></m3e-card>
-    <p v-else class="quiet">选择项目后显示其策略</p>
+      <m3e-list variant="segmented" class="seg-list" aria-label="安全策略">
+        <m3e-list-item v-if="pinfo">
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">policy</span>
+          <span class="sec-title">策略文件</span>
+          <StatusChip slot="trailing" tone="neutral">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</StatusChip>
+          <div slot="supporting-text" class="sec-support">
+            <span class="mono sec-path">{{ pinfo.path }}</span>
+            <div class="sec-actions">
+              <span class="sec-extra">默认{{ actionLabel(pinfo.policy.default) }}</span>
+              <m3e-button v-if="!pinfo.exists" variant="filled" size="extra-small" @click="initPolicy">
+                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
+                生成模板
+              </m3e-button>
+            </div>
+          </div>
+        </m3e-list-item>
+        <m3e-list-item v-else>
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">policy</span>
+          <span class="sec-title">安全策略</span>
+          <span slot="supporting-text" class="sec-support">选择项目后显示其策略</span>
+        </m3e-list-item>
+
+        <m3e-list-item v-for="(r, i) in pinfo?.policy?.rules || []" :key="i">
+          <span
+            slot="leading"
+            class="material-symbols-rounded rule-ic"
+            :class="actionCls(r.action)"
+            aria-hidden="true"
+          >{{ ruleIcon(r.action) }}</span>
+          <span class="mono sec-title">{{ r.tool || "任意" }}</span>
+          <StatusChip slot="trailing" :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</StatusChip>
+          <span slot="supporting-text" class="mono sec-support">{{ r.path || r.command || "任意" }}</span>
+        </m3e-list-item>
+      </m3e-list>
     </template>
-  </component>
+  </div>
 </template>
 
 <style scoped>
-/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
-.quiet {
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.sec-page {
-  max-width: 920px;
-  padding-bottom: 96px;
-}
-
 .sec-embed {
-  position: relative;
-}
-
-.layer-panel {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 10px;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
 }
 
-.layer {
-  display: flex;
-  gap: 12px;
-  padding: 12px;
-  border-radius: var(--r-lg);
-  transition: background var(--spring-effects);
+/* 与设置页详情区一致的 segmented list 令牌 */
+.seg-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
 }
 
-.layer:hover {
-  background: var(--surface-container-high);
+.sec-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .lv {
   width: 34px;
   height: 26px;
-  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -295,7 +258,6 @@ onMounted(() => load());
   font-size: 12px;
   line-height: 16px;
   font-weight: 700;
-  margin-top: 1px;
 }
 
 .lv.warn {
@@ -303,89 +265,43 @@ onMounted(() => load());
   color: var(--on-warn-container);
 }
 
-.lhead {
+.sec-support {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sec-extra {
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.sec-path {
+  word-break: break-all;
+}
+
+.sec-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 3px;
 }
 
-.ltitle {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
+.rule-ic.ok {
+  color: var(--ok);
 }
 
-.ltext {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
+.rule-ic.bad {
+  color: var(--error);
 }
 
-.pol {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
-}
-
-.ppath {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  word-break: break-all;
-  user-select: text;
-}
-
-.rules {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.rule {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  font-size: 12px;
-  line-height: 16px;
-  min-width: 0;
-}
-
-.rtool {
-  flex: none;
-  min-width: 56px;
-  font-weight: 600;
-}
-
-.rtarget {
-  flex: 1;
-  min-width: 0;
-  color: var(--on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
-.spin {
-  animation: sec-spin 0.9s linear infinite;
-}
-
-@keyframes sec-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
+.rule-ic.warn {
+  color: var(--warn);
 }
 </style>

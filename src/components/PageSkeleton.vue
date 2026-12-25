@@ -180,43 +180,26 @@ defineProps({
       </div>
     </template>
 
-    <!-- Agent：4 张 Agent 卡片 -->
+    <!-- Agent：分段列表行 -->
     <template v-else-if="variant === 'agents'">
-      <div class="sk-stack">
-        <div v-for="n in 4" :key="`ag-${n}`" class="sk-agent-card">
-          <m3e-skeleton animation="wave">
-            <div class="sk-avatar"></div>
-            <div class="sk-bar" style="width: 132px; height: 18px"></div>
-            <div class="sk-pill" style="width: 70px; height: 24px"></div>
-            <div class="sk-pill" style="width: 88px; height: 24px"></div>
-            <span class="sk-grow"></span>
-            <div class="sk-pill" style="width: 62px; height: 24px"></div>
-            <div class="sk-pill" style="width: 70px; height: 32px"></div>
-          </m3e-skeleton>
-        </div>
+      <div class="sk-card-panel">
+        <m3e-skeleton animation="wave">
+          <div v-for="n in 4" :key="`ag-${n}`" class="sk-list-row"></div>
+        </m3e-skeleton>
       </div>
     </template>
 
-    <!-- 安全防线（嵌入 Agent 页）：两层卡片 -->
+    <!-- 安全防线（嵌入 Agent 页）：两段分段列表 -->
     <template v-else-if="variant === 'security'">
       <div class="sk-stack">
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 72px; height: 18px"></div>
-        </m3e-skeleton>
         <div class="sk-card-panel">
           <m3e-skeleton animation="wave">
-            <div v-for="n in 5" :key="`s1-${n}`" class="sk-short-row"></div>
+            <div v-for="n in 4" :key="`s1-${n}`" class="sk-list-row"></div>
           </m3e-skeleton>
         </div>
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 96px; height: 18px"></div>
-        </m3e-skeleton>
         <div class="sk-card-panel">
           <m3e-skeleton animation="wave">
-            <div class="sk-bar" style="width: 100%; height: 18px"></div>
-            <div class="sk-bar" style="width: 84%; height: 18px"></div>
-            <div class="sk-bar" style="width: 68%; height: 18px"></div>
-            <div class="sk-bar" style="width: 76%; height: 18px"></div>
+            <div v-for="n in 3" :key="`s2-${n}`" class="sk-list-row"></div>
           </m3e-skeleton>
         </div>
       </div>
@@ -405,23 +388,6 @@ defineProps({
 .sk-list-row {
   height: 58px;
   border-radius: var(--r-lg);
-}
-
-.sk-agent-card {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--r-2xl);
-  background: var(--surface-container-low);
-}
-
-.sk-avatar {
-  width: 38px;
-  height: 38px;
-  flex: none;
-  border-radius: var(--r-md);
 }
 
 .sk-kb-tools {

@@ -3026,43 +3026,61 @@ onUnmounted(() => {
               <div class="dlg-title">派发任务</div>
               <div class="dlg-sub">{{ dispatchTask ? taskTitle(dispatchTask) : "" }}</div>
             </template>
-            <div v-if="dispatchTask" class="disp-body">
-              <div class="disp-summary">
-                <div class="disp-row">
-                  <span class="dk">Agent</span>
-                  <span class="dv">
-                    {{ agentName(dispatchTask.agent) }}
-                    <span v-if="dispatchTask.model" class="mono muted"> · {{ dispatchTask.model }}</span>
-                  </span>
-                </div>
-                <div class="disp-row">
-                  <span class="dk">板块</span>
-                  <span class="dv">{{ dispatchSectorsText(dispatchTask) }}</span>
-                </div>
-                <div class="disp-row">
-                  <span class="dk">权限</span>
-                  <span class="dv">
-                    {{
-                      isUnattended(dispatchTask.id)
-                        ? "无人值守 · 自动允许所有操作"
-                        : "执行中逐次询问"
-                    }}
-                  </span>
-                </div>
-                <div class="disp-row">
-                  <span class="dk">说明</span>
-                  <MarkdownView class="dv goal-prev" :source="dispatchTask.goal" />
-                </div>
-                <div v-if="dispatchTask.acceptance && dispatchTask.acceptance.length" class="disp-row">
-                  <span class="dk">验收</span>
-                  <span class="dv">{{ dispatchTask.acceptance.length }} 条</span>
-                </div>
-                <div v-if="taskRefs(dispatchTask).length" class="disp-row">
-                  <span class="dk">引用</span>
-                  <span class="dv">{{ taskRefs(dispatchTask).length }} 个引用任务</span>
-                </div>
-              </div>
-              <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block">
+            <div v-if="dispatchTask" class="task-form">
+              <m3e-list variant="segmented" class="form-list" aria-label="派发确认">
+                <m3e-list-item class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                  <h3 class="fl-title">Agent</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <span class="disp-val">
+                      {{ agentName(dispatchTask.agent) }}
+                      <span v-if="dispatchTask.model" class="mono muted"> · {{ dispatchTask.model }}</span>
+                    </span>
+                  </div>
+                </m3e-list-item>
+                <m3e-list-item class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_module</span>
+                  <h3 class="fl-title">板块</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <span class="disp-val">{{ dispatchSectorsText(dispatchTask) }}</span>
+                  </div>
+                </m3e-list-item>
+                <m3e-list-item class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>
+                  <h3 class="fl-title">权限</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <span class="disp-val">
+                      {{
+                        isUnattended(dispatchTask.id)
+                          ? "无人值守 · 自动允许所有操作"
+                          : "执行中逐次询问"
+                      }}
+                    </span>
+                  </div>
+                </m3e-list-item>
+                <m3e-list-item class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                  <h3 class="fl-title">说明</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <MarkdownView class="goal-prev" :source="dispatchTask.goal" />
+                  </div>
+                </m3e-list-item>
+                <m3e-list-item v-if="dispatchTask.acceptance && dispatchTask.acceptance.length" class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
+                  <h3 class="fl-title">验收</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <span class="disp-val">{{ dispatchTask.acceptance.length }} 条</span>
+                  </div>
+                </m3e-list-item>
+                <m3e-list-item v-if="taskRefs(dispatchTask).length" class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
+                  <h3 class="fl-title">引用</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <span class="disp-val">{{ taskRefs(dispatchTask).length }} 个引用任务</span>
+                  </div>
+                </m3e-list-item>
+              </m3e-list>
+              <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block disp-reason">
                 <span class="material-symbols-rounded" aria-hidden="true">info</span>
                 {{ dispatchBlockReason(dispatchTask) }}
               </p>
@@ -5326,45 +5344,12 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin-top: 0;
 }
 
-/* 派发确认弹窗 */
-.disp-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding: 2px 2px 4px;
-}
-
-.disp-summary {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border-radius: var(--r-md);
-  background: var(--well);
-}
-
-.disp-row {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  min-width: 0;
-}
-
-.disp-row .dk {
-  flex: none;
-  width: 38px;
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  color: var(--on-surface-variant);
-}
-
-.disp-row .dv {
-  flex: 1;
+/* 派发确认弹窗：内容区沿用 form-list / list-item 变体，只保留值排版与阻塞提示 */
+.disp-val {
   min-width: 0;
   font-size: 14px;
   line-height: 20px;
+  color: var(--on-surface);
   word-break: break-word;
   user-select: text;
 }
@@ -5385,6 +5370,10 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   color: var(--on-warn-container);
   font-size: 12px;
   line-height: 16px;
+}
+
+.disp-reason {
+  margin: 12px 0 0;
 }
 
 .disp-block .material-symbols-rounded {

@@ -3,26 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { extractSessionUsage } from "../lib/usageSummary.js";
 
 /* 审计库用量汇总的数据源：
-   - 先取审计库里全部会话（audit_sessions），再逐个会话读取事件流（audit_events）；
+   - 默认不扫描，只有用户点击计算按钮时才读取审计库里全部会话（audit_sessions）与事件流（audit_events）；
    - 只保留 usage_update（kind = "usage"）事件，按会话维度去重后交给 usageSummary 聚合；
-   - 会话逐个完成、结果渐进写入 usageStore，页面可以边扫边展示，不必等全部读完。 */
+   - 计算过程分批让出主线程并节流进度刷新，避免长时间占用渲染；
+   - 成功结果保存在本机，刷新或重启后可直接查看上次计算结果，不会自动重新计算。 */
 
 const SESSIONS_LIMIT = 5000;
 const EVENTS_CAP = 200000; // 单会话事件读取上限，避免异常数据撑爆内存
 const CONCURRENCY = 4;
-
-export const usageStore = reactive({
-  loading: false,
-  loaded: false,
-  error: "",
-  scanned: 0, // 已扫描会话数
-  total: 0, // 待扫描会话总数
-  failed: 0, // 读取失败的会话数
-  sessionUsages: [], // extractSessionUsage 结果（只包含有用量事件的会话）
-  scannedAt: 0,
-});
-
-let inflight = null;
+const STORAGE_KEY = "coloop.usageSummary";
 
 function errorText(e) {
   if (e == null) return "未知错误";
@@ -34,6 +23,55 @@ function errorText(e) {
     return String(e);
   }
 }
+
+function readSaved() {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || !Array.isArray(data.sessionUsages)) return null;
+    return {
+      sessionUsages: data.sessionUsages,
+      scannedAt: Number(data.scannedAt) || 0,
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
+const saved = readSaved();
+
+export const usageStore = reactive({
+  loading: false,
+  loaded: !!saved,
+  error: "",
+  scanned: 0,
+  total: 0,
+  failed: 0,
+  sessionUsages: saved ? saved.sessionUsages : [],
+  scannedAt: saved ? saved.scannedAt : 0,
+});
+
+function saveResult() {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        v: 1,
+        scannedAt: usageStore.scannedAt,
+        sessionUsages: usageStore.sessionUsages,
+      })
+    );
+  } catch (_) {
+    /* 结果过大或本机存储不可用时只保留本次内存结果 */
+  }
+}
+
+let inflight = null;
+
+const now = () => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 function eventsLimitOf(session) {
   const ec = Number(session?.event_count);
@@ -56,75 +94,87 @@ async function runPool(items, limit, worker) {
 }
 
 async function scanUsage() {
+  if (usageStore.loading) return;
   usageStore.loading = true;
   usageStore.error = "";
   usageStore.scanned = 0;
   usageStore.total = 0;
   usageStore.failed = 0;
 
-  let sessions = [];
   try {
-    const res = await invoke("audit_sessions", { limit: SESSIONS_LIMIT });
-    sessions = Array.isArray(res) ? res : [];
-  } catch (e) {
-    usageStore.error = errorText(e);
-    usageStore.loading = false;
-    usageStore.loaded = true;
-    return;
-  }
-
-  const usages = [];
-  let scanned = 0;
-  let failed = 0;
-  let pendingSync = false;
-  usageStore.total = sessions.length;
-
-  await runPool(sessions, CONCURRENCY, async (session) => {
-    const sid = String(session?.session_id || "");
-    if (!sid) {
-      scanned += 1;
-      usageStore.scanned = scanned;
+    let sessions = [];
+    try {
+      const res = await invoke("audit_sessions", { limit: SESSIONS_LIMIT });
+      sessions = Array.isArray(res) ? res : [];
+    } catch (e) {
+      usageStore.error = errorText(e);
       return;
     }
-    const limit = eventsLimitOf(session);
-    let events = [];
-    if (limit > 0) {
-      try {
-        const res = await invoke("audit_events", { sessionId: sid, limit });
-        events = Array.isArray(res) ? res : [];
-      } catch (_) {
-        failed += 1;
-        usageStore.failed = failed;
-      }
-    }
-    if (events.length) {
-      const su = extractSessionUsage(session, events);
-      if (su.items.length || su.replaySkipped) usages.push(su);
-    }
-    scanned += 1;
-    usageStore.scanned = scanned;
-    /* 每完成一个会话就把当前结果同步给界面（渐进展示） */
-    if (!pendingSync) {
-      pendingSync = true;
-      queueMicrotask(() => {
-        pendingSync = false;
-        if (usageStore.loading) usageStore.sessionUsages = usages.slice();
-      });
-    }
-  });
 
-  usageStore.sessionUsages = usages;
-  usageStore.scannedAt = Date.now();
-  usageStore.loaded = true;
-  usageStore.loading = false;
+    const usages = [];
+    let scanned = 0;
+    let failed = 0;
+    let lastProgressAt = 0;
+    let lastYieldAt = now();
+    usageStore.total = sessions.length;
+
+    const publishProgress = (force = false) => {
+      const t = now();
+      if (!force && t - lastProgressAt < 80) return;
+      lastProgressAt = t;
+      usageStore.scanned = scanned;
+      usageStore.failed = failed;
+    };
+
+    const yieldToMain = async () => {
+      if (now() - lastYieldAt < 24) return;
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      lastYieldAt = now();
+    };
+
+    await runPool(sessions, CONCURRENCY, async (session) => {
+      const sid = String(session?.session_id || "");
+      if (sid) {
+        const limit = eventsLimitOf(session);
+        let events = [];
+        if (limit > 0) {
+          try {
+            const res = await invoke("audit_events", { sessionId: sid, limit });
+            events = Array.isArray(res) ? res : [];
+          } catch (_) {
+            failed += 1;
+          }
+        }
+        if (events.length) {
+          try {
+            const su = extractSessionUsage(session, events);
+            if (su.items.length || su.replaySkipped) usages.push(su);
+          } catch (_) {
+            failed += 1;
+          }
+        }
+      }
+      scanned += 1;
+      publishProgress();
+      await yieldToMain();
+    });
+
+    usageStore.sessionUsages = usages;
+    usageStore.scanned = sessions.length;
+    usageStore.failed = failed;
+    usageStore.scannedAt = Date.now();
+    usageStore.loaded = true;
+    saveResult();
+  } catch (e) {
+    usageStore.error = errorText(e);
+  } finally {
+    usageStore.loading = false;
+  }
 }
 
-/* 进入 Agent 页时调用：已加载过就直接复用内存结果，force=true 才重新扫描审计库 */
-export function ensureUsageSummary({ force = false } = {}) {
-  if (!force && (usageStore.loaded || usageStore.loading)) {
-    return inflight || Promise.resolve(usageStore.sessionUsages);
-  }
-  if (inflight && !force) return inflight;
+/* 按钮触发的入口：计算中重复调用直接复用同一个任务，不会重复扫描 */
+export function computeUsageSummary() {
+  if (usageStore.loading) return inflight || Promise.resolve(usageStore.sessionUsages);
   const p = scanUsage().finally(() => {
     if (inflight === p) inflight = null;
   });
@@ -133,5 +183,5 @@ export function ensureUsageSummary({ force = false } = {}) {
 }
 
 export function refreshUsageSummary() {
-  return ensureUsageSummary({ force: true });
+  return computeUsageSummary();
 }
