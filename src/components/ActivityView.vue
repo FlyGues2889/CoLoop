@@ -295,7 +295,7 @@ onUnmounted(() => {
           <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
           <TransitionGroup v-else name="list" tag="div" class="timeline">
             <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
-              <span class="etime mono">{{ fmtTime(e.ts) }}</span>
+              <span class="etime">{{ fmtTime(e.ts) }}</span>
               <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
               <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
             </div>

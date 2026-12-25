@@ -102,7 +102,7 @@ function sizeText(b) {
     <span v-if="live" class="sec-live">
       <span class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
       <span class="sec-live-text">{{ live.stage }}</span>
-      <span class="sec-live-time mono">{{ live.elapsed }}</span>
+      <span class="sec-live-time">{{ live.elapsed }}</span>
     </span>
     <span v-else-if="badges.length || writable" class="sec-badges">
       <span v-if="writable" class="sbadge ok" title="Agent 可写范围">可写</span>

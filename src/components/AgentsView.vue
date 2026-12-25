@@ -600,7 +600,6 @@ onMounted(() => {
                               v-if="s.model"
                               class="model-pill"
                               tone="neutral"
-                              mono
                               :title="s.model_note || s.model"
                             >
                               {{ s.model }}
@@ -608,7 +607,7 @@ onMounted(() => {
                             <StatusChip v-else tone="neutral" :title="s.model_note || '尚未探测模型'">
                               模型未探测
                             </StatusChip>
-                            <StatusChip v-if="s.exists" tone="neutral" mono :title="`版本：${versionText(s)}`">
+                            <StatusChip v-if="s.exists" tone="neutral" :title="`版本：${versionText(s)}`">
                               {{ versionText(s) }}
                             </StatusChip>
                             <StatusChip v-if="s.exists" tone="neutral" :title="s.bin">
@@ -701,7 +700,7 @@ onMounted(() => {
                               <m3e-list-item>
                                 版本
                                 <span slot="supporting-text" class="agent-val">
-                                  <span v-if="s.version" class="mono">{{ s.version }}</span>
+                                  <span v-if="s.version">{{ s.version }}</span>
                                   <span v-else-if="s.exists" class="muted">{{ s.version_error || "未知" }}</span>
                                   <span v-else class="muted">未安装</span>
                                 </span>
@@ -749,7 +748,7 @@ onMounted(() => {
                               <m3e-list-item v-if="s.exists">
                                 模型
                                 <span slot="supporting-text" class="agent-val">
-                                  <span v-if="s.model" class="mono">{{ s.model }}</span>
+                                  <span v-if="s.model">{{ s.model }}</span>
                                   <span v-else class="muted">尚未探测</span>
                                   <span v-if="s.model_note" class="cli-note">{{ s.model_note }}</span>
                                   <m3e-button

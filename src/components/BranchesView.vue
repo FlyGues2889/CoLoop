@@ -3164,7 +3164,7 @@ onDeactivated(() => {
                       <m3e-list-item v-if="sel.task.model">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
                         模型
-                        <span slot="supporting-text" class="mono">{{ sel.task.model }}</span>
+                        <span slot="supporting-text">{{ sel.task.model }}</span>
                       </m3e-list-item>
                       <m3e-list-item v-if="sel.task.worktree">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">folder_open</span>

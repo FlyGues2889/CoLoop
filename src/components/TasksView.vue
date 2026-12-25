@@ -3034,7 +3034,7 @@ onUnmounted(() => {
                   <div slot="supporting-text" class="fl-body">
                     <span class="disp-val">
                       {{ agentName(dispatchTask.agent) }}
-                      <span v-if="dispatchTask.model" class="mono muted"> · {{ dispatchTask.model }}</span>
+                      <span v-if="dispatchTask.model" class="muted"> · {{ dispatchTask.model }}</span>
                     </span>
                   </div>
                 </m3e-list-item>
@@ -3945,7 +3945,7 @@ onUnmounted(() => {
                                 <span class="live-stage grow">{{ selLiveStatus }}</span>
                                 <span class="live-agent tiny" :title="agentName(sel.agent)">{{ agentName(sel.agent)
                                 }}</span>
-                                <span class="mono tiny">{{ selLiveElapsed }}</span>
+                                <span class="tiny">{{ selLiveElapsed }}</span>
                               </div>
                               <div v-if="selLive && selLive.asking" class="live-asking">
                                 <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
@@ -3990,7 +3990,7 @@ onUnmounted(() => {
                           <div slot="supporting-text" class="tab-block">
                             <div v-if="selLiveTimeline.length" class="live-timeline">
                               <div v-for="e in selLiveTimelineShown" :key="e.key" class="live-ev">
-                                <span class="live-etime mono">{{ fmtTime(e.ts) }}</span>
+                                <span class="live-etime">{{ fmtTime(e.ts) }}</span>
                                 <StatusChip :tone="kindCls(e.kind)" class="live-chip">{{ kindLabel(e.kind) }}
                                 </StatusChip>
                                 <span class="live-etext" :title="e.text">{{ e.text }}</span>

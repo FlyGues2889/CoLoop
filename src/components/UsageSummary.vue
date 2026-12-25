@@ -183,15 +183,15 @@ function compute() {
         <span class="usage-name">尚未计算用量</span>
         <span slot="supporting-text" class="usage-metrics">
           <span class="usage-metric">
-            <span class="usage-k">Token</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">Token</span><span class="usage-v">{{ placeholder }}</span>
           </span>
           <span class="usage-dot" aria-hidden="true">·</span>
           <span class="usage-metric">
-            <span class="usage-k">耗时</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">耗时</span><span class="usage-v">{{ placeholder }}</span>
           </span>
           <span class="usage-dot" aria-hidden="true">·</span>
           <span class="usage-metric">
-            <span class="usage-k">成本</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">成本</span><span class="usage-v">{{ placeholder }}</span>
           </span>
         </span>
       </m3e-list-item>
@@ -201,15 +201,15 @@ function compute() {
         <span class="usage-name">暂无用量记录</span>
         <span slot="supporting-text" class="usage-metrics">
           <span class="usage-metric">
-            <span class="usage-k">Token</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">Token</span><span class="usage-v">{{ placeholder }}</span>
           </span>
           <span class="usage-dot" aria-hidden="true">·</span>
           <span class="usage-metric">
-            <span class="usage-k">耗时</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">耗时</span><span class="usage-v">{{ placeholder }}</span>
           </span>
           <span class="usage-dot" aria-hidden="true">·</span>
           <span class="usage-metric">
-            <span class="usage-k">成本</span><span class="usage-v mono">{{ placeholder }}</span>
+            <span class="usage-k">成本</span><span class="usage-v">{{ placeholder }}</span>
           </span>
         </span>
       </m3e-list-item>
@@ -224,17 +224,17 @@ function compute() {
           <span slot="supporting-text" class="usage-metrics">
             <span class="usage-metric" :title="r.hint || 'token 用量：usage_update 事件的 used 累加'">
               <span class="usage-k">Token</span>
-              <span class="usage-v mono">{{ r.tokensText }}</span>
+              <span class="usage-v">{{ r.tokensText }}</span>
             </span>
             <span class="usage-dot" aria-hidden="true">·</span>
             <span class="usage-metric" title="耗时：同一会话内用量事件的最早到最晚时间">
               <span class="usage-k">耗时</span>
-              <span class="usage-v mono">{{ r.durationText }}</span>
+              <span class="usage-v">{{ r.durationText }}</span>
             </span>
             <span class="usage-dot" aria-hidden="true">·</span>
             <span class="usage-metric" :title="r.hint || '成本：usage_update 事件的 cost 累加'">
               <span class="usage-k">成本</span>
-              <span class="usage-v mono">{{ r.costText }}</span>
+              <span class="usage-v">{{ r.costText }}</span>
             </span>
             <span class="usage-dot" aria-hidden="true">·</span>
             <span class="usage-count">

@@ -364,7 +364,7 @@ watch(
                 <div class="row-title">
                   <b>{{ s.display }}</b>
                   <StatusChip :tone="s.exists ? 'ok' : 'warn'">{{ s.exists ? "已找到" : "未找到" }}</StatusChip>
-                  <StatusChip v-if="s.exists" tone="neutral" mono>{{ versionText(s) }}</StatusChip>
+                  <StatusChip v-if="s.exists" tone="neutral">{{ versionText(s) }}</StatusChip>
                   <StatusChip v-if="s.exists" tone="neutral" :title="s.bin">{{ sourceText(s) }}</StatusChip>
                 </div>
                 <div class="mono row-path" :title="s.bin">{{ s.exists ? s.bin : `默认查找位置：${s.default_bin}` }}</div>

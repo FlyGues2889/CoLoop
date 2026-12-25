@@ -75,7 +75,7 @@ const AGENTS = { opencode: "OpenCode", workbuddy: "WorkBuddy", dsh: "DSH", douba
             <span class="row-items col">
               <span v-for="c in diff.changed.slice(0, 8)" :key="c.id" class="item change">
                 <span>{{ c.name }}</span>
-                <span class="mono delta" :class="c.after >= c.before ? 'up' : 'down'">
+                <span class="delta" :class="c.after >= c.before ? 'up' : 'down'">
                   {{ signed(c.after - c.before) }} B（{{ signed(c.pct) }}%）
                 </span>
               </span>

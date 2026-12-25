@@ -473,7 +473,7 @@ onMounted(load);
                     <MetaList
                       slot="supporting-text"
                       :items="[
-                        ...(a.model ? [{ k: '模型', v: a.model, mono: true }] : []),
+                        ...(a.model ? [{ k: '模型', v: a.model }] : []),
                         { k: '可执行', v: a.bin || '—', mono: true },
                         { k: '参数', v: (a.args || []).join(' ') || '—', mono: true },
                       ]"

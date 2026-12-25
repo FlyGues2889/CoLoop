@@ -863,7 +863,7 @@ function staleHint() {
           >
             <span class="material-symbols-rounded spin" slot="icon" aria-hidden="true">progress_activity</span>
             <span class="lj-title">{{ taskTitle(liveFirst) }}</span>
-            <span class="mono lj-time">{{ fmtElapsed(nowMs - liveStartedAt(liveFirst)) }}</span>
+            <span class="lj-time">{{ fmtElapsed(nowMs - liveStartedAt(liveFirst)) }}</span>
           </m3e-button>
           <template v-if="liveRest.length">
             <m3e-button
@@ -879,7 +879,7 @@ function staleHint() {
               <m3e-menu-item v-for="t in liveRest" :key="t.id" @click="openLive(t)">
                 <span slot="icon" class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
                 <span class="live-more-item">{{ taskTitle(t) }}</span>
-                <span class="mono live-more-time">{{ fmtElapsed(nowMs - liveStartedAt(t)) }}</span>
+                <span class="live-more-time">{{ fmtElapsed(nowMs - liveStartedAt(t)) }}</span>
               </m3e-menu-item>
             </m3e-menu>
           </template>
