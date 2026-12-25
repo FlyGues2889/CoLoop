@@ -258,7 +258,7 @@ onMounted(() => refresh());
 </script>
 
 <template>
-  <div class="page agents-page">
+  <m3e-content-pane class="page agents-page">
     <PageHeader title="Agent">
       <template #actions>
         <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refresh({ force: true })">
@@ -725,7 +725,7 @@ onMounted(() => refresh());
       @close="guideOpen = false"
       @changed="refresh({ silent: true })"
     />
-  </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>

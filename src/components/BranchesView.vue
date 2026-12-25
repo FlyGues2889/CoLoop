@@ -2268,7 +2268,8 @@ onDeactivated(() => {
 </script>
 
 <template>
-  <div class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
+  <m3e-content-pane class="page br-page" :class="{ 'fixed-layout': !!(info && info.is_git) }">
+    <div class="br-body">
     <PageHeader title="分支">
       <template #actions>
         <div v-if="proj.root && info && info.is_git" class="hdr-actions">
@@ -3851,20 +3852,27 @@ onDeactivated(() => {
       @cancel="mergeDlg = null"
       @confirm="confirmMergeDirty"
     />
-  </div>
+    </div>
+  </m3e-content-pane>
 </template>
 
 <style scoped>
 .br-page.fixed-layout {
   height: 100%;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
   padding-bottom: 0;
 }
 
-.br-page.fixed-layout > * {
+/* 固定布局的 flex 列放在内容面板内部：m3e-content-pane 的滚动容器是普通块级流 */
+.br-page.fixed-layout > .br-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.br-page.fixed-layout > .br-body > * {
   flex: none;
 }
 
@@ -3874,7 +3882,7 @@ onDeactivated(() => {
   flex-direction: column;
 }
 
-.br-page.fixed-layout > .br-split {
+.br-page.fixed-layout > .br-body > .br-split {
   flex: 1 1 0;
   min-height: 0;
   height: auto;
@@ -4721,12 +4729,16 @@ onDeactivated(() => {
 @container stage (max-width: 620px) {
   .br-page.fixed-layout {
     height: auto;
-    display: block;
-    overflow: visible;
     padding-bottom: 64px;
   }
 
-  .br-page.fixed-layout > .br-split {
+  .br-page.fixed-layout > .br-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .br-page.fixed-layout > .br-body > .br-split {
     display: flex;
     flex-direction: column;
     overflow: visible;
