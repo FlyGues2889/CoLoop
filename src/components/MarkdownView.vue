@@ -201,7 +201,7 @@ async function onLinkClick(e) {
   padding: 1px 5px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--on-surface) 8%, transparent);
-  font-family: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  font-family: var(--font-mono);
   font-size: 0.92em;
 }
 

@@ -1,0 +1,113 @@
+/* font.css —— 本地字体与排版 token（从 pystudio 项目的用法适配）
+   字体文件位于 ./fonts/，全部随应用打包，不依赖系统已安装字体。 */
+
+:root {
+  /* 正文：HarmonyOS Sans SC（中文覆盖完整，西文与数字自然衔接） */
+  --font-sans: "HarmonyOS Sans SC", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, sans-serif;
+  /* 标题：Nunito（西文 / 数字标题），中文回退到 HarmonyOS Sans SC */
+  --font-headings: "Nunito", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
+  /* 等宽：Maple Mono（含 NF CN 中文等宽变体） */
+  --font-mono: "Maple Mono", "Maple Mono NF CN", "Cascadia Mono", ui-monospace,
+    "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono", monospace;
+}
+
+/* ---- HarmonyOS Sans SC ---- */
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("./fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("./fonts/HarmonyOS_Sans_SC_Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* HarmonyOS Sans SC 没有独立的 Bold 字重文件，700 与 500 共用 Medium（与 pystudio 一致） */
+@font-face {
+  font-family: "HarmonyOS Sans SC";
+  src: url("./fonts/HarmonyOS_Sans_SC_Medium.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---- Nunito（可变字体，声明字重区间，避免中间字重被合成加粗） ---- */
+@font-face {
+  font-family: "Nunito";
+  src: url("./fonts/Nunito.ttf") format("truetype");
+  font-weight: 200 1000;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* ---- Maple Mono（含 NF CN 中文等宽变体） ---- */
+@font-face {
+  font-family: "Maple Mono";
+  src: url("./fonts/MapleMono-NF-CN-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  src: url("./fonts/MapleMono-NF-CN-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  src: url("./fonts/MapleMono-NF-CN-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono";
+  src: url("./fonts/MapleMono-NF-CN-BoldItalic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono NF CN";
+  src: url("./fonts/MapleMono-NF-CN-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono NF CN";
+  src: url("./fonts/MapleMono-NF-CN-Italic.ttf") format("truetype");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono NF CN";
+  src: url("./fonts/MapleMono-NF-CN-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Maple Mono NF CN";
+  src: url("./fonts/MapleMono-NF-CN-BoldItalic.ttf") format("truetype");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}

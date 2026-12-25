@@ -118,7 +118,7 @@ m3e-theme {
   --dur-expressive-default-effects: 200ms;
   --ease-expressive-default-effects: cubic-bezier(0.34, 0.8, 0.34, 1);
 
-  --mono: "Cascadia Mono", "SF Mono", Consolas, monospace;
+  --mono: var(--font-mono);
 
   /* 应用外框尺寸：标题栏高度与侧边导航宽度（加载遮罩按此铺满右侧内容区） */
   --titlebar-h: 40px;
@@ -207,17 +207,48 @@ body,
 }
 
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-    "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-family: var(--font-sans);
+  font-weight: 400;
   font-size: 14px;
   line-height: 20px;
   color: var(--on-surface);
   background: var(--surface);
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   font-synthesis: none;
   cursor: default;
   user-select: none;
   overscroll-behavior: none;
+}
+
+/* 标题区域默认 Nunito（西文 / 数字），中文字符由 HarmonyOS Sans SC 兜底 */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+m3e-heading,
+.dlg-title,
+.panel-title,
+.group-title,
+.onboard-title,
+.fl-title,
+.form-title,
+.empty-title,
+.gl-title,
+.tl-title,
+.sec-title,
+.cg-detail-title {
+  font-family: var(--font-headings);
+}
+
+/* 代码、行内代码与等宽标签统一使用 Maple Mono */
+code,
+pre,
+kbd,
+samp {
+  font-family: var(--font-mono);
 }
 
 button {
@@ -244,7 +275,7 @@ select:focus-visible {
 }
 
 .mono {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
 }
 
 /* 禁用滚动回弹与过滚动链（WebView 内不出现果冻回弹） */
