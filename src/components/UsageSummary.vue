@@ -1,12 +1,8 @@
 <script setup>
-import { ref, computed, watch, onMounted, inject } from "vue";
+import { ref, computed, watch, inject } from "vue";
 import AgentLogo from "./AgentLogo.vue";
 import { entryOf } from "../composables/useProjectScan.js";
-import {
-  usageStore,
-  ensureUsageSummary,
-  refreshUsageSummary,
-} from "../composables/useUsageSummary.js";
+import { usageStore, computeUsageSummary } from "../composables/useUsageSummary.js";
 import {
   buildUsageSummary,
   formatTokens,
@@ -47,6 +43,7 @@ const summary = computed(() =>
 
 const dimLabel = computed(() => DIMS.find((d) => d.id === dim.value)?.label || "Agent");
 const loading = computed(() => usageStore.loading);
+const placeholder = USAGE_PLACEHOLDER;
 
 const viewRows = computed(() =>
   (summary.value[dim.value] || []).map((row) => {
@@ -70,96 +67,120 @@ const progressText = computed(() => {
     ? `已汇总 ${usageStore.scanned}/${usageStore.total} 个会话`
     : "正在读取审计库…";
 });
-const placeholder = USAGE_PLACEHOLDER;
-const emptyTitle = computed(() =>
-  usageStore.loaded ? "暂无用量记录" : "暂未读取到用量记录"
-);
+const computedAtText = computed(() => {
+  const ts = usageStore.scannedAt;
+  if (!ts) return "";
+  const d = new Date(ts);
+  if (isNaN(d)) return "";
+  return d.toLocaleString("zh-CN", {
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+});
+const buttonText = computed(() => {
+  if (loading.value) return "计算中…";
+  return usageStore.loaded ? "重新计算" : "开始计算";
+});
 
-async function reload(force = false) {
-  try {
-    await (force ? refreshUsageSummary() : ensureUsageSummary());
-  } catch (_) {
-    /* 错误信息统一记录在 usageStore.error 中，由模板展示 */
-  }
+/* 只有点击计算按钮才触发扫描；计算中按钮禁用并忽略重复点击 */
+function compute() {
+  if (loading.value) return;
+  computeUsageSummary().catch(() => {});
 }
-
-onMounted(() => reload(false));
-defineExpose({ reload });
 </script>
 
 <template>
-  <m3e-card variant="filled" class="usage-card">
-    <div class="usage-head">
-      <div class="usage-title-wrap grow">
-        <h3 class="usage-title">
-          <span class="material-symbols-rounded usage-title-ic" aria-hidden="true">data_usage</span>
-          用量与成本
-        </h3>
-        <div class="usage-sub">
-          <template v-if="loading">
-            {{ progressText }}，数据来自审计库 usage_update 事件
-          </template>
+  <div class="usage-pane">
+    <m3e-list variant="segmented" class="usage-list seg-list" aria-label="用量计算">
+      <m3e-list-item>
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">calculate</span>
+        <span class="usage-name">用量计算</span>
+        <m3e-button
+          slot="trailing"
+          variant="filled"
+          size="small"
+          :disabled="loading"
+          :aria-label="buttonText"
+          :title="loading ? '正在计算用量' : '汇总审计库中的 usage_update 事件'"
+          @click="compute"
+        >
+          <m3e-loading-indicator
+            v-if="loading"
+            class="btn-loader"
+            variant="contained"
+            aria-hidden="true"
+          ></m3e-loading-indicator>
+          <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+            usageStore.loaded ? "refresh" : "play_arrow"
+          }}</span>
+          {{ buttonText }}
+        </m3e-button>
+        <span slot="supporting-text" class="usage-sub">
+          <template v-if="loading">{{ progressText }} · 正在读取审计库 usage_update 事件</template>
           <template v-else-if="usageStore.loaded">
-            来自审计库 {{ summary.totals.events }} 条 usage_update 事件 ·
+            已汇总审计库 {{ summary.totals.events }} 条 usage_update 事件 ·
             {{ summary.totals.sessions }} 个会话<template v-if="summary.totals.replaySkipped">
               · 已忽略 {{ summary.totals.replaySkipped }} 条回放重复</template>
+            <template v-if="computedAtText"> · 计算于 {{ computedAtText }}</template>
           </template>
-          <template v-else>来自审计库 usage_update 事件</template>
+          <template v-else>默认不计算，点击「开始计算」后汇总审计库 usage_update 事件</template>
+        </span>
+      </m3e-list-item>
+
+      <m3e-list-item>
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">tune</span>
+        <span class="usage-name">汇总维度</span>
+        <div slot="supporting-text" class="usage-dims-row">
+          <m3e-button-group
+            class="usage-dims"
+            variant="connected"
+            size="extra-small"
+            aria-label="用量汇总维度"
+            @change="dim = $event.target.dataset.dim || dim"
+          >
+            <m3e-button
+              v-for="d in DIMS"
+              :key="d.id"
+              :variant="dim === d.id ? 'tonal' : 'text'"
+              size="extra-small"
+              toggle
+              :data-dim="d.id"
+              :selected="dim === d.id"
+              :aria-label="`按${d.label}汇总`"
+              :title="`按${d.label}汇总`"
+            >
+              <span class="material-symbols-rounded" aria-hidden="true">{{ d.icon }}</span>
+              {{ d.label }}
+            </m3e-button>
+          </m3e-button-group>
         </div>
-      </div>
+      </m3e-list-item>
 
-      <m3e-button-group
-        class="usage-dims"
-        variant="connected"
-        size="extra-small"
-        aria-label="用量汇总维度"
-        @change="dim = $event.target.dataset.dim || dim"
-      >
-        <m3e-button
-          v-for="d in DIMS"
-          :key="d.id"
-          :variant="dim === d.id ? 'tonal' : 'text'"
-          size="extra-small"
-          toggle
-          :data-dim="d.id"
-          :selected="dim === d.id"
-          :aria-label="`按${d.label}汇总`"
-          :title="`按${d.label}汇总`"
-        >
-          <span class="material-symbols-rounded" aria-hidden="true">{{ d.icon }}</span>
-          {{ d.label }}
-        </m3e-button>
-      </m3e-button-group>
-
-      <m3e-icon-button
-        variant="standard"
-        size="small"
-        :disabled="loading"
-        :aria-label="loading ? '汇总中' : '刷新用量汇总'"
-        :title="loading ? '汇总中' : '刷新用量汇总'"
-        @click="reload(true)"
-      >
-        <span
-          class="material-symbols-rounded"
-          :class="{ spin: loading }"
+      <m3e-list-item v-if="loading">
+        <m3e-loading-indicator
+          slot="leading"
+          class="status-loader"
+          variant="contained"
           aria-hidden="true"
-        >{{ loading ? "progress_activity" : "refresh" }}</span>
-      </m3e-icon-button>
-    </div>
+        ></m3e-loading-indicator>
+        <span class="usage-name">{{ progressText }}</span>
+        <span slot="supporting-text" class="usage-sub">正在汇总会话中的用量事件，完成后展示结果</span>
+      </m3e-list-item>
 
-    <div v-if="usageStore.error && !hasRows" class="err usage-err" role="alert">
-      <span class="material-symbols-rounded" aria-hidden="true">error</span>
-      <span class="grow">读取审计库用量失败：{{ usageStore.error }}</span>
-      <m3e-button variant="tonal" size="extra-small" :disabled="loading" @click="reload(true)">
-        重试
-      </m3e-button>
-    </div>
+      <m3e-list-item v-else-if="usageStore.error && !hasRows">
+        <span slot="leading" class="material-symbols-rounded usage-ic bad" aria-hidden="true">error</span>
+        <span class="usage-name">读取审计库用量失败</span>
+        <m3e-button slot="trailing" variant="tonal" size="extra-small" :disabled="loading" @click="compute">
+          重试
+        </m3e-button>
+        <span slot="supporting-text" class="usage-sub">{{ usageStore.error }}</span>
+      </m3e-list-item>
 
-    <m3e-list variant="segmented" class="usage-list" :aria-label="`按${dimLabel}汇总的用量与成本`">
-      <!-- 首次扫描中、还没有可展示的汇总行 -->
-      <m3e-list-item v-if="loading && !hasRows">
-        <span slot="leading" class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
-        正在汇总审计库用量…
+      <m3e-list-item v-else-if="!usageStore.loaded">
+        <span slot="leading" class="material-symbols-rounded usage-ic" aria-hidden="true">data_usage</span>
+        <span class="usage-name">尚未计算用量</span>
         <span slot="supporting-text" class="usage-metrics">
           <span class="usage-metric">
             <span class="usage-k">Token</span><span class="usage-v mono">{{ placeholder }}</span>
@@ -175,10 +196,9 @@ defineExpose({ reload });
         </span>
       </m3e-list-item>
 
-      <!-- 审计库没有用量记录：三项都显示占位符 -->
       <m3e-list-item v-else-if="!hasRows">
-        <span slot="leading" class="material-symbols-rounded usage-row-ic" aria-hidden="true">data_usage</span>
-        {{ emptyTitle }}
+        <span slot="leading" class="material-symbols-rounded usage-ic" aria-hidden="true">data_usage</span>
+        <span class="usage-name">暂无用量记录</span>
         <span slot="supporting-text" class="usage-metrics">
           <span class="usage-metric">
             <span class="usage-k">Token</span><span class="usage-v mono">{{ placeholder }}</span>
@@ -194,92 +214,93 @@ defineExpose({ reload });
         </span>
       </m3e-list-item>
 
-      <!-- 已有结果但还在扫描剩余会话 -->
-      <m3e-list-item v-if="loading && hasRows">
-        <span slot="leading" class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
-        {{ progressText }}
-        <span slot="supporting-text" class="usage-metrics">
-          <span class="usage-count">下方为已扫描会话的汇总结果，完成后自动更新</span>
-        </span>
+      <template v-else>
+        <m3e-list-item v-for="r in viewRows" :key="r.key">
+          <AgentLogo v-if="dim === 'agent' && r.agentId" slot="leading" :agent="r.agentId" :size="22" />
+          <span v-else slot="leading" class="material-symbols-rounded usage-ic" aria-hidden="true">{{
+            r.icon || "data_usage"
+          }}</span>
+          <span class="usage-name">{{ r.label }}</span>
+          <span slot="supporting-text" class="usage-metrics">
+            <span class="usage-metric" :title="r.hint || 'token 用量：usage_update 事件的 used 累加'">
+              <span class="usage-k">Token</span>
+              <span class="usage-v mono">{{ r.tokensText }}</span>
+            </span>
+            <span class="usage-dot" aria-hidden="true">·</span>
+            <span class="usage-metric" title="耗时：同一会话内用量事件的最早到最晚时间">
+              <span class="usage-k">耗时</span>
+              <span class="usage-v mono">{{ r.durationText }}</span>
+            </span>
+            <span class="usage-dot" aria-hidden="true">·</span>
+            <span class="usage-metric" :title="r.hint || '成本：usage_update 事件的 cost 累加'">
+              <span class="usage-k">成本</span>
+              <span class="usage-v mono">{{ r.costText }}</span>
+            </span>
+            <span class="usage-dot" aria-hidden="true">·</span>
+            <span class="usage-count">
+              {{ r.events }} 条<template v-if="r.sessions > 1"> · {{ r.sessions }} 个会话</template>
+            </span>
+          </span>
+        </m3e-list-item>
+      </template>
+
+      <m3e-list-item v-if="!loading && usageStore.error && hasRows">
+        <span slot="leading" class="material-symbols-rounded usage-ic warn" aria-hidden="true">warning</span>
+        <span class="usage-name">刷新失败，当前显示的是上次汇总结果</span>
+        <span slot="supporting-text" class="usage-sub">{{ usageStore.error }}</span>
       </m3e-list-item>
 
-      <m3e-list-item v-for="r in viewRows" :key="r.key">
-        <AgentLogo v-if="dim === 'agent' && r.agentId" slot="leading" :agent="r.agentId" :size="22" />
-        <span v-else slot="leading" class="material-symbols-rounded usage-row-ic" aria-hidden="true">{{
-          r.icon || "data_usage"
-        }}</span>
-        <span class="usage-name">{{ r.label }}</span>
-        <span slot="supporting-text" class="usage-metrics">
-          <span class="usage-metric" :title="r.hint || 'token 用量：usage_update 事件的 used 累加'">
-            <span class="usage-k">Token</span>
-            <span class="usage-v mono">{{ r.tokensText }}</span>
-          </span>
-          <span class="usage-dot" aria-hidden="true">·</span>
-          <span class="usage-metric" title="耗时：同一会话内用量事件的最早到最晚时间">
-            <span class="usage-k">耗时</span>
-            <span class="usage-v mono">{{ r.durationText }}</span>
-          </span>
-          <span class="usage-dot" aria-hidden="true">·</span>
-          <span class="usage-metric" :title="r.hint || '成本：usage_update 事件的 cost 累加'">
-            <span class="usage-k">成本</span>
-            <span class="usage-v mono">{{ r.costText }}</span>
-          </span>
-          <span class="usage-dot" aria-hidden="true">·</span>
-          <span class="usage-count">
-            {{ r.events }} 条<template v-if="r.sessions > 1"> · {{ r.sessions }} 个会话</template>
-          </span>
-        </span>
+      <m3e-list-item v-if="!loading && usageStore.failed">
+        <span slot="leading" class="material-symbols-rounded usage-ic warn" aria-hidden="true">warning</span>
+        <span class="usage-name">有 {{ usageStore.failed }} 个会话的事件读取失败</span>
+        <span slot="supporting-text" class="usage-sub">这些会话未计入本次汇总</span>
       </m3e-list-item>
     </m3e-list>
-
-    <div v-if="usageStore.error && hasRows" class="usage-warn" role="status">
-      <span class="material-symbols-rounded" aria-hidden="true">warning</span>
-      刷新失败（{{ usageStore.error }}），当前显示的是上次汇总结果
-    </div>
-    <div v-if="usageStore.failed && !loading" class="usage-warn" role="status">
-      <span class="material-symbols-rounded" aria-hidden="true">warning</span>
-      有 {{ usageStore.failed }} 个会话的事件读取失败，未计入本次汇总
-    </div>
-  </m3e-card>
+  </div>
 </template>
 
 <style scoped>
-.usage-card {
-  margin-bottom: 12px;
-  padding: 14px 14px 12px;
-}
-
-.usage-head {
+.usage-pane {
   display: flex;
-  align-items: flex-start;
-  flex-wrap: wrap;
-  gap: 8px 10px;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
 }
 
-.usage-title-wrap {
-  min-width: 180px;
+/* 与设置页详情区一致的 segmented list 令牌 */
+.seg-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
 }
 
-.usage-title {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 16px;
-  line-height: 24px;
-  font-weight: 600;
-}
-
-.usage-title-ic {
-  font-size: 20px;
-  color: var(--primary);
+.usage-name {
+  overflow-wrap: anywhere;
 }
 
 .usage-sub {
-  margin-top: 2px;
+  color: var(--on-surface-variant);
   font-size: 12px;
   line-height: 18px;
+}
+
+.usage-ic {
   color: var(--on-surface-variant);
+}
+
+.usage-ic.bad {
+  color: var(--error);
+}
+
+.usage-ic.warn {
+  color: var(--warn);
+}
+
+.usage-dims-row {
+  margin: 8px 0 2px;
 }
 
 .usage-dims {
@@ -294,20 +315,6 @@ defineExpose({ reload });
 
 .usage-dims .material-symbols-rounded {
   font-size: 16px;
-}
-
-.usage-list {
-  flex: none;
-  overflow: visible;
-  margin-top: 12px;
-}
-
-.usage-name {
-  overflow-wrap: anywhere;
-}
-
-.usage-row-ic {
-  color: var(--on-surface-variant);
 }
 
 .usage-metrics {
@@ -348,47 +355,21 @@ defineExpose({ reload });
   font-variant-numeric: tabular-nums;
 }
 
-.usage-err {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  padding: 8px 10px;
-  font-size: 13px;
-  line-height: 18px;
-}
-
-.usage-warn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 6px 10px;
-  border-radius: var(--r-md);
-  background: var(--warn-container);
-  color: var(--on-warn-container);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.usage-warn .material-symbols-rounded {
-  font-size: 16px;
+/* 加载指示器：按钮内与状态行按行内尺寸显示 */
+.btn-loader {
+  --m3e-loading-indicator-container-size: 16px;
+  --m3e-loading-indicator-active-indicator-size: 12.7px;
+  width: 16px;
+  height: 16px;
   flex: none;
+  margin-right: 6px;
 }
 
-.spin {
-  animation: usage-spin 0.9s linear infinite;
-}
-
-@keyframes usage-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
+.status-loader {
+  --m3e-loading-indicator-container-size: 22px;
+  --m3e-loading-indicator-active-indicator-size: 17.5px;
+  width: 22px;
+  height: 22px;
+  flex: none;
 }
 </style>
