@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, inject } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import SecurityView from "./SecurityView.vue";
+import UsageSummary from "./UsageSummary.vue";
 import AgentLogo from "./AgentLogo.vue";
 import PageHeader from "./PageHeader.vue";
 import StatusChip from "./StatusChip.vue";
@@ -42,6 +43,7 @@ const openId = ref(null);
 const loading = ref(false);
 const refreshing = ref(false);
 const guideOpen = ref(false);
+const usageRef = ref(null);
 
 /* 指定 CLI 对话框 */
 const configTarget = ref(null);
@@ -105,6 +107,12 @@ async function refresh({ silent = false, force = false } = {}) {
     loading.value = false;
     refreshing.value = false;
   }
+}
+
+/* 页头刷新：Agent 状态与审计库用量汇总一起重新拉取 */
+function refreshPage() {
+  refresh({ force: true });
+  usageRef.value?.reload(true);
 }
 
 async function refreshOne(s) {
@@ -261,7 +269,7 @@ onMounted(() => refresh());
   <m3e-content-pane class="page agents-page">
     <PageHeader title="Agent">
       <template #actions>
-        <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refresh({ force: true })">
+        <m3e-button variant="tonal" size="small" :disabled="anyBusy" @click="refreshPage">
           <span
             class="material-symbols-rounded"
             slot="icon"
@@ -293,6 +301,9 @@ onMounted(() => refresh());
         >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
       </m3e-fab>
     </PageFab>
+
+    <!-- 用量与成本汇总：直接汇总审计库 usage_update 事件 -->
+    <UsageSummary ref="usageRef" />
 
     <!-- 首次加载：骨架屏代替旧的整页加载遮罩 -->
     <PageSkeleton v-if="loading && !items.length" variant="agents" />
