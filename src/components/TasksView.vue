@@ -123,6 +123,10 @@ const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", t
 const redispatchDdReady = ref(false);
 /* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
 const dispatching = ref({});
+/* 发起评估前的板块建议快照（按任务 id）：建议有变化就说明本轮评估已产出待审批结果 */
+const dispatchProposalBase = new Map();
+/* 已收到后端「执行结束」推送的任务：此前本地乐观置为执行中的状态不允许被旧快照盖回去 */
+const dispatchEnded = new Set();
 const merging = ref({});
 const mergeDlg = ref(null);
 /* 未配置测试门禁时合并前的警告确认 */
@@ -174,10 +178,24 @@ function rescanSafe() {
 
 function setDispatching(id, kind) {
   if (!id) return;
+  if (kind === "propose") {
+    const p = taskById(id)?.proposal;
+    dispatchProposalBase.set(id, {
+      at: p?.at || 0,
+      raw: p?.raw || "",
+      sectors: JSON.stringify(p?.sectors || []),
+    });
+  } else {
+    dispatchProposalBase.delete(id);
+  }
+  dispatchEnded.delete(id);
   dispatching.value = { ...dispatching.value, [id]: kind || true };
 }
 function clearDispatching(id) {
-  if (!id || !(id in dispatching.value)) return;
+  if (!id) return;
+  dispatchProposalBase.delete(id);
+  dispatchEnded.delete(id);
+  if (!(id in dispatching.value)) return;
   const next = { ...dispatching.value };
   delete next[id];
   dispatching.value = next;
@@ -188,14 +206,41 @@ function dispatchKind(id) {
 function isDispatching(id) {
   return !!dispatching.value[id];
 }
+/* 任务的权威状态已经切到本次操作的结果态时，按钮就不能再显示加载中：
+   后端可能还在做耗时收尾（自动同步 / AI 验收等）或命令还没返回，加载态必须与状态同步结束 */
+function dispatchReachedResult(id, kind) {
+  if (kind === "save") return false; // 短操作，按命令返回结束（由 finally 清除）
+  const t = taskById(id);
+  if (!t) return true;
+  if (kind === "propose") {
+    const p = t.proposal;
+    if (!p) return false;
+    const base = dispatchProposalBase.get(id);
+    if (!base) return t.status === "awaiting_approval";
+    return (
+      p.at !== base.at ||
+      p.raw !== base.raw ||
+      JSON.stringify(p.sectors || []) !== base.sectors
+    );
+  }
+  if (kind === "approve") return !!t.sector_approved;
+  if (kind === "dispatch" || kind === "resume" || kind === "redispatch") {
+    return t.status !== "running";
+  }
+  return false;
+}
+function actionBusy(id, kinds) {
+  const kind = dispatchKind(id);
+  return kinds.includes(kind) && !dispatchReachedResult(id, kind);
+}
 function isPrimaryBusy(id) {
-  return ["dispatch", "approve", "propose", "save"].includes(dispatchKind(id));
+  return actionBusy(id, ["dispatch", "approve", "propose", "save"]);
 }
 function isResumeBusy(id) {
-  return dispatchKind(id) === "resume";
+  return actionBusy(id, ["resume"]);
 }
 function isRedispatchBusy(id) {
-  return dispatchKind(id) === "redispatch";
+  return actionBusy(id, ["redispatch"]);
 }
 function isMerging(id) {
   return !!merging.value[id];
@@ -302,6 +347,7 @@ function showPrimaryDispatch(t) {
 const lives = ref({});
 const now = ref(Date.now());
 let unlisten = null;
+let unlistenChanged = null;
 let timer = null;
 
 /* 实时预览的累积文本必须有上限：整段 diff / 超长回复无限拼接会让 Markdown 区块持续膨胀，
@@ -913,7 +959,31 @@ function sectorApprovalMeta(t) {
 function applySnap(snap) {
   if (!snap) return;
   if (snap.info) info.value = snap.info;
-  if (snap.tasks) tasks.value = snap.tasks.map(normalizeTask);
+  if (snap.tasks) {
+    const running = ["dispatch", "resume", "redispatch"];
+    const active = Object.keys(dispatching.value).filter((id) => {
+      const k = dispatching.value[id];
+      return running.includes(k) && !dispatchEnded.has(id);
+    });
+    const list = snap.tasks.map(normalizeTask);
+    /* 派发启动阶段本地已先切到执行中：后端还没把 running 落盘前，别让旧快照把状态盖回去 */
+    tasks.value = active.length
+      ? list.map((t) => (active.includes(t.id) && t.status !== "running" ? { ...t, status: "running" } : t))
+      : list;
+  }
+  /* 任务已离开运行态：清掉残留的「取消中」标记（任务结束 / 被终止） */
+  if (Object.keys(cancelling.value).length) {
+    let changed = false;
+    const next = { ...cancelling.value };
+    for (const id of Object.keys(next)) {
+      const t = tasks.value.find((x) => x.id === id);
+      if (!t || t.status !== "running") {
+        delete next[id];
+        changed = true;
+      }
+    }
+    if (changed) cancelling.value = next;
+  }
   syncNow();
 }
 
@@ -2511,6 +2581,11 @@ onMounted(async () => {
   loadAgents();
   timer = setInterval(() => (now.value = Date.now()), 1000);
   unlisten = await listen("task-event", (e) => pushLive(e.payload));
+  /* 后端推送「执行结束」：解除对本地乐观执行中状态的保护，下一次同步会把最终状态落下来 */
+  unlistenChanged = await listen("task-changed", (e) => {
+    const p = e?.payload || {};
+    if (p.taskId && String(p.reason || "") === "task_finished") dispatchEnded.add(p.taskId);
+  });
 });
 
 onUnmounted(() => {
@@ -2520,6 +2595,7 @@ onUnmounted(() => {
     void requestDraftSave();
   }
   if (unlisten) unlisten();
+  if (unlistenChanged) unlistenChanged();
   if (timer) clearInterval(timer);
   stopResolvePoll();
 });
@@ -3622,7 +3698,7 @@ onUnmounted(() => {
                       <span slot="supporting-text" class="meta-val meta-sub" :title="m.title || undefined">{{ m.v }}</span>
                     </m3e-list-item>
 
-                    <m3e-list-item v-if="isDispatching(sel.id) || sel.status === 'running'">
+                    <m3e-list-item v-if="sel.status === 'running'">
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">radar</span>
                       实时动态
                       <div slot="supporting-text" class="tab-block live-block">
