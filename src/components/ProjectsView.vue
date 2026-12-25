@@ -9,7 +9,6 @@ import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import SectorCard from "./SectorCard.vue";
-import ItemArrow from "./ItemArrow.vue";
 import SectorDetailDialog from "./SectorDetailDialog.vue";
 import MapSnapshotDialog from "./MapSnapshotDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -1064,7 +1063,6 @@ function staleHint() {
               <button type="button" class="grp-head nav-item" :title="`放大进入 ${blk.path}`" @click="zoomInto(blk.path)">
                 <span class="grp-name">{{ blk.name }}</span>
                 <span class="tiny">{{ blk.items.length }}</span>
-                <ItemArrow />
               </button>
               <div class="grp-kids">
                 <SectorCard
@@ -1134,7 +1132,6 @@ function staleHint() {
                 <span class="dir-meta">{{ c.files }} 文件 · {{ size(c.bytes) }}</span>
               </span>
               <span v-if="(c.children || []).length" class="dir-sub">{{ c.children.length }} 项</span>
-              <ItemArrow v-if="(c.children || []).length" />
             </button>
           </div>
 
@@ -1170,7 +1167,6 @@ function staleHint() {
             <span>直属文件</span>
             <span class="tiny">{{ rootSector.files }} 文件 · {{ size(rootSector.bytes) }}</span>
             <span v-if="(rootSector.dirty || []).length" class="root-dirty">{{ rootSector.dirty.length }} 处未提交</span>
-            <ItemArrow />
           </button>
         </div>
       </section>
@@ -1200,7 +1196,6 @@ function staleHint() {
                   <span v-if="b.changed" class="tiny">改 {{ b.changed }} 文件</span>
                   <span class="tiny" :title="fullTime(b.time)">{{ ago(b.time) }}</span>
                 </span>
-                <ItemArrow />
               </span>
             </m3e-list-action>
           </m3e-action-list>

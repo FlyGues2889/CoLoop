@@ -3247,7 +3247,6 @@ onUnmounted(() => {
                     <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls" :icon="statusOf(t.status).icon"
                       :title="statusOf(t.status).label" :aria-label="statusOf(t.status).label">{{
                         statusOf(t.status).label }}</StatusChip>
-                    <ItemArrow />
                   </span>
                 </span>
                 <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">

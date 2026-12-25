@@ -1,7 +1,6 @@
 <script setup>
 import { computed } from "vue";
 import DiffViewer from "./DiffViewer.vue";
-import ItemArrow from "./ItemArrow.vue";
 
 const props = defineProps({
   branch: { type: Object, default: null },
@@ -298,7 +297,6 @@ function isStashBusy(s) {
                     <span class="material-symbols-rounded" aria-hidden="true">undo</span>
                   </m3e-icon-button>
                 </template>
-                <ItemArrow />
               </span>
             </div>
           </div>

@@ -2479,7 +2479,6 @@ onDeactivated(() => {
                               <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
                             </m3e-menu-trigger>
                           </m3e-icon-button>
-                          <ItemArrow />
                         </span>
                       </span>
                       <span slot="supporting-text" class="tmeta br-meta">

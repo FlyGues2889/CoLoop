@@ -1,7 +1,6 @@
 <script setup>
 import { computed } from "vue";
 import DiffViewer from "./DiffViewer.vue";
-import ItemArrow from "./ItemArrow.vue";
 import { buildGraph, shortHash, laneClass, GRAPH_ROW_H } from "../gitGraph.js";
 import { useNow, ago, fullTime } from "../composables/useClock.js";
 
@@ -187,7 +186,6 @@ function emptyDiffText() {
                 <span class="material-symbols-rounded" aria-hidden="true">merge</span>合并
               </span>
             </div>
-            <ItemArrow class="cg-row-arrow" />
           </div>
         </div>
       </div>
@@ -305,7 +303,6 @@ function emptyDiffText() {
                     <span v-if="f.deletions != null" class="del">-{{ f.deletions }}</span>
                   </span>
                 </span>
-                <ItemArrow slot="trailing" />
               </m3e-list-item>
             </m3e-list>
             <p v-else class="cg-quiet tiny">
@@ -484,7 +481,7 @@ function emptyDiffText() {
   flex-direction: column;
   justify-content: center;
   gap: 2px;
-  padding-right: 46px;
+  padding-right: 8px;
   border-radius: var(--r-md);
   cursor: pointer;
   box-sizing: border-box;
@@ -493,12 +490,6 @@ function emptyDiffText() {
   transition: background-color 120ms ease;
 }
 
-.cg-row-arrow {
-  position: absolute;
-  right: 8px;
-  top: 50%;
-  transform: translateY(-50%);
-}
 
 .cg-row:hover {
   background: color-mix(in srgb, var(--on-surface) 6%, transparent);
