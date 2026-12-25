@@ -204,7 +204,7 @@ function dispatchKind(id) {
   return dispatching.value[id] || "";
 }
 function isDispatching(id) {
-  return !!dispatching.value[id];
+  return actionBusy(id, ["dispatch", "resume", "redispatch", "propose", "approve", "save"]);
 }
 /* 任务的权威状态已经切到本次操作的结果态时，按钮就不能再显示加载中：
    后端可能还在做耗时收尾（自动同步 / AI 验收等）或命令还没返回，加载态必须与状态同步结束 */
@@ -253,7 +253,7 @@ function isCompleting(id) {
 }
 function taskBusy(id) {
   return !!(
-    dispatching.value[id] ||
+    isDispatching(id) ||
     merging.value[id] ||
     committing.value[id] ||
     completing.value[id]
@@ -1018,12 +1018,15 @@ function applySnap(snap) {
   if (snap.info) info.value = snap.info;
   if (snap.tasks) {
     const running = ["dispatch", "resume", "redispatch"];
+    const list = snap.tasks.map(normalizeTask);
+    /* 派发启动阶段本地已先切到执行中：后端还没把 running 落盘前，别让旧快照把状态盖回去；
+       若新快照的权威状态已离开 running（如 review），不再乐观盖回，避免按钮被残留 loading 锁死 */
     const active = Object.keys(dispatching.value).filter((id) => {
       const k = dispatching.value[id];
-      return running.includes(k) && !dispatchEnded.has(id);
+      if (!running.includes(k) || dispatchEnded.has(id)) return false;
+      const fresh = list.find((t) => t.id === id);
+      return !fresh || fresh.status === "running";
     });
-    const list = snap.tasks.map(normalizeTask);
-    /* 派发启动阶段本地已先切到执行中：后端还没把 running 落盘前，别让旧快照把状态盖回去 */
     tasks.value = active.length
       ? list.map((t) => (active.includes(t.id) && t.status !== "running" ? { ...t, status: "running" } : t))
       : list;
