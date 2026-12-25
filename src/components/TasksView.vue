@@ -5860,13 +5860,13 @@ h3 .tk-cat .material-symbols-rounded {
   flex: none;
   font-size: 20px;
   line-height: 24px;
-  color: var(--error);
+  color: var(--secondary);
 }
 
 .resolve-banner>.resolve-banner-loader {
   --m3e-loading-indicator-container-size: 20px;
-  --m3e-loading-indicator-active-indicator-size: 15.8px;
-  --m3e-loading-indicator-active-indicator-color: var(--error);
+  --m3e-loading-indicator-active-indicator-size: 1.4rem;
+  --m3e-loading-indicator-active-indicator-color: var(--secondary);
   width: 20px;
   height: 20px;
 }
