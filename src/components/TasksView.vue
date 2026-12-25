@@ -1929,21 +1929,39 @@ async function purgeArchived() {
   }
 }
 
-/* ---- 执行中插话：补充指令立即注入当前会话，打断当前回合并在同一上下文里继续 ---- */
-const interjectText = ref("");
+/* ---- 执行中插话：复用继续会话弹窗（只保留补充信息），发送后立即注入当前会话 ---- */
+const interjectFor = ref("");
+const interjectNote = ref("");
 const sendingInterject = ref(false);
-function onInterjectEnter(e, t) {
-  if (e.isComposing || e.keyCode === 229) return;
-  e.preventDefault();
-  void sendInterject(t);
+const interjectTarget = computed(() => tasks.value.find((t) => t.id === interjectFor.value) || null);
+function askInterject(t) {
+  if (!t || t.status !== "running" || sendingInterject.value) return;
+  interjectFor.value = t.id;
+  interjectNote.value = "";
 }
-async function sendInterject(t) {
-  const text = interjectText.value.trim();
-  if (!t || !text || sendingInterject.value) return;
+function closeInterject() {
+  if (sendingInterject.value) return;
+  interjectFor.value = "";
+  interjectNote.value = "";
+}
+async function confirmInterject() {
+  const t = interjectTarget.value;
+  const text = interjectNote.value.trim();
+  if (!t) {
+    interjectFor.value = "";
+    return;
+  }
+  if (!text) {
+    showError("请输入要补充的信息");
+    return;
+  }
+  if (sendingInterject.value) return;
   sendingInterject.value = true;
   try {
     await invokeSafe("task_interject", { root: proj.root, id: t.id, text }, TASK_PREP_TIMEOUT_MS, "发送指令超时，请重试");
-    interjectText.value = "";
+    interjectNote.value = "";
+    interjectFor.value = "";
+    showSnackbar("已发送插话");
   } catch (e) {
     showError(e);
   } finally {
@@ -2448,7 +2466,8 @@ function baseName(p) {
 
 watch(selectedId, () => {
   detailTab.value = "overview";
-  interjectText.value = "";
+  interjectFor.value = "";
+  interjectNote.value = "";
   replyHistoryOpen.value = false;
   replyHistoryTab.value = 0;
   liveReplyOpen.value = false;
@@ -3111,6 +3130,38 @@ onUnmounted(() => {
           </template>
         </AppDialog>
 
+        <!-- 执行中插话：复用继续会话窗口样式，只保留补充信息 -->
+        <AppDialog :open="!!interjectTarget" :dismissible="!sendingInterject" width="760px" max-height="760px"
+          @close="closeInterject">
+          <template #header>
+            <div class="dlg-title">继续会话</div>
+            <div class="dlg-sub">{{ interjectTarget ? taskTitle(interjectTarget) : "" }}</div>
+          </template>
+          <div v-if="interjectTarget" class="task-form resume-form">
+            <m3e-list variant="segmented" class="form-list" aria-label="继续会话设置">
+              <m3e-list-item class="form-item goal-item">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
+                <h3 class="fl-title">补充信息</h3>
+                <div slot="supporting-text" class="fl-body">
+                  <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
+                    placeholder="输入要补充给当前会话的信息" :value="interjectNote" :disabled="sendingInterject"
+                    @input="interjectNote = $event.target.value"></textarea>
+                </div>
+              </m3e-list-item>
+            </m3e-list>
+          </div>
+          <template #actions>
+            <m3e-button variant="text" :disabled="sendingInterject" @click="closeInterject">
+              <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
+            </m3e-button>
+            <m3e-button variant="filled" :disabled="sendingInterject || !interjectNote.trim()" @click="confirmInterject">
+              <span class="material-symbols-rounded" slot="icon" :class="{ spin: sendingInterject }" aria-hidden="true">{{
+                sendingInterject ? "progress_activity" : "send" }}</span>
+              {{ sendingInterject ? "发送中…" : "发送插话" }}
+            </m3e-button>
+          </template>
+        </AppDialog>
+
         <!-- 带补充说明重新派发（不支持 session/load 或缺少 session_id 的降级路径） -->
         <AppDialog :open="!!redispatchTarget" dismissible width="760px" max-height="760px" @close="redispatchFor = ''">
           <template #header>
@@ -3728,16 +3779,11 @@ onUnmounted(() => {
                       插话
                       <div slot="supporting-text" class="tab-block">
                         <div class="interject">
-                          <m3e-text-field class="grow" hide-label label="插话" variant="filled" autocomplete="off"
-                            spellcheck="false" placeholder="输入补充要求" :value="interjectText" :disabled="sendingInterject"
-                            @input="interjectText = $event.target.value"
-                            @keydown.enter="onInterjectEnter($event, sel)"></m3e-text-field>
-                          <m3e-icon-button variant="filled" aria-label="发送插话" title="发送插话"
-                            :disabled="sendingInterject || !interjectText.trim()" @click="sendInterject(sel)">
-                            <span class="material-symbols-rounded" :class="{ spin: sendingInterject }"
-                              aria-hidden="true">{{
-                                sendingInterject ? "progress_activity" : "send" }}</span>
-                          </m3e-icon-button>
+                          <m3e-button variant="tonal" size="small" :disabled="sendingInterject"
+                            @click="askInterject(sel)">
+                            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
+                            补充信息
+                          </m3e-button>
                         </div>
                       </div>
                     </m3e-list-item>
@@ -4122,7 +4168,7 @@ onUnmounted(() => {
   }
 }
 
-/* 执行中插话输入行（位于「插话」list-item 内） */
+/* 执行中插话入口（位于「插话」list-item 内） */
 .interject {
   display: flex;
   align-items: center;
