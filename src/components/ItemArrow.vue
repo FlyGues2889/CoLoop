@@ -4,7 +4,7 @@
 
 <template>
   <span class="item-arrow" aria-hidden="true">
-    <span class="material-symbols-rounded">chevron_right</span>
+    <span class="material-symbols-rounded">open_in_new</span>
   </span>
 </template>
 
@@ -17,7 +17,6 @@
   width: 28px;
   height: 28px;
   border-radius: var(--r-full);
-  background: var(--surface-container-high);
   color: var(--on-surface-variant);
   pointer-events: none;
   user-select: none;
@@ -26,10 +25,6 @@
     color var(--spring-effects);
 }
 
-.item-arrow .material-symbols-rounded {
-  font-size: 18px;
-  line-height: 1;
-}
 </style>
 
 <style>
@@ -37,7 +32,6 @@
 .nav-item:hover .item-arrow,
 .nav-item:focus-visible .item-arrow,
 .nav-item:focus-within .item-arrow {
-  background: var(--primary-container);
   color: var(--on-primary-container);
 }
 
@@ -45,7 +39,6 @@
 .nav-item[aria-selected="true"] .item-arrow,
 .nav-item[aria-pressed="true"] .item-arrow,
 .nav-item.selected .item-arrow {
-  background: color-mix(in srgb, var(--on-secondary-container) 12%, transparent);
   color: var(--on-secondary-container);
 }
 </style>
