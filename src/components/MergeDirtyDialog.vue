@@ -167,7 +167,6 @@ function confirm() {
 }
 
 .md-options m3e-list-option {
-  border: 1px solid var(--outline-variant);
   border-radius: var(--r-md);
 }
 

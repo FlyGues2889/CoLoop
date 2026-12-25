@@ -446,6 +446,8 @@ function emptyDiffText() {
   top: 0;
   pointer-events: none;
   overflow: visible;
+
+  z-index:2;
 }
 
 .cg-edge {
