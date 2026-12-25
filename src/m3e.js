@@ -23,6 +23,7 @@ import "@m3e/web/divider";
 import "@m3e/web/progress-indicator";
 import "@m3e/web/loading-indicator";
 import "@m3e/web/list";
+import "@m3e/web/content-pane";
 import "@m3e/web/heading";
 import "@m3e/web/form-field";
 import "@m3e/web/tooltip";
