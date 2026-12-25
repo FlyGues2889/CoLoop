@@ -325,6 +325,8 @@ struct AgentInfo {
     checked_at: Option<String>,
     /// 上次自检曾通过但已过期，需要重新自检
     expired: bool,
+    /// 是否受管平台（有平台级策略注入与专属自检）；通用 ACP 为 false
+    managed: bool,
 }
 
 /// 把根路径规范化为干净形式（去掉 Windows `\\?\` 前缀）
@@ -354,8 +356,8 @@ fn check_record_expired(rec: &CheckRecord) -> bool {
 }
 
 /// 派发硬门禁：自检未通过、从未自检或自检已过期一律拒绝
-fn ensure_agent_ready(id: AgentId) -> Result<(), String> {
-    match load_check_record(id) {
+fn ensure_agent_ready(id: &AgentId) -> Result<(), String> {
+    match load_check_record(id.clone()) {
         None => Err(format!(
             "尚未对 {} 进行安全自检，请先在「Agent」页运行自检",
             id.display()
@@ -376,8 +378,8 @@ fn ensure_agent_ready(id: AgentId) -> Result<(), String> {
 }
 
 /// WorkBuddy 护栏：工作区存在带 allow 的 .codebuddy 配置会被直接采信
-fn workbuddy_guard(id: AgentId, ws: &Path) -> Result<(), String> {
-    if id != AgentId::WorkBuddy {
+fn workbuddy_guard(id: &AgentId, ws: &Path) -> Result<(), String> {
+    if id.id() != "workbuddy" {
         return Ok(());
     }
     for rel in [".codebuddy/settings.json", ".codebuddy/settings.local.json"] {
@@ -633,7 +635,7 @@ async fn dispatch_to_agent(
 
     let managed = isolation_dir(Some(policy_root), "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(agent, &managed);
+    let env = setup_env(&agent, &managed);
 
     if unattended && !read_only {
         gate.lock().unwrap().unlimited.insert(
@@ -1085,7 +1087,7 @@ fn list_agents() -> Vec<AgentInfo> {
     AgentId::all()
         .iter()
         .map(|a| {
-            let rec = load_check_record(*a);
+            let rec = load_check_record(a.clone());
             let expired = rec
                 .as_ref()
                 .is_some_and(|r| r.check.ok && check_record_expired(r));
@@ -1094,16 +1096,32 @@ fn list_agents() -> Vec<AgentInfo> {
                 display: a.display().to_string(),
                 bin: a.bin(),
                 args: a.args(),
-                model: models::effective_model(*a).or_else(|| a.default_model()),
+                model: models::effective_model(a.clone()).or_else(|| a.default_model()),
                 exists: a.exists(),
                 ok: rec
                     .as_ref()
                     .map(|r| r.check.ok && !check_record_expired(r)),
                 checked_at: rec.map(|r| r.ts),
                 expired,
+                managed: a.is_managed(),
             }
         })
         .collect()
+}
+
+#[tauri::command]
+fn acp_catalog_list() -> Vec<coloop_core::agent::AcpAgentSummary> {
+    coloop_core::agent::acp_catalog()
+}
+
+#[tauri::command]
+fn acp_custom_save(agent: coloop_core::agent::CustomAcpAgent) -> Result<coloop_core::agent::CustomAcpAgent, String> {
+    coloop_core::agent::save_custom_agent(agent)
+}
+
+#[tauri::command]
+fn acp_custom_delete(id: String) -> Result<bool, String> {
+    coloop_core::agent::delete_custom_agent(&id)
 }
 
 #[tauri::command]
@@ -1129,8 +1147,8 @@ async fn run_check(agent: String, root: Option<String>) -> Result<AgentCheck, St
     let _ = root;
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
     let audit = AuditStore::open_default().ok().map(Arc::new);
-    let result = check_agent(id, audit, None).await;
-    let _ = save_check_record(id, &result);
+    let result = check_agent(id.clone(), audit, None).await;
+    let _ = save_check_record(id.clone(), &result);
     Ok(result)
 }
 
@@ -1158,8 +1176,8 @@ async fn cli_override_save(
 ) -> Result<CliStatus, String> {
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
     tokio::task::spawn_blocking(move || {
-        coloop_core::agent::set_override(id, bin, args)?;
-        Ok::<CliStatus, String>(cli::inspect(id))
+        coloop_core::agent::set_override(&id, bin, args)?;
+        Ok::<CliStatus, String>(cli::inspect(id.clone()))
     })
     .await
     .map_err(|e| format!("保存 CLI 配置失败：{e}"))?
@@ -1213,14 +1231,14 @@ async fn run_task(
     ask_timeout: Option<u64>,
 ) -> Result<RunOutcome, String> {
     let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
-    ensure_agent_ready(id)?;
+    ensure_agent_ready(&id)?;
 
     let ws = PathBuf::from(workspace.trim());
     if !ws.is_dir() {
         return Err(format!("工作区目录不存在：{}", ws.display()));
     }
     let ws = clean_dir(&workspace);
-    workbuddy_guard(id, &ws)?;
+    workbuddy_guard(&id, &ws)?;
 
     let gate = state.gate.clone();
     let timeout = memory::resolve_ask_timeout(&ws, ask_timeout);
@@ -1230,7 +1248,7 @@ async fn run_task(
         gate,
         key,
         false,
-        id,
+        id.clone(),
         ws.clone(),
         &ws,
         prompt,
@@ -2108,12 +2126,12 @@ fn parse_string_array(raw: &str) -> Option<Vec<String>> {
 /// 选一个可用于只读辅助生成（验收标准 / 门禁命令）的 Agent：优先指定 Agent，否则第一个已就绪的
 fn pick_helper_agent(root: &Path, preferred: Option<&str>) -> Option<AgentId> {
     if let Some(id) = preferred.and_then(AgentId::parse) {
-        if id.exists() && ensure_agent_ready(id).is_ok() && workbuddy_guard(id, root).is_ok() {
+        if id.exists() && ensure_agent_ready(&id).is_ok() && workbuddy_guard(&id, root).is_ok() {
             return Some(id);
         }
     }
     AgentId::all().into_iter().find(|a| {
-        a.exists() && ensure_agent_ready(*a).is_ok() && workbuddy_guard(*a, root).is_ok()
+        a.exists() && ensure_agent_ready(a).is_ok() && workbuddy_guard(a, root).is_ok()
     })
 }
 
@@ -2126,7 +2144,8 @@ async fn run_helper_prompt(
 ) -> Result<String, String> {
     let managed = isolation_dir(Some(root), "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(agent, &managed);
+    let env = setup_env(&agent, &managed);
+    let model = agent.default_model();
     let outcome = run_session(RunRequest {
         agent,
         workspace: workspace.to_path_buf(),
@@ -2134,7 +2153,7 @@ async fn run_helper_prompt(
         policy: Policy::builtin(),
         mode: PermissionMode::RejectAll,
         timeout_secs,
-        model: agent.default_model(),
+        model,
         thought: None,
         env,
         audit: None,
@@ -2463,7 +2482,8 @@ async fn verify_acceptance_with_ai(
     );
     let managed = isolation_dir(Some(root), "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(agent, &managed);
+    let env = setup_env(&agent, &managed);
+    let model = model.or_else(|| agent.default_model());
     let outcome = run_session(RunRequest {
         agent,
         workspace: workspace.to_path_buf(),
@@ -2514,8 +2534,8 @@ async fn task_propose(
     let root_p = clean_dir(&root);
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
-    ensure_agent_ready(agent)?;
-    workbuddy_guard(agent, &root_p)?;
+    ensure_agent_ready(&agent)?;
+    workbuddy_guard(&agent, &root_p)?;
     if t.status == "running" {
         return Err("任务正在执行中".to_string());
     }
@@ -2544,7 +2564,8 @@ async fn task_propose(
     );
     let managed = isolation_dir(Some(&root_p), "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(agent, &managed);
+    let env = setup_env(&agent, &managed);
+    let model = agent.default_model();
     let outcome = run_session(RunRequest {
         agent,
         workspace: root_p.clone(),
@@ -2552,7 +2573,7 @@ async fn task_propose(
         policy: Policy::builtin(),
         mode: PermissionMode::RejectAll,
         timeout_secs: 150,
-        model: agent.default_model(),
+        model,
         thought: None,
         env,
         audit: None,
@@ -2790,8 +2811,8 @@ async fn task_dispatch_impl(
         return Err("只有失败、已终止或待审查的任务可以带补充说明重新派发".to_string());
     }
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
-    ensure_agent_ready(agent)?;
-    workbuddy_guard(agent, &root_p)?;
+    ensure_agent_ready(&agent)?;
+    workbuddy_guard(&agent, &root_p)?;
 
     // 询问分类：只读回答，不修改文件、不涉及板块、不建分支
     let inquiry = taskmeta::is_inquiry_category(&taskmeta::get(&root_p, &id).category);
@@ -3104,7 +3125,7 @@ async fn task_dispatch_impl(
         gate,
         key,
         unattended,
-        agent,
+        agent.clone(),
         run_ws,
         &root_p,
         prompt,
@@ -3302,7 +3323,7 @@ async fn task_dispatch_impl(
             let reply_for_verify = outcome.assistant_text.trim().to_string();
             match verify_acceptance_with_ai(
                 &root_p,
-                agent,
+                agent.clone(),
                 &verify_ws,
                 verify_scopes,
                 verify_model,
@@ -4106,8 +4127,8 @@ async fn task_resolve_conflict(
         ));
     }
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
-    ensure_agent_ready(agent)?;
-    workbuddy_guard(agent, &root_p)?;
+    ensure_agent_ready(&agent)?;
+    workbuddy_guard(&agent, &root_p)?;
 
     // 先占位，避免重复点击并发进入准备流程
     let placeholder = session::CancelToken::new();
@@ -5107,6 +5128,9 @@ pub fn run() {
             cli_override_save,
             cli_reset,
             cli_restart_processes,
+            acp_catalog_list,
+            acp_custom_save,
+            acp_custom_delete,
             pick_cli_file,
             run_task,
             answer_permission,

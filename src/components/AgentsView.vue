@@ -55,6 +55,12 @@ const cfgSaving = ref(false);
 const resetTarget = ref(null);
 const resetting = ref(false);
 
+/* 通用 ACP 目录与自定义 ACP */
+const acpCatalog = ref([]);
+const showUninstalled = ref(false);
+const acpDialog = ref(null);
+const acpSaving = ref(false);
+
 /* 重置时各 Agent 的退出登录动作说明（与 coloop-core/src/cli.rs 的 logout 保持一致） */
 const LOGOUT_NOTE = {
   opencode: "退出登录：调用 opencode auth logout，清除已保存的账号凭据",
@@ -80,6 +86,22 @@ const readyCount = computed(
 );
 const anyRunning = computed(() => Object.values(running.value).some(Boolean));
 const anyBusy = computed(() => refreshing.value || anyRunning.value);
+
+const customIds = computed(() => new Set(acpCatalog.value.filter((c) => c.source === "custom").map((c) => c.id)));
+const managedItems = computed(() => items.value.filter((x) => x.managed !== false));
+const customItems = computed(() => items.value.filter((x) => x.managed === false && customIds.value.has(x.id)));
+const genericItems = computed(() => items.value.filter((x) => x.managed === false && !customIds.value.has(x.id)));
+const uninstalledCount = computed(() => genericItems.value.filter((x) => !x.exists).length);
+const groups = computed(() => [
+  { key: "managed", title: "受管 Agent", desc: "平台级策略注入与三项安全自检", items: managedItems.value },
+  { key: "custom", title: "自定义 ACP", desc: "协议级门禁与板块沙箱", items: customItems.value },
+  {
+    key: "generic",
+    title: "通用 ACP 目录",
+    desc: "本机已安装时自动发现；未做平台级防篡改",
+    items: showUninstalled.value ? genericItems.value : genericItems.value.filter((x) => x.exists),
+  },
+].filter((g) => g.items.length));
 
 function syncCliCache() {
   writeCached(cacheKey.cliStatus, items.value);
@@ -262,7 +284,96 @@ function toggle(id) {
   openId.value = openId.value === id ? null : id;
 }
 
-onMounted(() => refresh());
+async function loadCatalog() {
+  try {
+    acpCatalog.value = (await invoke("acp_catalog_list")) || [];
+  } catch (_) {
+    acpCatalog.value = [];
+  }
+}
+
+function openAcpDialog(entry = null) {
+  acpDialog.value = {
+    id: entry?.id || "",
+    display: entry?.display || "",
+    bin: entry?.bin || "",
+    argsText: (entry?.args || []).join(" "),
+    login_command: entry?.login_command || "",
+    login_hint: entry?.login_hint || "",
+    editing: !!entry,
+  };
+}
+
+function applyPreset(c) {
+  if (!acpDialog.value || !c) return;
+  acpDialog.value = {
+    ...acpDialog.value,
+    display: c.display,
+    bin: c.bin,
+    argsText: (c.args || []).join(" "),
+    login_command: c.login_command || "",
+    login_hint: c.login_hint || "",
+  };
+}
+
+async function browseAcpBin() {
+  try {
+    const p = await invoke("pick_cli_file");
+    if (p && acpDialog.value) acpDialog.value.bin = p;
+  } catch (e) {
+    showError(e);
+  }
+}
+
+async function saveAcp() {
+  const f = acpDialog.value;
+  if (!f || acpSaving.value) return;
+  acpSaving.value = true;
+  try {
+    const saved = await invoke("acp_custom_save", {
+      agent: {
+        id: f.id.trim(),
+        display: f.display.trim(),
+        bin: f.bin.trim(),
+        args: f.argsText.trim().split(/\s+/).filter(Boolean),
+        login_command: f.login_command.trim() || null,
+        login_hint: f.login_hint.trim() || null,
+      },
+    });
+    acpDialog.value = null;
+    await loadCatalog();
+    invalidateCached(cacheKey.listAgents);
+    await refresh({ silent: true, force: true });
+    showSnackbar(`已保存自定义 ACP：${saved.display}`);
+  } catch (e) {
+    showError(e);
+  } finally {
+    acpSaving.value = false;
+  }
+}
+
+async function deleteAcp() {
+  const f = acpDialog.value;
+  if (!f?.editing || acpSaving.value) return;
+  acpSaving.value = true;
+  try {
+    await invoke("acp_custom_delete", { id: f.id });
+    acpDialog.value = null;
+    await loadCatalog();
+    invalidateCached(cacheKey.listAgents);
+    await refresh({ silent: true, force: true });
+    showSnackbar(`已移除自定义 ACP：${f.display}`);
+  } catch (e) {
+    showError(e);
+  } finally {
+    acpSaving.value = false;
+  }
+}
+
+onMounted(() => {
+  loadCatalog();
+  refresh();
+});
 </script>
 
 <template>
@@ -278,9 +389,13 @@ onMounted(() => refresh());
           >refresh</span>
           {{ refreshing ? "刷新中" : "刷新状态" }}
         </m3e-button>
-        <m3e-button variant="filled" size="small" @click="guideOpen = true">
+        <m3e-button variant="tonal" size="small" @click="guideOpen = true">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
           配置向导
+        </m3e-button>
+        <m3e-button variant="filled" size="small" @click="openAcpDialog()">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
+          添加 ACP
         </m3e-button>
       </template>
     </PageHeader>
@@ -328,11 +443,18 @@ onMounted(() => refresh());
     </m3e-card>
 
     <div v-if="!loading || items.length" class="stack">
-      <m3e-card
-        v-for="s in items"
-        :key="s.id"
-        :variant="openId === s.id ? 'elevated' : 'filled'"
-      >
+      <template v-for="g in groups" :key="g.key">
+        <div class="group-head">
+          <span class="group-title">{{ g.title }}</span>
+          <span class="tiny muted">{{ g.desc }}</span>
+          <span class="grow"></span>
+          <span class="tiny muted">{{ g.items.length }}</span>
+        </div>
+        <m3e-card
+          v-for="s in g.items"
+          :key="s.id"
+          :variant="openId === s.id ? 'elevated' : 'filled'"
+        >
 <div class="agent-card">
         <!-- 重要警告：即使收起也显示；豆包仅在检测到 Doubao.exe 时提示冲突 -->
         <div v-if="warnText(s)" class="warn-strip">
@@ -372,6 +494,9 @@ onMounted(() => refresh());
                 </StatusChip>
                 <StatusChip v-if="s.exists" tone="neutral" :title="s.bin">
                   {{ sourceText(s) }}
+                </StatusChip>
+                <StatusChip v-if="s.managed === false" tone="neutral" title="仅使用 ACP 协议与 CoLoop 侧板块沙箱">
+                  通用 ACP
                 </StatusChip>
               </span>
               <span class="tiny mono path" :title="s.bin">{{ s.bin }}</span>
@@ -436,6 +561,15 @@ onMounted(() => refresh());
                   <m3e-button variant="text" size="extra-small" @click="openConfig(s)">
                     <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
                     指定 CLI
+                  </m3e-button>
+                  <m3e-button
+                    v-if="customIds.has(s.id)"
+                    variant="text"
+                    size="extra-small"
+                    @click="openAcpDialog(acpCatalog.find((c) => c.source === 'custom' && c.id === s.id))"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
+                    编辑
                   </m3e-button>
                   <m3e-button
                     variant="text"
@@ -620,10 +754,142 @@ onMounted(() => refresh());
             </p>
           </div>
         </m3e-expansion-panel>
-      </div></m3e-card>
+        </div></m3e-card>
+      </template>
+      <div v-if="uninstalledCount" class="group-more">
+        <button class="chip-btn" :class="{ on: showUninstalled }" @click="showUninstalled = !showUninstalled">
+          <span class="material-symbols-rounded" aria-hidden="true">{{ showUninstalled ? "expand_less" : "expand_more" }}</span>
+          {{ showUninstalled ? `收起未安装（${uninstalledCount}）` : `显示未安装（${uninstalledCount}）` }}
+        </button>
+      </div>
     </div>
 
     <SecurityView embedded />
+
+    <!-- 添加 / 编辑自定义 ACP -->
+    <AppDialog
+      :open="!!acpDialog"
+      dismissible
+      max-width="620px"
+      @close="acpDialog = null"
+    >
+      <template #header>
+        <div class="dlg-title">{{ acpDialog?.editing ? "编辑自定义 ACP" : "添加自定义 ACP" }}</div>
+        <div class="dlg-sub">登记本机已安装的 ACP CLI；CoLoop 不代为下载或安装</div>
+      </template>
+      <div v-if="acpDialog" class="cfg-body">
+        <p class="cfg-note">
+          通用 ACP 使用协议级权限门禁与板块沙箱，不提供平台级防篡改；保存后需通过三项安全自检才能派发任务。
+        </p>
+        <label class="cfg-label">从内置目录填入启动参数（可选）</label>
+        <div class="preset-list">
+          <button
+            v-for="c in acpCatalog.filter((x) => x.source === 'builtin')"
+            :key="c.id"
+            class="chip-btn"
+            @click="applyPreset(c)"
+          >
+            {{ c.display }}
+          </button>
+        </div>
+
+        <label class="cfg-label" for="acp-id">ID（小写字母 / 数字 / 连字符）</label>
+        <m3e-text-field
+          id="acp-id"
+          label="ID"
+          hide-label
+          variant="filled"
+          autocomplete="off"
+          spellcheck="false"
+          :disabled="acpDialog.editing"
+          :value="acpDialog.id"
+          placeholder="my-acp"
+          @input="acpDialog.id = $event.target.value.toLowerCase()"
+        ></m3e-text-field>
+
+        <label class="cfg-label" for="acp-display">显示名称</label>
+        <m3e-text-field
+          id="acp-display"
+          label="显示名称"
+          hide-label
+          variant="filled"
+          autocomplete="off"
+          :value="acpDialog.display"
+          placeholder="My ACP"
+          @input="acpDialog.display = $event.target.value"
+        ></m3e-text-field>
+
+        <label class="cfg-label" for="acp-bin">可执行文件路径</label>
+        <div class="cfg-row">
+          <m3e-text-field
+            id="acp-bin"
+            class="grow"
+            label="可执行文件路径"
+            hide-label
+            variant="filled"
+            autocomplete="off"
+            spellcheck="false"
+            :value="acpDialog.bin"
+            placeholder="C:/path/to/agent-acp.exe"
+            @input="acpDialog.bin = $event.target.value"
+          ></m3e-text-field>
+          <m3e-button variant="tonal" size="small" @click="browseAcpBin">
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
+            浏览
+          </m3e-button>
+        </div>
+
+        <label class="cfg-label" for="acp-args">启动参数（空格分隔）</label>
+        <m3e-text-field
+          id="acp-args"
+          label="启动参数"
+          hide-label
+          variant="filled"
+          autocomplete="off"
+          spellcheck="false"
+          :value="acpDialog.argsText"
+          placeholder="acp"
+          @input="acpDialog.argsText = $event.target.value"
+        ></m3e-text-field>
+
+        <label class="cfg-label" for="acp-login">登录命令（可选）</label>
+        <m3e-text-field
+          id="acp-login"
+          label="登录命令"
+          hide-label
+          variant="filled"
+          autocomplete="off"
+          spellcheck="false"
+          :value="acpDialog.login_command"
+          placeholder="agent login"
+          @input="acpDialog.login_command = $event.target.value"
+        ></m3e-text-field>
+
+        <label class="cfg-label" for="acp-hint">登录提示（可选）</label>
+        <m3e-text-field
+          id="acp-hint"
+          label="登录提示"
+          hide-label
+          variant="filled"
+          autocomplete="off"
+          :value="acpDialog.login_hint"
+          placeholder="在终端完成登录后重试"
+          @input="acpDialog.login_hint = $event.target.value"
+        ></m3e-text-field>
+      </div>
+      <template #actions>
+        <m3e-button v-if="acpDialog?.editing" variant="text" :disabled="acpSaving" @click="deleteAcp">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete</span>
+          删除
+        </m3e-button>
+        <span class="grow"></span>
+        <m3e-button variant="text" :disabled="acpSaving" @click="acpDialog = null">取消</m3e-button>
+        <m3e-button variant="filled" :disabled="acpSaving" @click="saveAcp">
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
+          {{ acpSaving ? "保存中…" : "保存" }}
+        </m3e-button>
+      </template>
+    </AppDialog>
 
     <!-- 指定 CLI 对话框 -->
     <AppDialog
@@ -702,7 +968,9 @@ onMounted(() => refresh());
       <div v-if="resetTarget" class="reset-body">
         <p class="cfg-note">将重置以下内容：</p>
         <ul class="reset-list">
-          <li class="reset-logout">{{ LOGOUT_NOTE[resetTarget.id] }}</li>
+          <li class="reset-logout">
+            {{ LOGOUT_NOTE[resetTarget.id] || "登录由该 ACP CLI 自身管理，CoLoop 不代为退出，仅清除 CoLoop 侧状态" }}
+          </li>
           <li>安全自检记录（重置后需重新自检才能派发）</li>
           <li>模型探测缓存</li>
           <li>临时自检工作区</li>
@@ -723,7 +991,7 @@ onMounted(() => refresh());
           {{
             resetting
               ? "重置中…"
-              : resetTarget?.id === "workbuddy"
+              : resetTarget?.id === "workbuddy" || resetTarget?.managed === false
                 ? "确认重置"
                 : "退出登录并重置"
           }}
@@ -1252,6 +1520,38 @@ onMounted(() => refresh());
   font-size: 13px;
   line-height: 22px;
   color: var(--on-surface);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 2px 2px;
+}
+
+.group-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.group-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+}
+
+.preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 116px;
+  overflow-y: auto;
+  margin: 2px 0 10px;
+}
+
+.muted {
+  color: var(--on-surface-variant);
 }
 
 @media (prefers-reduced-motion: reduce) {

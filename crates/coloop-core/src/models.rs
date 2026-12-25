@@ -102,7 +102,7 @@ pub fn effective_model(agent: AgentId) -> Option<String> {
     if let Some(m) = agent.default_model() {
         return Some(m);
     }
-    let c = load_cached_model(agent)?;
+    let c = load_cached_model(agent.clone())?;
     effective_for(agent, &c)
 }
 
@@ -161,7 +161,7 @@ pub async fn probe_agent_model(
     repo_root: Option<&Path>,
 ) -> AgentModelInfo {
     if !refresh {
-        if let Some(mut c) = load_cached_model(agent) {
+        if let Some(mut c) = load_cached_model(agent.clone()) {
             let age = chrono::Utc::now().timestamp() - c.probed_at;
             if age >= 0 && age < 600 {
                 c.effective = effective_for(agent, &c);
@@ -174,7 +174,7 @@ pub async fn probe_agent_model(
     let _ = std::fs::create_dir_all(&ws);
     let managed = isolation_dir(repo_root, "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(agent, &managed);
+    let env = setup_env(&agent, &managed);
 
     let mut cfg = AcpAgentConfig::new(agent.bin());
     for a in agent.args() {

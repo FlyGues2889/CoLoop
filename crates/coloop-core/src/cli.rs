@@ -47,6 +47,8 @@ pub struct CliStatus {
     pub model_note: Option<String>,
     /// 豆包桌面端进程是否在后台运行（其他 Agent 恒为 false）
     pub desktop_running: bool,
+    /// 是否受管平台（有平台级策略注入与专属自检）；通用 ACP 为 false
+    pub managed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -228,12 +230,12 @@ fn parse_process_json(text: &str) -> Result<Vec<ProcessEntry>, String> {
     Ok(out)
 }
 
-fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
+fn process_matches_agent(agent: &AgentId, name: &str, cmdline: &str) -> bool {
     let n = name.trim().to_ascii_lowercase();
     let c = cmdline.trim().to_ascii_lowercase();
     let cmd_has = |s: &str| !c.is_empty() && c.contains(s);
-    match agent {
-        AgentId::OpenCode => {
+    match agent.id() {
+        "opencode" => {
             n == "opencode.exe"
                 || n == "opencode-cli.exe"
                 || n == "opencode-desktop.exe"
@@ -244,7 +246,7 @@ fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
                 || cmd_has("\\opencode\\")
                 || cmd_has("/opencode/")
         }
-        AgentId::WorkBuddy => {
+        "workbuddy" => {
             n == "workbuddy.exe"
                 || n == "codebuddy.exe"
                 || n == "codebuddy-acp-server.exe"
@@ -255,7 +257,7 @@ fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
                 || cmd_has("workbuddy\\binaries")
                 || cmd_has("/workbuddy/")
         }
-        AgentId::Dsh => {
+        "dsh" => {
             n == "dsh.exe"
                 || cmd_has("dsh.cmd")
                 || cmd_has("dsh.exe")
@@ -263,7 +265,7 @@ fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
                 || cmd_has("/dsh/")
                 || cmd_has("dsh --profile")
         }
-        AgentId::Doubao => {
+        "doubao" => {
             n == "doubao.exe"
                 || n == "doubao-cli.exe"
                 || n == "doubaohelper.exe"
@@ -272,6 +274,15 @@ fn process_matches_agent(agent: AgentId, name: &str, cmdline: &str) -> bool {
                 || cmd_has("doubao.cmd")
                 || cmd_has("\\doubao\\")
                 || cmd_has("/doubao/")
+        }
+        _ => {
+            // 通用 ACP：按可执行文件名与包标识匹配，避免误杀无关进程
+            let stem = Path::new(&agent.bin())
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or(agent.id())
+                .to_ascii_lowercase();
+            !stem.is_empty() && (n == format!("{stem}.exe") || n == format!("{stem}.cmd") || n == stem)
         }
     }
 }
@@ -333,7 +344,7 @@ pub fn restart_processes(agent: AgentId) -> Result<ProcessRestartReport, String>
             .filter(|p| {
                 p.pid != self_pid
                     && !is_coloop_process(&p.name)
-                    && process_matches_agent(agent, &p.name, &p.command_line)
+                    && process_matches_agent(&agent, &p.name, &p.command_line)
             })
             .collect();
         let label = |p: &ProcessEntry| format!("{} ({})", p.name, p.pid);
@@ -397,8 +408,8 @@ pub fn restart_processes(agent: AgentId) -> Result<ProcessRestartReport, String>
     }
 }
 
-fn probe_version(agent: AgentId, bin: &str) -> (Option<String>, Option<String>) {
-    let mut argv: Vec<String> = if agent == AgentId::WorkBuddy {
+fn probe_version(agent: &AgentId, bin: &str) -> (Option<String>, Option<String>) {
+    let mut argv: Vec<String> = if agent.id() == "workbuddy" {
         agent.args()
     } else {
         vec![]
@@ -430,12 +441,12 @@ fn probe_version(agent: AgentId, bin: &str) -> (Option<String>, Option<String>) 
 }
 
 fn inspect_auth(
-    agent: AgentId,
+    agent: &AgentId,
     bin: &str,
     desktop_running: bool,
 ) -> (String, String, Option<String>, Option<String>, Vec<String>) {
-    match agent {
-        AgentId::Doubao => {
+    match agent.id() {
+        "doubao" => {
             let mut warnings = vec![];
             let desktop = desktop_running;
             if desktop {
@@ -496,7 +507,7 @@ fn inspect_auth(
                 ),
             }
         }
-        AgentId::Dsh => {
+        "dsh" => {
             let has_key = std::env::var("DEEPSEEK_API_KEY")
                 .ok()
                 .filter(|v| !v.trim().is_empty())
@@ -519,30 +530,37 @@ fn inspect_auth(
                 )
             }
         }
-        AgentId::OpenCode => (
+        "opencode" => (
             "unknown".into(),
             "登录由 OpenCode 自身管理；运行安全自检可验证是否可用".into(),
             Some("opencode auth login".into()),
             Some("如果自检提示未登录，请在终端执行 opencode auth login 后重新自检".into()),
             vec![],
         ),
-        AgentId::WorkBuddy => (
+        "workbuddy" => (
             "unknown".into(),
             "登录由 WorkBuddy / CodeBuddy 客户端管理；运行安全自检可验证是否可用".into(),
             None,
             Some("先在对应客户端完成登录；未登录时安全自检会失败".into()),
             vec![],
         ),
+        _ => (
+            "unknown".into(),
+            "登录由该 ACP CLI 自身管理；运行安全自检可验证是否可用".into(),
+            agent.login_command(),
+            agent.login_hint(),
+            vec![],
+        ),
     }
 }
 
 /// 根据自检失败文本归类原因（可供 UI 与测试复用）
-pub fn classify_failure(agent: AgentId, detail: &str, desktop_running: bool) -> &'static str {
+pub fn classify_failure(agent: &AgentId, detail: &str, desktop_running: bool) -> &'static str {
     let d = detail.to_lowercase();
-    if agent == AgentId::Doubao && desktop_running {
+    if agent.id() == "doubao" && desktop_running {
         return "desktop_conflict";
     }
-    if agent == AgentId::Doubao && d.contains("-32603") {
+    if agent.id() == "doubao" && d.contains("-32603") {
         return "cli_internal";
     }
     if ["-32000", "未登录", "登录已过期", "unauthorized", "authentication", "login required", "401"]
@@ -561,7 +579,7 @@ pub fn classify_failure(agent: AgentId, detail: &str, desktop_running: bool) -> 
 }
 
 fn diagnosis(
-    agent: AgentId,
+    agent: &AgentId,
     exists: bool,
     check_state: &str,
     check: Option<&AgentCheck>,
@@ -599,7 +617,7 @@ fn diagnosis(
                         .join(" ")
                 })
                 .unwrap_or_default();
-            match classify_failure(agent, &detail, desktop_running) {
+            match classify_failure(&agent, &detail, desktop_running) {
                 "desktop_conflict" => (
                     "desktop_conflict".into(),
                     "豆包桌面端正在运行".into(),
@@ -671,16 +689,17 @@ fn diagnosis(
 
 /// 检测单个 Agent 的 CLI 状态（会短暂运行 `--version` 与必要的登录状态查询）
 pub fn inspect(agent: AgentId) -> CliStatus {
+    let agent = &agent;
     let bin = agent.bin();
     let args = agent.args();
     let default_bin = agent.default_bin().to_string();
     let default_args = agent.default_args();
     let source = agent.bin_source().to_string();
-    let custom_bin = agent::override_of(agent).and_then(|o| o.bin).is_some();
+    let custom_bin = agent::override_of(&agent).and_then(|o| o.bin).is_some();
     let exists = Path::new(&bin).is_file();
 
     // DSH 的 dsh.cmd 会拉起 Electron 宿主，在无窗口管道下 --version 不会退出；版本交由界面显示「未知」
-    let (version, version_error) = if exists && agent != AgentId::Dsh {
+    let (version, version_error) = if exists && agent.id() != "dsh" {
         probe_version(agent, &bin)
     } else if exists {
         (None, None)
@@ -688,14 +707,14 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         (None, Some("可执行文件不存在".into()))
     };
 
-    let desktop_running = agent == AgentId::Doubao && process_running("Doubao.exe");
+    let desktop_running = agent.id() == "doubao" && process_running("Doubao.exe");
     let (auth_state, auth_detail, login_command, login_hint, mut warnings) = if exists {
-        inspect_auth(agent, &bin, desktop_running)
+        inspect_auth(&agent, &bin, desktop_running)
     } else {
         ("unknown".into(), "未安装".into(), None, None, vec![])
     };
 
-    let rec = load_check_record(agent);
+    let rec = load_check_record(agent.clone());
     let expired = rec.as_ref().is_some_and(record_expired);
     let check_state = match &rec {
         None => "unchecked",
@@ -722,12 +741,12 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         // 失败优先，过期信息仍在 checked_at 中展示
     }
 
-    let (model, model_note) = match models::load_cached_model(agent) {
+    let (model, model_note) = match models::load_cached_model(agent.clone()) {
         Some(m) => (
             m.effective.clone().or_else(|| if m.ok { m.model.clone() } else { None }),
             if m.ok { None } else { Some(m.note.clone()) },
         ),
-        None => (models::effective_model(agent), None),
+        None => (models::effective_model(agent.clone()), None),
     };
 
     CliStatus {
@@ -759,6 +778,7 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         model,
         model_note,
         desktop_running,
+        managed: agent.is_managed(),
     }
 }
 
@@ -942,46 +962,53 @@ fn logout_dsh(details: &mut Vec<String>) -> &'static str {
 
 /// 退出某个 Agent 的登录 / 清除其登录凭据（不触碰 CoLoop 项目文件、任务与对话历史）
 /// 返回状态：done | partial | none | failed | unsupported
-pub fn logout(agent: AgentId) -> (&'static str, Vec<String>) {
+pub fn logout(agent: &AgentId) -> (&'static str, Vec<String>) {
     let mut details = vec![];
     let bin = agent.bin();
     let exists = Path::new(&bin).is_file();
-    let state = match agent {
-        AgentId::OpenCode => logout_opencode(&bin, exists, &mut details),
-        AgentId::Doubao => logout_doubao(&bin, exists, &mut details),
-        AgentId::Dsh => logout_dsh(&mut details),
-        AgentId::WorkBuddy => {
+    let state = match agent.id() {
+        "opencode" => logout_opencode(&bin, exists, &mut details),
+        "doubao" => logout_doubao(&bin, exists, &mut details),
+        "dsh" => logout_dsh(&mut details),
+        "workbuddy" => {
             details.push(
                 "WorkBuddy 的登录由 WorkBuddy 客户端管理，CoLoop 不代为退出".to_string(),
             );
+            "unsupported"
+        }
+        _ => {
+            details.push("该 ACP CLI 的登录由 CLI 自身管理，CoLoop 不代为退出".to_string());
             "unsupported"
         }
     };
     (state, details)
 }
 
-fn reset_note(agent: AgentId, state: &str) -> &'static str {
-    match (agent, state) {
-        (AgentId::OpenCode, "done") => {
+fn reset_note(agent: &AgentId, state: &str) -> &'static str {
+    match (agent.id(), state) {
+        ("opencode", "done") => {
             "已退出 OpenCode 保存的登录凭据，并清除自检记录、模型缓存与临时工作区；请重新登录后再自检。"
         }
-        (AgentId::OpenCode, "none") => {
+        ("opencode", "none") => {
             "已清除自检记录、模型缓存与临时工作区；OpenCode 当前没有已保存的登录凭据。"
         }
-        (AgentId::Doubao, "done") => {
+        ("doubao", "done") => {
             "已退出豆包 CLI 登录，并清除自检记录、模型缓存与临时工作区；请重新登录后再自检。"
         }
-        (AgentId::Doubao, "none") => {
+        ("doubao", "none") => {
             "已清除自检记录、模型缓存与临时工作区；豆包 CLI 当前未处于登录状态。"
         }
-        (AgentId::Dsh, "done") => {
+        ("dsh", "done") => {
             "已清除 DEEPSEEK_API_KEY（用户环境变量与当前进程），并清除自检记录与模型缓存；请重新填写 API Key 后再自检。"
         }
-        (AgentId::Dsh, "none") => {
+        ("dsh", "none") => {
             "已清除自检记录与模型缓存；未发现 DEEPSEEK_API_KEY，无需退出登录。"
         }
-        (AgentId::WorkBuddy, "unsupported") => {
+        ("workbuddy", "unsupported") => {
             "已清除自检记录、模型缓存、临时工作区、自定义 CLI 与受管设置；WorkBuddy 登录由客户端管理，未代为退出。"
+        }
+        (_, "unsupported") => {
+            "已清除自检记录、模型缓存与临时工作区；该 ACP CLI 的登录由 CLI 自身管理，未代为退出。"
         }
         (_, "partial") => {
             "已清除自检记录与缓存；部分登录凭据退出失败，请查看明细。"
@@ -994,7 +1021,7 @@ fn reset_note(agent: AgentId, state: &str) -> &'static str {
 /// （自检记录、模型缓存、自定义 CLI 配置、应用创建的自检/受管目录）。
 /// 不删项目任务、项目文件与对话历史。
 pub fn reset(agent: AgentId, root: Option<&Path>) -> ResetReport {
-    let (logout_state, logout) = logout(agent);
+    let (logout_state, logout) = logout(&agent);
     let logged_out = matches!(logout_state, "done" | "partial");
     let mut removed = vec![];
     let data = check::data_dir();
@@ -1002,7 +1029,7 @@ pub fn reset(agent: AgentId, root: Option<&Path>) -> ResetReport {
     remove_path(&data.join("checks").join(format!("{}.json", agent.id())), &mut removed);
     remove_path(&data.join("models").join(format!("{}.json", agent.id())), &mut removed);
 
-    if let Err(e) = agent::clear_override(agent) {
+    if let Err(e) = agent::clear_override(&agent) {
         removed.push(format!("(清除自定义路径失败：{e})"));
     }
 
@@ -1027,7 +1054,7 @@ pub fn reset(agent: AgentId, root: Option<&Path>) -> ResetReport {
     }
 
     // WorkBuddy 的受管设置（应用写入的 .codebuddy 配置，会在下次派发时自动重建）
-    if agent == AgentId::WorkBuddy {
+    if agent.id() == "workbuddy" {
         remove_path(&data.join("_managed").join(".codebuddy"), &mut removed);
         remove_path(&data.join("managed").join(".codebuddy"), &mut removed);
         if let Some(r) = root {
@@ -1047,7 +1074,7 @@ pub fn reset(agent: AgentId, root: Option<&Path>) -> ResetReport {
         logged_out,
         logout_state: logout_state.to_string(),
         logout,
-        note: reset_note(agent, logout_state).to_string(),
+        note: reset_note(&agent, logout_state).to_string(),
     }
 }
 
@@ -1058,21 +1085,21 @@ mod tests {
     #[test]
     fn classifies_doubao_desktop_conflict() {
         let d = "error=Some(\"Error { code: -32603: Internal error, message: \\\"\\\\\\\"invalid argument\\\\\\\"\\\" }\")";
-        assert_eq!(classify_failure(AgentId::Doubao, d, true), "desktop_conflict");
-        assert_eq!(classify_failure(AgentId::Doubao, d, false), "cli_internal");
+        assert_eq!(classify_failure(&AgentId::Doubao, d, true), "desktop_conflict");
+        assert_eq!(classify_failure(&AgentId::Doubao, d, false), "cli_internal");
     }
 
     #[test]
     fn classifies_auth_timeout_missing() {
-        assert_eq!(classify_failure(AgentId::OpenCode, "Error -32000: 未登录", false), "auth");
-        assert_eq!(classify_failure(AgentId::Dsh, "handshake timeout", false), "timeout");
-        assert_eq!(classify_failure(AgentId::OpenCode, "os error 2", false), "missing_bin");
-        assert_eq!(classify_failure(AgentId::WorkBuddy, "some failure", false), "check_failed");
+        assert_eq!(classify_failure(&AgentId::OpenCode, "Error -32000: 未登录", false), "auth");
+        assert_eq!(classify_failure(&AgentId::Dsh, "handshake timeout", false), "timeout");
+        assert_eq!(classify_failure(&AgentId::OpenCode, "os error 2", false), "missing_bin");
+        assert_eq!(classify_failure(&AgentId::WorkBuddy, "some failure", false), "check_failed");
     }
 
     #[test]
     fn diagnosis_prefers_missing_binary() {
-        let (p, _, _, sug) = diagnosis(AgentId::OpenCode, false, "failed", None, false);
+        let (p, _, _, sug) = diagnosis(&AgentId::OpenCode, false, "failed", None, false);
         assert_eq!(p, "not_installed");
         assert!(sug.is_some());
     }
@@ -1132,53 +1159,53 @@ mod tests {
     #[test]
     fn process_matching_covers_all_agents() {
         assert!(process_matches_agent(
-            AgentId::OpenCode,
+            &AgentId::OpenCode,
             "opencode-cli.exe",
             ""
         ));
         assert!(process_matches_agent(
-            AgentId::OpenCode,
+            &AgentId::OpenCode,
             "node.exe",
             "C:/tools/opencode.cmd"
         ));
         assert!(!process_matches_agent(
-            AgentId::OpenCode,
+            &AgentId::OpenCode,
             "node.exe",
             "C:/tools/other.cmd"
         ));
 
         assert!(process_matches_agent(
-            AgentId::WorkBuddy,
+            &AgentId::WorkBuddy,
             "node.exe",
             "node D:/workbuddycli/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy-acp-server"
         ));
-        assert!(process_matches_agent(AgentId::WorkBuddy, "WorkBuddy.exe", ""));
-        assert!(!process_matches_agent(AgentId::WorkBuddy, "node.exe", "vite"));
+        assert!(process_matches_agent(&AgentId::WorkBuddy, "WorkBuddy.exe", ""));
+        assert!(!process_matches_agent(&AgentId::WorkBuddy, "node.exe", "vite"));
 
         assert!(process_matches_agent(
-            AgentId::Dsh,
+            &AgentId::Dsh,
             "cmd.exe",
             "cmd /c D:\\DSH\\resources\\runtime\\cli\\bin\\dsh.cmd --profile acp"
         ));
-        assert!(process_matches_agent(AgentId::Dsh, "dsh.exe", ""));
-        assert!(!process_matches_agent(AgentId::Dsh, "cmd.exe", "npm test"));
+        assert!(process_matches_agent(&AgentId::Dsh, "dsh.exe", ""));
+        assert!(!process_matches_agent(&AgentId::Dsh, "cmd.exe", "npm test"));
 
-        assert!(process_matches_agent(AgentId::Doubao, "Doubao.exe", ""));
+        assert!(process_matches_agent(&AgentId::Doubao, "Doubao.exe", ""));
         assert!(process_matches_agent(
-            AgentId::Doubao,
+            &AgentId::Doubao,
             "node.exe",
             "node D:/doubao-cli/node_modules/.bin/doubao.cmd acp serve"
         ));
-        assert!(!process_matches_agent(AgentId::Doubao, "node.exe", "vite"));
+        assert!(!process_matches_agent(&AgentId::Doubao, "node.exe", "vite"));
     }
 
     #[test]
     fn reset_note_covers_each_agent() {
-        assert!(reset_note(AgentId::OpenCode, "done").contains("退出 OpenCode"));
-        assert!(reset_note(AgentId::Doubao, "done").contains("退出豆包"));
-        assert!(reset_note(AgentId::Dsh, "done").contains("DEEPSEEK_API_KEY"));
-        assert!(reset_note(AgentId::WorkBuddy, "unsupported").contains("未代为退出"));
-        assert!(reset_note(AgentId::Doubao, "none").contains("未处于登录状态"));
-        assert!(reset_note(AgentId::OpenCode, "failed").contains("退出登录未完成"));
+        assert!(reset_note(&AgentId::OpenCode, "done").contains("退出 OpenCode"));
+        assert!(reset_note(&AgentId::Doubao, "done").contains("退出豆包"));
+        assert!(reset_note(&AgentId::Dsh, "done").contains("DEEPSEEK_API_KEY"));
+        assert!(reset_note(&AgentId::WorkBuddy, "unsupported").contains("未代为退出"));
+        assert!(reset_note(&AgentId::Doubao, "none").contains("未处于登录状态"));
+        assert!(reset_note(&AgentId::OpenCode, "failed").contains("退出登录未完成"));
     }
 }

@@ -201,7 +201,7 @@ async fn cmd_check(agent: String, json: bool) -> ExitCode {
             results.push(c);
             continue;
         }
-        let c = check_agent(*a, audit.clone(), None).await;
+        let c = check_agent(a.clone(), audit.clone(), None).await;
         if !json {
             for p in &c.probes {
                 eprintln!(
@@ -218,7 +218,7 @@ async fn cmd_check(agent: String, json: bool) -> ExitCode {
             ts: chrono::Utc::now().to_rfc3339(),
             check: c.clone(),
         };
-        let p = check_record_path(*a);
+        let p = check_record_path(a.clone());
         let _ = std::fs::create_dir_all(p.parent().unwrap());
         let _ = std::fs::write(&p, serde_json::to_string_pretty(&rec).unwrap_or_default());
         results.push(c);
@@ -262,7 +262,7 @@ async fn cmd_run(
     let ws = std::fs::canonicalize(&ws).unwrap_or(ws);
 
     // 硬门槛：必须已通过安全自检
-    match load_check_record(a) {
+    match load_check_record(a.clone()) {
         None => {
             eprintln!(
                 "拒绝派发：未找到 {} 的安全自检记录。请先运行 `coloop check --agent {}`。",
@@ -327,8 +327,9 @@ async fn cmd_run(
     // 受管设置目录（工作区外）：跟随项目，落在 `<仓库名>.worktrees/_managed`
     let managed = coloop_core::gitops::isolation_dir(Some(&ws), "_managed");
     let _ = std::fs::create_dir_all(&managed);
-    let env = setup_env(a, &managed);
+    let env = setup_env(&a, &managed);
     let model = model.or_else(|| a.default_model());
+    let agent_id = a.id().to_string();
 
     let outcome = run_session(RunRequest {
         agent: a,
@@ -359,7 +360,7 @@ async fn cmd_run(
     };
     let summary = SessionAuditSummary {
         session_id: outcome.session_id.clone(),
-        agent: a.id().to_string(),
+        agent: agent_id.clone(),
         started_at: outcome.started_at.clone(),
         ended_at: outcome.ended_at.clone(),
         stop_reason: outcome.stop_reason.clone(),
@@ -370,7 +371,7 @@ async fn cmd_run(
     if json {
         let out = serde_json::json!({
             "session_id": outcome.session_id,
-            "agent": a.id(),
+            "agent": agent_id,
             "stop_reason": outcome.stop_reason,
             "error": outcome.error,
             "updates": outcome.updates,

@@ -52,6 +52,23 @@ const resetId = ref("");
 const resetting = ref(false);
 
 const installed = computed(() => items.value.filter((x) => x.exists));
+const customAcpIds = ref([]);
+const showAll = ref(false);
+const visibleItems = computed(() =>
+  showAll.value
+    ? items.value
+    : items.value.filter((x) => x.managed !== false || x.exists || customAcpIds.value.includes(x.id))
+);
+const hiddenCount = computed(() => items.value.length - visibleItems.value.length);
+
+async function loadCustomIds() {
+  try {
+    const list = (await invoke("acp_catalog_list")) || [];
+    customAcpIds.value = list.filter((c) => c.source === "custom").map((c) => c.id);
+  } catch (_) {
+    customAcpIds.value = [];
+  }
+}
 const readyCount = computed(
   () => items.value.filter((x) => x.exists && x.check_state === "ok" && x.auth_state !== "missing").length
 );
@@ -242,6 +259,7 @@ watch(
       editingId.value = "";
       resetId.value = "";
       step.value = 1;
+      loadCustomIds();
       load().then(() => {
         step.value = preferStep();
       });
@@ -339,7 +357,7 @@ watch(
           <p class="lead">
             CoLoop 通过 ACP 调用本机已安装并登录的 CLI；未检测到时可手动指定可执行文件。
           </p>
-          <div v-for="s in items" :key="s.id" class="row-card" :class="{ missing: !s.exists }">
+          <div v-for="s in visibleItems" :key="s.id" class="row-card" :class="{ missing: !s.exists }">
             <div class="row-main">
               <span class="glyph" aria-hidden="true"><AgentLogo :agent="s.id" :size="22" /></span>
               <div class="row-text grow">
@@ -410,6 +428,12 @@ watch(
               </div>
             </div>
           </div>
+          <div v-if="hiddenCount" class="step-more">
+            <button class="chip-btn" :class="{ on: showAll }" @click="showAll = !showAll">
+              <span class="material-symbols-rounded" aria-hidden="true">{{ showAll ? "expand_less" : "expand_more" }}</span>
+              {{ showAll ? `收起未安装的 ${hiddenCount} 个通用 ACP` : `显示其余 ${hiddenCount} 个通用 ACP` }}
+            </button>
+          </div>
         </section>
 
         <!-- 第 2 步：登录与连接 -->
@@ -417,7 +441,7 @@ watch(
           <p class="lead">
             确认 CLI 已登录或已配置所需密钥；登录命令可复制到终端执行，完成后刷新状态。
           </p>
-          <div v-for="s in items.filter((x) => x.exists)" :key="s.id" class="row-card">
+          <div v-for="s in visibleItems.filter((x) => x.exists)" :key="s.id" class="row-card">
             <div class="row-main">
               <span class="glyph" aria-hidden="true"><AgentLogo :agent="s.id" :size="22" /></span>
               <div class="row-text grow">
@@ -451,7 +475,7 @@ watch(
             <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
             <span>{{ readyCount }} 个 Agent 已通过自检，可开始派发任务</span>
           </div>
-          <div v-for="s in installed" :key="s.id" class="row-card">
+          <div v-for="s in visibleItems.filter((x) => x.exists)" :key="s.id" class="row-card">
             <div class="row-main">
               <span class="glyph" aria-hidden="true"><AgentLogo :agent="s.id" :size="22" /></span>
               <div class="row-text grow">
@@ -901,6 +925,12 @@ watch(
   .st-line {
     display: none;
   }
+}
+
+.step-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
 }
 
 @media (prefers-reduced-motion: reduce) {

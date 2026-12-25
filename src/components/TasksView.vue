@@ -904,6 +904,11 @@ const selWorkRows = computed(() => {
   return rows;
 });
 
+/* 任务表单只列受管与已安装的通用 ACP，避免 17 个未安装目录条目撑长弹窗 */
+const selectableAgents = computed(() =>
+  agents.value.filter((a) => a.managed !== false || a.exists)
+);
+
 const editingCanSave = computed(
   () =>
     editing.value &&
@@ -2862,7 +2867,7 @@ onUnmounted(() => {
                 <div slot="supporting-text" class="fl-body">
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickAgent(agents.find((a) => a.id === $event.target.value))">
-                    <label v-for="a in agents" :key="a.id" class="agent-radio"
+                    <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
                       :class="{ on: editing.agent === a.id, off: !(a.exists && a.ok === true) }"
                       :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
                       <m3e-radio :value="a.id" :checked="editing.agent === a.id"
@@ -3124,7 +3129,7 @@ onUnmounted(() => {
                 <div slot="supporting-text" class="fl-body">
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickResumeAgent(agents.find((a) => a.id === $event.target.value))">
-                    <label v-for="a in agents" :key="a.id" class="agent-radio"
+                    <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
                       :class="{ on: resumeForm.agent === a.id, off: !(a.exists && a.ok === true) }"
                       :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
                       <m3e-radio :value="a.id" :checked="resumeForm.agent === a.id"
@@ -3257,7 +3262,7 @@ onUnmounted(() => {
                 <div slot="supporting-text" class="fl-body">
                   <m3e-radio-group class="agent-radios" aria-label="执行 Agent"
                     @change="pickRedispatchAgent(agents.find((a) => a.id === $event.target.value))">
-                    <label v-for="a in agents" :key="a.id" class="agent-radio"
+                    <label v-for="a in selectableAgents" :key="a.id" class="agent-radio"
                       :class="{ on: redispatchForm.agent === a.id, off: !(a.exists && a.ok === true) }"
                       :title="a.ok === true ? '' : a.expired ? '自检已过期，请到 Agent 页重新自检' : '未通过自检'">
                       <m3e-radio :value="a.id" :checked="redispatchForm.agent === a.id"
