@@ -19,6 +19,7 @@ use crate::policy::{
     dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
     Policy,
 };
+use crate::reply::ReplyTracker;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
@@ -389,6 +390,7 @@ pub struct RunRequest {
 pub struct RunOutcome {
     pub session_id: String,
     pub stop_reason: String,
+    /// 最新一轮助手回答文本（不拼接此前轮次，不含回放与重复下发）
     pub assistant_text: String,
     pub perms: Vec<PermRecord>,
     pub updates: usize,
@@ -402,7 +404,7 @@ struct State {
     policy: Policy,
     mode: PermissionMode,
     session_id: String,
-    assistant_text: String,
+    reply: ReplyTracker,
     perms: Vec<PermRecord>,
     updates: usize,
     stop_reason: String,
@@ -617,7 +619,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         policy: req.policy.clone(),
         mode: req.mode,
         session_id: String::new(),
-        assistant_text: String::new(),
+        reply: ReplyTracker::new(),
         perms: vec![],
         updates: 0,
         stop_reason: String::new(),
@@ -678,15 +680,21 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                     match upd {
                         SessionUpdate::AgentMessageChunk(chunk) => {
                             if let ContentBlock::Text(t) = &chunk.content {
-                                s.assistant_text.push_str(&t.text);
+                                s.reply.push(&t.text);
                             }
                         }
                         SessionUpdate::ToolCall(tc) => {
+                            // 新的工具调用意味着上一段文字已经说完，下一段文字属于新一轮回答
+                            s.reply.finish_round();
                             if !quiet {
                                 let title = tc.title.replace('\n', " ");
                                 let title: String = title.chars().take(80).collect();
                                 eprintln!("[tool] {} {:?}", title, tc.kind);
                             }
+                        }
+                        SessionUpdate::UserMessageChunk(_) => {
+                            // 新的用户消息（含插话 / 续聊）开启新的一轮回答
+                            s.reply.finish_round();
                         }
                         _ => {}
                     }
@@ -743,7 +751,9 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 match route_request_method(&rq.method) {
                     RequestRoute::Elicitation => {
                         let (sid, ag, mode, audit, on_event, elicit_handler) = {
-                            let s = st_perm.lock().unwrap();
+                            let mut s = st_perm.lock().unwrap();
+                            // 结构化提问会暂停等待用户回答：回答之后输出的是新的一轮回复
+                            s.reply.finish_round();
                             (
                                 s.session_id.clone(),
                                 s.agent_id.clone(),
@@ -1010,6 +1020,11 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 }
             }
 
+            {
+                let mut s = state_conn.lock().unwrap();
+                // 新的 prompt 开启新的一轮回答：即使上一轮留下了内容，也会被新回答替换
+                s.reply.finish_round();
+            }
             let resp = cx
                 .send_request(PromptRequest::new(
                     sess.session_id.clone(),
@@ -1081,7 +1096,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
         RunOutcome {
             session_id: s.session_id.clone(),
             stop_reason: s.stop_reason.clone(),
-            assistant_text: s.assistant_text.clone(),
+            assistant_text: s.reply.latest().to_string(),
             perms: s.perms.clone(),
             updates: s.updates,
             started_at,

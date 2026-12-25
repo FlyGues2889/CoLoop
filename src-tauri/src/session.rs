@@ -17,6 +17,7 @@ use coloop_core::policy::{
     dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
     Policy,
 };
+use coloop_core::reply::ReplyTracker;
 use coloop_core::runner::{
     apply_client_capabilities, handle_elicitation_request, route_request_method, AskAnswer,
     AskPrompt, ElicitationHandler, EventHandler, PermRecord, PermissionMode, RequestRoute,
@@ -452,7 +453,10 @@ struct State {
     policy: Policy,
     mode: PermissionMode,
     session_id: String,
-    assistant_text: String,
+    /// 最新一轮助手回答（不拼接历史轮次、回放消息与重复下发）
+    reply: ReplyTracker,
+    /// 正在 `session/load` 回放历史会话：回放期间的通知不进入回复、审计与实时事件
+    replaying: bool,
     perms: Vec<PermRecord>,
     updates: usize,
     stop_reason: String,
@@ -670,10 +674,8 @@ pub async fn run_session_ext(
         acc_updates += res.outcome.updates;
         acc_perms.extend(res.outcome.perms.clone());
         if !res.outcome.assistant_text.is_empty() {
-            if !acc_text.is_empty() && !acc_text.ends_with('\n') {
-                acc_text.push_str("\n\n");
-            }
-            acc_text.push_str(&res.outcome.assistant_text);
+            // 重连 / 续聊后的新回答直接替换旧内容，不按轮次拼接或追加
+            acc_text = res.outcome.assistant_text.clone();
         }
         if !res.outcome.session_id.trim().is_empty() {
             acc_session = res.outcome.session_id.clone();
@@ -824,7 +826,8 @@ async fn run_once(
         policy: req.policy.clone(),
         mode: req.mode,
         session_id: String::new(),
-        assistant_text: String::new(),
+        reply: ReplyTracker::new(),
+        replaying: false,
         perms: vec![],
         updates: 0,
         stop_reason: String::new(),
@@ -885,28 +888,39 @@ async fn run_once(
         .on_receive_notification(
             async move |n: SessionNotification, _cx| {
                 conn_notif.touch();
-                let (sid, ag, kind, payload, audit, handler) = {
+                let (sid, ag, kind, payload, audit, handler, replayed) = {
                     let mut s = st_notif.lock().unwrap();
-                    s.updates += 1;
                     s.last_activity = std::time::Instant::now();
+                    let replayed = s.replaying;
+                    if !replayed {
+                        s.updates += 1;
+                    }
                     let upd = &n.update;
                     if s.session_id.is_empty() {
                         s.session_id = n.session_id.0.to_string();
                     }
-                    match upd {
-                        SessionUpdate::AgentMessageChunk(chunk) => {
-                            if let ContentBlock::Text(t) = &chunk.content {
-                                s.assistant_text.push_str(&t.text);
+                    if !replayed {
+                        match upd {
+                            SessionUpdate::AgentMessageChunk(chunk) => {
+                                if let ContentBlock::Text(t) = &chunk.content {
+                                    s.reply.push(&t.text);
+                                }
                             }
-                        }
-                        SessionUpdate::ToolCall(tc) => {
-                            if !quiet {
-                                let title = tc.title.replace('\n', " ");
-                                let title: String = title.chars().take(80).collect();
-                                eprintln!("[tool] {} {:?}", title, tc.kind);
+                            SessionUpdate::ToolCall(tc) => {
+                                // 新的工具调用意味着上一段文字已经说完，下一段文字属于新一轮回答
+                                s.reply.finish_round();
+                                if !quiet {
+                                    let title = tc.title.replace('\n', " ");
+                                    let title: String = title.chars().take(80).collect();
+                                    eprintln!("[tool] {} {:?}", title, tc.kind);
+                                }
                             }
+                            SessionUpdate::UserMessageChunk(_) => {
+                                // 新的用户消息（含插话 / 续聊）开启新的一轮回答
+                                s.reply.finish_round();
+                            }
+                            _ => {}
                         }
-                        _ => {}
                     }
                     let kind = match upd {
                         SessionUpdate::ToolCall(_) => "tool_call",
@@ -925,9 +939,14 @@ async fn run_once(
                         payload,
                         s.audit.clone(),
                         s.on_event.clone(),
+                        replayed,
                     )
                 };
                 conn_notif.set_session(&sid);
+                if replayed {
+                    // session/load 回放的历史消息：不落审计、不推实时事件，也不计入回复
+                    return Ok(());
+                }
                 if let Some(a) = &audit {
                     a.record_event(&sid, &ag, kind, &payload);
                 }
@@ -964,7 +983,9 @@ async fn run_once(
                 match route_request_method(&rq.method) {
                     RequestRoute::Elicitation => {
                         let (sid, ag, mode, audit, on_event, elicit_handler) = {
-                            let s = st_perm.lock().unwrap();
+                            let mut s = st_perm.lock().unwrap();
+                            // 结构化提问会暂停等待用户回答：回答之后输出的是新的一轮回复
+                            s.reply.finish_round();
                             (
                                 s.session_id.clone(),
                                 s.agent_id.clone(),
@@ -1234,8 +1255,11 @@ async fn run_once(
                     }
                     r
                 };
-                match cx.send_request(load()).block_task().await {
-                    Ok(_) => {}
+                // `session/load` 期间 Agent 会回放历史会话（旧消息、旧工具调用等通知）：
+                // 回放内容不属于本轮新事件，不进入回复、审计与实时事件。
+                state_conn.lock().unwrap().replaying = true;
+                let loaded = match cx.send_request(load()).block_task().await {
+                    Ok(_) => Ok(()),
                     Err(e) if !mcp_servers.is_empty() => {
                         // 部分 Agent 的 session/load 不接受 MCP 列表：去掉后重试，保证继续会话可用
                         if !quiet {
@@ -1246,20 +1270,20 @@ async fn run_once(
                             ws_conn.clone(),
                         );
                         r = r.mcp_servers(Vec::new());
-                        match cx.send_request(r).block_task().await {
-                            Ok(_) => {}
-                            Err(e2) => {
-                                state_conn.lock().unwrap().fatal =
-                                    Some(format!("{agent_label} 载入历史会话失败：{e2:?}"));
-                                return Ok(());
-                            }
-                        }
+                        cx.send_request(r).block_task().await.map(|_| ())
                     }
-                    Err(e) => {
-                        state_conn.lock().unwrap().fatal =
-                            Some(format!("{agent_label} 载入历史会话失败：{e:?}"));
-                        return Ok(());
-                    }
+                    Err(e) => Err(e),
+                };
+                {
+                    let mut s = state_conn.lock().unwrap();
+                    s.replaying = false;
+                    // 丢弃回放期间可能残留的内容，保证只保留本轮新回答
+                    s.reply.reset();
+                }
+                if let Err(e) = loaded {
+                    state_conn.lock().unwrap().fatal =
+                        Some(format!("{agent_label} 载入历史会话失败：{e:?}"));
+                    return Ok(());
                 }
                 SessionId::new(prev.clone())
             } else {
@@ -1386,6 +1410,11 @@ async fn run_once(
 
             let mut current_prompt = prompt.clone();
             let stop_reason = loop {
+                {
+                    let mut s = state_conn.lock().unwrap();
+                    // 新的 prompt 开启新的一轮回答：即使上一轮留下了文字，也会被本轮的新回答替换
+                    s.reply.finish_round();
+                }
                 let resp = cx
                     .send_request(PromptRequest::new(
                         session_id.clone(),
@@ -1411,9 +1440,8 @@ async fn run_once(
                     .collect();
                 {
                     let mut s = state_conn.lock().unwrap();
-                    if !s.assistant_text.is_empty() && !s.assistant_text.ends_with('\n') {
-                        s.assistant_text.push_str("\n\n");
-                    }
+                    // 插话即新的一轮对话：之前的文字不与新回答拼接
+                    s.reply.finish_round();
                     let audit = s.audit.clone();
                     let handler = s.on_event.clone();
                     let agent_id = s.agent_id.clone();
@@ -1565,7 +1593,7 @@ async fn run_once(
         RunOutcome {
             session_id: s.session_id.clone(),
             stop_reason: s.stop_reason.clone(),
-            assistant_text: s.assistant_text.clone(),
+            assistant_text: s.reply.latest().to_string(),
             perms: s.perms.clone(),
             updates: s.updates,
             started_at,
@@ -1688,6 +1716,85 @@ mod tests {
         // 多余的 end 调用不应下溢
         h.end_wait_input();
         assert_eq!(h.snapshot().waiting_input, 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn reply_collector_keeps_only_latest_round_and_skips_replay() {
+        use coloop_core::agent::AgentId;
+        use coloop_core::policy::Policy;
+        use coloop_core::runner::{AskAnswer, AskHandler, PermissionMode, RunRequest};
+
+        let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("crates")
+            .join("coloop-core")
+            .join("tests")
+            .join("fixtures")
+            .join("mock_reply_rounds.py");
+        assert!(fixture.is_file(), "缺少 mock fixture: {}", fixture.display());
+        let root = std::env::temp_dir().join(format!("coloop-reply-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        // 让 run_session_ext 拉起本地 Python mock Agent（本模块只有这一个测试会拉起 Agent）
+        unsafe {
+            std::env::set_var("COLOOP_OPENCODE_BIN", "python");
+            std::env::set_var("COLOOP_OPENCODE_ARGS", fixture.to_string_lossy().to_string());
+        }
+
+        let ask: AskHandler = Arc::new(|_p| Box::pin(async { AskAnswer::allow_once() }));
+        let make_req = |mode: &str| RunRequest {
+            agent: AgentId::OpenCode,
+            workspace: workspace.clone(),
+            prompt: "请处理".to_string(),
+            policy: Policy::builtin(),
+            mode: PermissionMode::Interactive { timeout_secs: 20 },
+            timeout_secs: 30,
+            model: None,
+            thought: None,
+            env: vec![
+                ("MOCK_REPLY_MODE".to_string(), mode.to_string()),
+                (
+                    "MOCK_REPLY_LOG".to_string(),
+                    root.join(format!("log-{mode}.json"))
+                        .to_string_lossy()
+                        .to_string(),
+                ),
+            ],
+            audit: None,
+            quiet: true,
+            ask_handler: Some(ask.clone()),
+            elicitation_handler: None,
+            on_event: None,
+            sector_scopes: vec![],
+            mcp_servers: vec![],
+        };
+
+        // 1) 多轮过程 + 权限审批 + 流式结束后整段重复下发：只保留最终一轮回答
+        let rounds = run_session_ext(make_req("rounds"), None, None, None, None).await;
+        assert!(rounds.error.is_none(), "rounds 出错: {:?}", rounds.error);
+        assert_eq!(rounds.session_id, "mock-reply-session-1");
+        assert_eq!(rounds.perms.len(), 1, "权限请求应正常走审批流程");
+        assert_eq!(rounds.assistant_text, "测试通过，已修复。");
+
+        // 2) session/load 回放历史：回放内容不进入回复，只保留本轮新回答
+        let resume = run_session_ext(
+            make_req("resume"),
+            Some("mock-reply-session-1".to_string()),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert!(resume.error.is_none(), "resume 出错: {:?}", resume.error);
+        assert_eq!(resume.assistant_text, "新的回答。");
+
+        unsafe {
+            std::env::remove_var("COLOOP_OPENCODE_BIN");
+            std::env::remove_var("COLOOP_OPENCODE_ARGS");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

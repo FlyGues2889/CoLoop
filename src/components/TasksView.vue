@@ -737,6 +737,9 @@ const selReplyEntries = computed(() => {
   return entries.reverse();
 });
 const selLatestReply = computed(() => selReplyEntries.value[0]?.text || "");
+/* 回复卡片只展示最新一轮回答：本轮结果优先，没有本轮结果时取最后一条历史回复 */
+const selFinalReply = computed(() => selOutcomeReply.value || selLatestReply.value);
+const selOutcomeError = computed(() => String(selResult.value?.outcome?.error || ""));
 const replyHistoryEntry = computed(
   () => selReplyEntries.value[replyHistoryTab.value] || selReplyEntries.value[0] || null
 );
@@ -900,33 +903,10 @@ const editPrimaryAction = computed(() => {
   return { label: "派发", icon: "send" };
 });
 
-function stopLabel(s) {
-  if (!s) return "结束";
-  if (s.startsWith("EndTurn")) return "已完成";
-  if (s.startsWith("Cancelled")) return "已取消";
-  if (s.startsWith("MaxTokens")) return "超出 Token";
-  return s;
-}
-
-function stopMeta(outcome) {
-  const label = stopLabel(outcome.stop_reason);
-  if (outcome.stop_reason?.startsWith("EndTurn")) return { cls: "ok", icon: "task_alt", label };
-  if (outcome.error) return { cls: "bad", icon: "error", label };
-  if (outcome.stop_reason?.startsWith("Cancelled")) return { cls: "warn", icon: "cancel", label };
-  if (outcome.stop_reason?.startsWith("MaxTokens")) return { cls: "warn", icon: "data_usage", label };
-  return { cls: "warn", icon: "flag", label };
-}
-
 function sectorApprovalMeta(t) {
   if (t.sector_approved) return { cls: "ok", icon: "check_circle", label: "已审批" };
   if (t.proposal) return { cls: "warn", icon: "pending_actions", label: "待审批" };
   return { cls: "neutral", icon: "radio_button_unchecked", label: "未评估" };
-}
-
-function decisionMeta(decision) {
-  return decision === "allow"
-    ? { cls: "ok", icon: "check_circle", label: "已允许" }
-    : { cls: "bad", icon: "block", label: "已拒绝" };
 }
 
 /* 扫描结果落到页面：后台静默扫描回来后直接替换，不打断当前操作 */
@@ -3729,51 +3709,24 @@ onUnmounted(() => {
                       重新派发
                     </m3e-button>
                   </div>
-                  <!-- 回复：默认只展示最后一轮，全部消息从「更多」按 Tab 查看 -->
+                  <!-- 回复卡片：只展示最新一轮回答，不展示权限审批 / 工具调用等过程信息 -->
                   <m3e-list variant="segmented">
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">forum</span>
                       回复
-                      <m3e-icon-button v-if="selLatestReply" slot="trailing" variant="standard" size="extra-small"
-                        aria-label="复制" @click="copyReplyText(selLatestReply)">
+                      <m3e-icon-button v-if="selFinalReply" slot="trailing" variant="standard" size="extra-small"
+                        aria-label="复制" @click="copyReplyText(selFinalReply)">
                         <span class="material-symbols-rounded" aria-hidden="true">content_copy</span>
                       </m3e-icon-button>
                       <div slot="supporting-text" class="tab-block">
-                        <template v-if="selResult">
-                          <div class="row">
-                            <StatusChip plain class="status-pill" :tone="stopMeta(selResult.outcome).cls"
-                              :icon="stopMeta(selResult.outcome).icon" :title="stopMeta(selResult.outcome).label"
-                              :aria-label="stopMeta(selResult.outcome).label" />
-                            <span class="mono tiny sid">{{ selResult.outcome.session_id }}</span>
-                            <span class="grow"></span>
-                            <span class="tiny">{{ selResult.outcome.perms?.length || 0 }} 次权限请求</span>
-                          </div>
-                          <p v-if="selResult.outcome.error" class="err" style="margin: 0">
-                            {{ selResult.outcome.error }}
-                          </p>
-                          <MarkdownView v-if="selOutcomeReply || selLatestReply" class="answer big"
-                            :source="selOutcomeReply || selLatestReply" />
-                          <p v-else-if="!selResult.outcome.error" class="quiet">无文字回复</p>
-                          <div v-if="selResult.outcome.perms?.length" class="verdicts">
-                            <div v-for="(p, i) in selResult.outcome.perms" :key="i" class="verdict">
-                              <StatusChip plain class="status-pill" :tone="decisionMeta(p.decision).cls"
-                                :icon="decisionMeta(p.decision).icon" :title="decisionMeta(p.decision).label"
-                                :aria-label="decisionMeta(p.decision).label" />
-                              <span class="vtext">
-                                {{ p.tool || p.kind }}
-                                <span class="muted">{{ p.title || p.command || "" }}</span>
-                              </span>
-                              <span class="tiny vreason">{{ p.reason }}</span>
-                            </div>
-                          </div>
-                        </template>
-                        <template v-else>
-                          <MarkdownView v-if="selLatestReply" class="answer big" :source="selLatestReply" />
-                          <p v-else class="quiet">
-                            {{ sel.status === "running" ? "执行中" : "暂无回复" }}
-                          </p>
-                        </template>
-                        <p v-if="sel.last_error && !(selResult && selResult.outcome.error)" class="err"
+                        <p v-if="selOutcomeError" class="err" style="margin: 0">
+                          {{ selOutcomeError }}
+                        </p>
+                        <MarkdownView v-if="selFinalReply" class="answer big" :source="selFinalReply" />
+                        <p v-else-if="selResult && !selOutcomeError" class="quiet">无文字回复</p>
+                        <p v-else-if="!selResult && sel.status === 'running'" class="quiet">执行中</p>
+                        <p v-else-if="!selResult" class="quiet">暂无回复</p>
+                        <p v-if="sel.last_error && !selOutcomeError" class="err"
                           style="margin: 0">{{ sel.last_error }}</p>
                       </div>
                     </m3e-list-item>
@@ -4492,13 +4445,6 @@ onUnmounted(() => {
   }
 }
 
-.sid {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
 /* 回复区分轮分割线 */
 .reply-divider {
   margin: 4px 0;
@@ -4513,31 +4459,6 @@ onUnmounted(() => {
   max-height: 260px;
   overflow-y: auto;
   user-select: text;
-}
-
-.verdicts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.verdict {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-
-.vtext {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.vreason {
-  flex: none;
 }
 
 .acc-check {
