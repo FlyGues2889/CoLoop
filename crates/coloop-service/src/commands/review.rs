@@ -192,7 +192,6 @@ fn slice_diff_file(diff: &str, path: &str) -> String {
 
 /// 评审 diff：`scope` 为 `turn`（本回合，可选回合号）/ `all`（全部改动）/ `worktree`（工作区）；
 /// 传 `path` 时只返回该文件的 diff 与文件条目。
-#[tauri::command]
 pub(crate) async fn task_review_diff(
     root: String,
     id: String,
@@ -283,7 +282,6 @@ pub(crate) async fn task_review_diff(
 }
 
 /// 只读列目录：返回 `{ path, entries: [{ name, kind, size }], truncated }`。
-#[tauri::command]
 pub(crate) async fn task_review_tree(
     root: String,
     id: String,
@@ -336,7 +334,6 @@ pub(crate) async fn task_review_tree(
 }
 
 /// 读取单文件内容（≤512KB，二进制只回大小与标记）。
-#[tauri::command]
 pub(crate) async fn task_review_file(
     root: String,
     id: String,
@@ -372,9 +369,8 @@ pub(crate) async fn task_review_file(
 // ---------------- 内嵌终端 ----------------
 
 /// 打开（或复用）任务 worktree 内的交互式终端。
-#[tauri::command]
 pub(crate) async fn task_terminal_open(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
     cols: Option<u16>,
@@ -432,7 +428,7 @@ pub(crate) async fn task_terminal_open(
     let seq_no = TERM_COUNTER.fetch_add(1, Ordering::Relaxed);
     let terminal_id = format!("term-{}-{seq_no}", &id[..id.len().min(8)]);
     let terminal_id_emit = terminal_id.clone();
-    let app_emit = app.clone();
+    let app_emit = host.clone();
 
     let sess = Arc::new(Mutex::new(TerminalSession {
         root: root.clone(),
@@ -509,7 +505,6 @@ pub(crate) async fn task_terminal_open(
 }
 
 /// 向终端写入数据（base64 编码的字节）。
-#[tauri::command]
 pub(crate) async fn task_terminal_write(
     terminal_id: String,
     data: String,
@@ -535,7 +530,6 @@ pub(crate) async fn task_terminal_write(
 }
 
 /// 调整终端窗口尺寸。
-#[tauri::command]
 pub(crate) async fn task_terminal_resize(
     terminal_id: String,
     cols: u16,
@@ -563,7 +557,6 @@ pub(crate) async fn task_terminal_resize(
 }
 
 /// 关闭终端会话并清理子进程。
-#[tauri::command]
 pub(crate) async fn task_terminal_close(
     terminal_id: String,
 ) -> Result<(), String> {
@@ -581,7 +574,6 @@ pub(crate) async fn task_terminal_close(
 }
 
 /// 回到审查页签时恢复已有的终端会话（含 200KB 环形缓冲回放）。
-#[tauri::command]
 pub(crate) async fn task_terminal_attach(
     root: String,
     id: String,
@@ -725,7 +717,6 @@ fn default_pr_body(root: &Path, t: &Task, branch: &str) -> String {
 }
 
 /// 准备创建 PR：分支 / 基准 / 远端 / 平台 / 领先提交数 / gh 可用性 / 创建页链接与默认文案。
-#[tauri::command]
 pub(crate) async fn task_pr_prepare(
     root: String,
     id: String,
@@ -772,7 +763,6 @@ pub(crate) async fn task_pr_prepare(
 }
 
 /// 推送分支并返回打开 PR 创建页的链接（浏览器由前端 `openUrl` 打开）。
-#[tauri::command]
 pub(crate) async fn task_pr_push_open(
     root: String,
     id: String,
@@ -800,7 +790,6 @@ pub(crate) async fn task_pr_push_open(
 }
 
 /// 用本机 `gh` 直接创建 PR（body 走 stdin，60 秒超时）。
-#[tauri::command]
 pub(crate) async fn task_pr_create_gh(
     root: String,
     id: String,

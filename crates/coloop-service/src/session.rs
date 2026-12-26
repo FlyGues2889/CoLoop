@@ -1766,7 +1766,6 @@ mod tests {
 
         let fixture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
-            .join("crates")
             .join("coloop-core")
             .join("tests")
             .join("fixtures")

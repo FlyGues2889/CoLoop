@@ -1,18 +1,52 @@
 # 本地服务与远程接入（前端桥部分）
 
 > 对应方案 `docs/plan-t3-code-4-7.md` 项 5（5A 服务化内核 / 5B 本地 WebSocket JSON-RPC / 5C 远程配对）。
-> 后端拆分、路由注册表、监听配置、设备令牌存储等由 Rust 侧并行落地，本文只记录前端桥、浏览器配对页与对应契约；后端细节以后续补充为准。
+> 5A 服务内核、5B 传输层与前端桥已落地；本文记录前端桥、后端壳接入与浏览器配对页；5C 远程接入设置命令与界面待后续补齐。
 
 ## 1. 架构
 
 前端不再直连 Tauri 原生命令：业务 RPC 与事件统一走本地服务的 WebSocket（`/v1/rpc`），壳命令（文件对话框、窗口显隐、服务信息）仍由 Tauri 壳直接提供。
 
 ```
-Tauri 壳内：  WebView ── service_info（壳命令）── 取 { port, token }
+Tauri 壳内：  WebView ── service_info（壳命令）── 取 { port, token, serviceId }
              WebView ── WS /v1/rpc ── 本地服务（业务 RPC + 事件）
 浏览器：      SPA ── 同源 WS /v1/rpc ── 本地服务（设备令牌鉴权）
              未配对：/v1/pair 配对页换令牌
 ```
+
+### 1.1 后端 5A 架构（服务化内核）
+
+业务模块与命令全部在 `crates/coloop-service`，`src-tauri` 退化为纯壳。
+
+**模块搬迁清单**（`src-tauri/src/` → `crates/coloop-service/src/`，命令逻辑逐字保留，只替换状态访问与事件发送方式）：
+
+| 服务侧模块 | 原壳侧内容 |
+|---|---|
+| `session.rs` | 会话编排、取消令牌、应答收集、轮次快照 |
+| `gate.rs` | 权限 / 范围 / 提问挂起表与批量放行标记 |
+| `gitmaint.rs` | 项目重型维护（恢复孤立任务、清理 worktree、写快照） |
+| `taskmeta.rs` | 任务分类、标题摘要、归档、起止时间、门禁结果等元数据 |
+| `contract_verify.rs` | 契约放行校验 |
+| `commands/*` | 全部业务命令（agents / audit / projects / tasks / gates / orchestrator / branches / knowledge / settings / turns / review） |
+| `host.rs` | Host 抽象、守卫、派发、scope / delegate 控制通道、通知辅助 |
+| `routes.rs` / `routes_table.rs` | 路由注册表与生成产物 |
+| `rpc_contract.rs` | 契约生成（改读 ROUTES） |
+
+**Host 抽象**：`Host`（内部 `Arc` 包裹、可 `Clone`）持有 `AppState`（权限门 `gate`、运行表 `running`、连接表 `connections`、已维护项目 `maintained`、集成探测 `integrations`）、事件广播 sender、`service_id`、`data_dir`。`host.emit(name, payload)` 广播业务事件；`host.notify(op, kind, tag, title, body)` 广播名为 `notice` 的事件。命令签名从 `(app: AppHandle, state: State<AppState>, …)` 改为 `(host: &Host, …)`；`app.emit(...)` → `host.emit(...)`，**事件名与 payload 结构完全不变**。Host 实现传输层 `RpcHost`：`dispatch` 走路由表、`subscribe` 返回事件接收器、`local_only` 查路由表。
+
+**事件桥**：业务事件（`task-changed` / `task-event` / `permission-request` / `elicitation-request` / `scope-request` / `task-terminal-output` 等）由服务经 WS 推给前端；只有 `notice` 事件由壳自己消费——壳订阅 `ServerHandle.subscribe()`，按 `op` 映射回原 `taskbar.rs` 方法：
+
+- `confirm_add` / `confirm_remove` → `confirm_add` / `confirm_remove`（待确认角标）
+- `running_add` / `running_remove` → `running_add` / `running_remove`（进度条）
+- `toast` → `TaskbarCenter::notify`（弹 Toast、后台未读 / 闪烁），`kind`（`confirm` / `failed` / `done` / `info`）映射回原 `taskbar::NoticeKind`
+
+前景 / 去重 / 闪烁逻辑不动，仍在 `taskbar.rs` / `sysnotify.rs`（保留在壳内）。
+
+**路由注册表与契约**：`ROUTES: &[Route]` 由生成器 `scripts/gen_routes.py` 产出 `routes_table.rs`，每条含命令名、参数（名 + TS 类型）、返回类型、文档与 `local_only` 标记。`routes::dispatch(host, method, params)` 按名取参，**同时兼容 snake_case 与 camelCase 键**（前端传 camelCase）；缺参返回 `bad_request`（文案「缺少参数 `x`」），类型不匹配给可读错误，未知方法 `not_found`。契约生成读 `ROUTES` 渲染 `src/lib/rpcContract.generated.js`（`RPC_COMMANDS / RPC_COMMAND_LIST / RPC_SPECS` 结构不变）；`COLOOP_UPDATE_RPC_CONTRACT=1 cargo test rpc_contract` 用法不变，壳内保留一个薄测试复用 `coloop_service::rpc_contract::check_up_to_date()`。
+
+**壳启动时序**：`setup()` 中构建 `Host`（`data_dir` 取 `coloop_core::check::data_dir()`）→ 启动内置 MCP scope 控制通道、后台探测集成（结果经 `integrations-updated` 事件广播）→ `start_server(host, ServerConfig::new(data_dir, version, BindConfig::Loopback))` 阻塞到监听就绪，`ServerHandle` 存入 Tauri State → 订阅事件流 → 10 秒兜底显窗。默认优先端口 `45871`，被占用则用 `0` 由系统分配。前端 `service_info` 取 `{ port, token, protocol: 1, serviceId }` 后连 `ws://127.0.0.1:{port}/v1/rpc`。
+
+**壳保留命令**：`app_ready`（显隐居中）、`service_info`、`pick_cli_file`、`pick_project_folder`；关闭拦截复用 Host 的运行表与权限门：先 `deny_key("task:{id}", "应用正在关闭")` + `cancel`，结束内嵌终端，轮询等待运行表清空或超时（`CANCEL_GRACE_SECS + 5` 秒）后关窗。`main.rs` 的 `--scope-mcp` 分支与 `coloop_core::scope_mcp` 保持不变。
 
 ## 2. 前端桥模块（`src/lib/`）
 
@@ -88,5 +122,7 @@ node scripts/apply-service-bridge.mjs
 
 ## 6. 已知限制
 
-- 未与真实后端联调前，WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为待后端落地后冒烟验证。
-- 远程接入的监听配置、配对码生成、设备列表与撤销、`local_only` 方法远程拒绝等由后端落地后补齐前端界面。
+- 5C 远程接入：监听切换、配对码生成、设备列表与撤销、`local_only` 方法远程拒绝的后端能力已在 `ServerHandle` 预留（`pair_start / devices / revoke_device / reconfigure / remote_enabled`），但对应设置命令（`service_remote_get / service_remote_set / service_pair_start / service_devices / service_device_revoke`）与设置页界面不在本次范围；路由表已为这些管理命令预留 `local_only` 标记位置，新增命令时在路由表内置 `true` 即可被远程权限判断拦截。
+- 静态资源目前为运行时探测 dist 目录（环境变量 / 可执行文件同级 `dist`），尚未嵌入二进制；远程浏览器访问的静态资源分发后续随 5C 完善。
+- 未与真实后端联调前，WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为待联调冒烟验证。
+- 远程接入的监听配置、配对码生成、设备列表与撤销、`local_only` 方法远程拒绝等界面由后端落地后补齐前端。

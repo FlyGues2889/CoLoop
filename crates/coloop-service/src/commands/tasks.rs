@@ -5,7 +5,6 @@ use coloop_core::journal;
 use crate::commands::audit::check_running_connections;
 // ---------------- 任务 ----------------
 
-#[tauri::command]
 pub(crate) async fn tasks_list(root: String) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
     tokio::task::spawn_blocking(move || taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
@@ -13,9 +12,8 @@ pub(crate) async fn tasks_list(root: String) -> Result<Vec<serde_json::Value>, S
         .map_err(|e| format!("读取任务失败：{e}"))
 }
 
-#[tauri::command]
 pub(crate) async fn task_upsert(
-    app: AppHandle,
+    host: &Host,
     root: String,
     task: serde_json::Value,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -71,29 +69,25 @@ pub(crate) async fn task_upsert(
     .await
     .map_err(|e| format!("保存任务失败：{e}"))??;
     emit_task_changed(
-        &app,
+        host,
         &emit_root,
         if is_new { "task_created" } else { "task_updated" },
         saved_id.as_deref(),
     );
     if let Some(sid) = &saved_id {
-        if let Some(tb) = taskbar_center(&app) {
-            // 任务不再处于待审批（或被删除/改回草稿）时同步移除待确认角标
-            if let Some(t) = task::get_task(&emit_root, sid) {
-                if t.status != "awaiting_approval" {
-                    tb.confirm_remove(&app, sid);
-                }
-            } else {
-                tb.confirm_remove(&app, sid);
-            }
+        // 任务不再处于待审批（或被删除/改回草稿）时同步移除待确认角标
+        let still_pending = task::get_task(&emit_root, sid)
+            .map(|t| t.status == "awaiting_approval")
+            .unwrap_or(false);
+        if !still_pending {
+            host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(sid), "", "");
         }
     }
     Ok(list)
 }
 
-#[tauri::command]
 pub(crate) async fn task_delete(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<Vec<serde_json::Value>, String> {
@@ -110,16 +104,13 @@ pub(crate) async fn task_delete(
     })
     .await
     .map_err(|e| format!("删除任务失败：{e}"))??;
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_remove(&app, &delete_id);
-    }
-    emit_task_changed(&app, &emit_root, "task_deleted", Some(&delete_id));
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&delete_id), "", "");
+    emit_task_changed(host, &emit_root, "task_deleted", Some(&delete_id));
     Ok(list)
 }
 
-#[tauri::command]
 pub(crate) async fn task_archive(
-    app: AppHandle,
+    host: &Host,
     root: String,
     ids: Vec<String>,
     archived: bool,
@@ -136,14 +127,13 @@ pub(crate) async fn task_archive(
     })
     .await
     .map_err(|e| format!("归档任务失败：{e}"))??;
-    emit_task_changed(&app, &emit_root, "task_archived", None);
+    emit_task_changed(host, &emit_root, "task_archived", None);
     Ok(list)
 }
 
 /// 一键归档所有已结束的任务（已合并 / 已完成 / 已终止 / 执行失败）
-#[tauri::command]
 pub(crate) async fn task_archive_finished(
-    app: AppHandle,
+    host: &Host,
     root: String,
 ) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
@@ -176,22 +166,20 @@ pub(crate) async fn task_archive_finished(
         .await
         .map_err(|e| format!("归档任务失败：{e}"))??;
     if changed {
-        emit_task_changed(&app, &emit_root, "task_archived", None);
+        emit_task_changed(host, &emit_root, "task_archived", None);
     }
     Ok(tasks)
 }
 
 /// 批量清理任务：只允许删除已归档且未在执行中的任务
-#[tauri::command]
 pub(crate) async fn task_delete_many(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     ids: Vec<String>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
     let emit_root = root_p.clone();
-    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let active: Vec<String> = host.running().lock().unwrap().keys().cloned().collect();
     let (list, removed_ids) =
         tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
             let mut list = task::load_tasks(&root_p);
@@ -222,12 +210,10 @@ pub(crate) async fn task_delete_many(
         })
         .await
         .map_err(|e| format!("清理任务失败：{e}"))??;
-    if let Some(tb) = taskbar_center(&app) {
-        for id in &removed_ids {
-            tb.confirm_remove(&app, id);
-        }
+    for id in &removed_ids {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(id), "", "");
     }
-    emit_task_changed(&app, &emit_root, "task_deleted_many", None);
+    emit_task_changed(host, &emit_root, "task_deleted_many", None);
     Ok(list)
 }
 
@@ -235,11 +221,10 @@ pub(crate) async fn task_delete_many(
 /// 若该任务已有会话 id，把断开信息写入原会话事件流（活动页仍能检测到这次会话）。
 /// 本进程正在执行的任务不受影响。
 pub(crate) fn recover_orphans(
-    app: &AppHandle,
-    state: &AppState,
+    host: &Host,
     root_p: &Path,
 ) -> Vec<serde_json::Value> {
-    let active: Vec<String> = state.running.lock().unwrap().keys().cloned().collect();
+    let active: Vec<String> = host.running().lock().unwrap().keys().cloned().collect();
     let now = chrono::Utc::now().timestamp();
     let tasks = task::load_tasks(root_p);
     let store = AuditStore::open_default().ok();
@@ -314,7 +299,7 @@ pub(crate) fn recover_orphans(
             };
             store.record_event(sid, agent, "connection", &payload);
         }
-        let _ = app.emit(
+        host.emit(
             "task-event",
             serde_json::json!({
                 "taskId": t.id,
@@ -330,39 +315,31 @@ pub(crate) fn recover_orphans(
 
 /// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败；
 /// 同时做一次运行中任务的连接检测（刷新任务页即可在活动 / 对话里看到是否已重新连接）
-#[tauri::command]
 pub(crate) fn task_recover_orphans(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
 ) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
         return Ok(vec![]);
     }
-    let _ = check_running_connections(&app, state.inner(), true);
-    Ok(recover_orphans(&app, state.inner(), &root_p))
+    let _ = check_running_connections(host, &host.connections(), true);
+    Ok(recover_orphans(host, &root_p))
 }
 
 /// 取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理），
 /// 若任务不在本进程执行（孤立 running）则直接按已终止回收
-#[tauri::command]
 pub(crate) fn task_cancel(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<String, String> {
     let root_p = clean_dir(&root);
-    let token = state.running.lock().unwrap().get(&id).cloned();
+    let token = host.running().lock().unwrap().get(&id).cloned();
     if let Some(tok) = token {
         tok.cancel();
-        state
-            .gate
-            .lock()
-            .unwrap()
-            .deny_key(&format!("task:{id}"), "任务已取消");
-        emit_task_changed(&app, &root_p, "task_cancel_requested", Some(&id));
+        host.deny_key(&format!("task:{id}"), "任务已取消");
+        emit_task_changed(host, &root_p, "task_cancel_requested", Some(&id));
         return Ok("已请求取消".to_string());
     }
     let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -381,18 +358,15 @@ pub(crate) fn task_cancel(
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &cur);
         commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
     }
-    if let Some(tb) = taskbar_center(&app) {
-        tb.running_remove(&app, &id);
-        tb.confirm_remove(&app, &id);
-    }
-    emit_task_changed(&app, &root_p, "task_terminated", Some(&id));
+    host.notify(NoticeOp::RunningRemove, NoticeKind::Info, Some(&id), "", "");
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&id), "", "");
+    emit_task_changed(host, &root_p, "task_terminated", Some(&id));
     Ok("已终止孤立任务".to_string())
 }
 
 /// 任务执行中插话：补充指令立即注入当前会话（打断当前回合，在同一上下文里继续完成）
-#[tauri::command]
 pub(crate) fn task_interject(
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
     text: String,
@@ -405,7 +379,7 @@ pub(crate) fn task_interject(
     if text.chars().count() > 4000 {
         return Err("插话内容最多 4000 字".to_string());
     }
-    let token = state.running.lock().unwrap().get(&id).cloned();
+    let token = host.running().lock().unwrap().get(&id).cloned();
     let Some(tok) = token else {
         let t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
         if t.status == "running" {
@@ -416,4 +390,3 @@ pub(crate) fn task_interject(
     tok.interject(text);
     Ok("已发送插话".to_string())
 }
-

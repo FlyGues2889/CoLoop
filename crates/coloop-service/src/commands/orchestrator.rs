@@ -51,8 +51,7 @@ pub(crate) fn contract_check(root: &Path, t: &Task) -> Result<(), String> {
 /// `redispatch = true` 表示「带补充说明重新派发」：保留原任务书与上一次回复作为引用，开新会话。
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn task_dispatch_impl(
-    app: AppHandle,
-    state: &AppState,
+    host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
@@ -76,7 +75,7 @@ pub(crate) async fn task_dispatch_impl(
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let origin_status = t.status.clone();
     let origin_note = t.note.clone();
-    if !pre_reserved && state.running.lock().unwrap().contains_key(&id) {
+    if !pre_reserved && host.running().lock().unwrap().contains_key(&id) {
         return Err("任务正在执行中".to_string());
     }
     let original_agent = t.agent.clone();
@@ -311,23 +310,20 @@ pub(crate) async fn task_dispatch_impl(
     // 先占住执行槽位再落盘 running 状态：避免应用重启回收孤立任务时误伤刚派发的任务
     let cancel = session::CancelToken::with_scopes(scope_dirs.clone());
     let conn = session::ConnectionHandle::new();
-    state
-        .running
+    host.running()
         .lock()
         .unwrap()
         .insert(id.clone(), cancel.clone());
-    state
-        .connections
+    host.connections()
         .lock()
         .unwrap()
         .insert(id.clone(), conn.clone());
-    let _running_guard = RunningGuard {
-        running: state.running.clone(),
-        connections: state.connections.clone(),
-        taskbar: state.taskbar.clone(),
-        app: app.clone(),
-        id: id.clone(),
-    };
+    let _running_guard = RunningGuard::new(
+        host.clone(),
+        host.running(),
+        host.connections(),
+        id.clone(),
+    );
 
     let prev_error = t.last_error.clone();
     t.status = "running".to_string();
@@ -362,9 +358,9 @@ pub(crate) async fn task_dispatch_impl(
         m.archived_at = 0;
     })?;
     // 进入运行态：清掉待审批角标、点亮任务栏进度条并立即通知前端刷新
-    state.taskbar.confirm_remove(&app, &id);
-    state.taskbar.running_add(&app, &id);
-    emit_task_changed(&app, &root_p, "task_running", Some(&id));
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&id), "", "");
+    host.notify(NoticeOp::RunningAdd, NoticeKind::Info, Some(&id), "", "");
+    emit_task_changed(host, &root_p, "task_running", Some(&id));
 
     // 组装任务书
     let mut prompt = t.goal.trim().to_string();
@@ -505,7 +501,7 @@ pub(crate) async fn task_dispatch_impl(
         prompt.push_str(&scope_mcp::prompt_note(&scope_dirs));
     }
 
-    let gate = state.gate.clone();
+    let gate = host.gate();
     let key = format!("task:{}", id);
     let unattended = !inquiry && load_unattended(&root_p).iter().any(|x| x == &id);
     let dispatch_meta = taskmeta::get(&root_p, &id);
@@ -564,7 +560,7 @@ pub(crate) async fn task_dispatch_impl(
         },
     );
     let outcome = dispatch_to_agent(
-        app.clone(),
+        host.clone(),
         gate,
         key,
         unattended,
@@ -798,10 +794,10 @@ pub(crate) async fn task_dispatch_impl(
         }
         m.ended_at = ended_ts;
     });
-    state.taskbar.running_remove(&app, &id);
-    emit_task_changed(&app, &root_p, "task_finished", Some(&id));
+    host.notify(NoticeOp::RunningRemove, NoticeKind::Info, Some(&id), "", "");
+    emit_task_changed(host, &root_p, "task_finished", Some(&id));
     let saved_for_notify = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
-    notify_status(&app, &root_p, &saved_for_notify);
+    notify_status(host, &root_p, &saved_for_notify);
 
     // 里程碑 2：状态已落盘、通知已发出；后续副作用以 outbox 形式与 finalized 事件同事务入队
     let latest_after = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
@@ -969,7 +965,7 @@ pub(crate) async fn task_dispatch_impl(
         }
     }
     let saved = task::get_task(&root_p, &id).unwrap_or(saved);
-    emit_task_changed(&app, &root_p, "task_settled", Some(&id));
+    emit_task_changed(host, &root_p, "task_settled", Some(&id));
     // 板块大改：改动文件数 ≥ 5 或占板块文件数 30% 以上，旧约定标为待复核
     if !changed_files.is_empty() {
         let mut big: Vec<String> = vec![];
@@ -1008,9 +1004,9 @@ pub(crate) async fn task_dispatch_impl(
                 for c in &cascaded {
                     clear_unattended(&root_p, &c.id);
                 }
-                notify_cascaded(&app, &root_p, &cascaded);
+                notify_cascaded(host, &root_p, &cascaded);
                 if !cascaded.is_empty() {
-                    emit_task_changed(&app, &root_p, "task_cascade", Some(&id));
+                    emit_task_changed(host, &root_p, "task_cascade", Some(&id));
                 }
                 mark_job("cascade_refs", true, &format!("级联 {} 个引用任务", cascaded.len()));
             }
@@ -1043,24 +1039,20 @@ pub(crate) async fn task_dispatch_impl(
 }
 
 /// 派发任务（新会话），可带可选补充说明 `note`
-#[tauri::command]
 pub(crate) async fn task_dispatch(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
     note: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, note, false, false, None).await
+    task_dispatch_impl(host, root, id, ask_timeout, None, note, false, false, None).await
 }
 
 /// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明）
 /// 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。
-#[tauri::command]
 pub(crate) async fn task_resume(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
@@ -1068,8 +1060,7 @@ pub(crate) async fn task_resume(
     overrides: Option<TaskRunOverrides>,
 ) -> Result<serde_json::Value, String> {
     task_dispatch_impl(
-        app,
-        state.inner(),
+        host,
         root,
         id,
         ask_timeout,
@@ -1085,10 +1076,8 @@ pub(crate) async fn task_resume(
 /// 带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。
 /// 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。
 /// 同样支持覆盖 Agent 平台、模型与思考强度。
-#[tauri::command]
 pub(crate) async fn task_redispatch(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
@@ -1096,8 +1085,7 @@ pub(crate) async fn task_redispatch(
     overrides: Option<TaskRunOverrides>,
 ) -> Result<serde_json::Value, String> {
     task_dispatch_impl(
-        app,
-        state.inner(),
+        host,
         root,
         id,
         ask_timeout,
@@ -1111,16 +1099,15 @@ pub(crate) async fn task_redispatch(
 }
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
-#[tauri::command]
 pub(crate) async fn task_mark_complete(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let emit_root = root_p.clone();
     let tid = id.clone();
-    let app_bg = app.clone();
+    let host_bg = host.clone();
     let enriched =
         tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
             let cur = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -1141,17 +1128,15 @@ pub(crate) async fn task_mark_complete(
             let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
             commands::review::kill_task(&root_p.to_string_lossy().to_string(), &saved.id);
             if !cascaded.is_empty() {
-                notify_cascaded(&app_bg, &root_p, &cascaded);
+                notify_cascaded(&host_bg, &root_p, &cascaded);
             }
             let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
             Ok(taskmeta::enrich_task(&root_p, &saved))
         })
         .await
         .map_err(|e| format!("标记完成失败：{e}"))??;
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_remove(&app, &tid);
-    }
-    emit_task_changed(&app, &emit_root, "task_completed", Some(&tid));
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&tid), "", "");
+    emit_task_changed(host, &emit_root, "task_completed", Some(&tid));
     Ok(enriched)
 }
 
@@ -1167,9 +1152,8 @@ pub(crate) fn append_note_text(existing: Option<&str>, addition: &str) -> String
 }
 
 /// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
-#[tauri::command]
 pub(crate) async fn task_commit(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
@@ -1263,7 +1247,7 @@ pub(crate) async fn task_commit(
     })
     .await
     .map_err(|e| format!("提交失败：{e}"))??;
-    emit_task_changed(&app, &emit_root, "task_committed", Some(&emit_id));
+    emit_task_changed(host, &emit_root, "task_committed", Some(&emit_id));
     Ok(out)
 }
 
@@ -1296,6 +1280,19 @@ pub(crate) enum MergeErr {
 impl From<String> for MergeErr {
     fn from(s: String) -> Self {
         MergeErr::Text(s)
+    }
+}
+
+impl std::fmt::Display for MergeErr {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            MergeErr::Text(s) => write!(f, "{s}"),
+            MergeErr::Dirty(b) => write!(
+                f,
+                "存在与主分支重叠的未提交改动：{}",
+                b.overlap.join("、")
+            ),
+        }
     }
 }
 
@@ -1393,9 +1390,8 @@ pub(crate) struct TaskMergeResult {
 }
 
 /// 合并任务分支到主分支（要求测试门禁通过；本地脏改动按重叠情况处理）；成功后清理 worktree 与分支
-#[tauri::command]
 pub(crate) async fn task_merge(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
     opt: Option<MergeOpt>,
@@ -1483,14 +1479,12 @@ pub(crate) async fn task_merge(
     })
     .await
     .map_err(|e| MergeErr::Text(format!("合并任务失败：{e}")))??;
-    notify_cascaded(&app, &root_out, &res.cascaded);
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_remove(&app, &res.task.id);
-        for c in &res.cascaded {
-            tb.confirm_remove(&app, &c.id);
-        }
+    notify_cascaded(host, &root_out, &res.cascaded);
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&res.task.id), "", "");
+    for c in &res.cascaded {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&c.id), "", "");
     }
-    emit_task_changed(&app, &root_out, "task_merged", Some(&res.task.id));
+    emit_task_changed(host, &root_out, "task_merged", Some(&res.task.id));
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
         "merge": res.merge,

@@ -11,7 +11,6 @@ pub(crate) struct PolicyInfo {
     exists: bool,
 }
 
-#[tauri::command]
 pub(crate) fn policy_info(root: String) -> PolicyInfo {
     let root_p = clean_dir(&root);
     let path = policy::policy_path(&root_p);
@@ -23,13 +22,11 @@ pub(crate) fn policy_info(root: String) -> PolicyInfo {
     }
 }
 
-#[tauri::command]
 pub(crate) fn policy_init(root: String) -> Result<String, String> {
     let root_p = clean_dir(&root);
     policy::write_policy_template(&root_p).map(|p| p.to_string_lossy().to_string())
 }
 
-#[tauri::command]
 pub(crate) fn app_paths(root: Option<String>) -> serde_json::Value {
     // 隔离目录全部跟随主仓库：与仓库同级的 `<仓库名>.worktrees`
     let repo = root
@@ -59,4 +56,3 @@ pub(crate) fn app_paths(root: Option<String>) -> serde_json::Value {
         "check_dir": sandbox_dir("_check"),
     })
 }
-

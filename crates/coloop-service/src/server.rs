@@ -254,7 +254,7 @@ impl ServerHandle {
         self.inner.state.remote_enabled()
     }
 
-    /// 停止服务：终止接受循环与事件转发。
+    /// 停止服务：终止接受循环与事件转发，并清理全部内嵌终端会话。
     pub fn shutdown(&self) {
         if let Some(task) = self.inner.accept_task.lock().unwrap().take() {
             task.abort();
@@ -263,6 +263,7 @@ impl ServerHandle {
         if let Some(relay) = self.inner.relay.as_ref() {
             relay.abort();
         }
+        crate::commands::review::kill_all();
         eprintln!("[service] 本地服务已停止");
     }
 }

@@ -1,17 +1,19 @@
 //! 审计与连接检测命令：会话、事件、连接状态与判定统计。
 
 use crate::*;
-#[tauri::command]
+
+/// 列出最近会话（附带本进程运行中任务的连接状态）。
 pub(crate) async fn audit_sessions(
-    app: AppHandle,
+    host: &Host,
     limit: Option<usize>,
 ) -> Vec<SessionSummary> {
-    let connections = app.state::<AppState>().connections.clone();
+    let connections = host.connections();
+    let host = host.clone();
     let limit = limit.unwrap_or(30);
     // 审计库可能很大（命中旧库时还要补覆盖索引），放到阻塞线程池，避免卡住主线程 / 界面
     tokio::task::spawn_blocking(move || {
         // 刷新活动 / 对话页时顺带检测一次运行中任务的连接，检测事件会被随后的 audit_events 读到
-        let _ = check_connections(&app, &connections, false);
+        let _ = check_connections(&host, &connections, false);
         match AuditStore::open_default() {
             Ok(store) => store.recent_sessions(limit),
             Err(_) => vec![],
@@ -49,7 +51,6 @@ pub(crate) fn recent_session_events(session_id: &str, limit: usize) -> Vec<Event
     events
 }
 
-#[tauri::command]
 pub(crate) fn audit_events(session_id: String, limit: Option<usize>) -> Vec<EventRow> {
     recent_session_events(&session_id, limit.unwrap_or(600))
 }
@@ -57,15 +58,15 @@ pub(crate) fn audit_events(session_id: String, limit: Option<usize>) -> Vec<Even
 /// 刷新时检测运行中任务的 Agent 连接：把检测结果写入会话事件流（活动 / 对话可见）；
 /// 连接已中断、正在重连或长时间无响应的，立即触发一次重连，不等退避计时。
 pub(crate) fn check_running_connections(
-    app: &AppHandle,
-    state: &AppState,
+    host: &Host,
+    connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
     emit_live: bool,
 ) -> Vec<serde_json::Value> {
-    check_connections(app, &state.connections, emit_live)
+    check_connections(host, connections, emit_live)
 }
 
 pub(crate) fn check_connections(
-    app: &AppHandle,
+    host: &Host,
     connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
     emit_live: bool,
 ) -> Vec<serde_json::Value> {
@@ -140,7 +141,7 @@ pub(crate) fn check_connections(
             }
         }
         if emit_live {
-            let _ = app.emit(
+            host.emit(
                 "task-event",
                 serde_json::json!({
                     "taskId": task_id,
@@ -167,10 +168,9 @@ pub(crate) fn check_connections(
 }
 
 /// 仅读取当前运行中任务的连接状态（不写事件）
-#[tauri::command]
-pub(crate) fn task_connection_status(state: State<'_, AppState>) -> Vec<serde_json::Value> {
-    let handles: Vec<(String, session::ConnectionHandle)> = state
-        .connections
+pub(crate) fn task_connection_status(host: &Host) -> Vec<serde_json::Value> {
+    let handles: Vec<(String, session::ConnectionHandle)> = host
+        .connections()
         .lock()
         .unwrap()
         .iter()
@@ -196,12 +196,10 @@ pub(crate) fn task_connection_status(state: State<'_, AppState>) -> Vec<serde_js
 }
 
 /// 主动检测运行中任务的 Agent 连接：返回状态并把检测事件写入会话事件流
-#[tauri::command]
-pub(crate) fn task_check_connection(app: AppHandle, state: State<'_, AppState>) -> Vec<serde_json::Value> {
-    check_running_connections(&app, state.inner(), true)
+pub(crate) fn task_check_connection(host: &Host) -> Vec<serde_json::Value> {
+    check_running_connections(host, &host.connections(), true)
 }
 
-#[tauri::command]
 pub(crate) fn audit_stats() -> VerdictStats {
     match AuditStore::open_default() {
         Ok(store) => store.verdict_stats(),

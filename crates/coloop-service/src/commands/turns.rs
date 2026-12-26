@@ -9,7 +9,6 @@ use coloop_core::checkpoint;
 use coloop_core::journal;
 
 /// 某任务的回合检查点（无记录时返回空结构）
-#[tauri::command]
 pub(crate) fn task_checkpoints(root: String, id: String) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let ck = checkpoint::list(&root_p, &id);
@@ -17,7 +16,6 @@ pub(crate) fn task_checkpoints(root: String, id: String) -> Result<serde_json::V
 }
 
 /// 某个回合相对上一回合的 diff 文本
-#[tauri::command]
 pub(crate) async fn task_checkpoint_diff(
     root: String,
     id: String,
@@ -41,9 +39,8 @@ pub(crate) async fn task_checkpoint_diff(
 /// Agent 的对话没法回退：回退成功后任务被标记 `session_desynced`，下一次「继续会话」会改开新会话
 /// 并带上交接说明（由 task_dispatch_impl 处理）；任务分支 HEAD 保持不动，回退后的文件差异
 /// 作为工作区改动留在任务分支里，等下一次提交 / 继续会话时自然收进提交。
-#[tauri::command]
 pub(crate) async fn task_checkpoint_revert(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
     turn: u32,
@@ -102,12 +99,11 @@ pub(crate) async fn task_checkpoint_revert(
     })
     .await
     .map_err(|e| format!("回退失败：{e}"))??;
-    emit_task_changed(&app, &emit_root, "task_checkpoint_reverted", Some(&emit_id));
+    emit_task_changed(host, &emit_root, "task_checkpoint_reverted", Some(&emit_id));
     Ok(out)
 }
 
 /// 任务的事件日志 + outbox 收尾任务 + 两个里程碑的时间点
-#[tauri::command]
 pub(crate) async fn task_journal(
     root: String,
     id: String,

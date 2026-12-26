@@ -45,7 +45,6 @@ pub(crate) fn branch_op_json(root: &Path, res: BranchOpResult) -> serde_json::Va
 }
 
 /// 合并前计划：提交状态文件后计算分支改动、脏文件、重叠与冲突（只读，不改主工作区文件）
-#[tauri::command]
 pub(crate) async fn branch_merge_plan(root: String, branch: String) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
@@ -78,17 +77,15 @@ pub(crate) async fn branch_merge_plan(root: String, branch: String) -> Result<se
 }
 
 /// 合并任意分支到主分支：按合并计划处理脏改动，冲突预检不通过则拒绝
-#[tauri::command]
 pub(crate) async fn branch_merge_run(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     branch: String,
     opt: Option<MergeOpt>,
 ) -> Result<serde_json::Value, MergeErr> {
     let root_out = clean_dir(&root);
     let opt = opt.unwrap_or_default();
-    let running = state.running.clone();
+    let running = host.running();
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     let res = tokio::task::spawn_blocking(move || -> Result<BranchOpResult, MergeErr> {
         let root_p = clean_dir(&root);
@@ -184,7 +181,7 @@ pub(crate) async fn branch_merge_run(
     })
     .await
     .map_err(|e| MergeErr::Text(format!("合并失败：{e}")))??;
-    notify_cascaded(&app, &root_out, &res.cascaded);
+    notify_cascaded(host, &root_out, &res.cascaded);
     Ok(branch_op_json(&root_out, res))
 }
 
@@ -224,10 +221,8 @@ pub(crate) fn resolve_conflict_prompt(conflicts: &[String]) -> String {
 }
 
 /// 让任务原来的 Agent 在任务 worktree 里解决与主分支的合并冲突（沿用原会话续聊）
-#[tauri::command]
 pub(crate) async fn task_resolve_conflict(
-    app: AppHandle,
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
@@ -255,7 +250,8 @@ pub(crate) async fn task_resolve_conflict(
     // 先占位，避免重复点击并发进入准备流程
     let placeholder = session::CancelToken::new();
     {
-        let mut running = state.running.lock().unwrap();
+        let running_arc = host.running();
+        let mut running = running_arc.lock().unwrap();
         if running.contains_key(&id) {
             return Err("任务正在执行中".to_string());
         }
@@ -357,13 +353,13 @@ pub(crate) async fn task_resolve_conflict(
     let prep = match prep_res {
         Ok(p) => p,
         Err(e) => {
-            state.running.lock().unwrap().remove(&id);
+            host.running().lock().unwrap().remove(&id);
             return Err(e);
         }
     };
     let conflicts = match prep {
         ResolvePrep::Done { message } => {
-            state.running.lock().unwrap().remove(&id);
+            host.running().lock().unwrap().remove(&id);
             return Ok(serde_json::json!({ "dispatched": false, "message": message }));
         }
         ResolvePrep::Ready { conflicts } => conflicts,
@@ -383,8 +379,7 @@ pub(crate) async fn task_resolve_conflict(
         }
     }
     let res = task_dispatch_impl(
-        app,
-        state.inner(),
+        host,
         root.clone(),
         id.clone(),
         ask_timeout,
@@ -396,12 +391,11 @@ pub(crate) async fn task_resolve_conflict(
     )
     .await;
     // 派发在插入新取消令牌前就失败时，清掉占位令牌
-    state.running.lock().unwrap().remove(&id);
+    host.running().lock().unwrap().remove(&id);
     res
 }
 
 /// 任务冲突解决进度：已解决 x / y 与剩余未解决文件
-#[tauri::command]
 pub(crate) async fn task_resolve_state(root: String, id: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let root_p = clean_dir(&root);
@@ -430,28 +424,23 @@ pub(crate) async fn task_resolve_state(root: String, id: String) -> Result<serde
 }
 
 /// 放弃解决冲突：停止仍在运行的 Agent，执行 merge --abort 并清空 merge_state
-#[tauri::command]
 pub(crate) async fn task_abort_resolve(
-    state: State<'_, AppState>,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
-    let token = state.running.lock().unwrap().get(&id).cloned();
+    let token = host.running().lock().unwrap().get(&id).cloned();
     if let Some(tok) = token {
         tok.cancel();
-        state
-            .gate
-            .lock()
-            .unwrap()
-            .deny_key(&format!("task:{id}"), "已放弃解决冲突");
+        host.deny_key(&format!("task:{id}"), "已放弃解决冲突");
         for _ in 0..40 {
             tokio::time::sleep(Duration::from_millis(200)).await;
-            if !state.running.lock().unwrap().contains_key(&id) {
+            if !host.running().lock().unwrap().contains_key(&id) {
                 break;
             }
         }
-        if state.running.lock().unwrap().contains_key(&id) {
+        if host.running().lock().unwrap().contains_key(&id) {
             return Err("Agent 仍在停止中，请稍后重试".to_string());
         }
     }
@@ -471,7 +460,6 @@ pub(crate) async fn task_abort_resolve(
 }
 
 /// 普通分支：在临时 worktree 里合并主分支留下冲突，供手动解决（不碰主工作区）
-#[tauri::command]
 pub(crate) async fn branch_resolve_open(root: String, branch: String) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
@@ -521,7 +509,6 @@ pub(crate) async fn branch_resolve_open(root: String, branch: String) -> Result<
 }
 
 /// 分支的冲突解决进度（实时读 worktree 的未解决路径）
-#[tauri::command]
 pub(crate) async fn branch_resolve_state(root: String, branch: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let root_p = clean_dir(&root);
@@ -549,7 +536,6 @@ pub(crate) async fn branch_resolve_state(root: String, branch: String) -> Result
 }
 
 /// 关闭普通分支的临时解决 worktree：先放弃合并，再移除临时 worktree（不碰任务 worktree）
-#[tauri::command]
 pub(crate) async fn branch_resolve_close(root: String, branch: String) -> Result<serde_json::Value, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
@@ -579,9 +565,8 @@ pub(crate) async fn branch_resolve_close(root: String, branch: String) -> Result
 }
 
 /// 删除分支（先移除它的 worktree）；关联任务置为已终止
-#[tauri::command]
 pub(crate) async fn branch_delete_run(
-    app: AppHandle,
+    host: &Host,
     root: String,
     branch: String,
     force: Option<bool>,
@@ -616,15 +601,14 @@ pub(crate) async fn branch_delete_run(
     .await
     .map_err(|e| format!("删除分支失败：{e}"))??;
     if let Some(task) = &res.task {
-        emit_task_changed(&app, &emit_root, "task_terminated", Some(&task.id));
+        emit_task_changed(host, &emit_root, "task_terminated", Some(&task.id));
     }
     Ok(branch_op_json(&root_out, res))
 }
 
 /// 手动标记分支完成：把分支关联的任务置为已完成，并级联完成它引用的旧任务
-#[tauri::command]
 pub(crate) fn branch_mark_complete(
-    app: AppHandle,
+    host: &Host,
     root: String,
     branch: String,
 ) -> Result<serde_json::Value, String> {
@@ -647,14 +631,12 @@ pub(crate) fn branch_mark_complete(
     }
     let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
     let saved = task::get_task(&root_p, &saved.id).unwrap_or(saved);
-    notify_cascaded(&app, &root_p, &cascaded);
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_remove(&app, &saved.id);
-        for c in &cascaded {
-            tb.confirm_remove(&app, &c.id);
-        }
+    notify_cascaded(host, &root_p, &cascaded);
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&saved.id), "", "");
+    for c in &cascaded {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&c.id), "", "");
     }
-    emit_task_changed(&app, &root_p, "task_completed", Some(&saved.id));
+    emit_task_changed(host, &root_p, "task_completed", Some(&saved.id));
     Ok(branch_op_json(
         &root_p,
         BranchOpResult {
@@ -666,7 +648,6 @@ pub(crate) fn branch_mark_complete(
     ))
 }
 
-#[tauri::command]
 pub(crate) async fn branch_check(root: String, branch: String) -> Result<PrecheckResult, String> {
     tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -679,7 +660,6 @@ pub(crate) async fn branch_check(root: String, branch: String) -> Result<Prechec
     .map_err(|e| format!("预检失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn repo_refs(root: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let root_p = clean_dir(&root);
@@ -689,7 +669,6 @@ pub(crate) async fn repo_refs(root: String) -> Result<serde_json::Value, String>
     .map_err(|e| format!("读取分支引用失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn repo_state(root: String) -> Result<serde_json::Value, String> {
     tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let root_p = clean_dir(&root);
@@ -699,7 +678,6 @@ pub(crate) async fn repo_state(root: String) -> Result<serde_json::Value, String
     .map_err(|e| format!("读取工作区状态失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn commit_graph(
     root: String,
     rev_range: Option<String>,
@@ -718,7 +696,6 @@ pub(crate) async fn commit_graph(
     .map_err(|e| format!("读取提交图失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn commit_detail(
     root: String,
     hash: String,
@@ -733,7 +710,6 @@ pub(crate) async fn commit_detail(
     .map_err(|e| format!("读取提交详情失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn file_diff(root: String, path: String, staged: Option<bool>) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let root_p = clean_dir(&root);
@@ -743,7 +719,6 @@ pub(crate) async fn file_diff(root: String, path: String, staged: Option<bool>) 
     .map_err(|e| format!("读取文件差异失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn stage_paths(root: String, paths: Vec<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -754,7 +729,6 @@ pub(crate) async fn stage_paths(root: String, paths: Vec<String>) -> Result<Stri
     .map_err(|e| format!("暂存失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn unstage_paths(root: String, paths: Vec<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -765,7 +739,6 @@ pub(crate) async fn unstage_paths(root: String, paths: Vec<String>) -> Result<St
     .map_err(|e| format!("取消暂存失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn discard_paths(root: String, paths: Vec<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -776,7 +749,6 @@ pub(crate) async fn discard_paths(root: String, paths: Vec<String>) -> Result<St
     .map_err(|e| format!("丢弃更改失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn commit_staged(root: String, message: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -787,7 +759,6 @@ pub(crate) async fn commit_staged(root: String, message: String) -> Result<Strin
     .map_err(|e| format!("提交失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn stash_push(root: String, message: Option<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -798,7 +769,6 @@ pub(crate) async fn stash_push(root: String, message: Option<String>) -> Result<
     .map_err(|e| format!("Stash 失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn stash_pop(root: String, r#ref: Option<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -809,7 +779,6 @@ pub(crate) async fn stash_pop(root: String, r#ref: Option<String>) -> Result<Str
     .map_err(|e| format!("恢复 Stash 失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn stash_drop(root: String, r#ref: Option<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -820,7 +789,6 @@ pub(crate) async fn stash_drop(root: String, r#ref: Option<String>) -> Result<St
     .map_err(|e| format!("删除 Stash 失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn tag_create(root: String, name: String, target: Option<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -831,7 +799,6 @@ pub(crate) async fn tag_create(root: String, name: String, target: Option<String
     .map_err(|e| format!("创建标签失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn tag_delete(root: String, name: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -842,7 +809,6 @@ pub(crate) async fn tag_delete(root: String, name: String) -> Result<String, Str
     .map_err(|e| format!("删除标签失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn branch_create(
     root: String,
     name: String,
@@ -863,7 +829,6 @@ pub(crate) async fn branch_create(
     .map_err(|e| format!("创建分支失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn branch_switch(root: String, name: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -874,7 +839,6 @@ pub(crate) async fn branch_switch(root: String, name: String) -> Result<String, 
     .map_err(|e| format!("切换分支失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn branch_rename(root: String, old_name: String, new_name: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -885,7 +849,6 @@ pub(crate) async fn branch_rename(root: String, old_name: String, new_name: Stri
     .map_err(|e| format!("重命名分支失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn git_fetch(root: String, remote: Option<String>) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -896,7 +859,6 @@ pub(crate) async fn git_fetch(root: String, remote: Option<String>) -> Result<St
     .map_err(|e| format!("获取远端更新失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn git_pull(root: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -907,7 +869,6 @@ pub(crate) async fn git_pull(root: String) -> Result<String, String> {
     .map_err(|e| format!("拉取失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn git_push(
     root: String,
     branch: Option<String>,
@@ -926,7 +887,6 @@ pub(crate) async fn git_push(
     .map_err(|e| format!("推送失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn cherry_pick(root: String, hash: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -937,7 +897,6 @@ pub(crate) async fn cherry_pick(root: String, hash: String) -> Result<String, St
     .map_err(|e| format!("Cherry-pick 失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn revert(root: String, hash: String) -> Result<String, String> {
     let _git_guard = MAIN_GIT_LOCK.lock().await;
     tokio::task::spawn_blocking(move || {
@@ -948,7 +907,6 @@ pub(crate) async fn revert(root: String, hash: String) -> Result<String, String>
     .map_err(|e| format!("Revert 失败：{e}"))?
 }
 
-#[tauri::command]
 pub(crate) async fn git_reset(
     root: String,
     hash: String,
@@ -964,7 +922,6 @@ pub(crate) async fn git_reset(
 }
 
 /// 分支提交历史
-#[tauri::command]
 pub(crate) fn branch_log(root: String, branch: String, limit: Option<usize>) -> Vec<CommitInfo> {
     let root_p = clean_dir(&root);
     project::branch_log(&root_p, &branch, limit.unwrap_or(30))

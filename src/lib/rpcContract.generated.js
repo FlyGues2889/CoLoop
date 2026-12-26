@@ -1,6 +1,6 @@
 // 本文件由 Rust 侧 rpc_contract 模块自动生成，请勿手改。
-// 重新生成：在 src-tauri 下运行 COLOOP_UPDATE_RPC_CONTRACT=1 cargo test rpc_contract
-// 单元测试 rpc_contract_is_up_to_date 会校验本文件与 #[tauri::command] 源码一致。
+// 重新生成：在 coloop-service 下运行 COLOOP_UPDATE_RPC_CONTRACT=1 cargo test rpc_contract
+// 单元测试 rpc_contract_is_up_to_date 会校验本文件与路由表源码一致。
 
 /** @typedef {{ name: RpcCommand, module: string, params: Array<{ name: string, type: string }>, returns: string, doc: string }} RpcSpec */
 
@@ -9,7 +9,6 @@ export const RPC_COMMANDS = [
   "answer_elicitation",
   "run_task",
   "answer_permission",
-  "app_ready",
   "list_agents",
   "acp_catalog_list",
   "acp_custom_save",
@@ -21,7 +20,6 @@ export const RPC_COMMANDS = [
   "cli_override_save",
   "cli_reset",
   "cli_restart_processes",
-  "pick_cli_file",
   "audit_sessions",
   "audit_events",
   "task_connection_status",
@@ -99,7 +97,6 @@ export const RPC_COMMANDS = [
   "sector_config_get",
   "sector_config_save",
   "map_export",
-  "pick_project_folder",
   "task_review_diff",
   "task_review_tree",
   "task_review_file",
@@ -138,7 +135,6 @@ export const RPC_SPECS = {
   "answer_elicitation": { name: "answer_elicitation", module: "root", params: [{ name: "id", type: "string" }, { name: "action", type: "string" }, { name: "content", type: "unknown | null" }], returns: "boolean", doc: "回答人工提问：返回是否成功投递；已回答 / 已超时 / 已取消时安全返回 false，不重复作答" },
   "run_task": { name: "run_task", module: "root", params: [{ name: "agent", type: "string" }, { name: "prompt", type: "string" }, { name: "workspace", type: "string" }, { name: "ask_timeout", type: "number | null" }], returns: "unknown", doc: "" },
   "answer_permission": { name: "answer_permission", module: "root", params: [{ name: "id", type: "string" }, { name: "allow", type: "boolean" }, { name: "remember", type: "boolean | null" }], returns: "boolean", doc: "" },
-  "app_ready": { name: "app_ready", module: "root", params: [], returns: "void", doc: "前端首帧加载器就绪后显示主窗口（窗口在配置里以隐藏状态创建，避免先露出白屏）" },
   "list_agents": { name: "list_agents", module: "agents", params: [], returns: "unknown[]", doc: "" },
   "acp_catalog_list": { name: "acp_catalog_list", module: "agents", params: [], returns: "unknown[]", doc: "" },
   "acp_custom_save": { name: "acp_custom_save", module: "agents", params: [{ name: "agent", type: "unknown" }], returns: "unknown", doc: "" },
@@ -150,7 +146,6 @@ export const RPC_SPECS = {
   "cli_override_save": { name: "cli_override_save", module: "agents", params: [{ name: "agent", type: "string" }, { name: "bin", type: "string | null" }, { name: "args", type: "string | null" }], returns: "unknown", doc: "保存界面里的自定义 CLI 路径/参数；bin 为空表示恢复自动检测" },
   "cli_reset": { name: "cli_reset", module: "agents", params: [{ name: "agent", type: "string" }, { name: "root", type: "string | null" }], returns: "unknown", doc: "彻底重置某个 Agent 的 CLI：退出登录/清除凭据，再清理自检记录、模型缓存、临时工作区与自定义路径" },
   "cli_restart_processes": { name: "cli_restart_processes", module: "agents", params: [{ name: "agent", type: "string" }], returns: "unknown", doc: "结束某个 Agent 残留或冲突的后台进程，便于重新自检 / 派发" },
-  "pick_cli_file": { name: "pick_cli_file", module: "agents", params: [], returns: "string | null", doc: "选择本机 CLI 可执行文件" },
   "audit_sessions": { name: "audit_sessions", module: "audit", params: [{ name: "limit", type: "number | null" }], returns: "unknown[]", doc: "" },
   "audit_events": { name: "audit_events", module: "audit", params: [{ name: "session_id", type: "string" }, { name: "limit", type: "number | null" }], returns: "unknown[]", doc: "" },
   "task_connection_status": { name: "task_connection_status", module: "audit", params: [], returns: "unknown[]", doc: "仅读取当前运行中任务的连接状态（不写事件）" },
@@ -177,8 +172,8 @@ export const RPC_SPECS = {
   "discard_paths": { name: "discard_paths", module: "branches", params: [{ name: "root", type: "string" }, { name: "paths", type: "string[]" }], returns: "unknown", doc: "" },
   "commit_staged": { name: "commit_staged", module: "branches", params: [{ name: "root", type: "string" }, { name: "message", type: "string" }], returns: "unknown", doc: "" },
   "stash_push": { name: "stash_push", module: "branches", params: [{ name: "root", type: "string" }, { name: "message", type: "string | null" }], returns: "unknown", doc: "" },
-  "stash_pop": { name: "stash_pop", module: "branches", params: [{ name: "root", type: "string" }, { name: "r#ref", type: "string | null" }], returns: "unknown", doc: "" },
-  "stash_drop": { name: "stash_drop", module: "branches", params: [{ name: "root", type: "string" }, { name: "r#ref", type: "string | null" }], returns: "unknown", doc: "" },
+  "stash_pop": { name: "stash_pop", module: "branches", params: [{ name: "root", type: "string" }, { name: "ref", type: "string | null" }], returns: "unknown", doc: "" },
+  "stash_drop": { name: "stash_drop", module: "branches", params: [{ name: "root", type: "string" }, { name: "ref", type: "string | null" }], returns: "unknown", doc: "" },
   "tag_create": { name: "tag_create", module: "branches", params: [{ name: "root", type: "string" }, { name: "name", type: "string" }, { name: "target", type: "string | null" }], returns: "unknown", doc: "" },
   "tag_delete": { name: "tag_delete", module: "branches", params: [{ name: "root", type: "string" }, { name: "name", type: "string" }], returns: "unknown", doc: "" },
   "branch_create": { name: "branch_create", module: "branches", params: [{ name: "root", type: "string" }, { name: "name", type: "string" }, { name: "start", type: "string | null" }, { name: "checkout", type: "boolean | null" }], returns: "unknown", doc: "" },
@@ -228,7 +223,6 @@ export const RPC_SPECS = {
   "sector_config_get": { name: "sector_config_get", module: "projects", params: [{ name: "root", type: "string" }], returns: "unknown", doc: "读取自定义板块配置（.project-os/sectors.json）" },
   "sector_config_save": { name: "sector_config_save", module: "projects", params: [{ name: "root", type: "string" }, { name: "config", type: "unknown" }], returns: "unknown", doc: "保存自定义板块配置，返回最新项目地图" },
   "map_export": { name: "map_export", module: "projects", params: [{ name: "root", type: "string" }, { name: "kind", type: "string" }, { name: "content", type: "string" }], returns: "unknown", doc: "导出一份项目地图文本（markdown / svg）到 .project-os/exports/，返回写入路径" },
-  "pick_project_folder": { name: "pick_project_folder", module: "projects", params: [], returns: "string | null", doc: "弹出系统文件夹选择框，返回选中的本机文件夹路径；取消返回 None" },
   "task_review_diff": { name: "task_review_diff", module: "review", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "scope", type: "string" }, { name: "turn", type: "number | null" }, { name: "path", type: "string | null" }], returns: "unknown", doc: "评审 diff：`scope` 为 `turn`（本回合，可选回合号）/ `all`（全部改动）/ `worktree`（工作区）； 传 `path` 时只返回该文件的 diff 与文件条目。" },
   "task_review_tree": { name: "task_review_tree", module: "review", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "path", type: "string | null" }], returns: "unknown", doc: "只读列目录：返回 `{ path, entries: [{ name, kind, size }], truncated }`。" },
   "task_review_file": { name: "task_review_file", module: "review", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "path", type: "string" }], returns: "unknown", doc: "读取单文件内容（≤512KB，二进制只回大小与标记）。" },

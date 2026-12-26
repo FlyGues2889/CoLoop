@@ -37,8 +37,9 @@
 ## 目录
 
 - `crates/coloop-core`：本地核心（ACP 客户端、安全链路、策略、审计、项目扫描、Git 操作、任务与知识存储、集成检测）
+- `crates/coloop-service`：本地服务内核（会话编排、权限门、任务元数据、命令路由注册表、HTTP / WebSocket JSON-RPC 传输层）；业务命令与状态都在本 crate，经 `Host` 抽象对外暴露
 - `crates/coloop-cli`：命令行 `coloop check` / `coloop run`
-- `src-tauri`：Tauri 2 外壳，向前端暴露命令（含仓库维护、合并门禁、任务编排）
+- `src-tauri`：Tauri 2 纯壳，只保留窗口控制、关闭拦截、任务栏 / 系统通知、文件选择与本地服务生命周期；业务 RPC 经本地服务 WS 接入，不直接在壳内暴露命令
 - `src`：Vue 3 前端
 - `docs`：文档
 
@@ -57,7 +58,8 @@ pnpm build          # 仅构建前端
 
 ```sh
 cargo test --manifest-path crates/coloop-core/Cargo.toml
-cargo test --manifest-path src-tauri/Cargo.toml --lib
+cargo test --manifest-path crates/coloop-service/Cargo.toml
+cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 命令行：

@@ -1,0 +1,3620 @@
+{
+  "routes": [
+    {
+      "name": "answer_scope_request",
+      "module": "root",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "bool",
+      "params": [
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "allow",
+          "ty": "bool"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "allow",
+          "ts": "boolean"
+        }
+      ],
+      "returns": "boolean",
+      "doc": ""
+    },
+    {
+      "name": "answer_elicitation",
+      "module": "root",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "bool",
+      "params": [
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "action",
+          "ty": "String"
+        },
+        {
+          "name": "content",
+          "ty": "Option<Value>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "action",
+          "ts": "string"
+        },
+        {
+          "name": "content",
+          "ts": "unknown | null"
+        }
+      ],
+      "returns": "boolean",
+      "doc": "回答人工提问：返回是否成功投递；已回答 / 已超时 / 已取消时安全返回 false，不重复作答"
+    },
+    {
+      "name": "run_task",
+      "module": "root",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<RunOutcome, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        },
+        {
+          "name": "prompt",
+          "ty": "String"
+        },
+        {
+          "name": "workspace",
+          "ty": "String"
+        },
+        {
+          "name": "ask_timeout",
+          "ty": "Option<u64>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        },
+        {
+          "name": "prompt",
+          "ts": "string"
+        },
+        {
+          "name": "workspace",
+          "ts": "string"
+        },
+        {
+          "name": "ask_timeout",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "answer_permission",
+      "module": "root",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "bool",
+      "params": [
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "allow",
+          "ty": "bool"
+        },
+        {
+          "name": "remember",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "allow",
+          "ts": "boolean"
+        },
+        {
+          "name": "remember",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "boolean",
+      "doc": ""
+    },
+    {
+      "name": "list_agents",
+      "module": "agents",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<AgentInfo>",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "acp_catalog_list",
+      "module": "agents",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<coloop_core::agent::AcpAgentSummary>",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "acp_custom_save",
+      "module": "agents",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<coloop_core::agent::CustomAcpAgent, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "coloop_core::agent::CustomAcpAgent"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "acp_custom_delete",
+      "module": "agents",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<bool, String>",
+      "params": [
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "agent_models",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<AgentModelInfo, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        },
+        {
+          "name": "refresh",
+          "ty": "Option<bool>"
+        },
+        {
+          "name": "root",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        },
+        {
+          "name": "refresh",
+          "ts": "boolean | null"
+        },
+        {
+          "name": "root",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "last_check",
+      "module": "agents",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Option<CheckRecord>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown | null",
+      "doc": ""
+    },
+    {
+      "name": "run_check",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<AgentCheck, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        },
+        {
+          "name": "root",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        },
+        {
+          "name": "root",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "cli_status",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<Vec<CliStatus>, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "CLI 状态中心：可执行文件 / 版本 / 登录或环境 / 最近自检 / 诊断建议"
+    },
+    {
+      "name": "cli_override_save",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<CliStatus, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        },
+        {
+          "name": "bin",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "args",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        },
+        {
+          "name": "bin",
+          "ts": "string | null"
+        },
+        {
+          "name": "args",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "保存界面里的自定义 CLI 路径/参数；bin 为空表示恢复自动检测"
+    },
+    {
+      "name": "cli_reset",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<ResetReport, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        },
+        {
+          "name": "root",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        },
+        {
+          "name": "root",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "彻底重置某个 Agent 的 CLI：退出登录/清除凭据，再清理自检记录、模型缓存、临时工作区与自定义路径"
+    },
+    {
+      "name": "cli_restart_processes",
+      "module": "agents",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<ProcessRestartReport, String>",
+      "params": [
+        {
+          "name": "agent",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "agent",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "结束某个 Agent 残留或冲突的后台进程，便于重新自检 / 派发"
+    },
+    {
+      "name": "audit_sessions",
+      "module": "audit",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Vec<SessionSummary>",
+      "params": [
+        {
+          "name": "limit",
+          "ty": "Option<usize>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "limit",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "audit_events",
+      "module": "audit",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<EventRow>",
+      "params": [
+        {
+          "name": "session_id",
+          "ty": "String"
+        },
+        {
+          "name": "limit",
+          "ty": "Option<usize>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "session_id",
+          "ts": "string"
+        },
+        {
+          "name": "limit",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "task_connection_status",
+      "module": "audit",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Vec<serde_json::Value>",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": "仅读取当前运行中任务的连接状态（不写事件）"
+    },
+    {
+      "name": "task_check_connection",
+      "module": "audit",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Vec<serde_json::Value>",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": "主动检测运行中任务的 Agent 连接：返回状态并把检测事件写入会话事件流"
+    },
+    {
+      "name": "audit_stats",
+      "module": "audit",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "VerdictStats",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "branch_merge_plan",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "合并前计划：提交状态文件后计算分支改动、脏文件、重叠与冲突（只读，不改主工作区文件）"
+    },
+    {
+      "name": "branch_merge_run",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, MergeErr>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        },
+        {
+          "name": "opt",
+          "ty": "Option<MergeOpt>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        },
+        {
+          "name": "opt",
+          "ts": "unknown | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "合并任意分支到主分支：按合并计划处理脏改动，冲突预检不通过则拒绝"
+    },
+    {
+      "name": "task_resolve_conflict",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "ask_timeout",
+          "ty": "Option<u64>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "ask_timeout",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "让任务原来的 Agent 在任务 worktree 里解决与主分支的合并冲突（沿用原会话续聊）"
+    },
+    {
+      "name": "task_resolve_state",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "任务冲突解决进度：已解决 x / y 与剩余未解决文件"
+    },
+    {
+      "name": "task_abort_resolve",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "放弃解决冲突：停止仍在运行的 Agent，执行 merge --abort 并清空 merge_state"
+    },
+    {
+      "name": "branch_resolve_open",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "普通分支：在临时 worktree 里合并主分支留下冲突，供手动解决（不碰主工作区）"
+    },
+    {
+      "name": "branch_resolve_state",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "分支的冲突解决进度（实时读 worktree 的未解决路径）"
+    },
+    {
+      "name": "branch_resolve_close",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "关闭普通分支的临时解决 worktree：先放弃合并，再移除临时 worktree（不碰任务 worktree）"
+    },
+    {
+      "name": "branch_delete_run",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        },
+        {
+          "name": "force",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        },
+        {
+          "name": "force",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "删除分支（先移除它的 worktree）；关联任务置为已终止"
+    },
+    {
+      "name": "branch_mark_complete",
+      "module": "branches",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "手动标记分支完成：把分支关联的任务置为已完成，并级联完成它引用的旧任务"
+    },
+    {
+      "name": "branch_check",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<PrecheckResult, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "repo_refs",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "repo_state",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "commit_graph",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "rev_range",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "limit",
+          "ty": "Option<usize>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "rev_range",
+          "ts": "string | null"
+        },
+        {
+          "name": "limit",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "commit_detail",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "hash",
+          "ty": "String"
+        },
+        {
+          "name": "file",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "hash",
+          "ts": "string"
+        },
+        {
+          "name": "file",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "file_diff",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "path",
+          "ty": "String"
+        },
+        {
+          "name": "staged",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "path",
+          "ts": "string"
+        },
+        {
+          "name": "staged",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "stage_paths",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "paths",
+          "ty": "Vec<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "paths",
+          "ts": "string[]"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "unstage_paths",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "paths",
+          "ty": "Vec<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "paths",
+          "ts": "string[]"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "discard_paths",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "paths",
+          "ty": "Vec<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "paths",
+          "ts": "string[]"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "commit_staged",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "message",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "message",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "stash_push",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "message",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "message",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "stash_pop",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "ref",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "r#ref",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "stash_drop",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "ref",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "r#ref",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "tag_create",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "name",
+          "ty": "String"
+        },
+        {
+          "name": "target",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "name",
+          "ts": "string"
+        },
+        {
+          "name": "target",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "tag_delete",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "name",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "name",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "branch_create",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "name",
+          "ty": "String"
+        },
+        {
+          "name": "start",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "checkout",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "name",
+          "ts": "string"
+        },
+        {
+          "name": "start",
+          "ts": "string | null"
+        },
+        {
+          "name": "checkout",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "branch_switch",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "name",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "name",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "branch_rename",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "old_name",
+          "ty": "String"
+        },
+        {
+          "name": "new_name",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "old_name",
+          "ts": "string"
+        },
+        {
+          "name": "new_name",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "git_fetch",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "remote",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "remote",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "git_pull",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "git_push",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "set_upstream",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string | null"
+        },
+        {
+          "name": "set_upstream",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "cherry_pick",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "hash",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "hash",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "revert",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "hash",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "hash",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "git_reset",
+      "module": "branches",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "hash",
+          "ty": "String"
+        },
+        {
+          "name": "mode",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "hash",
+          "ts": "string"
+        },
+        {
+          "name": "mode",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "branch_log",
+      "module": "branches",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<CommitInfo>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "branch",
+          "ty": "String"
+        },
+        {
+          "name": "limit",
+          "ty": "Option<usize>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "branch",
+          "ts": "string"
+        },
+        {
+          "name": "limit",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": "分支提交历史"
+    },
+    {
+      "name": "gate_config_get",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "gate::GateConfig",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "gate_config_save",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<gate::GateConfig, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "config",
+          "ty": "gate::GateConfig"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "config",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "task_run_gates",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "在任务 worktree 里执行已配置的 lint / test 命令，结果存进任务元数据"
+    },
+    {
+      "name": "task_unattended_list",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "string[]",
+      "doc": "读取项目中启用无人值守模式的任务 id 列表"
+    },
+    {
+      "name": "task_unattended_set",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Vec<String>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "on",
+          "ty": "bool"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "on",
+          "ts": "boolean"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "设置任务是否启用无人值守模式（默认允许所有操作、不询问，直到任务完成）"
+    },
+    {
+      "name": "task_set_permission_preset",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "preset",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "preset",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "设置任务的权限预设（`supervised | accept_edits | auto | full`）。 新预设取代旧的「无人值守」独立开关；运行中的任务下次派发生效。"
+    },
+    {
+      "name": "task_acceptance_generate",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<Vec<String>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "category",
+          "ty": "String"
+        },
+        {
+          "name": "title",
+          "ty": "String"
+        },
+        {
+          "name": "goal",
+          "ty": "String"
+        },
+        {
+          "name": "sectors",
+          "ty": "Option<Vec<String>>"
+        },
+        {
+          "name": "agent",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "category",
+          "ts": "string"
+        },
+        {
+          "name": "title",
+          "ts": "string"
+        },
+        {
+          "name": "goal",
+          "ts": "string"
+        },
+        {
+          "name": "sectors",
+          "ts": "string[] | null"
+        },
+        {
+          "name": "agent",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "让 AI 生成任务验收标准（默认用于新建任务；无可用 Agent 时退回本地模板）"
+    },
+    {
+      "name": "contract_list",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<Contract>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": "列出项目协作契约"
+    },
+    {
+      "name": "contract_generate",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<Contract, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "title",
+          "ty": "String"
+        },
+        {
+          "name": "goal",
+          "ty": "String"
+        },
+        {
+          "name": "agent",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "title",
+          "ts": "string"
+        },
+        {
+          "name": "goal",
+          "ts": "string"
+        },
+        {
+          "name": "agent",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "让主 Agent 先产出方案与结构化契约（只读生成草稿，不自动锁定）"
+    },
+    {
+      "name": "contract_save",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Vec<Contract>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "item",
+          "ty": "Contract"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "item",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "保存契约草稿，或对已锁定契约修改后升版保存"
+    },
+    {
+      "name": "contract_approve",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Contract, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "version",
+          "ty": "Option<u32>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "version",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "人工审批并锁定契约版本"
+    },
+    {
+      "name": "contract_delete",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Vec<Contract>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "contract_verify_get",
+      "module": "gates",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Option<contract_verify::VerifyResult>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown | null",
+      "doc": "读取契约最近一次联合验收结果（未验收返回 null）"
+    },
+    {
+      "name": "contract_verify",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<contract_verify::VerifyResult, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "agent",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "agent",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "联合验收：按契约条款逐条核对同组任务分支的 diff，结果落盘并参与合并阻断"
+    },
+    {
+      "name": "gate_config_generate",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<gate::GateConfig, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "agent",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "task_id",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "agent",
+          "ts": "string | null"
+        },
+        {
+          "name": "task_id",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "让 AI 根据项目结构生成分支验证命令（lint / test），默认用于门禁配置"
+    },
+    {
+      "name": "task_propose",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件"
+    },
+    {
+      "name": "task_approve",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "sectors",
+          "ty": "Option<Vec<String>>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "sectors",
+          "ts": "string[] | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）"
+    },
+    {
+      "name": "integrations_shared",
+      "module": "knowledge",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<integrations::SharedIntegrations, String>",
+      "params": [
+        {
+          "name": "force",
+          "ty": "Option<bool>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "force",
+          "ts": "boolean | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "共享 MCP / Skill 列表：默认返回启动时后台探测的缓存，force = true 时重新扫描本机所有 Agent 平台"
+    },
+    {
+      "name": "knowledge_list",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<KnowledgeItem>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "knowledge_upsert",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Vec<KnowledgeItem>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "item",
+          "ty": "KnowledgeItem"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "item",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "knowledge_delete",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<Vec<KnowledgeItem>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "memory_get",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "ProjectMemory",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "读取项目记忆：新建任务时回填 Agent / 模型 / 思考强度 / 板块 / 权限超时等上次的选择"
+    },
+    {
+      "name": "memory_save",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<ProjectMemory, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "patch",
+          "ty": "MemoryPatch"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "patch",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "局部更新项目记忆（缺省字段不改，空串表示清空），返回最新记忆"
+    },
+    {
+      "name": "task_knowledge_confirm",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "kind",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "kind",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "在任务内确认知识候选：以规范（norm）或共识（consensus）写入知识库，并清空候选"
+    },
+    {
+      "name": "task_knowledge_dismiss",
+      "module": "knowledge",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "在任务内忽略知识候选"
+    },
+    {
+      "name": "task_dispatch",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "ask_timeout",
+          "ty": "Option<u64>"
+        },
+        {
+          "name": "note",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "ask_timeout",
+          "ts": "number | null"
+        },
+        {
+          "name": "note",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "派发任务（新会话），可带可选补充说明 `note`"
+    },
+    {
+      "name": "task_resume",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "ask_timeout",
+          "ty": "Option<u64>"
+        },
+        {
+          "name": "note",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "overrides",
+          "ty": "Option<TaskRunOverrides>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "ask_timeout",
+          "ts": "number | null"
+        },
+        {
+          "name": "note",
+          "ts": "string | null"
+        },
+        {
+          "name": "overrides",
+          "ts": "unknown | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明） 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。"
+    },
+    {
+      "name": "task_redispatch",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "ask_timeout",
+          "ty": "Option<u64>"
+        },
+        {
+          "name": "note",
+          "ty": "Option<String>"
+        },
+        {
+          "name": "overrides",
+          "ty": "Option<TaskRunOverrides>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "ask_timeout",
+          "ts": "number | null"
+        },
+        {
+          "name": "note",
+          "ts": "string | null"
+        },
+        {
+          "name": "overrides",
+          "ts": "unknown | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。 同样支持覆盖 Agent 平台、"
+    },
+    {
+      "name": "task_mark_complete",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务"
+    },
+    {
+      "name": "task_commit",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）"
+    },
+    {
+      "name": "task_merge",
+      "module": "orchestrator",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, MergeErr>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "opt",
+          "ty": "Option<MergeOpt>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "opt",
+          "ts": "unknown | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "合并任务分支到主分支（要求测试门禁通过；本地脏改动按重叠情况处理）；成功后清理 worktree 与分支"
+    },
+    {
+      "name": "projects_list",
+      "module": "projects",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<ProjectEntry>",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "project_open",
+      "module": "projects",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<ProjectInfo, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "打开项目：扫描目录生成板块地图，并记入注册表； 顺带回收上次进程退出后遗留的 running 任务，保证重启后任务可继续会话 / 关闭"
+    },
+    {
+      "name": "project_forget",
+      "module": "projects",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Vec<ProjectEntry>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": ""
+    },
+    {
+      "name": "sector_config_get",
+      "module": "projects",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "SectorConfig",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "读取自定义板块配置（.project-os/sectors.json）"
+    },
+    {
+      "name": "sector_config_save",
+      "module": "projects",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<ProjectInfo, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "config",
+          "ty": "SectorConfig"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "config",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "保存自定义板块配置，返回最新项目地图"
+    },
+    {
+      "name": "map_export",
+      "module": "projects",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "kind",
+          "ty": "String"
+        },
+        {
+          "name": "content",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "kind",
+          "ts": "string"
+        },
+        {
+          "name": "content",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "导出一份项目地图文本（markdown / svg）到 .project-os/exports/，返回写入路径"
+    },
+    {
+      "name": "task_review_diff",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "scope",
+          "ty": "String"
+        },
+        {
+          "name": "turn",
+          "ty": "Option<u32>"
+        },
+        {
+          "name": "path",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "scope",
+          "ts": "string"
+        },
+        {
+          "name": "turn",
+          "ts": "number | null"
+        },
+        {
+          "name": "path",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "评审 diff：`scope` 为 `turn`（本回合，可选回合号）/ `all`（全部改动）/ `worktree`（工作区）； 传 `path` 时只返回该文件的 diff 与文件条目。"
+    },
+    {
+      "name": "task_review_tree",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "path",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "path",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "只读列目录：返回 `{ path, entries: [{ name, kind, size }], truncated }`。"
+    },
+    {
+      "name": "task_review_file",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "path",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "path",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "读取单文件内容（≤512KB，二进制只回大小与标记）。"
+    },
+    {
+      "name": "task_terminal_open",
+      "module": "review",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "cols",
+          "ty": "Option<u16>"
+        },
+        {
+          "name": "rows",
+          "ty": "Option<u16>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "cols",
+          "ts": "number | null"
+        },
+        {
+          "name": "rows",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "打开（或复用）任务 worktree 内的交互式终端。"
+    },
+    {
+      "name": "task_terminal_write",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<(), String>",
+      "params": [
+        {
+          "name": "terminal_id",
+          "ty": "String"
+        },
+        {
+          "name": "data",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "terminal_id",
+          "ts": "string"
+        },
+        {
+          "name": "data",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "向终端写入数据（base64 编码的字节）。"
+    },
+    {
+      "name": "task_terminal_resize",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<(), String>",
+      "params": [
+        {
+          "name": "terminal_id",
+          "ty": "String"
+        },
+        {
+          "name": "cols",
+          "ty": "u16"
+        },
+        {
+          "name": "rows",
+          "ty": "u16"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "terminal_id",
+          "ts": "string"
+        },
+        {
+          "name": "cols",
+          "ts": "number"
+        },
+        {
+          "name": "rows",
+          "ts": "number"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "调整终端窗口尺寸。"
+    },
+    {
+      "name": "task_terminal_close",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<(), String>",
+      "params": [
+        {
+          "name": "terminal_id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "terminal_id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "关闭终端会话并清理子进程。"
+    },
+    {
+      "name": "task_terminal_attach",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "回到审查页签时恢复已有的终端会话（含 200KB 环形缓冲回放）。"
+    },
+    {
+      "name": "task_pr_prepare",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "准备创建 PR：分支 / 基准 / 远端 / 平台 / 领先提交数 / gh 可用性 / 创建页链接与默认文案。"
+    },
+    {
+      "name": "task_pr_push_open",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "title",
+          "ty": "String"
+        },
+        {
+          "name": "body",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "title",
+          "ts": "string"
+        },
+        {
+          "name": "body",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "推送分支并返回打开 PR 创建页的链接（浏览器由前端 `openUrl` 打开）。"
+    },
+    {
+      "name": "task_pr_create_gh",
+      "module": "review",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "title",
+          "ty": "String"
+        },
+        {
+          "name": "body",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "title",
+          "ts": "string"
+        },
+        {
+          "name": "body",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "用本机 `gh` 直接创建 PR（body 走 stdin，60 秒超时）。"
+    },
+    {
+      "name": "policy_info",
+      "module": "settings",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "PolicyInfo",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "policy_init",
+      "module": "settings",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "app_paths",
+      "module": "settings",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "serde_json::Value",
+      "params": [
+        {
+          "name": "root",
+          "ty": "Option<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "tasks_list",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "task_upsert",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "task",
+          "ty": "serde_json::Value"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "task",
+          "ts": "unknown"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "task_delete",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "task_archive",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "ids",
+          "ty": "Vec<String>"
+        },
+        {
+          "name": "archived",
+          "ty": "bool"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "ids",
+          "ts": "string[]"
+        },
+        {
+          "name": "archived",
+          "ts": "boolean"
+        }
+      ],
+      "returns": "unknown",
+      "doc": ""
+    },
+    {
+      "name": "task_archive_finished",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "一键归档所有已结束的任务（已合并 / 已完成 / 已终止 / 执行失败）"
+    },
+    {
+      "name": "task_delete_many",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "ids",
+          "ty": "Vec<String>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "ids",
+          "ts": "string[]"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "批量清理任务：只允许删除已归档且未在执行中的任务"
+    },
+    {
+      "name": "task_recover_orphans",
+      "module": "tasks",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败； 同时做一次运行中任务的连接检测（刷新任务页即可在活动 / 对话里看到是否已重新连接）"
+    },
+    {
+      "name": "task_cancel",
+      "module": "tasks",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理）， 若任务不在本进程执行（孤立 running）则直接按已终止回收"
+    },
+    {
+      "name": "task_interject",
+      "module": "tasks",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "text",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "text",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "任务执行中插话：补充指令立即注入当前会话（打断当前回合，在同一上下文里继续完成）"
+    },
+    {
+      "name": "task_checkpoints",
+      "module": "turns",
+      "is_async": false,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "某任务的回合检查点（无记录时返回空结构）"
+    },
+    {
+      "name": "task_checkpoint_diff",
+      "module": "turns",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<String, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "turn",
+          "ty": "u32"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "turn",
+          "ts": "number"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "某个回合相对上一回合的 diff 文本"
+    },
+    {
+      "name": "task_checkpoint_revert",
+      "module": "turns",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "turn",
+          "ty": "u32"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "turn",
+          "ts": "number"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "回退到第 `turn` 回合结束时的文件状态。  安全约束（在改动任何文件之前校验，任一不满足直接拒绝）： - 任务不在执行中、不在解决合并冲突； - 任务 worktree 仍存在、没有未解决冲突、没有未提交改动； - 快照对象仍在对象库"
+    },
+    {
+      "name": "task_journal",
+      "module": "turns",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        },
+        {
+          "name": "limit",
+          "ty": "Option<usize>"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        },
+        {
+          "name": "limit",
+          "ts": "number | null"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "任务的事件日志 + outbox 收尾任务 + 两个里程碑的时间点"
+    }
+  ],
+  "missing": []
+}

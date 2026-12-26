@@ -3,18 +3,15 @@
 use crate::*;
 // ---------------- 合并门禁（测试 / 检查命令） ----------------
 
-#[tauri::command]
 pub(crate) fn gate_config_get(root: String) -> gate::GateConfig {
     gate::load_config(&clean_dir(&root))
 }
 
-#[tauri::command]
 pub(crate) fn gate_config_save(root: String, config: gate::GateConfig) -> Result<gate::GateConfig, String> {
     gate::save_config(&clean_dir(&root), &config)
 }
 
 /// 在任务 worktree 里执行已配置的 lint / test 命令，结果存进任务元数据
-#[tauri::command]
 pub(crate) async fn task_run_gates(root: String, id: String) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     tokio::task::spawn_blocking(move || {
@@ -49,13 +46,11 @@ pub(crate) async fn task_run_gates(root: String, id: String) -> Result<serde_jso
 }
 
 /// 读取项目中启用无人值守模式的任务 id 列表
-#[tauri::command]
 pub(crate) fn task_unattended_list(root: String) -> Vec<String> {
     load_unattended(&clean_dir(&root))
 }
 
 /// 设置任务是否启用无人值守模式（默认允许所有操作、不询问，直到任务完成）
-#[tauri::command]
 pub(crate) fn task_unattended_set(root: String, id: String, on: bool) -> Result<Vec<String>, String> {
     let root_p = clean_dir(&root);
     let id = id.trim().to_string();
@@ -165,9 +160,8 @@ pub(crate) async fn run_helper_prompt(
 
 /// 设置任务的权限预设（`supervised | accept_edits | auto | full`）。
 /// 新预设取代旧的「无人值守」独立开关；运行中的任务下次派发生效。
-#[tauri::command]
 pub(crate) async fn task_set_permission_preset(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
     preset: String,
@@ -186,7 +180,7 @@ pub(crate) async fn task_set_permission_preset(
     })?;
     // 新预设取代旧的无人值守开关，不再保留旧标记
     clear_unattended(&root_p, &id);
-    emit_task_changed(&app, &root_p, "task_preset", Some(&id));
+    emit_task_changed(host, &root_p, "task_preset", Some(&id));
     let mut v = taskmeta::enrich_task(&root_p, &task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?);
     if running {
         if let Some(o) = v.as_object_mut() {
@@ -227,7 +221,6 @@ pub(crate) fn fallback_acceptance(category: &str, title: &str, goal: &str) -> Ve
 }
 
 /// 让 AI 生成任务验收标准（默认用于新建任务；无可用 Agent 时退回本地模板）
-#[tauri::command]
 pub(crate) async fn task_acceptance_generate(
     root: String,
     category: String,
@@ -309,13 +302,11 @@ pub(crate) fn parse_contract_json(raw: &str) -> Option<serde_json::Value> {
 }
 
 /// 列出项目协作契约
-#[tauri::command]
 pub(crate) fn contract_list(root: String) -> Vec<Contract> {
     contract::load(&clean_dir(&root))
 }
 
 /// 让主 Agent 先产出方案与结构化契约（只读生成草稿，不自动锁定）
-#[tauri::command]
 pub(crate) async fn contract_generate(
     root: String,
     title: String,
@@ -380,7 +371,6 @@ pub(crate) async fn contract_generate(
 }
 
 /// 保存契约草稿，或对已锁定契约修改后升版保存
-#[tauri::command]
 pub(crate) fn contract_save(root: String, item: Contract) -> Result<Vec<Contract>, String> {
     let root_p = clean_dir(&root);
     let old_version = if item.id.trim().is_empty() {
@@ -400,7 +390,6 @@ pub(crate) fn contract_save(root: String, item: Contract) -> Result<Vec<Contract
 }
 
 /// 人工审批并锁定契约版本
-#[tauri::command]
 pub(crate) fn contract_approve(root: String, id: String, version: Option<u32>) -> Result<Contract, String> {
     let root_p = clean_dir(&root);
     let out = contract::approve(&root_p, &id.trim(), version)?;
@@ -408,13 +397,11 @@ pub(crate) fn contract_approve(root: String, id: String, version: Option<u32>) -
     Ok(out)
 }
 
-#[tauri::command]
 pub(crate) fn contract_delete(root: String, id: String) -> Result<Vec<Contract>, String> {
     contract::delete(&clean_dir(&root), &id.trim())
 }
 
 /// 读取契约最近一次联合验收结果（未验收返回 null）
-#[tauri::command]
 pub(crate) fn contract_verify_get(
     root: String,
     id: String,
@@ -423,7 +410,6 @@ pub(crate) fn contract_verify_get(
 }
 
 /// 联合验收：按契约条款逐条核对同组任务分支的 diff，结果落盘并参与合并阻断
-#[tauri::command]
 pub(crate) async fn contract_verify(
     root: String,
     id: String,
@@ -591,7 +577,6 @@ pub(crate) fn fallback_gate_config(root: &Path) -> gate::GateConfig {
 }
 
 /// 让 AI 根据项目结构生成分支验证命令（lint / test），默认用于门禁配置
-#[tauri::command]
 pub(crate) async fn gate_config_generate(
     root: String,
     agent: Option<String>,
@@ -786,9 +771,8 @@ pub(crate) async fn verify_acceptance_with_ai(
 }
 
 /// 让 Agent 评估任务需要修改哪些板块：只产出建议并落盘为「待审批」，不改动任何文件
-#[tauri::command]
 pub(crate) async fn task_propose(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
 ) -> Result<serde_json::Value, String> {
@@ -881,18 +865,15 @@ pub(crate) async fn task_propose(
         cur.sector_approved = false;
     })?
     .ok_or_else(|| format!("任务不存在：{id}"))?;
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_add(&app, &id);
-    }
-    emit_task_changed(&app, &root_p, "task_proposed", Some(&id));
-    notify_status(&app, &root_p, &saved);
+    host.notify(NoticeOp::ConfirmAdd, NoticeKind::Confirm, Some(&id), "", "");
+    emit_task_changed(host, &root_p, "task_proposed", Some(&id));
+    notify_status(host, &root_p, &saved);
     Ok(taskmeta::enrich_task(&root_p, &saved))
 }
 
 /// 审批 Agent 提议的板块：写入最终板块范围并标记已审批（不自动派发）
-#[tauri::command]
 pub(crate) async fn task_approve(
-    app: AppHandle,
+    host: &Host,
     root: String,
     id: String,
     sectors: Option<Vec<String>>,
@@ -942,10 +923,8 @@ pub(crate) async fn task_approve(
     })
     .await
     .map_err(|e| format!("审批任务失败：{e}"))??;
-    if let Some(tb) = taskbar_center(&app) {
-        tb.confirm_remove(&app, &tid);
-    }
-    emit_task_changed(&app, &emit_root, "task_approved", Some(&tid));
+    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&tid), "", "");
+    emit_task_changed(host, &emit_root, "task_approved", Some(&tid));
     Ok(saved)
 }
 
