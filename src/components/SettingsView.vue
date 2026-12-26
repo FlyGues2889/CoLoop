@@ -8,6 +8,7 @@ import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import EmptyState from "./EmptyState.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
+import RemoteAccessCard from "./RemoteAccessCard.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
@@ -61,6 +62,7 @@ const SETTINGS_PAGE_KEY = "coloop.settingsPage";
 const PAGES = [
   { id: "setup", icon: "rocket_launch", label: "接入" },
   { id: "behavior", icon: "tune", label: "行为" },
+  { id: "remote", icon: "lan", label: "远程" },
   { id: "appearance", icon: "palette", label: "外观" },
   { id: "agents", icon: "smart_toy", label: "Agent" },
   { id: "storage", icon: "folder", label: "存储" },
@@ -447,6 +449,11 @@ onMounted(async () => {
                   </div>
                 </m3e-list-item>
               </m3e-list>
+
+              <!-- 远程：远程接入与配对设备 -->
+              <template v-else-if="activePage === 'remote'">
+                <RemoteAccessCard />
+              </template>
 
               <!-- 外观：主题模式 -->
               <m3e-list v-else-if="activePage === 'appearance'" variant="segmented" aria-label="外观与配色">
