@@ -292,7 +292,7 @@ pub fn purge_worktree_artifacts(wt: &Path) -> bool {
 }
 
 /// 为任务准备独立分支与 worktree：分支 `task/<sector|general>/<task_id>`，从主分支切出。
-/// 已存在（重试场景）则复用。
+/// 已有且仍挂在目标任务分支上则复用；worktree 已清理或分支已删除时自动重建。
 pub fn ensure_task_worktree(
     root: &Path,
     sector: Option<&str>,
@@ -310,20 +310,55 @@ pub fn ensure_task_worktree(
         .unwrap_or_else(|| "general".to_string());
     let branch = format!("task/{sec}/{task_id}");
     let wt = worktree_root.join(task_id);
+    let wt_s = path_string(&wt);
     if let Some(p) = wt.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("创建 worktree 目录失败：{e}"))?;
     }
+    let branch_exists = rev_parse(&root, &format!("refs/heads/{branch}")).is_some();
     if wt.join(".git").exists() {
-        let _ = link_shared_node_modules(&root, &wt);
-        return Ok((branch, wt));
+        // 只有目录确实挂在目标任务分支上才复用；分支被清理或 worktree 已摘离（终态清理残留）时重建
+        let on_branch = git_run(&wt, &["rev-parse", "--abbrev-ref", "HEAD"])
+            .map(|s| s.trim() == branch)
+            .unwrap_or(false);
+        if branch_exists && on_branch {
+            let _ = link_shared_node_modules(&root, &wt);
+            return Ok((branch, wt));
+        }
+        let _ = remove_dir_link(&wt.join("node_modules"));
+        let _ = git_run(&root, &["worktree", "unlock", &wt_s]);
+        let _ = git_run(&root, &["worktree", "remove", "--force", "--force", &wt_s]);
+        let _ = git_run(&root, &["worktree", "prune"]);
+        if wt.exists() {
+            let _ = purge_worktree_artifacts(&wt);
+            let _ = std::fs::remove_dir_all(&wt);
+        }
+    } else if wt.exists() {
+        // 非 worktree 的残留目录（如只剩构建产物）：清掉后重建
+        let _ = remove_dir_link(&wt.join("node_modules"));
+        let _ = purge_worktree_artifacts(&wt);
+        let _ = std::fs::remove_dir_all(&wt);
+        let _ = git_run(&root, &["worktree", "prune"]);
+    } else {
+        let _ = git_run(&root, &["worktree", "prune"]);
     }
-    let wt_s = path_string(&wt);
-    let exists = git_run(
-        &root,
-        &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")],
-    )
-    .is_ok();
-    if exists {
+    if wt.exists() {
+        return Err(format!("重建任务 worktree 失败：目录未能清理（{}）", wt.display()));
+    }
+    // 目标分支若还挂在其它残留 worktree 上，先移除旧 worktree，避免 worktree add 失败
+    if branch_exists {
+        if let Some(old) = worktree_of(&root, &branch) {
+            if clean_root(&old) != clean_root(&wt) {
+                let old_s = path_string(&old);
+                let _ = remove_dir_link(&old.join("node_modules"));
+                let _ = git_run(&root, &["worktree", "unlock", &old_s]);
+                let _ = git_run(&root, &["worktree", "remove", "--force", "--force", &old_s]);
+                let _ = git_run(&root, &["worktree", "prune"]);
+                if old.exists() {
+                    let _ = purge_worktree_artifacts(&old);
+                    let _ = std::fs::remove_dir_all(&old);
+                }
+            }
+        }
         git_run(&root, &["worktree", "add", &wt_s, &branch])?;
     } else {
         git_run(&root, &["worktree", "add", "-b", &branch, &wt_s, &main])?;
@@ -3235,5 +3270,50 @@ mod tests {
         assert_eq!(read_text(repo.join("README.md")), "from remote\n");
 
         let _ = std::fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn cleaned_terminal_worktree_is_rebuilt_for_resume() {
+        let repo = init_repo("gitops-rebuild-wt");
+        let base = repo.parent().unwrap().to_path_buf();
+        let wt_root = base.join("wt");
+        let _ = std::fs::remove_dir_all(&wt_root);
+
+        // 已完成：worktree 已清理但分支保留，重建后仍沿用原分支内容
+        let (branch, wt) = ensure_task_worktree(&repo, Some("docs"), "t-done", &wt_root).unwrap();
+        std::fs::write(wt.join("docs/done.md"), "done work\n").unwrap();
+        commit_task_worktree(&repo, &wt, &branch, "done").unwrap();
+        worktree_remove_force(&repo, &wt).unwrap();
+        assert!(branch_exists(&repo, &branch));
+        assert!(!wt.exists());
+        let main_head = head_of(&repo, "main");
+        let (b2, wt2) = ensure_task_worktree(&repo, Some("docs"), "t-done", &wt_root).unwrap();
+        assert_eq!(b2, branch);
+        assert!(wt2.exists());
+        assert_eq!(read_text(wt2.join("docs/done.md")), "done work\n");
+        assert_eq!(head_of(&repo, "main"), main_head);
+        assert!(!repo.join("docs/done.md").exists());
+
+        // 已合并：worktree 与分支都已清理，重建时从主分支切出且不改动主分支
+        let (branch2, wt_b) =
+            ensure_task_worktree(&repo, Some("docs"), "t-merged", &wt_root).unwrap();
+        std::fs::write(wt_b.join("docs/merged.md"), "merged work\n").unwrap();
+        commit_task_worktree(&repo, &wt_b, &branch2, "merged").unwrap();
+        branch_merge(&repo, &branch2, "merge").unwrap();
+        let note = cleanup_merged_branch(&repo, &branch2);
+        assert!(note.contains("已删除分支"), "{note}");
+        assert!(!branch_exists(&repo, &branch2));
+        assert!(!wt_b.exists());
+        let main_head = head_of(&repo, "main");
+        let main_readme = read_text(repo.join("README.md"));
+        let (b3, wt3) =
+            ensure_task_worktree(&repo, Some("docs"), "t-merged", &wt_root).unwrap();
+        assert_eq!(b3, branch2);
+        assert!(wt3.exists());
+        assert_eq!(head_of(&repo, &branch2), main_head);
+        assert_eq!(read_text(repo.join("README.md")), main_readme);
+        assert_eq!(current_branch(&repo), "main");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
