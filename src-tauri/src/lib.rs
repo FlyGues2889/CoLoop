@@ -708,13 +708,14 @@ async fn dispatch_to_agent(
         }) as Arc<dyn Fn(&str) + Send + Sync>
     });
 
-    // 非只读且存在板块范围限制时，注入内置 coloop MCP 服务，向 AI 暴露「申请额外修改范围」工具
+    // 非只读任务都注入内置 coloop MCP 服务，向 AI 暴露「申请额外修改范围」工具；
+    // 没有板块范围限制时调用会直接返回“无需申请”，不弹窗
     let mut mcp_servers = if read_only {
         Vec::new()
     } else {
         integrations::session_mcp_servers(policy_root)
     };
-    if !read_only && !sector_scopes.is_empty() {
+    if !read_only {
         if let (Some(info), Some(tid), Ok(exe)) = (
             SCOPE_CONTROL.get(),
             task_id.as_deref(),
@@ -906,53 +907,28 @@ fn handle_scope_request(
         .filter(|w| w.is_dir())
         .unwrap_or_else(|| root.clone());
     let current = cancel.scopes();
-    let normalized = scope_mcp::normalize_scope_request(&workspace, &req.paths);
-    let paths = normalized.paths;
-    let rejected = normalized.rejected;
-    if paths.is_empty() {
-        let msg = if rejected.is_empty() {
-            "未提供有效的路径（paths 需要相对工作区根目录的目录或文件路径）".to_string()
-        } else {
-            format!("以下路径无法申请：{}", rejected.join("；"))
+    let (needed, rejected, rejected_note) =
+        match scope_mcp::precheck_scope_request(&workspace, &current, &req.paths) {
+            scope_mcp::ScopePrecheck::NothingRequested { message, .. } => {
+                return scope_control_reply(false, message, &current);
+            }
+            scope_mcp::ScopePrecheck::NoRestriction { message, .. } => {
+                return scope_control_reply(true, message, &current);
+            }
+            scope_mcp::ScopePrecheck::AlreadyInScope { message, .. } => {
+                return scope_control_reply(true, message, &current);
+            }
+            scope_mcp::ScopePrecheck::NeedsApproval {
+                needed,
+                rejected,
+                rejected_note,
+            } => (needed, rejected, rejected_note),
         };
-        return scope_control_reply(false, msg, &current);
-    }
-    // 本次被忽略的申请（受保护路径 / 工作区外路径）：不影响有效路径继续走审批，同时告知 AI 和用户
-    let rejected_note = if rejected.is_empty() {
-        String::new()
-    } else {
-        format!("（以下路径不能申请，已忽略：{}）", rejected.join("；"))
-    };
-    if current.is_empty() {
-        return scope_control_reply(
-            true,
-            format!("当前任务没有板块修改范围限制，不需要额外申请，可以直接在项目内工作。{rejected_note}"),
-            &current,
-        );
-    }
-    let needed: Vec<String> = paths
-        .into_iter()
-        .filter(|p| !scope_mcp::already_in_scope(&current, p))
-        .collect();
-    if needed.is_empty() {
-        return scope_control_reply(
-            true,
-            format!(
-                "申请的路径已在当前允许修改范围内，无需额外申请。当前允许范围：{}。{rejected_note}",
-                current.join("、")
-            ),
-            &current,
-        );
-    }
 
     let key = format!("task:{}", req.task_id);
     let persist = |extra: &[String]| {
         let _ = taskmeta::update(&root, &req.task_id, |m| {
-            for p in extra {
-                if !m.extra_scopes.iter().any(|x| x.eq_ignore_ascii_case(p)) {
-                    m.extra_scopes.push(p.clone());
-                }
-            }
+            scope_mcp::merge_extra_scopes(&mut m.extra_scopes, extra);
         });
     };
 
@@ -968,11 +944,7 @@ fn handle_scope_request(
         );
     }
 
-    let timeout_secs = if req.timeout_secs == 0 {
-        120
-    } else {
-        req.timeout_secs.clamp(5, 600)
-    };
+    let timeout_secs = scope_mcp::normalize_timeout_secs(req.timeout_secs);
     let req_id = format!(
         "scope-{}",
         chrono::Utc::now()
@@ -1018,14 +990,21 @@ fn handle_scope_request(
     });
     let _ = app.emit("scope-request", payload);
 
-    let decision = rx.recv_timeout(Duration::from_secs(timeout_secs));
+    let decision = scope_mcp::await_scope_decision(&rx, Duration::from_secs(timeout_secs));
     if let Some(c) = &conn {
         c.end_wait_input();
     }
+    gate.lock().unwrap().scope_pending.remove(&req_id);
+    let decision = if decision == scope_mcp::ScopeDecision::Approved && cancel.is_cancelled() {
+        scope_mcp::ScopeDecision::Cancelled
+    } else {
+        decision
+    };
+    let outcome = scope_mcp::resolve_scope_decision(&current, &needed, decision);
     match decision {
-        Ok(true) => {
-            let all = cancel.add_scopes(&needed);
-            persist(&needed);
+        scope_mcp::ScopeDecision::Approved => {
+            let all = cancel.add_scopes(&outcome.added);
+            persist(&outcome.added);
             if let Ok(store) = AuditStore::open_default() {
                 let sid = conn
                     .as_ref()
@@ -1058,29 +1037,24 @@ fn handle_scope_request(
                 &all,
             )
         }
-        Ok(false) => {
-            gate.lock().unwrap().scope_pending.remove(&req_id);
-            scope_control_reply(
-                false,
-                format!("用户拒绝了额外修改范围申请。请不要修改当前范围外的文件；继续在现有范围内完成，或向用户说明为什么需要这些路径后再次申请。{rejected_note}"),
-                &current,
-            )
-        }
-        Err(mpsc::RecvTimeoutError::Timeout) => {
-            gate.lock().unwrap().scope_pending.remove(&req_id);
-            scope_control_reply(
-                false,
-                format!(
-                    "{} 秒内未收到用户决定，已自动拒绝额外修改范围申请。请不要修改当前范围外的文件。{rejected_note}",
-                    timeout_secs
-                ),
-                &current,
-            )
-        }
-        Err(mpsc::RecvTimeoutError::Disconnected) => {
-            gate.lock().unwrap().scope_pending.remove(&req_id);
-            scope_control_reply(false, format!("申请已取消{rejected_note}"), &current)
-        }
+        scope_mcp::ScopeDecision::Denied => scope_control_reply(
+            false,
+            format!("用户拒绝了额外修改范围申请。请不要修改当前范围外的文件；继续在现有范围内完成，或向用户说明为什么需要这些路径后再次申请。{rejected_note}"),
+            &current,
+        ),
+        scope_mcp::ScopeDecision::TimedOut => scope_control_reply(
+            false,
+            format!(
+                "{} 秒内未收到用户决定，已自动拒绝额外修改范围申请。请不要修改当前范围外的文件。{rejected_note}",
+                timeout_secs
+            ),
+            &current,
+        ),
+        scope_mcp::ScopeDecision::Cancelled => scope_control_reply(
+            false,
+            format!("任务已取消，申请已作废。请不要修改当前范围外的文件。{rejected_note}"),
+            &current,
+        ),
     }
 }
 
@@ -5517,4 +5491,107 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod scope_request_tests {
+    use super::*;
+    use coloop_core::policy::path_in_scope;
+
+    fn root_for(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("coloop-scope-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".project-os")).unwrap();
+        root
+    }
+
+    fn allowed(scopes: &[String], rel: &str) -> bool {
+        scopes.iter().any(|sc| path_in_scope(sc, rel))
+    }
+
+    #[test]
+    fn approval_updates_live_scopes_persists_extra_scopes_and_survives_resume() {
+        let root = root_for("approve");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(workspace.join("docs")).unwrap();
+        std::fs::create_dir_all(workspace.join("src")).unwrap();
+        let cancel = session::CancelToken::with_scopes(vec!["src".to_string()]);
+        let current = cancel.scopes();
+        assert!(!allowed(&current, "docs/guide.md"));
+
+        let plan = scope_mcp::precheck_scope_request(
+            &workspace,
+            &current,
+            &vec!["docs".to_string(), ".project-os".to_string()],
+        );
+        let (needed, rejected) = match plan {
+            scope_mcp::ScopePrecheck::NeedsApproval { needed, rejected, rejected_note } => {
+                assert!(rejected_note.contains("已忽略"));
+                (needed, rejected)
+            }
+            other => panic!("expected NeedsApproval, got {other:?}"),
+        };
+        assert_eq!(needed, vec!["docs".to_string()]);
+        assert_eq!(rejected.len(), 1);
+        assert!(!allowed(&cancel.scopes(), "docs/guide.md"));
+
+        let outcome = scope_mcp::resolve_scope_decision(
+            &current,
+            &needed,
+            scope_mcp::ScopeDecision::Approved,
+        );
+        let live = cancel.add_scopes(&outcome.added);
+        taskmeta::update(&root, "t-approve", |m| {
+            scope_mcp::merge_extra_scopes(&mut m.extra_scopes, &outcome.added);
+        })
+        .unwrap();
+        assert!(allowed(&live, "docs/guide.md"));
+        assert!(allowed(&cancel.scopes(), "docs/guide.md"));
+        assert_eq!(taskmeta::get(&root, "t-approve").extra_scopes, vec!["docs".to_string()]);
+
+        let mut resumed = vec!["src".to_string()];
+        scope_mcp::merge_extra_scopes(&mut resumed, &taskmeta::get(&root, "t-approve").extra_scopes);
+        assert!(allowed(&resumed, "docs/guide.md"));
+        let again = scope_mcp::precheck_scope_request(
+            &workspace,
+            &resumed,
+            &vec!["docs".to_string()],
+        );
+        assert!(matches!(again, scope_mcp::ScopePrecheck::AlreadyInScope { .. }));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deny_and_timeout_do_not_update_scopes_or_persist_extra_scopes() {
+        let root = root_for("deny");
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(workspace.join("docs")).unwrap();
+        std::fs::create_dir_all(workspace.join("src")).unwrap();
+        let current = vec!["src".to_string()];
+        let needed = vec!["docs".to_string()];
+        for (idx, decision) in [scope_mcp::ScopeDecision::Denied, scope_mcp::ScopeDecision::TimedOut]
+            .into_iter()
+            .enumerate()
+        {
+            let task_id = format!("t-deny-{idx}");
+            let cancel = session::CancelToken::with_scopes(current.clone());
+            let outcome = scope_mcp::resolve_scope_decision(&current, &needed, decision);
+            assert!(!outcome.approved);
+            let live = cancel.add_scopes(&outcome.added);
+            taskmeta::update(&root, &task_id, |m| {
+                scope_mcp::merge_extra_scopes(&mut m.extra_scopes, &outcome.added);
+            })
+            .unwrap();
+            assert_eq!(live, current);
+            assert!(!allowed(&cancel.scopes(), "docs/guide.md"));
+            assert!(taskmeta::get(&root, &task_id).extra_scopes.is_empty());
+            let still_out = scope_mcp::precheck_scope_request(
+                &workspace,
+                &cancel.scopes(),
+                &needed,
+            );
+            assert!(matches!(still_out, scope_mcp::ScopePrecheck::NeedsApproval { .. }));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
