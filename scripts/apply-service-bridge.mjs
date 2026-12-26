@@ -6,7 +6,8 @@
    用法（仓库根目录执行）：
      node scripts/apply-service-bridge.mjs
    幂等：重复执行不会重复改写；已是门面导入的文件保持原样。
-   排除：`src/lib/service.js` 保留唯一一处直连原生 invoke（取 service_info），不改写。
+   排除：`src/lib/service.js` 保留唯一一处直连原生 invoke（取 service_info），不改写；
+   `src/lib/tauri.js`、`src/lib/events.js` 自身是门面，也不改写。
 
    注意：`@tauri-apps/api/window`（窗口控制）与 `@tauri-apps/plugin-opener` 不在本脚本范围。
 */
@@ -18,7 +19,11 @@ const root = process.cwd();
 const srcDir = join(root, "src");
 const libDir = join(srcDir, "lib");
 
-const EXCLUDE_REL = new Set(["src/lib/service.js"]);
+const EXCLUDE_REL = new Set([
+  "src/lib/service.js",
+  "src/lib/tauri.js",
+  "src/lib/events.js",
+]);
 const EXTS = new Set([".js", ".vue"]);
 
 const CORE_IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*["']@tauri-apps\/api\/core["']\s*;?/g;

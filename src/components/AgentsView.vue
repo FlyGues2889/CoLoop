@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, inject } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import SecurityView from "./SecurityView.vue";
 import UsageSummary from "./UsageSummary.vue";
 import AgentLogo from "./AgentLogo.vue";

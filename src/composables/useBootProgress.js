@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events.js";
 
 /* 首次启动进度：全局加载器展示的文案来自实际执行中的步骤。
    - 前端在每个真实 await 的步骤边界调用 setBootProgress；

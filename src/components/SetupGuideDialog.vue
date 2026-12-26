@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import StatusChip from "./StatusChip.vue";

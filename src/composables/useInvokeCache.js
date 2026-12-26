@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 
 /* 页面数据缓存：TTL + 并发合并（同一 key 同一时刻只发一次请求）。
    分页首屏和切页都先读缓存直接渲染，避免每次挂载重复 invoke；手动刷新用 force 绕过缓存。 */

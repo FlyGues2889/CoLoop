@@ -1,5 +1,5 @@
 import { ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 
 /* 项目记忆：`.project-os/memory.json`，跟着项目走（随 Git 版本化）。
    记住上次的选择——默认 Agent、各 Agent 的模型与思考强度、权限确认超时、

@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, onMounted, inject } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";

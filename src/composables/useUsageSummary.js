@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import { extractSessionUsage } from "../lib/usageSummary.js";
 
 /* 审计库用量汇总的数据源：

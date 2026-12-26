@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 
 /* 本机所有 Agent 平台的共享 MCP / Skill 探测状态：
    - 应用启动时后台探测（App.vue 调用 ensureIntegrations），后端同时会在启动阶段扫描并推送 integrations-updated；

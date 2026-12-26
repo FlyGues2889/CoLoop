@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, inject, watch } from "vue";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events.js";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";

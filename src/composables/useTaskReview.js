@@ -1,5 +1,5 @@
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events.js";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { invokeRpc } from "../lib/rpc.js";
 import { showError } from "./useSnackbar.js";

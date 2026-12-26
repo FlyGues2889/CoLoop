@@ -11,7 +11,7 @@ import {
   watch,
 } from "vue";
 import "@m3e/web/stepper";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import AppDialog from "./AppDialog.vue";
 import EmptyState from "./EmptyState.vue";
 import PageFab from "./PageFab.vue";

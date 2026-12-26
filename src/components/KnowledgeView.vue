@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, inject } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import PageSkeleton from "./PageSkeleton.vue";

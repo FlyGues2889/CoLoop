@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./lib/tauri.js";
 
 /* Git 数据与操作的前端适配层。
    后端优先调用引用方案里约定的 Tauri 命令（repo_refs / repo_state / commit_graph / commit_detail 等）；

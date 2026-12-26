@@ -23,7 +23,7 @@ import { TASK_PAGE } from "./tasks/taskContext.js";
 import { canMarkComplete, dispatchActionOf, isInquiryCategory, taskCategory, taskSectors } from "../lib/taskRules.js";
 import { fmtTime, kindLabel, kindCls } from "../eventFormat.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events.js";
 import { useTaskActions } from "../composables/useTaskActions.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, writeTasks } from "../composables/useProjectScan.js";

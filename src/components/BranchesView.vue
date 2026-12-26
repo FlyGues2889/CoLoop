@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, watch, inject, onUnmounted, onActivated, onDeactivated } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import AppDialog from "./AppDialog.vue";
 import MergeDirtyDialog from "./MergeDirtyDialog.vue";
 import PageHeader from "./PageHeader.vue";

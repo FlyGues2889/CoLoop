@@ -1,7 +1,7 @@
 <script setup>
 import { ref, computed, watch, inject, onMounted, onUnmounted, nextTick } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "../lib/tauri.js";
+import { listen } from "../lib/events.js";
 import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";

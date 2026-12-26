@@ -1,5 +1,5 @@
 import { ref } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { canDispatchTask, canMarkComplete, dispatchActionOf, dispatchBlockReason, isInquiryCategory, taskCategory } from "../lib/taskRules.js";
 

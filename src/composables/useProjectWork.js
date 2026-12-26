@@ -1,5 +1,5 @@
 import { computed, inject, ref, watch } from "vue";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "../lib/tauri.js";
 import { showError } from "./useSnackbar.js";
 import { contractOf as findContract, isContractStale } from "../lib/taskRules.js";
 import { scanProject, syncTasks, writeTasks } from "./useProjectScan.js";
