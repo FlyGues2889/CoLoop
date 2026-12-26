@@ -29,6 +29,7 @@ use coloop_core::scope_mcp;
 use coloop_core::task::{self, Task};
 
 use crate::protocol::{HostEvent, RpcHost};
+use crate::server::ServerHandle;
 use crate::session;
 use crate::taskmeta;
 
@@ -222,6 +223,8 @@ struct HostInner {
     events: broadcast::Sender<HostEvent>,
     service_id: String,
     data_dir: PathBuf,
+    /// 服务启动后注入的句柄；远程接入命令经它查询 / 重绑监听、配对与设备表。
+    server_handle: Arc<Mutex<Option<ServerHandle>>>,
 }
 
 impl Host {
@@ -237,8 +240,19 @@ impl Host {
                 events,
                 service_id,
                 data_dir,
+                server_handle: Arc::new(Mutex::new(None)),
             }),
         }
+    }
+
+    /// 注入服务句柄（服务启动后由壳调用）。
+    pub fn set_server_handle(&self, handle: ServerHandle) {
+        *self.inner.server_handle.lock().unwrap() = Some(handle);
+    }
+
+    /// 读取服务句柄克隆；服务尚未就绪时返回 `None`。
+    pub fn server_handle(&self) -> Option<ServerHandle> {
+        self.inner.server_handle.lock().unwrap().clone()
     }
 
     /// 业务状态引用。

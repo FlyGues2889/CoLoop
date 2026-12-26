@@ -19,9 +19,11 @@ pub mod config;
 pub mod crypto;
 pub mod devices;
 pub mod http;
+pub mod net_ifaces;
 pub mod pairing;
 pub mod protocol;
 pub mod registry;
+pub mod remote_pref;
 pub mod server;
 pub mod service_file;
 pub mod state;
@@ -33,6 +35,7 @@ pub mod ws;
 pub use config::{
     BindConfig, BoundInfo, DEFAULT_PREFER_PORT, DeviceInfo, Identity, PairStart, ServerConfig,
 };
+pub use remote_pref::{bind_from_pref, RemotePref, DEFAULT_PORT};
 pub use host::{AppState, Host, NoticeKind, NoticeOp};
 pub use protocol::{HostEvent, Role, RpcError, RpcErrorCode, RpcHost};
 pub use server::{start_server, ServerHandle};

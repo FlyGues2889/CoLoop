@@ -144,6 +144,16 @@ impl ServerHandle {
         *self.inner.state.port.read().unwrap()
     }
 
+    /// 当前绑定方式。
+    pub fn current_bind(&self) -> BindConfig {
+        *self.inner.state.bind.read().unwrap()
+    }
+
+    /// 当前 `IP:端口` 字符串。
+    pub fn bind_addr_string(&self) -> String {
+        self.inner.state.socket_addr()
+    }
+
     /// 本机主令牌（32 hex）。
     pub fn token(&self) -> &str {
         &self.inner.state.master_token

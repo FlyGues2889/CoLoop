@@ -1,7 +1,7 @@
 # 本地服务与远程接入（前端桥部分）
 
 > 对应方案 `docs/plan-t3-code-4-7.md` 项 5（5A 服务化内核 / 5B 本地 WebSocket JSON-RPC / 5C 远程配对）。
-> 5A 服务内核、5B 传输层与前端桥已落地；本文记录前端桥、后端壳接入与浏览器配对页；5C 远程接入设置命令与界面待后续补齐。
+> 5A 服务内核、5B 传输层、前端桥与 5C 远程接入设置（命令 + 界面）已落地；本文记录前端桥、后端壳接入、浏览器配对页与远程接入设置。
 
 ## 1. 架构
 
@@ -91,7 +91,7 @@ Tauri 壳内：  WebView ── service_info（壳命令）── 取 { port, to
 - 仅浏览器环境、无 `coloopDeviceToken` 时出现；壳内不展示。
 - 输入 6 位数字配对码 + 设备名（设备名记忆到 `localStorage.coloop.deviceName`），提交 `POST /v1/pair { code, deviceName }`。
 - 成功后令牌落 `localStorage`，重新初始化服务桥并进入主界面；错码/过期/超次由服务端拒绝，页面内联显示错误。
-- 配对接口仅在远程监听开启时可用；默认仅监听本机，远程接入开关与设备管理在设置页（后端落地后补）。
+- 配对接口仅在远程监听开启时可用；默认仅监听本机，远程接入开关与设备管理在设置页（见第 6 节）。
 
 ## 4.1 全局遮罩与标题栏规范
 
@@ -122,7 +122,7 @@ node scripts/apply-service-bridge.mjs
 
 ## 6. 远程接入设置界面（桌面端设置页）
 
-设置页新增「远程」分组（设置 → 远程），对应方案 5.4 / 5C；前端界面集中在 `src/components/RemoteAccessCard.vue`，状态与调用封装在 `src/composables/useRemoteAccess.js`。
+设置页新增「远程」分组（设置 → 远程），对应方案 5.4 / 5C；前端界面集中在 `src/components/RemoteAccessCard.vue`，状态与调用封装在 `src/composables/useRemoteAccess.js`。后端命令在 `crates/coloop-service/src/commands/remote.rs`，偏好持久化到数据目录 `remote.json`，服务启动时按偏好应用初始监听。
 
 ### 操作步骤
 
@@ -139,7 +139,7 @@ node scripts/apply-service-bridge.mjs
 - 只支持局域网 / 指定网卡 IP，不做公网中继；走 Tailscale 等虚拟组网时，监听方式选「指定网卡 IP」并选中对应虚拟网卡地址。
 - 撤销设备即断开其活动连接并删除令牌；远程设备看不到终端等本机敏感操作，仅限本机的命令（`local_only`）会被拒绝。
 
-### 前端 RPC 契约（后端落地后生效）
+### RPC 契约
 
 | 命令 | 参数 | 返回 |
 |---|---|---|
@@ -149,8 +149,10 @@ node scripts/apply-service-bridge.mjs
 | `service_devices` | — | `[{ id, name, createdAt(ms), lastSeenAt(ms), lastIp }]` |
 | `service_device_revoke` | `{ id }` | `boolean` |
 
+以上命令均标记 `local_only = true`，仅本机壳可调用；远程设备令牌接入后调用会被拒绝。
+
 ## 7. 已知限制
 
-- 5C 远程接入后端命令（`service_remote_get / service_remote_set / service_pair_start / service_devices / service_device_revoke`）尚未落地：监听切换、配对码生成、设备列表与撤销等在 `ServerHandle` 已预留（`pair_start / devices / revoke_device / reconfigure / remote_enabled`），前端界面（设置 → 远程）已就位，待后端命令落地并重生成 RPC 契约后联调；新增这些管理命令时在路由表内置 `local_only = true`。
-- 静态资源目前为运行时探测 dist 目录（环境变量 / 可执行文件同级 `dist`），尚未嵌入二进制；远程浏览器访问的静态资源分发待 5C 后端完善。
-- 未与真实后端联调前，WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为待后端落地后冒烟验证。
+- 5C 远程接入后端命令已落地：偏好落盘 `remote.json`，启动时按偏好应用监听；`service_remote_get / service_remote_set / service_pair_start / service_devices / service_device_revoke` 均已接入路由表并标记 `local_only`。尚未做真实双设备端到端冒烟：局域网 / Tailscale 网卡配对、错码 / 过期 / 超次拒绝、撤销后踢下线等行为待联调验证。
+- 静态资源目前为运行时探测 dist 目录（环境变量 / 可执行文件同级 `dist`），尚未嵌入二进制；远程浏览器访问的静态资源分发待后续完善。
+- WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为以真实后端联调为准。

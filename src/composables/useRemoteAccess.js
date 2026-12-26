@@ -4,7 +4,7 @@ import { showSnackbar, showError } from "./useSnackbar.js";
 import { copyWithToast } from "./useCli.js";
 
 /* 远程接入设置（方案 5.4 / 5C）：监听配置、配对码、已配对设备。
-   后端命令由后续子 agent 落地，契约重生成后白名单校验自动放行；
+   后端命令已在 coloop-service 落地并纳入 RPC 契约；
    这里集中管理状态与调用，错误在卡片内联展示。 */
 
 const DEFAULT_PORT = 45871;

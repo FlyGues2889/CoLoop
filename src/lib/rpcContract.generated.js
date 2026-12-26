@@ -124,6 +124,11 @@ export const RPC_COMMANDS = [
   "task_checkpoint_diff",
   "task_checkpoint_revert",
   "task_journal",
+  "service_remote_get",
+  "service_remote_set",
+  "service_pair_start",
+  "service_devices",
+  "service_device_revoke",
 ];
 
 /** @type {Readonly<RpcCommand[]>} */
@@ -250,4 +255,9 @@ export const RPC_SPECS = {
   "task_checkpoint_diff": { name: "task_checkpoint_diff", module: "turns", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "turn", type: "number" }], returns: "unknown", doc: "某个回合相对上一回合的 diff 文本" },
   "task_checkpoint_revert": { name: "task_checkpoint_revert", module: "turns", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "turn", type: "number" }], returns: "unknown", doc: "回退到第 `turn` 回合结束时的文件状态。  安全约束（在改动任何文件之前校验，任一不满足直接拒绝）： - 任务不在执行中、不在解决合并冲突； - 任务 worktree 仍存在、没有未解决冲突、没有未提交改动； - 快照对象仍在对象库" },
   "task_journal": { name: "task_journal", module: "turns", params: [{ name: "root", type: "string" }, { name: "id", type: "string" }, { name: "limit", type: "number | null" }], returns: "unknown", doc: "任务的事件日志 + outbox 收尾任务 + 两个里程碑的时间点" },
+  "service_remote_get": { name: "service_remote_get", module: "remote", params: [], returns: "unknown", doc: "读取远程接入偏好与当前监听状态（总开关 / 监听方式 / 网卡 IP / 端口 / 实际监听地址 / 可访问地址）" },
+  "service_remote_set": { name: "service_remote_set", module: "remote", params: [{ name: "enabled", type: "boolean" }, { name: "mode", type: "string" }, { name: "ip", type: "string" }, { name: "port", type: "number" }], returns: "unknown", doc: "保存并应用远程接入配置：持久化偏好并重绑监听" },
+  "service_pair_start": { name: "service_pair_start", module: "remote", params: [], returns: "unknown", doc: "生成 6 位配对码（5 分钟有效、一次性）；远程未开启时拒绝" },
+  "service_devices": { name: "service_devices", module: "remote", params: [], returns: "unknown[]", doc: "列出已配对设备（设备名 / 首次连接 / 最近连接 / 来源 IP，时间戳为毫秒）" },
+  "service_device_revoke": { name: "service_device_revoke", module: "remote", params: [{ name: "id", type: "string" }], returns: "boolean", doc: "撤销设备：删除令牌并踢掉活动 WebSocket 连接" },
 };

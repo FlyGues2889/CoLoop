@@ -834,4 +834,39 @@ pub static ROUTES: &[Route] = &[
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
+    Route {
+        spec: RouteSpec { name: "service_remote_get", module: "remote", params: &[], result: "unknown", doc: "读取远程接入偏好与当前监听状态（总开关 / 监听方式 / 网卡 IP / 端口 / 实际监听地址 / 可访问地址）", local_only: true },
+        handler: |host, _params| Box::pin(async move {
+        let out = crate::commands::remote::remote_get(host).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "service_remote_set", module: "remote", params: &[RouteParam { name: "enabled", ts: "boolean" }, RouteParam { name: "mode", ts: "string" }, RouteParam { name: "ip", ts: "string" }, RouteParam { name: "port", ts: "number" }], result: "unknown", doc: "保存并应用远程接入配置：持久化偏好并重绑监听", local_only: true },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::remote::remote_set(host, crate::routes::need_bool(&params, "enabled")?, crate::routes::need_str(&params, "mode")?, crate::routes::need_str(&params, "ip")?, crate::routes::need_u64(&params, "port")? as u16).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "service_pair_start", module: "remote", params: &[], result: "unknown", doc: "生成 6 位配对码（5 分钟有效、一次性）；远程未开启时拒绝", local_only: true },
+        handler: |host, _params| Box::pin(async move {
+        let out = crate::commands::remote::pair_start(host).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "service_devices", module: "remote", params: &[], result: "unknown[]", doc: "列出已配对设备（设备名 / 首次连接 / 最近连接 / 来源 IP，时间戳为毫秒）", local_only: true },
+        handler: |host, _params| Box::pin(async move {
+        let out = crate::commands::remote::devices(host).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "service_device_revoke", module: "remote", params: &[RouteParam { name: "id", ts: "string" }], result: "boolean", doc: "撤销设备：删除令牌并踢掉活动 WebSocket 连接", local_only: true },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::remote::revoke(host, crate::routes::need_str(&params, "id")?).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
 ];

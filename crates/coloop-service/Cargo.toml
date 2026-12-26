@@ -24,6 +24,12 @@ chrono = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 portable-pty = "0.9"
 
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [profile.dev]
 debug = "line-tables-only"
 

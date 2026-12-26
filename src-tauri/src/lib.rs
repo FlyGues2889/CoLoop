@@ -16,7 +16,8 @@ use tauri::{Manager, State, WebviewWindow, WindowEvent};
 
 use coloop_service::session::CancelToken;
 use coloop_service::{
-    start_server, BindConfig, Host, HostEvent, NoticeKind, ServerConfig, ServerHandle,
+    start_server, bind_from_pref, Host, HostEvent, NoticeKind, RemotePref, ServerConfig,
+    ServerHandle,
 };
 
 /// 壳侧托管状态：业务 Host、服务句柄、任务栏中心。
@@ -183,9 +184,12 @@ pub fn run() {
                 );
             });
 
-            // 启动本地服务（默认回环，优先 45871，占用则系统分配）。阻塞到监听就绪，再放行窗口加载。
+            // 启动本地服务：按 remote.json 偏好应用初始监听（默认回环，优先偏好端口，占用则系统分配）。
+            // 阻塞到监听就绪，再放行窗口加载。
+            let pref = RemotePref::load(&data_dir);
             let version = app.package_info().version.to_string();
-            let config = ServerConfig::new(data_dir, version, BindConfig::Loopback);
+            let mut config = ServerConfig::new(data_dir, version, bind_from_pref(&pref));
+            config.prefer_port = pref.port;
             let handle = match tauri::async_runtime::block_on(start_server(
                 Arc::new(host.clone()),
                 config,
@@ -196,6 +200,7 @@ pub fn run() {
                     return Ok(());
                 }
             };
+            host.set_server_handle(handle.clone());
 
             let taskbar = Arc::new(taskbar::TaskbarCenter::new());
             app.manage(ShellState {

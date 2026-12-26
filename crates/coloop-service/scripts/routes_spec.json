@@ -3614,6 +3614,105 @@
       ],
       "returns": "unknown",
       "doc": "任务的事件日志 + outbox 收尾任务 + 两个里程碑的时间点"
+    },
+    {
+      "name": "service_remote_get",
+      "module": "remote",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Value",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown",
+      "doc": "读取远程接入偏好与当前监听状态"
+    },
+    {
+      "name": "service_remote_set",
+      "module": "remote",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Value",
+      "params": [
+        {
+          "name": "enabled",
+          "ty": "bool"
+        },
+        {
+          "name": "mode",
+          "ty": "String"
+        },
+        {
+          "name": "ip",
+          "ty": "String"
+        },
+        {
+          "name": "port",
+          "ty": "u16"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "enabled",
+          "ts": "boolean"
+        },
+        {
+          "name": "mode",
+          "ts": "string"
+        },
+        {
+          "name": "ip",
+          "ts": "string"
+        },
+        {
+          "name": "port",
+          "ts": "number"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "保存并应用远程接入配置"
+    },
+    {
+      "name": "service_pair_start",
+      "module": "remote",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Value",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown",
+      "doc": "生成配对码；远程未开启时拒绝"
+    },
+    {
+      "name": "service_devices",
+      "module": "remote",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "Value",
+      "params": [],
+      "spec_params": [],
+      "returns": "unknown[]",
+      "doc": "列出已配对设备"
+    },
+    {
+      "name": "service_device_revoke",
+      "module": "remote",
+      "is_async": false,
+      "takes_host": true,
+      "ret": "bool",
+      "params": [
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "boolean",
+      "doc": "撤销设备并踢掉活动连接"
     }
   ],
   "missing": []
