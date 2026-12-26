@@ -5344,11 +5344,18 @@ fn emit_boot_progress(app: &AppHandle, text: &str) {
     let _ = app.emit("boot-progress", serde_json::json!({ "text": text }));
 }
 
+/// 显示主窗口前的统一窗口定位：取消置顶并居中到当前屏幕
+fn reveal_main_window(window: &tauri::WebviewWindow) {
+    let _ = window.set_always_on_top(false);
+    let _ = window.center();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
 /// 前端首帧加载器就绪后显示主窗口（窗口在配置里以隐藏状态创建，避免先露出白屏）
 #[tauri::command]
 fn app_ready(window: tauri::WebviewWindow) {
-    let _ = window.show();
-    let _ = window.set_focus();
+    reveal_main_window(&window);
     let app = window.app_handle();
     if let Some(tb) = taskbar_center(app) {
         tb.set_foreground(app, true);
@@ -5388,8 +5395,7 @@ pub fn run() {
                 tokio::time::sleep(Duration::from_secs(10)).await;
                 if let Some(win) = handle.get_webview_window("main") {
                     if !win.is_visible().unwrap_or(true) {
-                        let _ = win.show();
-                        let _ = win.set_focus();
+                        reveal_main_window(&win);
                     }
                 }
             });
