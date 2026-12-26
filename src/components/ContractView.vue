@@ -50,6 +50,7 @@ const {
   confirmDispatch: runConfirmDispatch,
   repropose: runRepropose,
   merge: runMerge,
+  startRedispatch: runStartRedispatch,
 } = useTaskActions({
   root: () => props.root,
   tasks: () => props.tasks,
@@ -156,7 +157,20 @@ function onRowAction(t) {
     void mergeRow(t);
     return;
   }
+  if (a.kind === "redispatch") {
+    void redispatchRow(t);
+    return;
+  }
   dispatchFor.value = t.id;
+}
+/* 失败 / 已终止任务走 task_redispatch（开新会话并引用上一次回复），与任务页语义一致；
+   不带补充说明与切换平台，完整弹窗仍在任务页 */
+async function redispatchRow(t) {
+  if (!t || rowBusy(t)) return;
+  const overrides = { agent: t.agent || "" };
+  await runStartRedispatch(t, "", overrides);
+  emit("refresh");
+  await load();
 }
 /* 合并：后端依次校验前置任务、契约版本、联合验收与门禁，拒绝原因原样提示 */
 async function mergeRow(t) {

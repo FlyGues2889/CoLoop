@@ -362,7 +362,7 @@ export function useTaskActions(options = {}) {
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
-      showSnackbar(overrides.agent !== t.agent ? "已切换平台，新会话已开始执行" : "已继续上次会话");
+      showSnackbar(overrides?.agent && overrides.agent !== t.agent ? "已切换平台，新会话已开始执行" : "已继续上次会话");
     } catch (e) {
       showError(e);
     } finally {
@@ -383,7 +383,7 @@ export function useTaskActions(options = {}) {
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
-      showSnackbar(overrides.agent !== t.agent ? "已切换平台并重新派发" : "已重新派发");
+      showSnackbar(overrides?.agent && overrides.agent !== t.agent ? "已切换平台并重新派发" : "已重新派发");
     } catch (e) {
       showError(e);
     } finally {
