@@ -57,6 +57,10 @@ const {
             :value="editing.title"
             @input="editing.title = $event.target.value"
           />
+          <p v-if="editing.error && editing.errorField === 'title'" class="inline-error" role="alert">
+            <span class="material-symbols-rounded" aria-hidden="true">error</span>
+            <span>{{ editing.error }}</span>
+          </p>
         </div>
       </m3e-list-item>
       <m3e-list-item class="form-item">
@@ -70,22 +74,6 @@ const {
             :value="editing.goal"
             @input="editing.goal = $event.target.value"
           ></textarea>
-          <div class="accept-ai-tools">
-            <m3e-button
-              variant="outlined"
-              size="small"
-              :disabled="generating"
-              @click="generateContract"
-            >
-              <span
-                class="material-symbols-rounded"
-                slot="icon"
-                :class="{ spin: generating }"
-                aria-hidden="true"
-              >{{ generating ? "progress_activity" : "auto_awesome" }}</span>
-              {{ generating ? "生成中…" : "AI 生成方案" }}
-            </m3e-button>
-          </div>
         </div>
       </m3e-list-item>
       <m3e-list-item class="form-item">
@@ -113,12 +101,12 @@ const {
             :value="editing.clausesText"
             @input="editing.clausesText = $event.target.value"
           ></textarea>
+          <p v-if="editing.error && editing.errorField === 'body'" class="inline-error" role="alert">
+            <span class="material-symbols-rounded" aria-hidden="true">error</span>
+            <span>{{ editing.error }}</span>
+          </p>
         </div>
       </m3e-list-item>
-      <p v-if="editing.error" class="disp-block accept-err" role="alert">
-        <span class="material-symbols-rounded" aria-hidden="true">error</span>
-        {{ editing.error }}
-      </p>
     </m3e-list>
 
     <m3e-list v-else variant="segmented" class="form-list" aria-label="拆分任务">
@@ -133,6 +121,26 @@ const {
   </div>
 
   <template #actions>
+    <div v-if="editStep === 0 && editing" class="dlg-foot-ai">
+      <m3e-button
+        variant="outlined"
+        size="small"
+        :disabled="generating || saving"
+        @click="generateContract"
+      >
+        <span
+          class="material-symbols-rounded"
+          slot="icon"
+          :class="{ spin: generating }"
+          aria-hidden="true"
+        >{{ generating ? "progress_activity" : "auto_awesome" }}</span>
+        {{ generating ? "补全中…" : "AI补全" }}
+      </m3e-button>
+      <p v-if="editing.aiError" class="inline-error" role="alert">
+        <span class="material-symbols-rounded" aria-hidden="true">error</span>
+        <span>{{ editing.aiError }}</span>
+      </p>
+    </div>
     <span class="grow"></span>
     <m3e-icon-button v-if="editStep > 0" variant="tonal" @click="setEditStep(0)">
       <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
@@ -154,3 +162,14 @@ const {
   </template>
 </AppDialog>
 </template>
+
+<style scoped>
+.dlg-foot-ai {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(360px, 100%);
+}
+</style>

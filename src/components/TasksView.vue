@@ -734,8 +734,9 @@ provide(TASK_PAGE, page);
 .tasks-page.fixed-layout .detail-col {
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;

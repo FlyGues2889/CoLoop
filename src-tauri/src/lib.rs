@@ -2402,6 +2402,7 @@ fn contract_verify_get(
 async fn contract_verify(
     root: String,
     id: String,
+    agent: Option<String>,
 ) -> Result<contract_verify::VerifyResult, String> {
     let root_p = clean_dir(&root);
     let c = contract::get(&root_p, &id.trim())
@@ -2471,7 +2472,7 @@ async fn contract_verify(
         clauses_text,
         diffs
     );
-    let ag = pick_helper_agent(&root_p, None)
+    let ag = pick_helper_agent(&root_p, agent.as_deref())
         .ok_or_else(|| "没有可用的 Agent 执行联合验收，请先在 Agent 页完成自检".to_string())?;
     let raw = run_helper_prompt(&root_p, ag, &root_p, prompt, 180).await?;
     let verdicts = contract_verify::parse_verdicts(&raw, c.clauses.len())

@@ -307,6 +307,29 @@ select:focus-visible {
   cursor: not-allowed;
 }
 
+/* 就近展示的行内错误 / 警告提示（位于对应操作控件或字段下方） */
+.inline-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.inline-error .material-symbols-rounded {
+  font-size: 16px;
+  line-height: 16px;
+  flex: none;
+  margin-top: 0;
+}
+
+.inline-error.warn {
+  color: var(--warn);
+}
+
 .mono {
   font-family: var(--font-mono);
 }

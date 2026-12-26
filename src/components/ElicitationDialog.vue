@@ -241,10 +241,7 @@ function blurField(field) {
           </div>
         </div>
 
-        <div v-if="hasUnsupported" class="elicit-warn">
-          包含暂不支持的字段类型，无法提交。
-        </div>
-      </template>
+        </template>
 
       <!-- url 模式 -->
       <template v-else-if="isUrl">
@@ -252,7 +249,6 @@ function blurField(field) {
           <div class="url-label">在浏览器中打开以下链接：</div>
           <div class="url-text mono">{{ urlSpec.url }}</div>
         </div>
-        <div v-if="openError" class="elicit-warn">{{ openError }}</div>
         <div v-if="urlOpened" class="elicit-tip">
           等待网页确认后自动关闭。
         </div>
@@ -268,6 +264,17 @@ function blurField(field) {
     </div>
 
     <template #actions>
+      <div v-if="openError || hasUnsupported" class="dlg-foot-err">
+        <p v-if="openError" class="inline-error" role="alert">
+          <span class="material-symbols-rounded" aria-hidden="true">error</span>
+          <span>{{ openError }}</span>
+        </p>
+        <p v-if="hasUnsupported" class="inline-error warn" role="status">
+          <span class="material-symbols-rounded" aria-hidden="true">warning</span>
+          <span>包含暂不支持的字段类型，无法提交。</span>
+        </p>
+      </div>
+      <span class="grow"></span>
       <m3e-button variant="text" @click="cancel">
         <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
         {{ urlOpened ? "关闭" : "取消请求" }}
@@ -489,6 +496,14 @@ function blurField(field) {
   font-size: 12px;
   line-height: 16px;
   overflow-wrap: anywhere;
+}
+
+.dlg-foot-err {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(360px, 100%);
 }
 
 .raw-box {

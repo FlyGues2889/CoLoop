@@ -11,7 +11,7 @@ import PageSkeleton from "./PageSkeleton.vue";
 import EmptyState from "./EmptyState.vue";
 import AppDialog from "./AppDialog.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
-import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { showError, showSnackbar, showWarning } from "../composables/useSnackbar.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -205,7 +205,8 @@ async function runOne(s, expand = true) {
     const res = await invoke("run_check", { agent: s.id, root: proj?.root || null });
     if (expand) openId.value = s.id;
     await refresh({ silent: true, force: true });
-    showSnackbar(res.ok ? `${s.display} 安全自检通过` : `${s.display} 自检未通过，展开查看原因`);
+    if (res.ok) showSnackbar(`${s.display} 安全自检通过`);
+    else showWarning(`${s.display} 自检未通过，展开查看原因`);
   } catch (e) {
     showError(`${s.display} 自检失败：${e}`);
     await refresh({ silent: true, force: true });
@@ -223,7 +224,8 @@ async function runAll() {
     await runOne(s, false);
   }
   const ok = items.value.filter((x) => x.exists && x.check_state === "ok" && x.auth_state !== "missing").length;
-  showSnackbar(total ? `自检完成：${ok}/${total} 个 Agent 可控` : "没有可自检的 Agent");
+  if (!total) showWarning("没有可自检的 Agent");
+  else showSnackbar(`自检完成：${ok}/${total} 个 Agent 可控`);
 }
 
 async function probeModel(s) {
@@ -232,7 +234,8 @@ async function probeModel(s) {
   try {
     const m = await invoke("agent_models", { agent: s.id, refresh: true, root: proj?.root || null });
     await refreshOne(s, true);
-    showSnackbar(m?.ok ? `${s.display}：${m.effective || m.model || "模型已读取"}` : `${s.display} 模型探测失败`);
+    if (m?.ok) showSnackbar(`${s.display}：${m.effective || m.model || "模型已读取"}`);
+    else showWarning(`${s.display} 模型探测失败`);
   } catch (e) {
     showError(e);
   } finally {
@@ -1187,8 +1190,9 @@ onMounted(() => {
 .agents-page.fixed-layout .detail-col {
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1203,7 +1207,6 @@ onMounted(() => {
   min-height: 0;
   height: auto;
   max-height: 100%;
-  margin-bottom: 1rem;
   overflow: hidden;
 }
 

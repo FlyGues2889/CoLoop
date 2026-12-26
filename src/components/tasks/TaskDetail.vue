@@ -692,7 +692,13 @@ const {
   min-height: 0;
   height: auto;
   max-height: 100%;
-  margin-bottom: 1rem;
+}
+
+/* 未选任务时的空指示器占满详情列，与已选任务的详情卡保持同样的底边距（由 .detail-col 承担） */
+.tasks-page.fixed-layout .detail-col > .empty.is-sole-child {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
 }
 
 .tasks-page.fixed-layout .detail-tabs {

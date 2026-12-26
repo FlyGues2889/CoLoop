@@ -1,4 +1,4 @@
-import { showSnackbar } from "./useSnackbar.js";
+import { showSnackbar, showWarning } from "./useSnackbar.js";
 
 /* CLI 状态中心的前端共用映射与小工具 */
 
@@ -120,6 +120,7 @@ export function resetOutcome(display, rep) {
 
 export async function copyWithToast(text, okMsg = "已复制") {
   const ok = await copyText(text);
-  showSnackbar(ok ? okMsg : "复制失败，请手动选择文本复制");
+  if (ok) showSnackbar(okMsg);
+  else showWarning("复制失败，请手动选择文本复制");
   return ok;
 }

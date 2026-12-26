@@ -124,7 +124,7 @@ const {
             <m3e-button variant="tonal" size="extra-small" toggle data-mode="ai"
               :selected="editing.acceptanceMode !== 'manual'" :disabled="editing.acceptanceBusy">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">auto_awesome</span>
-              AI 生成
+              AI 补全
             </m3e-button>
             <m3e-button variant="tonal" size="extra-small" toggle data-mode="manual"
               :selected="editing.acceptanceMode === 'manual'" :disabled="editing.acceptanceBusy">
@@ -132,20 +132,8 @@ const {
               手工填写
             </m3e-button>
           </m3e-button-group>
-          <div v-if="editing.acceptanceMode !== 'manual'" class="accept-ai-tools">
-            <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy"
-              @click="generateAcceptance()">
-              <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
-                aria-hidden="true">{{ editing.acceptanceBusy ? "progress_activity" : "auto_awesome" }}</span>
-              {{ editing.acceptanceBusy ? "生成中…" : (editing.acceptanceText.trim() ? "重新生成" : "AI 生成") }}
-            </m3e-button>
-          </div>
-          <p v-if="editing.acceptanceError" class="disp-block accept-err">
-            <span class="material-symbols-rounded" aria-hidden="true">error</span>
-            {{ editing.acceptanceError }}
-          </p>
           <textarea class="form-ta" aria-label="验收标准" autocomplete="off" spellcheck="false"
-            :placeholder="editing.acceptanceMode === 'manual' ? '每行一条' : '每行一条；留空由 AI 生成'"
+            :placeholder="editing.acceptanceMode === 'manual' ? '每行一条' : '每行一条；留空由 AI 补全'"
             :value="editing.acceptanceText" @input="editing.acceptanceText = $event.target.value"></textarea>
         </div>
       </m3e-list-item>
@@ -278,6 +266,18 @@ const {
 
   <template #actions>
     <div class="dlg-foot-left grow">
+      <div v-if="taskStep === 0 && editing && editing.acceptanceMode !== 'manual'" class="dlg-foot-ai">
+        <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy"
+          @click="generateAcceptance()">
+          <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
+            aria-hidden="true">{{ editing.acceptanceBusy ? "progress_activity" : "auto_awesome" }}</span>
+          {{ editing.acceptanceBusy ? "补全中…" : "AI补全" }}
+        </m3e-button>
+        <p v-if="editing.acceptanceError" class="inline-error" role="alert">
+          <span class="material-symbols-rounded" aria-hidden="true">error</span>
+          <span>{{ editing.acceptanceError }}</span>
+        </p>
+      </div>
       <label class="unattended-toggle" :class="{ on: !!(editing && editing.unattended) }">
         <span class="unattended-copy">
           <span class="unattended-title">无人值守模式</span>
@@ -389,13 +389,22 @@ const {
   font-size: 16px;
 }
 
-/* 任务弹窗左下角：无人值守模式开关 */
+/* 任务弹窗左下角：AI 补全 + 无人值守模式开关 */
 .dlg-foot-left {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
   min-width: 0;
+}
+
+.dlg-foot-ai {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(260px, 100%);
 }
 
 .unattended-toggle {

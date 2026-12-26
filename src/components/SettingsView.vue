@@ -12,6 +12,7 @@ import AgentLogo from "./AgentLogo.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 import { getThemeMode, setThemeMode } from "../theme.js";
+import { getAiHelperAgent, setAiHelperAgent } from "../lib/aiHelper.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -38,6 +39,8 @@ const pinfo = ref(null);
 const tasks = ref([]);
 const sessionCount = ref(0);
 const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
+const aiHelperAgent = ref(getAiHelperAgent());
+const settingsDdReady = ref(false);
 const loading = ref(false);
 const loaded = ref(false);
 const loadError = ref("");
@@ -45,6 +48,15 @@ let loadSeq = 0;
 let projectSeq = 0;
 
 /* ---------- 分组导航：左侧列表，右侧只渲染当前分组 ---------- */
+const aiAgentValue = computed(() => {
+  const id = aiHelperAgent.value;
+  return id && agents.value.some((a) => a.id === id) ? id : "__auto__";
+});
+
+function pickAiHelperAgent(value) {
+  aiHelperAgent.value = setAiHelperAgent(value === "__auto__" ? "" : value);
+}
+
 const SETTINGS_PAGE_KEY = "coloop.settingsPage";
 const PAGES = [
   { id: "setup", icon: "rocket_launch", label: "接入" },
@@ -289,7 +301,11 @@ watch(
   { immediate: true }
 );
 
-onMounted(load);
+onMounted(async () => {
+  await load();
+  await nextTick();
+  settingsDdReady.value = true;
+});
 </script>
 
 <template>
@@ -466,6 +482,31 @@ onMounted(load);
 
               <!-- Agent：CLI 检测 -->
               <template v-else-if="activePage === 'agents'">
+                <m3e-list variant="segmented" aria-label="AI 补全">
+                  <m3e-list-item>
+                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">auto_awesome</span>
+                    AI 补全 Agent
+                    <div slot="supporting-text" class="ai-agent-row">
+                      <m3e-dropdown
+                        label="AI 补全 Agent"
+                        hide-label
+                        hide-subscript="always"
+                        :value="aiAgentValue"
+                        @change="pickAiHelperAgent($event.target.value)"
+                      >
+                        <template v-if="settingsDdReady">
+                          <m3e-option value="__auto__">自动选择</m3e-option>
+                          <m3e-option
+                            v-for="a in agents"
+                            :key="a.id"
+                            :value="a.id"
+                            :disabled="!a.exists"
+                          >{{ a.display }}{{ a.exists ? "" : "（未安装）" }}</m3e-option>
+                        </template>
+                      </m3e-dropdown>
+                    </div>
+                  </m3e-list-item>
+                </m3e-list>
                 <m3e-list v-if="agents.length" variant="segmented" aria-label="CLI 检测">
                   <m3e-list-item v-for="a in agents" :key="a.id">
                     <AgentLogo slot="leading" :agent="a.id" :size="24" />
@@ -591,8 +632,9 @@ onMounted(load);
 .settings-page.fixed-layout .detail-col {
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -607,7 +649,6 @@ onMounted(load);
   min-height: 0;
   height: auto;
   max-height: 100%;
-  margin-bottom: 1rem;
   overflow: hidden;
 }
 
@@ -673,6 +714,11 @@ onMounted(load);
 .detail-panel > m3e-list {
   flex: none;
   overflow: visible;
+}
+
+.ai-agent-row {
+  max-width: 320px;
+  padding-top: 6px;
 }
 
 .settings-detail-panel {
