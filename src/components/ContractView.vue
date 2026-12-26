@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, nextTick } from "vue";
+import { ref, computed, nextTick } from "vue";
 import "@m3e/web/stepper";
 import { invoke } from "@tauri-apps/api/core";
 import AppDialog from "./AppDialog.vue";
@@ -9,25 +9,33 @@ import PageFab from "./PageFab.vue";
 import StatusChip from "./StatusChip.vue";
 import ItemArrow from "./ItemArrow.vue";
 import TaskDispatchDialog from "./TaskDispatchDialog.vue";
+import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { useTaskActions } from "../composables/useTaskActions.js";
+import { injectProjectWork } from "../composables/useProjectWork.js";
+import { useMergeFlow } from "../composables/useMergeFlow.js";
 
-const props = defineProps({
-  root: { type: String, default: "" },
-  tasks: { type: Array, default: () => [] },
-  agents: { type: Array, default: () => [] },
-  info: { type: Object, default: null },
-  focusId: { type: String, default: "" },
+defineProps({
   /* 无人值守任务 id（派发确认弹窗里展示权限模式） */
   unattendedIds: { type: Array, default: () => [] },
 });
-const emit = defineEmits(["open-task", "refresh"]);
+const emit = defineEmits(["open-task"]);
 
-const contracts = ref([]);
-const selectedId = ref(null);
-const loading = ref(false);
-const verifyMap = ref({});
+/* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息）来自任务页 provide 的 useProjectWork，
+   协作组不再自己 invoke contract_list / contract_verify_get，也不维护副本；选中的契约同样是共享状态 */
+const work = injectProjectWork();
+const {
+  root,
+  tasks,
+  agents,
+  info,
+  contracts,
+  selectedContractId: selectedId,
+  selectContract,
+  contractVerify,
+} = work;
+
 const editing = ref(null);
 const editStep = ref(0);
 const generating = ref(false);
@@ -42,8 +50,8 @@ const confirmDelete = ref(null);
 const dispatchFor = ref("");
 
 /* 组内任务可直接派发 / 重新派发 / 合并：后端调用、busy 与错误提示走共享 useTaskActions，
-   确认弹窗走共享 TaskDispatchDialog；完成后通知任务页刷新并重载契约与联合验收状态 */
-const memory = useProjectMemory(() => props.root);
+   确认弹窗走共享 TaskDispatchDialog；任务同步通过共享数据层广播，任务页与协作组同时更新 */
+const memory = useProjectMemory(() => root.value);
 const {
   dispatching,
   taskBusy,
@@ -52,15 +60,32 @@ const {
   merge: runMerge,
   startRedispatch: runStartRedispatch,
 } = useTaskActions({
-  root: () => props.root,
-  tasks: () => props.tasks,
-  agents: () => props.agents,
+  root: () => root.value,
+  tasks: () => tasks.value,
+  agents: () => agents.value,
   contracts: () => contracts.value,
   askTimeout: () => memory.value?.ask_timeout_secs || null,
-  sync: async () => {
-    emit("refresh");
-  },
+  sync: (r) => work.refreshTasks(r),
+  rescan: () => work.rescan(),
   titleOf: (t) => taskTitle(t),
+});
+
+/* 合并确认流程（未配置测试门禁警告 + 主工作区脏改动重叠三选一）与冲突提示：与任务页共用 */
+const {
+  gateWarn,
+  mergeDlg,
+  mergeConflict,
+  gateWarnTitle,
+  merge: mergeWithFlow,
+  clearConflict,
+  confirmGateWarn,
+  cancelGateWarn,
+  confirmMergeDirty,
+  cancelMergeDirty,
+} = useMergeFlow({
+  tasks: () => tasks.value,
+  titleOf: (t) => taskTitle(t),
+  merge: runMerge,
 });
 
 const editSteps = [
@@ -69,19 +94,19 @@ const editSteps = [
 ];
 
 const selectableAgents = computed(() =>
-  (props.agents || []).filter((a) => a.exists && a.ok === true)
+  (agents.value || []).filter((a) => a.exists && a.ok === true)
 );
-const sectorOptions = computed(() => (props.info?.sectors || []).slice(0, 60));
+const sectorOptions = computed(() => (info.value?.sectors || []).slice(0, 60));
 const sel = computed(
   () => contracts.value.find((c) => c.id === selectedId.value) || null
 );
 const selTasks = computed(() =>
   sel.value
-    ? props.tasks.filter((t) => t.contract_id === sel.value.id)
+    ? tasks.value.filter((t) => t.contract_id === sel.value.id)
     : []
 );
 const selVerify = computed(() =>
-  sel.value ? verifyMap.value[sel.value.id] || null : null
+  sel.value ? contractVerify(sel.value.id) : null
 );
 const selDone = computed(
   () => selTasks.value.filter((t) => ["merged", "completed"].includes(t.status)).length
@@ -93,7 +118,11 @@ const selPending = computed(
   () => selTasks.value.filter((t) => ["draft", "running"].includes(t.status)).length
 );
 const dispatchTask = computed(
-  () => props.tasks.find((t) => t.id === dispatchFor.value) || null
+  () => tasks.value.find((t) => t.id === dispatchFor.value) || null
+);
+/* 合并被冲突阻断：只在当前选中契约的组内任务里提示，并给出返回任务页处理的入口 */
+const selConflictTask = computed(() =>
+  mergeConflict.value ? selTasks.value.find((t) => t.id === mergeConflict.value.taskId) || null : null
 );
 
 function versionLabel(c) {
@@ -101,19 +130,19 @@ function versionLabel(c) {
 }
 function statusTone(c) {
   if (c?.status !== "locked") return "warn";
-  const v = verifyMap.value[c.id];
+  const v = contractVerify(c.id);
   if (v && !v.passed) return "bad";
   return "ok";
 }
 function statusText(c) {
   if (c?.status !== "locked") return "待审批";
-  const v = verifyMap.value[c.id];
+  const v = contractVerify(c.id);
   if (v && !v.passed) return "验收未通过";
   if (v?.passed) return "验收通过";
   return "已锁定";
 }
 function agentName(id) {
-  return (props.agents || []).find((a) => a.id === id)?.display || id || "—";
+  return (agents.value || []).find((a) => a.id === id)?.display || id || "—";
 }
 function taskTitle(t) {
   return t?.title || `#${t?.id || ""}`;
@@ -169,70 +198,32 @@ async function redispatchRow(t) {
   if (!t || rowBusy(t)) return;
   const overrides = { agent: t.agent || "" };
   await runStartRedispatch(t, "", overrides);
-  emit("refresh");
-  await load();
 }
-/* 合并：后端依次校验前置任务、契约版本、联合验收与门禁，拒绝原因原样提示 */
+/* 合并：后端依次校验前置任务、契约版本、联合验收与门禁，拒绝原因原样提示；
+   未配置测试门禁警告与主工作区脏改动三选一由 useMergeFlow 统一处理 */
 async function mergeRow(t) {
   if (!t || t.status !== "review" || rowBusy(t)) return;
-  await runMerge(t);
-  emit("refresh");
-  await load();
+  await mergeWithFlow(t);
 }
 async function confirmDispatchFromDialog() {
   const t = dispatchTask.value;
   dispatchFor.value = "";
   if (!t) return;
   await runConfirmDispatch(t);
-  emit("refresh");
-  await load();
 }
 async function reproposeFromDialog() {
   const t = dispatchTask.value;
   dispatchFor.value = "";
   if (!t) return;
   await runRepropose(t);
-  emit("refresh");
-  await load();
 }
-
-async function load() {
-  if (!props.root) return;
-  loading.value = true;
-  try {
-    contracts.value = await invoke("contract_list", { root: props.root });
-    const want = props.focusId || selectedId.value;
-    if (!contracts.value.some((c) => c.id === want)) {
-      selectedId.value = contracts.value[0]?.id || null;
-    } else {
-      selectedId.value = want;
-    }
-    const pairs = await Promise.all(
-      contracts.value.map(async (c) => {
-        try {
-          const v = await invoke("contract_verify_get", {
-            root: props.root,
-            id: c.id,
-          });
-          return [c.id, v];
-        } catch {
-          return [c.id, null];
-        }
-      })
-    );
-    verifyMap.value = Object.fromEntries(pairs.filter(([, v]) => !!v));
-  } catch (e) {
-    showError(e);
-  } finally {
-    loading.value = false;
-  }
+/* 合并冲突的解决入口在任务页（任务详情查看状态、分支页让 Agent 解决）：这里只负责指路 */
+function goResolveConflict() {
+  const id = mergeConflict.value?.taskId;
+  if (!id) return;
+  clearConflict();
+  emit("open-task", id);
 }
-
-watch(() => props.focusId, (id) => {
-  if (id && contracts.value.some((c) => c.id === id)) selectedId.value = id;
-});
-watch(() => props.root, () => load(), { immediate: true });
-onMounted(() => load());
 
 /* 草稿数据：条款以「标题 | 归属 | 断言」每行一条维护，保存时结构化 */
 function formToClauses(text) {
@@ -299,7 +290,7 @@ async function generateContract() {
   generating.value = true;
   try {
     const c = await invoke("contract_generate", {
-      root: props.root,
+      root: root.value,
       title: e.title || "协作契约",
       goal: e.goal,
       agent: null,
@@ -343,11 +334,12 @@ async function saveDraft() {
       version: e.version || 0,
       status: e.status || "draft",
     };
-    contracts.value = await invoke("contract_save", { root: props.root, item });
-    selectedId.value =
-      contracts.value.find((c) => c.title === item.title)?.id || selectedId.value;
+    const list = await invoke("contract_save", { root: root.value, item });
+    work.setContracts(list);
+    const saved = (list || []).find((c) => c.title === item.title);
+    if (saved) selectContract(saved.id);
     editing.value = null;
-    await load();
+    await work.refreshVerify();
     return true;
   } catch (err) {
     e.error = String(err);
@@ -360,15 +352,15 @@ async function saveDraft() {
 async function approveContract(c) {
   try {
     if (c.status !== "locked") {
-      await invoke("contract_approve", { root: props.root, id: c.id, version: 1 });
+      await invoke("contract_approve", { root: root.value, id: c.id, version: 1 });
       showSnackbar(`契约《${c.title}》已审批并锁定 v1`);
     } else {
       const next = (c.version || 1) + 1;
-      await invoke("contract_approve", { root: props.root, id: c.id, version: next });
+      await invoke("contract_approve", { root: root.value, id: c.id, version: next });
       showSnackbar(`契约《${c.title}》已升版为 v${next}，绑定旧版本的任务需重新对齐`);
     }
-    await load();
-    emit("refresh");
+    /* 契约状态与任务绑定关系都变了：整套刷新，任务页与协作组同时看到新版本 / 版本过期 */
+    await work.refresh();
   } catch (err) {
     showError(err);
   }
@@ -378,11 +370,12 @@ async function removeContract() {
   const c = confirmDelete.value;
   if (!c) return;
   try {
-    contracts.value = await invoke("contract_delete", { root: props.root, id: c.id });
-    selectedId.value = contracts.value[0]?.id || null;
+    const list = await invoke("contract_delete", { root: root.value, id: c.id });
     confirmDelete.value = null;
     showSnackbar("已删除契约（已拆出的任务保留，可单独编辑）");
-    await load();
+    work.setContracts(list);
+    selectContract(null);
+    await work.refreshVerify();
   } catch (err) {
     showError(err);
   }
@@ -443,7 +436,7 @@ async function submitSplit() {
         .filter(Boolean)
         .join("\n");
       await invoke("task_upsert", {
-        root: props.root,
+        root: root.value,
         task: {
           id: "",
           category: "新增",
@@ -461,7 +454,8 @@ async function submitSplit() {
     }
     splitFor.value = null;
     showSnackbar(`已按契约创建 ${rows.length} 个草稿任务`);
-    emit("refresh");
+    /* 新草稿立即进共享任务列表：协作组与任务页同时可见 */
+    await work.rescan();
   } catch (err) {
     showError(err);
   } finally {
@@ -474,9 +468,9 @@ async function runVerify() {
   if (!c) return;
   verifying.value = true;
   try {
-    const res = await invoke("contract_verify", { root: props.root, id: c.id });
+    const res = await invoke("contract_verify", { root: root.value, id: c.id });
     verifyResult.value = res;
-    verifyMap.value = { ...verifyMap.value, [c.id]: res };
+    work.setVerify(c.id, res);
     showSnackbar(res.passed ? "契约联合验收全部通过" : "发现违约条款，合并已被阻断");
   } catch (err) {
     showError(err);
@@ -484,8 +478,6 @@ async function runVerify() {
     verifying.value = false;
   }
 }
-
-defineExpose({ load });
 </script>
 
 <template>
@@ -512,7 +504,7 @@ defineExpose({ load });
               hide-selection-indicator
               class="task-list"
               aria-label="契约列表"
-              @change="selectedId = $event.target.value"
+              @change="selectContract($event.target.value)"
             >
               <m3e-list-option
                 v-for="c in contracts"
@@ -625,6 +617,20 @@ defineExpose({ load });
                       · 修复后重新验收，未通过前组内任务无法合并
                     </span>
                   </div>
+                </div>
+
+                <!-- 合并被冲突阻断：给出后端原因并指路到任务页处理 -->
+                <div v-if="selConflictTask && mergeConflict" class="detail-alert bad" role="status">
+                  <span class="material-symbols-rounded" aria-hidden="true">error</span>
+                  <div class="grow detail-alert-text">
+                    <b>合并被冲突阻断：{{ taskTitle(selConflictTask) }}</b>
+                    <span class="tiny">{{ mergeConflict.message }}</span>
+                    <span class="tiny">请到任务页打开该任务，在分支页让 Agent 解决冲突后再重新合并</span>
+                  </div>
+                  <m3e-button variant="tonal" size="small" @click="goResolveConflict">
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">open_in_new</span>
+                    去任务页处理
+                  </m3e-button>
                 </div>
               </div>
 
@@ -988,6 +994,17 @@ defineExpose({ load });
           <m3e-button variant="filled" @click="removeContract">删除</m3e-button>
         </template>
       </AppDialog>
+
+      <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与任务页共用 -->
+      <TaskMergeDialogs
+        :gate-warn="gateWarn"
+        :gate-title="gateWarnTitle"
+        :merge-dlg="mergeDlg"
+        @cancel-gate="cancelGateWarn"
+        @confirm-gate="confirmGateWarn"
+        @cancel-dirty="cancelMergeDirty"
+        @confirm-dirty="confirmMergeDirty"
+      />
 
       <!-- 派发确认弹窗：与任务页共用同一组件，草稿派发 / 失败任务重新派发都先经过这里 -->
       <TaskDispatchDialog

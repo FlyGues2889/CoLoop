@@ -404,11 +404,11 @@ export function useTaskActions(options = {}) {
   }
 
   /* 合并：先取合并计划；重叠的本地改动交给调用方的 dirtyOverlap 弹窗三选一，冲突则中止。
-     未配置验证命令时先问调用方 gateUnconfigured（任务页弹警告确认）；没有该钩子（协作组）就直接交给后端拒绝并原样提示。
-     成功返回 true，其余（被拒绝 / 等待弹窗）返回 false。 */
+     未配置验证命令时先问调用方 gateUnconfigured 弹警告确认；conflicts 预检失败时回调 onConflict 供协作组提示去任务页处理。
+     钩子由 useMergeFlow 统一提供，任务页与协作组走同一套；成功返回 true，其余（被拒绝 / 等待弹窗）返回 false。 */
   async function merge(t, opt = null, hooks = {}) {
     if (!t || isMerging(t.id) || taskBusy(t.id)) return false;
-    const { gateUnconfigured, dirtyOverlap, onMerged } = hooks;
+    const { gateUnconfigured, dirtyOverlap, onMerged, onConflict } = hooks;
     // 未配置验证命令：先弹警告确认，确认后带 allow_unconfigured_gate 继续
     if (!opt?.allow_unconfigured_gate && gateUnconfigured && !(await gateConfiguredNow())) {
       gateUnconfigured(t.id, opt);
@@ -419,8 +419,11 @@ export function useTaskActions(options = {}) {
     try {
       const plan = await invokeSafe("branch_merge_plan", { root, branch: t.branch }, TASK_PREP_TIMEOUT_MS, "合并预检超时，请重试");
       if ((plan.conflicts || []).length || plan.conflict_message) {
-        const conflicts = (plan.conflicts || []).join("、");
-        showError(`已中止合并：${plan.conflict_message || "冲突预检未通过"}${conflicts ? `（${conflicts}）` : ""}`);
+        const list = plan.conflicts || [];
+        const conflicts = list.join("、");
+        const message = `已中止合并：${plan.conflict_message || "冲突预检未通过"}${conflicts ? `（${conflicts}）` : ""}`;
+        if (onConflict) onConflict({ taskId: t.id, message, conflicts: list });
+        showError(message);
         return false;
       }
       if ((plan.overlap || []).length && !opt) {

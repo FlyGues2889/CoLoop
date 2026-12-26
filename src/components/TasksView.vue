@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject, provide } from "vue";
 import "@m3e/web/search";
 import "@m3e/web/radio-group";
 import "@m3e/web/stepper";
@@ -8,7 +8,7 @@ import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
 import ContractView from "./ContractView.vue";
 import AppDialog from "./AppDialog.vue";
-import MergeDirtyDialog from "./MergeDirtyDialog.vue";
+import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
@@ -28,7 +28,6 @@ import {
   taskSectors,
   agentDisplayName,
   isAgentReady,
-  isContractStale,
   canMarkComplete,
   dispatchActionOf,
   canDispatchTask as canDispatchTaskRule,
@@ -38,19 +37,20 @@ import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayloa
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
-import { useTaskActions, TASK_PREP_TIMEOUT_MS, TASK_SYNC_TIMEOUT_MS, withTimeout, invokeSafe } from "../composables/useTaskActions.js";
+import { useTaskActions, TASK_PREP_TIMEOUT_MS, invokeSafe } from "../composables/useTaskActions.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
-import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
+import { entryOf, writeTasks } from "../composables/useProjectScan.js";
 import {
   CACHE_TTL,
   cacheKey,
   peekCached,
   writeCached,
-  fetchListAgents,
   fetchTaskUnattended,
   recoverOrphansOnce,
 } from "../composables/useInvokeCache.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
+import { useProjectWork, PROJECT_WORK } from "../composables/useProjectWork.js";
+import { useMergeFlow } from "../composables/useMergeFlow.js";
 import { agentSupportsLoadSession } from "../composables/useAgentCapabilities.js";
 
 
@@ -68,6 +68,15 @@ const activityFocus = inject("activityFocus", null);
 const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentPref } =
   useProjectMemory(() => proj.root);
 
+/* 项目工作数据（任务 / 契约 / 联合验收 / Agent / 项目信息）由 useProjectWork 统一持有：
+   任务页提供、协作组注入同一份，避免两处各拉一份数据、操作后互不同步 */
+const work = useProjectWork({
+  root: () => proj.root,
+  onSnap: (snap) => applySnap(snap),
+});
+provide(PROJECT_WORK, work);
+const { tasks, agents, info, contracts, taskById, contractOf, contractStale } = work;
+
 useNow();
 
 const mode = ref("tasks");
@@ -75,10 +84,6 @@ const pageTitle = computed(() => (mode.value === "contracts" ? "协作组" : "�
 const pageSubtitle = computed(() =>
   mode.value === "contracts" ? "先定契约，再分头执行，最后联合验收" : ""
 );
-const agents = ref([]);
-const info = ref(null);
-const tasks = ref([]);
-const contracts = ref([]);
 const contractFilter = ref("");
 const filter = ref("all");
 const selectedId = ref(null);
@@ -145,9 +150,6 @@ const resumeDdReady = ref(false);
 const redispatchFor = ref("");
 const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
 const redispatchDdReady = ref(false);
-const mergeDlg = ref(null);
-/* 未配置测试门禁时合并前的警告确认 */
-const gateWarn = ref(null);
 const resolveInfo = ref(null);
 const abortingResolve = ref({});
 let resolvePoll = null;
@@ -195,14 +197,27 @@ const {
   agents: () => agents.value,
   contracts: () => contracts.value,
   askTimeout: () => memory.value.ask_timeout_secs || null,
-  sync: async (root) => {
-    const list = await syncTasksSafe(root);
-    if (proj.root === root) setTasks(list);
-    return list;
-  },
-  rescan: rescanSafe,
+  sync: (root) => work.refreshTasks(root),
+  rescan,
   titleOf: (t) => taskTitle(t),
   onStart: onTaskActionStart,
+});
+
+/* 合并确认流程（未配置测试门禁警告 + 主工作区脏改动重叠三选一）+ 冲突阻断提示：
+   与协作组共用 useMergeFlow / TaskMergeDialogs，合并命令仍走 useTaskActions().merge 的 gateUnconfigured / dirtyOverlap 钩子 */
+const {
+  gateWarn,
+  mergeDlg,
+  gateWarnTitle,
+  confirmGateWarn,
+  cancelGateWarn,
+  confirmMergeDirty,
+  cancelMergeDirty,
+  merge: mergeTask,
+} = useMergeFlow({
+  tasks: () => tasks.value,
+  titleOf: (t) => taskTitle(t),
+  merge: mergeTaskAction,
 });
 
 /* 运行前的乐观 UI：切到执行中、选中任务、重置实时状态、记项目记忆（纯 UI 状态留在任务页） */
@@ -233,13 +248,6 @@ function onTaskActionStart(t, kind, ctx = {}) {
 }
 
 const TASK_ACCEPTANCE_TIMEOUT_MS = 100 * 1000;
-
-function syncTasksSafe(root) {
-  return withTimeout(syncTasks(root), TASK_SYNC_TIMEOUT_MS, "同步任务状态超时，请稍后刷新");
-}
-function rescanSafe() {
-  return withTimeout(rescan(), TASK_SYNC_TIMEOUT_MS, "刷新项目状态超时，请稍后刷新");
-}
 
 /* ---- 无人值守模式：默认允许所有操作、不询问，直到任务完成（按任务 id 存在项目内） ---- */
 function isUnattended(id) {
@@ -692,27 +700,10 @@ function ensureSelectedVisible() {
   if (selectedId.value && visible.value.some((t) => t.id === selectedId.value)) return;
   selectedId.value = visible.value.length ? visible.value[0].id : null;
 }
-function contractOf(id) {
-  return contracts.value.find((c) => c.id === id) || null;
-}
-function contractStale(t) {
-  return isContractStale(t, contracts.value);
-}
 const selContractClause = computed(() => {
   const c = contractOf(sel.value?.contract_id);
   return (c?.clauses || []).find((x) => x.id === sel.value?.contract_clause) || null;
 });
-async function loadContracts(r) {
-  if (!r) {
-    contracts.value = [];
-    return;
-  }
-  try {
-    contracts.value = await invoke("contract_list", { root: r });
-  } catch {
-    contracts.value = [];
-  }
-}
 function setFilter(f) {
   filter.value = f;
   ensureSelectedVisible();
@@ -1014,16 +1005,14 @@ function setTasks(list) {
 /* 只重扫仓库（板块 / 分支 / 脏文件），失败不影响已有页面 */
 async function rescan() {
   try {
-    applySnap(await scanProject(proj.root, { force: true }));
+    await work.rescan();
     await loadUnattended(proj.root, { force: true });
   } catch (_) { }
 }
 
 async function loadProject(r, { manual = false } = {}) {
   if (!r) {
-    info.value = null;
-    tasks.value = [];
-    contracts.value = [];
+    work.reset();
     unattendedIds.value = [];
     return;
   }
@@ -1037,8 +1026,8 @@ async function loadProject(r, { manual = false } = {}) {
     try {
       await recoverOrphansOnce(r);
     } catch (_) { }
-    applySnap(await scanProject(r, { force: manual }));
-    void loadContracts(r);
+    await work.scan({ force: manual });
+    void work.refreshContracts(r);
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -1047,19 +1036,6 @@ async function loadProject(r, { manual = false } = {}) {
   } finally {
     busy.value = false;
     refreshing.value = false;
-  }
-}
-
-async function loadAgents() {
-  try {
-    const hit = peekCached(cacheKey.listAgents, CACHE_TTL.agents);
-    if (hit !== undefined) {
-      agents.value = hit;
-      return;
-    }
-    agents.value = await fetchListAgents();
-  } catch (e) {
-    showError(e);
   }
 }
 
@@ -1290,9 +1266,6 @@ function toggleRef(id) {
 }
 function quickPatchTask(id, patch) {
   setTasks(tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t)));
-}
-function taskById(id) {
-  return tasks.value.find((t) => t.id === id) || null;
 }
 function resolverOf(id) {
   return id ? taskById(id) : null;
@@ -1993,7 +1966,7 @@ function startResolvePoll(id) {
       return;
     }
     try {
-      setTasks(await syncTasks(proj.root));
+      setTasks(await work.refreshTasks());
     } catch (_) { }
     await loadResolveInfo(id);
   }, 2000);
@@ -2019,7 +1992,7 @@ async function abortResolve(t) {
     showSnackbar(res.message || "已放弃解决冲突");
     resolveInfo.value = null;
     stopResolvePoll();
-    setTasks(await syncTasks(proj.root));
+    setTasks(await work.refreshTasks());
     await rescan();
   } catch (e) {
     showError(e);
@@ -2029,47 +2002,6 @@ async function abortResolve(t) {
     abortingResolve.value = next;
   }
 }
-
-/* 合并：后端流程与 busy 状态在 useTaskActions；弹窗（未配置门禁警告 / 主工作区改动重叠）留在任务页 */
-function mergeTask(t, opt = null) {
-  return mergeTaskAction(t, opt, {
-    gateUnconfigured(taskId, o) {
-      gateWarn.value = { taskId, opt: o };
-      return true;
-    },
-    dirtyOverlap(payload) {
-      mergeDlg.value = payload;
-      return true;
-    },
-    onMerged() {
-      mergeDlg.value = null;
-    },
-  });
-}
-
-function confirmMergeDirty(payload) {
-  const dlg = mergeDlg.value;
-  if (!dlg) return;
-  const t = tasks.value.find((x) => x.id === dlg.taskId);
-  mergeDlg.value = null;
-  const next = { ...(payload || {}) };
-  if (dlg.allow_unconfigured_gate) next.allow_unconfigured_gate = true;
-  if (t) mergeTask(t, next);
-}
-
-function confirmGateWarn() {
-  const w = gateWarn.value;
-  if (!w) return;
-  gateWarn.value = null;
-  const t = tasks.value.find((x) => x.id === w.taskId);
-  if (t) mergeTask(t, { ...(w.opt || {}), allow_unconfigured_gate: true });
-}
-
-const gateWarnTitle = computed(() => {
-  const w = gateWarn.value;
-  const t = w ? tasks.value.find((x) => x.id === w.taskId) : null;
-  return t ? taskTitle(t) : "";
-});
 
 function openTask(t) {
   const real = taskById(t?.id);
@@ -2088,6 +2020,7 @@ function openContractTask(id) {
 }
 function openContractGroup(id) {
   contractFilter.value = id || "";
+  work.selectContract(id || null);
   mode.value = "contracts";
 }
 
@@ -2133,6 +2066,8 @@ function applyTaskFocus() {
   if (search.value.trim() && !taskHaystack(t).includes(search.value.trim().toLowerCase())) {
     search.value = "";
   }
+  /* 跨页「去任务」统一落到任务视图：即使当前停在协作组 / 活动页签也切回来 */
+  mode.value = "tasks";
   selectedId.value = t.id;
   setResult(t.id, null);
   /* 消费掉这次跳转请求，避免之后重新进入任务页时又跳回旧任务 */
@@ -2238,7 +2173,7 @@ watch(
 );
 onMounted(async () => {
   nextTick(() => { toolbarDdReady.value = true; });
-  loadAgents();
+  void work.loadAgents();
   timer = setInterval(() => (now.value = Date.now()), 1000);
   unlisten = await listen("task-event", (e) => pushLive(e.payload));
   /* 后端推送「执行结束」：解除对本地乐观执行中状态的保护，下一次同步会把最终状态落下来 */
@@ -2300,9 +2235,9 @@ onUnmounted(() => {
       </PageFab>
 
       <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
-      <ContractView v-else-if="mode === 'contracts'" :root="proj.root" :tasks="tasks"
-        :agents="agents" :info="info" :focus-id="contractFilter" :unattended-ids="unattendedIds"
-        @open-task="openContractTask" @refresh="loadProject(proj.root)" />
+      <!-- 协作组注入共享工作数据（useProjectWork），不再单独传任务 / 契约 / 聚焦属性 -->
+      <ContractView v-else-if="mode === 'contracts'" :unattended-ids="unattendedIds"
+        @open-task="openContractTask" />
 
       <template v-else>
         <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
@@ -3613,28 +3548,10 @@ onUnmounted(() => {
         </template>
       </template>
 
-      <!-- 未配置测试门禁：警告确认后仍可合并 -->
-      <AppDialog :open="!!gateWarn" alert dismissible max-width="460px" @close="gateWarn = null">
-        <template #header>
-          <div class="dlg-title">未配置测试门禁</div>
-          <div class="dlg-sub">{{ gateWarnTitle }}</div>
-        </template>
-        <p class="dlg-text">
-          当前项目尚未配置检查 / 测试命令，合并前不会自动运行验证。仍要合并到主分支吗？
-        </p>
-        <template #actions>
-          <m3e-button variant="text" @click="gateWarn = null">
-            <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
-          </m3e-button>
-          <m3e-button variant="filled" @click="confirmGateWarn">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">merge</span>
-            <m3e-dialog-action return-value="merge">仍然合并</m3e-dialog-action>
-          </m3e-button>
-        </template>
-      </AppDialog>
-
-      <MergeDirtyDialog :open="!!mergeDlg" :branch="mergeDlg?.branch || ''" :overlap="mergeDlg?.overlap || []"
-        :other-dirty="mergeDlg?.other_dirty || []" @cancel="mergeDlg = null" @confirm="confirmMergeDirty" />
+      <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与协作组共用 -->
+      <TaskMergeDialogs :gate-warn="gateWarn" :gate-title="gateWarnTitle" :merge-dlg="mergeDlg"
+        @cancel-gate="cancelGateWarn" @confirm-gate="confirmGateWarn" @cancel-dirty="cancelMergeDirty"
+        @confirm-dirty="confirmMergeDirty" />
 
       <!-- 全部消息：按轮次从新到旧分 Tab 展示 -->
       <AppDialog :open="replyHistoryOpen" dismissible width="680px" max-height="640px" aria-label="全部消息"
@@ -3687,7 +3604,9 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
-.tasks-page.fixed-layout>.tasks-body>* {
+/* 固定区块（页头 / 弹窗 / 空状态 / 内嵌视图）默认不参与伸缩；.split 与 .act-embed 在下面显式占满剩余高度。
+   协作组 .contracts-wrap 的高度由 ContractView 自己的 scoped 规则声明，这里不再覆盖 */
+.tasks-page.fixed-layout>.tasks-body>*:not(.contracts-wrap) {
   flex: none;
 }
 
@@ -3696,13 +3615,6 @@ onUnmounted(() => {
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
   align-items: stretch;
-  overflow: hidden;
-}
-
-/* 协作组视图（子组件单根）：占满页头以下的剩余高度，内部自行滚动 */
-.tasks-page.fixed-layout>.tasks-body>.contracts-wrap {
-  flex: 1 1 0;
-  min-height: 0;
   overflow: hidden;
 }
 
@@ -3794,11 +3706,6 @@ onUnmounted(() => {
   }
 
   .tasks-page.fixed-layout>.tasks-body>.act-embed {
-    flex: none;
-    overflow: visible;
-  }
-
-  .tasks-page.fixed-layout>.tasks-body>.contracts-wrap {
     flex: none;
     overflow: visible;
   }
