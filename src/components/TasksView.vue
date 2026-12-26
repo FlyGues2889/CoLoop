@@ -6,6 +6,7 @@ import "@m3e/web/stepper";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ActivityView from "./ActivityView.vue";
+import ContractView from "./ContractView.vue";
 import AppDialog from "./AppDialog.vue";
 import MergeDirtyDialog from "./MergeDirtyDialog.vue";
 import PageHeader from "./PageHeader.vue";
@@ -15,11 +16,29 @@ import ItemArrow from "./ItemArrow.vue";
 import MarkdownView from "./MarkdownView.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
+import TaskDispatchDialog from "./TaskDispatchDialog.vue";
 import { markdownToPlain } from "../lib/markdown.js";
+import {
+  CATEGORIES,
+  LEGACY_CATEGORY_TITLES,
+  isInquiryCategory,
+  taskCategory,
+  normRefs,
+  taskRefs,
+  taskSectors,
+  agentDisplayName,
+  isAgentReady,
+  isContractStale,
+  canMarkComplete,
+  dispatchActionOf,
+  canDispatchTask as canDispatchTaskRule,
+  dispatchBlockReason as dispatchBlockReasonRule,
+} from "../lib/taskRules.js";
 import { summarize, kindLabel, kindCls, textOf, toolCallId, fmtTime, parsePayload } from "../eventFormat.js";
 import { buildSectorBlocks, sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { useTaskActions, TASK_PREP_TIMEOUT_MS, TASK_SYNC_TIMEOUT_MS, withTimeout, invokeSafe } from "../composables/useTaskActions.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, syncTasks, writeTasks } from "../composables/useProjectScan.js";
 import {
@@ -52,9 +71,15 @@ const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentP
 useNow();
 
 const mode = ref("tasks");
+const pageTitle = computed(() => (mode.value === "contracts" ? "协作组" : "任务"));
+const pageSubtitle = computed(() =>
+  mode.value === "contracts" ? "先定契约，再分头执行，最后联合验收" : ""
+);
 const agents = ref([]);
 const info = ref(null);
 const tasks = ref([]);
+const contracts = ref([]);
+const contractFilter = ref("");
 const filter = ref("all");
 const selectedId = ref(null);
 const detailTab = ref("overview");
@@ -113,167 +138,107 @@ const search = ref("");
 const sortBy = ref("updated");
 const archiveBusy = ref(false);
 const confirmPurge = ref(false);
-/* 取消执行 / 继续会话 / 带补充说明重新派发 */
-const cancelling = ref({});
+/* 取消执行 / 继续会话 / 带补充说明重新派发：弹窗控制留在页面，busy 与结果状态由 useTaskActions 统一维护 */
 const resumeFor = ref("");
 const resumeForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
 const resumeDdReady = ref(false);
 const redispatchFor = ref("");
 const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
 const redispatchDdReady = ref(false);
-/* 以下均为按任务 id 记录的映射：多个任务可同时派发 / 合并 / 提交，互不阻塞 */
-const dispatching = ref({});
-/* 发起评估前的板块建议快照（按任务 id）：建议有变化就说明本轮评估已产出待审批结果 */
-const dispatchProposalBase = new Map();
-/* 已收到后端「执行结束」推送的任务：此前本地乐观置为执行中的状态不允许被旧快照盖回去 */
-const dispatchEnded = new Set();
-const merging = ref({});
 const mergeDlg = ref(null);
 /* 未配置测试门禁时合并前的警告确认 */
 const gateWarn = ref(null);
 const resolveInfo = ref(null);
 const abortingResolve = ref({});
 let resolvePoll = null;
-const committing = ref({});
-const completing = ref({});
-const dresults = ref({});
 const busy = ref(false); // 只有第一次加载（没有缓存）才显示骨架屏
 const refreshing = ref(false); // 手动刷新：按钮转圈
 const agentModels = ref({});
 const modelLoading = ref({});
 const autosaveNote = ref("");
 
-function setFlag(mapRef, id, on) {
-  const next = { ...mapRef.value };
-  if (on) next[id] = true;
-  else delete next[id];
-  mapRef.value = next;
+/* 任务操作的共享实现：后端命令调用、按任务 id 记录的 busy / 结果状态、错误与成功提示都在 useTaskActions，
+   任务页与协作组共用同一套；实时事件、乐观状态、选中项、弹窗开关等纯 UI 状态留在本页 */
+const {
+  cancelling,
+  dispatching,
+  dispatchEnded,
+  setResult,
+  resultOf,
+  setDispatching,
+  clearDispatching,
+  dispatchKind,
+  isDispatching,
+  isPrimaryBusy,
+  isResumeBusy,
+  isRedispatchBusy,
+  isMerging,
+  isCommitting,
+  isCompleting,
+  taskBusy,
+  markDispatchEnded,
+  reset: resetTaskActions,
+  propose,
+  approveAndStart,
+  dispatch,
+  confirmDispatch: confirmDispatchAction,
+  repropose,
+  cancel: cancelTask,
+  startResume,
+  startRedispatch,
+  merge: mergeTaskAction,
+  commit: commitTask,
+  markComplete: markCompleteTask,
+} = useTaskActions({
+  root: () => proj.root,
+  tasks: () => tasks.value,
+  agents: () => agents.value,
+  contracts: () => contracts.value,
+  askTimeout: () => memory.value.ask_timeout_secs || null,
+  sync: async (root) => {
+    const list = await syncTasksSafe(root);
+    if (proj.root === root) setTasks(list);
+    return list;
+  },
+  rescan: rescanSafe,
+  titleOf: (t) => taskTitle(t),
+  onStart: onTaskActionStart,
+});
+
+/* 运行前的乐观 UI：切到执行中、选中任务、重置实时状态、记项目记忆（纯 UI 状态留在任务页） */
+function onTaskActionStart(t, kind, ctx = {}) {
+  if (kind === "dispatch") {
+    quickPatchTask(t.id, { status: "running" });
+    selectedId.value = t.id;
+    resetLive(t.id);
+    rememberTask(t);
+  } else if (kind === "resume" || kind === "redispatch") {
+    const o = ctx.overrides || {};
+    quickPatchTask(t.id, {
+      status: "running",
+      agent: o.agent,
+      model: o.model || null,
+      thought_config_id: o.thoughtConfigId || null,
+      thought_level: o.thoughtLevel || null,
+    });
+    selectedId.value = t.id;
+    resetLive(t.id);
+    rememberTask({ ...t, agent: o.agent });
+  } else if (kind === "approve") {
+    selectedId.value = t.id;
+    resetLive(t.id);
+  } else if (kind === "propose") {
+    selectedId.value = t.id;
+  }
 }
 
-const TASK_RUN_TIMEOUT_MS = 30 * 60 * 1000;
-const TASK_PREP_TIMEOUT_MS = 60 * 1000;
-const TASK_PROPOSE_TIMEOUT_MS = 200 * 1000;
 const TASK_ACCEPTANCE_TIMEOUT_MS = 100 * 1000;
-const TASK_SYNC_TIMEOUT_MS = 20 * 1000;
 
-function withTimeout(promise, ms, message) {
-  if (!ms || ms <= 0) return promise;
-  let timer = null;
-  const timeout = new Promise((_, reject) => {
-    timer = setTimeout(() => reject(new Error(message || "请求超时，请重试")), ms);
-  });
-  return Promise.race([Promise.resolve(promise), timeout]).finally(() => {
-    if (timer) clearTimeout(timer);
-  });
-}
-function invokeSafe(cmd, args, timeout = TASK_PREP_TIMEOUT_MS, timeoutMessage = "") {
-  return withTimeout(invoke(cmd, args), timeout, timeoutMessage || "请求超时，请重试");
-}
 function syncTasksSafe(root) {
   return withTimeout(syncTasks(root), TASK_SYNC_TIMEOUT_MS, "同步任务状态超时，请稍后刷新");
 }
 function rescanSafe() {
   return withTimeout(rescan(), TASK_SYNC_TIMEOUT_MS, "刷新项目状态超时，请稍后刷新");
-}
-
-function setDispatching(id, kind) {
-  if (!id) return;
-  if (kind === "propose") {
-    const p = taskById(id)?.proposal;
-    dispatchProposalBase.set(id, {
-      at: p?.at || 0,
-      raw: p?.raw || "",
-      sectors: JSON.stringify(p?.sectors || []),
-    });
-  } else {
-    dispatchProposalBase.delete(id);
-  }
-  dispatchEnded.delete(id);
-  dispatching.value = { ...dispatching.value, [id]: kind || true };
-}
-function clearDispatching(id) {
-  if (!id) return;
-  dispatchProposalBase.delete(id);
-  dispatchEnded.delete(id);
-  if (!(id in dispatching.value)) return;
-  const next = { ...dispatching.value };
-  delete next[id];
-  dispatching.value = next;
-}
-function dispatchKind(id) {
-  return dispatching.value[id] || "";
-}
-function isDispatching(id) {
-  return actionBusy(id, ["dispatch", "resume", "redispatch", "propose", "approve", "save"]);
-}
-/* 任务的权威状态已经切到本次操作的结果态时，按钮就不能再显示加载中：
-   后端可能还在做耗时收尾（自动同步 / AI 验收等）或命令还没返回，加载态必须与状态同步结束 */
-function dispatchReachedResult(id, kind) {
-  if (kind === "save") return false; // 短操作，按命令返回结束（由 finally 清除）
-  const t = taskById(id);
-  if (!t) return true;
-  if (kind === "propose") {
-    const p = t.proposal;
-    if (!p) return false;
-    const base = dispatchProposalBase.get(id);
-    if (!base) return t.status === "awaiting_approval";
-    return (
-      p.at !== base.at ||
-      p.raw !== base.raw ||
-      JSON.stringify(p.sectors || []) !== base.sectors
-    );
-  }
-  if (kind === "approve") return !!t.sector_approved;
-  if (kind === "dispatch" || kind === "resume" || kind === "redispatch") {
-    return t.status !== "running";
-  }
-  return false;
-}
-function actionBusy(id, kinds) {
-  const kind = dispatchKind(id);
-  return kinds.includes(kind) && !dispatchReachedResult(id, kind);
-}
-function isPrimaryBusy(id) {
-  return actionBusy(id, ["dispatch", "approve", "propose", "save"]);
-}
-function isResumeBusy(id) {
-  return actionBusy(id, ["resume"]);
-}
-function isRedispatchBusy(id) {
-  return actionBusy(id, ["redispatch"]);
-}
-function isMerging(id) {
-  return !!merging.value[id];
-}
-function isCommitting(id) {
-  return !!committing.value[id];
-}
-function isCompleting(id) {
-  return !!completing.value[id];
-}
-function taskBusy(id) {
-  return !!(
-    isDispatching(id) ||
-    merging.value[id] ||
-    committing.value[id] ||
-    completing.value[id]
-  );
-}
-function setResult(id, res) {
-  if (res) dresults.value = { ...dresults.value, [id]: res };
-  else {
-    const next = { ...dresults.value };
-    delete next[id];
-    dresults.value = next;
-  }
-}
-function resultOf(id) {
-  return dresults.value[id] || null;
-}
-
-/* 草稿还没派发过，没有「完成」可言；执行中 / 已合并 / 已完成也不需要手动兜底 */
-function canMarkComplete(status) {
-  return !["draft", "merged", "completed", "running"].includes(status);
 }
 
 /* ---- 无人值守模式：默认允许所有操作、不询问，直到任务完成（按任务 id 存在项目内） ---- */
@@ -321,23 +286,17 @@ function canEditTask(t) {
   return !["merged", "completed"].includes(t.status);
 }
 function agentReady(id) {
-  const a = agents.value.find((x) => x.id === id);
-  return !!(a && a.exists && a.ok === true);
+  return isAgentReady(agents.value, id);
 }
 function canDispatchTask(t) {
-  if (!t || t.status === "running" || taskBusy(t.id) || !agentReady(t.agent)) return false;
-  return !["merged", "completed"].includes(t.status);
+  return canDispatchTaskRule(t, { agents: agents.value, busy: !!t && taskBusy(t.id) });
 }
 function dispatchBlockReason(t) {
-  if (!t) return "";
-  if (t.status === "merged") return "任务已合并，无需重新派发";
-  if (t.status === "completed") return "任务已完成，无需重新派发";
-  if (t.status === "running") return "任务正在执行中，结束后可重新派发";
-  const ag = agents.value.find((x) => x.id === t.agent);
-  if (ag && ag.expired) return "该 Agent 的自检已过期，请到 Agent 页重新自检";
-  if (!agentReady(t.agent)) return "先让该 Agent 在 Agent 页通过自检";
-  if (taskBusy(t.id)) return "任务正在处理中";
-  return "";
+  return dispatchBlockReasonRule(t, {
+    agents: agents.value,
+    contracts: contracts.value,
+    busy: !!t && taskBusy(t.id),
+  });
 }
 function showPrimaryDispatch(t) {
   return !!t && t.status !== "running" && !["draft", "merged", "completed"].includes(t.status);
@@ -580,13 +539,6 @@ const PRIMARY_FILTERS = ["all", "awaiting_approval", "running", "review"];
 const MORE_FILTERS = ["draft", "merged", "completed", "terminated", "failed", "archived"];
 const DONE_STATUSES = ["merged", "completed"];
 const FINISHED_STATUSES = ["merged", "completed", "terminated", "failed"];
-const CATEGORIES = ["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
-/* 询问：只回答问题、给出建议，不修改文件，也不涉及板块 */
-const INQUIRY_CATEGORY = "询问";
-function isInquiryCategory(c) {
-  return String(c ?? "").trim() === INQUIRY_CATEGORY;
-}
-const LEGACY_CATEGORY_TITLES = [...CATEGORIES, "增加功能"];
 const CATEGORY_ICONS = {
   修复: "build",
   新增: "add",
@@ -618,13 +570,6 @@ function filterLabel(f) {
 }
 
 /* ---- 任务可辨识性：分类与标题分开存（兼容旧数据 title 即分类），列表展示 goal 摘要 / 文件数 / 耗时 ---- */
-function taskCategory(t) {
-  const c = String(t?.category || "").trim();
-  if (c) return c;
-  const title = String(t?.title || "").trim();
-  if (title === "增加功能") return "新增";
-  return LEGACY_CATEGORY_TITLES.includes(title) ? title : "";
-}
 function goalSummary(goal, max = 64) {
   const s = markdownToPlain(goal).replace(/\s+/g, " ").trim();
   if (!s) return "";
@@ -697,34 +642,11 @@ function statusOf(s) {
 }
 
 function agentName(id) {
-  return agents.value.find((a) => a.id === id)?.display || id || "—";
+  return agentDisplayName(agents.value, id);
 }
 
 function sectorName(id) {
   return sectorDisplayName(info.value?.sectors, id) || id;
-}
-
-function taskSectors(t) {
-  if (t.sectors && t.sectors.length) return t.sectors;
-  return t.sector ? [t.sector] : [];
-}
-
-/* 引用任务 id 归一化：旧数据里单选引用曾被存成字符串或被展开成字符数组
-   （如 ["t","-","8",...]），统一还原成任务 id 数组，避免详情页按字符拆成多条 */
-function normRefs(raw) {
-  const list = typeof raw === "string" ? [raw] : Array.isArray(raw) ? raw : raw ? [raw] : [];
-  const parts = list.map((x) => String(x ?? "")).filter(Boolean);
-  if (!parts.length) return [];
-  if (parts.every((x) => x.length <= 1)) {
-    const joined = parts.join("");
-    const ids = joined.split(/(?=t-[0-9a-z])/i).filter(Boolean);
-    return ids.length ? ids : [joined];
-  }
-  return parts;
-}
-
-function taskRefs(t) {
-  return normRefs(t?.refs);
 }
 
 function normalizeTask(t) {
@@ -758,7 +680,9 @@ const visible = computed(() => {
     filter.value === "archived"
       ? archivedTasks.value
       : activeTasks.value.filter((t) => filter.value === "all" || t.status === filter.value);
-  const matched = (q ? base.filter((t) => taskHaystack(t).includes(q)) : base).filter(taskInSectorFilter);
+  const matched = (q ? base.filter((t) => taskHaystack(t).includes(q)) : base)
+    .filter(taskInSectorFilter)
+    .filter((t) => !contractFilter.value || t.contract_id === contractFilter.value);
   const sorted = matched.slice();
   sorted.sort(SORTERS[sortBy.value] || SORTERS.updated);
   return sorted;
@@ -767,6 +691,27 @@ const visible = computed(() => {
 function ensureSelectedVisible() {
   if (selectedId.value && visible.value.some((t) => t.id === selectedId.value)) return;
   selectedId.value = visible.value.length ? visible.value[0].id : null;
+}
+function contractOf(id) {
+  return contracts.value.find((c) => c.id === id) || null;
+}
+function contractStale(t) {
+  return isContractStale(t, contracts.value);
+}
+const selContractClause = computed(() => {
+  const c = contractOf(sel.value?.contract_id);
+  return (c?.clauses || []).find((x) => x.id === sel.value?.contract_clause) || null;
+});
+async function loadContracts(r) {
+  if (!r) {
+    contracts.value = [];
+    return;
+  }
+  try {
+    contracts.value = await invoke("contract_list", { root: r });
+  } catch {
+    contracts.value = [];
+  }
 }
 function setFilter(f) {
   filter.value = f;
@@ -932,6 +877,14 @@ const categorySelectValue = computed(() => {
   return CATEGORIES[0] || "";
 });
 const editIsInquiry = computed(() => isInquiryCategory(editing.value?.category));
+const editContract = computed(() => contractOf(editing.value?.contract_id));
+function setEditContract(v) {
+  const e = editing.value;
+  if (!e || e._mode === "edit") return;
+  const c = contractOf(!v || v === "__none__" ? null : v);
+  e.contract_id = c?.id || null;
+  e.contract_version = c?.version || 0;
+}
 const taskSteps = computed(() => {
   const steps = [
     { id: "content", label: "内容", icon: "edit_note" },
@@ -1070,6 +1023,7 @@ async function loadProject(r, { manual = false } = {}) {
   if (!r) {
     info.value = null;
     tasks.value = [];
+    contracts.value = [];
     unattendedIds.value = [];
     return;
   }
@@ -1084,6 +1038,7 @@ async function loadProject(r, { manual = false } = {}) {
       await recoverOrphansOnce(r);
     } catch (_) { }
     applySnap(await scanProject(r, { force: manual }));
+    void loadContracts(r);
     if (!tasks.value.some((t) => t.id === selectedId.value)) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -1264,6 +1219,9 @@ async function startNew() {
     sectorMode: memory.value.sector_mode === "agent" ? "agent" : "fixed",
     sectors: [],
     refs: [],
+    contract_id: null,
+    contract_version: 0,
+    contract_clause: null,
     unattended: memory.value.unattended === true,
   };
   customMode.value = false;
@@ -1302,6 +1260,9 @@ function startEdit(t) {
     sectorMode: t.sector_mode || "fixed",
     sectors: taskSectors(t),
     refs: taskRefs(t),
+    contract_id: t.contract_id || null,
+    contract_version: t.contract_version || 0,
+    contract_clause: t.contract_clause || null,
     unattended: isUnattended(t.id),
   };
   customMode.value = false;
@@ -1464,6 +1425,9 @@ function draftTask(e) {
     sectors: fixed ? [...(e.sectors || [])] : [],
     sector: fixed ? e.sectors?.[0] || null : null,
     refs: normRefs(e.refs),
+    contract_id: e.contract_id || null,
+    contract_version: e.contract_version || 0,
+    contract_clause: e.contract_clause || null,
     status: base.status || "draft",
   };
 }
@@ -1734,88 +1698,33 @@ async function confirmRemoveTask() {
   }
 }
 
-async function propose(t) {
-  if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
-  const root = proj.root;
-  setResult(t.id, null);
-  setDispatching(t.id, "propose");
-  selectedId.value = t.id;
-  try {
-    await invokeSafe("task_propose", { root, id: t.id }, TASK_PROPOSE_TIMEOUT_MS, "Agent 评估超时，请重试");
-    showSnackbar("已生成板块建议");
-  } catch (e) {
-    showError(e);
-  } finally {
-    clearDispatching(t.id);
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-  }
+const dispatchTask = computed(
+  () => tasks.value.find((t) => t.id === dispatchFor.value) || null
+);
+
+function askDispatch(t) {
+  if (!t || !canDispatchTask(t)) return;
+  dispatchFor.value = t.id;
 }
 
-async function approveAndStart(t) {
-  if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
-  const root = proj.root;
-  setResult(t.id, null);
-  selectedId.value = t.id;
-  resetLive(t.id);
-  setDispatching(t.id, "approve");
-  try {
-    await invokeSafe("task_approve", { root, id: t.id, sectors: null }, TASK_PREP_TIMEOUT_MS, "批准请求超时，请重试");
-  } catch (e) {
-    clearDispatching(t.id);
-    showError(e);
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-    return;
-  }
-  try {
-    const list = await syncTasksSafe(root);
-    if (proj.root === root) setTasks(list);
-  } catch (_) { }
-  if (proj.root !== root) {
-    clearDispatching(t.id);
-    return;
-  }
-  selectedId.value = t.id;
-  const fresh = taskById(t.id);
-  if (!fresh) {
-    clearDispatching(t.id);
-    showError("任务不存在或已被删除");
-    return;
-  }
-  await dispatch({ ...fresh, sector_approved: true }, true);
+/* 派发确认：关闭弹窗后把后端流程交给 useTaskActions（评估 / 批准 / 派发按任务状态推导） */
+function confirmDispatch() {
+  const t = dispatchTask.value;
+  dispatchFor.value = "";
+  if (!t) return;
+  void confirmDispatchAction(t);
 }
 
-/* 任务当前应执行的派发动作：评估 / 批准 / 派发。所有入口（详情按钮、提案卡片）都经过派发弹窗确认 */
-function dispatchActionOf(t) {
-  if (!t) return { kind: "dispatch", label: "派发", confirmLabel: "派发", icon: "send" };
-  if (isInquiryCategory(taskCategory(t))) {
-    return {
-      kind: "dispatch",
-      label: t.status === "draft" ? "派发" : "重新派发",
-      confirmLabel: t.status === "draft" ? "派发" : "重新派发",
-      icon: t.status === "draft" ? "send" : "keyboard_double_arrow_right",
-    };
-  }
-  if ((t.sector_mode || "fixed") === "agent" && !t.sector_approved) {
-    if (t.proposal) {
-      return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_circle" };
-    }
-    return { kind: "propose", label: "Agent 评估", confirmLabel: "让 Agent 评估", icon: "psychology" };
-  }
-  if (t.status === "awaiting_approval" && !t.sector_approved) {
-    return { kind: "approve", label: "批准开工", confirmLabel: "批准并开工", icon: "play_circle" };
-  }
-  return {
-    kind: "dispatch",
-    label: t.status === "draft" ? "派发" : "重新派发",
-    confirmLabel: t.status === "draft" ? "派发" : "重新派发",
-    icon: t.status === "draft" ? "send" : "keyboard_double_arrow_right",
-  };
+function reproposeFromDialog() {
+  const t = dispatchTask.value;
+  dispatchFor.value = "";
+  if (!t) return;
+  void repropose(t);
+}
+
+function openActivity(t) {
+  activitySession.value = (t && t.session_id) || "";
+  mode.value = "activity";
 }
 
 function dispatchBusyLabel(t) {
@@ -1826,116 +1735,6 @@ function dispatchBusyLabel(t) {
   if (kind === "resume") return "继续中…";
   if (kind === "redispatch") return "重新派发中…";
   return "执行中";
-}
-
-function dispatchSectorsText(t) {
-  if (!t) return "";
-  if (isInquiryCategory(taskCategory(t))) return "不涉及板块";
-  if ((t.sector_mode || "fixed") === "agent") {
-    if (t.sector_approved) return taskSectors(t).map(sectorName).join("、") || "整个项目";
-    if (t.proposal) {
-      const names = (t.proposal.sectors || []).map(sectorName).join("、") || "整个项目";
-      return `建议：${names}（待确认）`;
-    }
-    return "由 Agent 评估决定";
-  }
-  return taskSectors(t).map(sectorName).join("、") || "整个项目";
-}
-
-const dispatchTask = computed(
-  () => tasks.value.find((t) => t.id === dispatchFor.value) || null
-);
-
-function askDispatch(t) {
-  if (!t || !canDispatchTask(t)) return;
-  dispatchFor.value = t.id;
-}
-
-function confirmDispatch() {
-  const t = dispatchTask.value;
-  if (!t) {
-    dispatchFor.value = "";
-    return;
-  }
-  const kind = dispatchActionOf(t).kind;
-  const blocked = dispatchBlockReason(t);
-  dispatchFor.value = "";
-  if (!canDispatchTask(t)) {
-    showError(blocked || "任务正在处理中");
-    return;
-  }
-  if (kind === "propose") void propose(t);
-  else if (kind === "approve") void approveAndStart(t);
-  else void dispatch(t);
-}
-
-function reproposeFromDialog() {
-  const t = dispatchTask.value;
-  if (!t) {
-    dispatchFor.value = "";
-    return;
-  }
-  const blocked = dispatchBlockReason(t);
-  dispatchFor.value = "";
-  if (!canDispatchTask(t)) {
-    showError(blocked || "任务正在处理中");
-    return;
-  }
-  void propose(t);
-}
-
-function openActivity(t) {
-  activitySession.value = (t && t.session_id) || "";
-  mode.value = "activity";
-}
-
-async function dispatch(t, approved = false) {
-  if (!t) return;
-  if (!approved && (isDispatching(t.id) || taskBusy(t.id))) return;
-  if (
-    !approved &&
-    !isInquiryCategory(taskCategory(t)) &&
-    (t.sector_mode || "fixed") === "agent" &&
-    !t.sector_approved
-  ) {
-    await propose(t);
-    return;
-  }
-  const root = proj.root;
-  setResult(t.id, null);
-  setDispatching(t.id, "dispatch");
-  quickPatchTask(t.id, { status: "running" });
-  selectedId.value = t.id;
-  resetLive(t.id);
-  rememberTask(t);
-  /* 权限确认超时跟着项目记忆走；没记住就交给后端用默认值 */
-  const askTimeout = memory.value.ask_timeout_secs || null;
-  try {
-    const res = await invokeSafe("task_dispatch", { root, id: t.id, askTimeout, note: null }, TASK_RUN_TIMEOUT_MS, "派发请求等待超时，任务可能仍在执行，请刷新确认");
-    setResult(t.id, res);
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-    if (proj.root === root) {
-      try {
-        await rescanSafe();
-      } catch (_) { }
-    }
-  } catch (e) {
-    showError(e);
-  } finally {
-    clearDispatching(t.id);
-    if (cancelling.value[t.id]) {
-      const next = { ...cancelling.value };
-      delete next[t.id];
-      cancelling.value = next;
-    }
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-  }
 }
 
 /* ---- 归档 / 批量清理 ---- */
@@ -2025,39 +1824,7 @@ async function confirmInterject() {
   }
 }
 
-/* ---- 取消执行 / 继续会话 ---- */
-async function cancelTask(t) {
-  if (!t || cancelling.value[t.id]) return;
-  cancelling.value = { ...cancelling.value, [t.id]: true };
-  try {
-    await invokeSafe("task_cancel", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "取消请求超时，请重试");
-    showSnackbar("已请求取消，正在等待 Agent 停止…");
-    if (!isDispatching(t.id)) pollUntilSettled(t.id);
-  } catch (e) {
-    showError(e);
-    const next = { ...cancelling.value };
-    delete next[t.id];
-    cancelling.value = next;
-  }
-}
-
-/* 不是本页面发起的派发（例如刷新过页面）没有 invoke 回调可等，轮询同步直到状态落定 */
-async function pollUntilSettled(id) {
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 1500));
-    try {
-      const list = await syncTasksSafe(proj.root);
-      setTasks(list);
-      const cur = list.find((x) => x.id === id);
-      if (!cur || cur.status !== "running") break;
-    } catch (_) {
-      break;
-    }
-  }
-  const next = { ...cancelling.value };
-  delete next[id];
-  cancelling.value = next;
-}
+/* ---- 继续会话（取消执行 / 轮询落定在 useTaskActions） ---- */
 
 const resumeTarget = computed(() => tasks.value.find((t) => t.id === resumeFor.value) || null);
 function canResume(t) {
@@ -2189,120 +1956,6 @@ function confirmRedispatch() {
   redispatchFor.value = "";
   void startRedispatch(t, note, overrides);
 }
-async function startRedispatch(t, note, overrides) {
-  const root = proj.root;
-  setResult(t.id, null);
-  setDispatching(t.id, "redispatch");
-  quickPatchTask(t.id, {
-    status: "running",
-    agent: overrides.agent,
-    model: overrides.model || null,
-    thought_config_id: overrides.thoughtConfigId || null,
-    thought_level: overrides.thoughtLevel || null,
-  });
-  selectedId.value = t.id;
-  resetLive(t.id);
-  rememberTask({ ...t, agent: overrides.agent });
-  const askTimeout = memory.value.ask_timeout_secs || null;
-  try {
-    const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
-    setResult(t.id, res);
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-    if (proj.root === root) {
-      try {
-        await rescanSafe();
-      } catch (_) { }
-    }
-    showSnackbar(overrides.agent !== t.agent ? "已切换平台并重新派发" : "已重新派发");
-  } catch (e) {
-    showError(e);
-  } finally {
-    clearDispatching(t.id);
-    const next = { ...cancelling.value };
-    delete next[t.id];
-    cancelling.value = next;
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-  }
-}
-function confirmResume() {
-  const t = resumeTarget.value;
-  if (!t) {
-    resumeFor.value = "";
-    return;
-  }
-  const form = resumeForm.value;
-  const note = form.note.trim() || null;
-  if (!canResumeAgent(t)) {
-    showError(resumeBlockReason(t) || "该 Agent 不支持继续会话");
-    return;
-  }
-  if (isDispatching(t.id) || taskBusy(t.id)) {
-    showError("任务正在处理中");
-    return;
-  }
-  const overrides = runOverridesOf(t, form);
-  if (!overrides) return;
-  resumeFor.value = "";
-  void startResume(t, note, overrides);
-}
-async function startResume(t, note, overrides) {
-  const root = proj.root;
-  setResult(t.id, null);
-  setDispatching(t.id, "resume");
-  quickPatchTask(t.id, {
-    status: "running",
-    agent: overrides.agent,
-    model: overrides.model || null,
-    thought_config_id: overrides.thoughtConfigId || null,
-    thought_level: overrides.thoughtLevel || null,
-  });
-  selectedId.value = t.id;
-  resetLive(t.id);
-  rememberTask({ ...t, agent: overrides.agent });
-  const askTimeout = memory.value.ask_timeout_secs || null;
-  try {
-    const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
-    setResult(t.id, res);
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-    if (proj.root === root) {
-      try {
-        await rescanSafe();
-      } catch (_) { }
-    }
-    showSnackbar(overrides.agent !== t.agent ? "已切换平台，新会话已开始执行" : "已继续上次会话");
-  } catch (e) {
-    showError(e);
-  } finally {
-    clearDispatching(t.id);
-    const next = { ...cancelling.value };
-    delete next[t.id];
-    cancelling.value = next;
-    try {
-      const list = await syncTasksSafe(root);
-      if (proj.root === root) setTasks(list);
-    } catch (_) { }
-  }
-}
-
-function dirtyBlockOf(e) {
-  return e && typeof e === "object" && Array.isArray(e.overlap) ? e : null;
-}
-
-function otherDirtyOfPlan(plan) {
-  const keys = new Set((plan.overlap || []).map((p) => String(p).toLowerCase()));
-  return (plan.dirty || [])
-    .map((e) => e.path)
-    .filter((p) => !keys.has(String(p).toLowerCase()));
-}
 
 /* 冲突解决进度：选中任务有 merge_state 时轮询，结束后自动停 */
 const selResolveConflicts = computed(() =>
@@ -2377,70 +2030,21 @@ async function abortResolve(t) {
   }
 }
 
-async function gateConfiguredNow() {
-  try {
-    const c = await invokeSafe("gate_config_get", { root: proj.root }, 15000, "读取测试门禁配置超时");
-    return !!(String(c?.test_command || "").trim() || String(c?.lint_command || "").trim());
-  } catch (_) {
-    return false;
-  }
-}
-
-/* 合并：先取合并计划；重叠的本地改动弹窗三选一，冲突则中止 */
-async function mergeTask(t, opt = null) {
-  if (!t || isMerging(t.id) || taskBusy(t.id)) return;
-  // 未配置验证命令：先弹警告确认，确认后带 allow_unconfigured_gate 继续
-  if (!opt?.allow_unconfigured_gate && !(await gateConfiguredNow())) {
-    gateWarn.value = { taskId: t.id, opt };
-    return;
-  }
-  setFlag(merging, t.id, true);
-  try {
-    const plan = await invokeSafe("branch_merge_plan", { root: proj.root, branch: t.branch }, TASK_PREP_TIMEOUT_MS, "合并预检超时，请重试");
-    if ((plan.conflicts || []).length || plan.conflict_message) {
-      const conflicts = (plan.conflicts || []).join("、");
-      showError(`已中止合并：${plan.conflict_message || "冲突预检未通过"}${conflicts ? `（${conflicts}）` : ""}`);
-      return;
-    }
-    if ((plan.overlap || []).length && !opt) {
-      mergeDlg.value = {
-        taskId: t.id,
-        branch: t.branch,
-        overlap: plan.overlap,
-        other_dirty: otherDirtyOfPlan(plan),
-        allow_unconfigured_gate: !!opt?.allow_unconfigured_gate,
-      };
-      return;
-    }
-    const res = await invokeSafe("task_merge", {
-      root: proj.root,
-      id: t.id,
-      opt: opt || undefined,
-    }, TASK_RUN_TIMEOUT_MS, "合并请求等待超时，请刷新确认结果");
-    showSnackbar(res.merge.message);
-    mergeDlg.value = null;
-    setTasks(await syncTasksSafe(proj.root));
-    await rescanSafe();
-  } catch (e) {
-    const block = dirtyBlockOf(e);
-    if (block) {
-      mergeDlg.value = {
-        taskId: t.id,
-        branch: t.branch,
-        overlap: block.overlap,
-        other_dirty: block.other_dirty || [],
-        allow_unconfigured_gate: !!opt?.allow_unconfigured_gate,
-      };
-      if (opt) showError("主工作区改动有变化，请重新选择处理方式");
-    } else {
-      showError(e);
-    }
-  } finally {
-    setFlag(merging, t.id, false);
-    try {
-      setTasks(await syncTasksSafe(proj.root));
-    } catch (_) { }
-  }
+/* 合并：后端流程与 busy 状态在 useTaskActions；弹窗（未配置门禁警告 / 主工作区改动重叠）留在任务页 */
+function mergeTask(t, opt = null) {
+  return mergeTaskAction(t, opt, {
+    gateUnconfigured(taskId, o) {
+      gateWarn.value = { taskId, opt: o };
+      return true;
+    },
+    dirtyOverlap(payload) {
+      mergeDlg.value = payload;
+      return true;
+    },
+    onMerged() {
+      mergeDlg.value = null;
+    },
+  });
 }
 
 function confirmMergeDirty(payload) {
@@ -2467,41 +2071,6 @@ const gateWarnTitle = computed(() => {
   return t ? taskTitle(t) : "";
 });
 
-/* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
-async function commitTask(t) {
-  if (!t || isCommitting(t.id) || taskBusy(t.id)) return;
-  setFlag(committing, t.id, true);
-  try {
-    const res = await invokeSafe("task_commit", { root: proj.root, id: t.id }, TASK_RUN_TIMEOUT_MS, "提交请求等待超时，请刷新确认结果");
-    showSnackbar(res.note || "已提交");
-    setTasks(await syncTasksSafe(proj.root));
-  } catch (e) {
-    showError(e);
-  } finally {
-    setFlag(committing, t.id, false);
-    try {
-      setTasks(await syncTasksSafe(proj.root));
-    } catch (_) { }
-  }
-}
-
-/* ---- 标记完成：系统未识别到完成时的手动兜底（引用的旧任务由后端一并完成） ---- */
-async function markCompleteTask(t) {
-  if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
-  if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return;
-  setFlag(completing, t.id, true);
-  try {
-    const res = await invokeSafe("task_mark_complete", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "标记完成超时，请重试");
-    showSnackbar(`「${res.title || taskTitle(t)}」已标记完成`);
-    setTasks(await syncTasksSafe(proj.root));
-    await rescanSafe();
-  } catch (e) {
-    showError(e);
-  } finally {
-    setFlag(completing, t.id, false);
-  }
-}
-
 function openTask(t) {
   const real = taskById(t?.id);
   if (!real) return;
@@ -2512,6 +2081,14 @@ function openTask(t) {
 /* 选择列表（m3e-selection-list）的 change 事件只给 value，按 id 找任务打开 */
 function pickTask(id) {
   openTask({ id });
+}
+function openContractTask(id) {
+  mode.value = "tasks";
+  nextTick(() => pickTask(id));
+}
+function openContractGroup(id) {
+  contractFilter.value = id || "";
+  mode.value = "contracts";
 }
 
 function baseName(p) {
@@ -2614,12 +2191,8 @@ watch(
 watch(
   () => proj.root,
   (r) => {
-    dresults.value = {};
     lives.value = {};
-    dispatching.value = {};
-    merging.value = {};
-    committing.value = {};
-    completing.value = {};
+    resetTaskActions();
     const cached = entryOf(r);
     if (cached) applySnap(cached);
     else {
@@ -2671,7 +2244,7 @@ onMounted(async () => {
   /* 后端推送「执行结束」：解除对本地乐观执行中状态的保护，下一次同步会把最终状态落下来 */
   unlistenChanged = await listen("task-changed", (e) => {
     const p = e?.payload || {};
-    if (p.taskId && String(p.reason || "") === "task_finished") dispatchEnded.add(p.taskId);
+    if (p.taskId && String(p.reason || "") === "task_finished") markDispatchEnded(p.taskId);
   });
 });
 
@@ -2690,16 +2263,20 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <m3e-content-pane class="page tasks-page"
-    :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
+  <m3e-content-pane class="page tasks-page task-ui"
+    :class="{ 'fixed-layout': mode === 'activity' || ((mode === 'tasks' || mode === 'contracts') && !!proj.root) }">
     <div class="tasks-body">
-      <PageHeader title="任务">
+      <PageHeader :title="pageTitle" :subtitle="pageSubtitle">
         <template #actions>
           <m3e-button-group class="mode-bar" variant="connected" aria-label="任务视图"
             @change="mode = $event.target.dataset.mode || mode">
             <m3e-button variant="tonal" toggle data-mode="tasks" :selected="mode === 'tasks'">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
               任务
+            </m3e-button>
+            <m3e-button variant="tonal" toggle data-mode="contracts" :selected="mode === 'contracts'">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">handshake</span>
+              协作组
             </m3e-button>
             <m3e-button variant="tonal" toggle data-mode="activity" :selected="mode === 'activity'">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
@@ -2723,6 +2300,9 @@ onUnmounted(() => {
       </PageFab>
 
       <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
+      <ContractView v-else-if="mode === 'contracts'" :root="proj.root" :tasks="tasks"
+        :agents="agents" :info="info" :focus-id="contractFilter" :unattended-ids="unattendedIds"
+        @open-task="openContractTask" @refresh="loadProject(proj.root)" />
 
       <template v-else>
         <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
@@ -2857,6 +2437,30 @@ onUnmounted(() => {
                         </button>
                       </span>
                     </div>
+                  </div>
+                </m3e-list-item>
+
+                <m3e-list-item v-if="!editIsInquiry && contracts.some((c) => c.status === 'locked')"
+                  class="form-item">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">handshake</span>
+                  <h3 class="fl-title">所属契约</h3>
+                  <div slot="supporting-text" class="fl-body">
+                    <m3e-dropdown label="所属契约" hide-label hide-subscript="always"
+                      :value="editing.contract_id || '__none__'"
+                      :disabled="editing._mode === 'edit'"
+                      @change="setEditContract($event.target.value)">
+                      <template v-if="editDdReady">
+                        <m3e-option value="__none__">不绑定契约</m3e-option>
+                        <m3e-option v-for="c in contracts.filter((x) => x.status === 'locked')"
+                          :key="c.id" :value="c.id">
+                          {{ c.title }} · v{{ c.version }}（{{ (c.clauses || []).length }} 条）
+                        </m3e-option>
+                      </template>
+                    </m3e-dropdown>
+                    <p v-if="editContract" class="fl-hint">
+                      已锁定 v{{ editContract.version }}，派发时自动注入契约正文
+                    </p>
+                    <p v-else class="fl-hint">绑定后按契约条款执行，派发与合并受版本约束</p>
                   </div>
                 </m3e-list-item>
               </m3e-list>
@@ -3019,90 +2623,19 @@ onUnmounted(() => {
               </m3e-button>
             </template>
           </AppDialog>
-          <!-- 派发确认弹窗：详情里的派发 / 批准 / 评估入口都先经过这里 -->
-          <AppDialog :open="!!dispatchTask" alert dismissible max-width="560px" max-height="680px"
-            @close="dispatchFor = ''">
-            <template #header>
-              <div class="dlg-title">派发任务</div>
-              <div class="dlg-sub">{{ dispatchTask ? taskTitle(dispatchTask) : "" }}</div>
-            </template>
-            <div v-if="dispatchTask" class="task-form">
-              <m3e-list variant="segmented" class="form-list" aria-label="派发确认">
-                <m3e-list-item class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
-                  <h3 class="fl-title">Agent</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <span class="disp-val">
-                      {{ agentName(dispatchTask.agent) }}
-                      <span v-if="dispatchTask.model" class="muted"> · {{ dispatchTask.model }}</span>
-                    </span>
-                  </div>
-                </m3e-list-item>
-                <m3e-list-item class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_module</span>
-                  <h3 class="fl-title">板块</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <span class="disp-val">{{ dispatchSectorsText(dispatchTask) }}</span>
-                  </div>
-                </m3e-list-item>
-                <m3e-list-item class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>
-                  <h3 class="fl-title">权限</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <span class="disp-val">
-                      {{
-                        isUnattended(dispatchTask.id)
-                          ? "无人值守 · 自动允许所有操作"
-                          : "执行中逐次询问"
-                      }}
-                    </span>
-                  </div>
-                </m3e-list-item>
-                <m3e-list-item class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
-                  <h3 class="fl-title">说明</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <MarkdownView class="goal-prev" :source="dispatchTask.goal" />
-                  </div>
-                </m3e-list-item>
-                <m3e-list-item v-if="dispatchTask.acceptance && dispatchTask.acceptance.length" class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
-                  <h3 class="fl-title">验收</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <span class="disp-val">{{ dispatchTask.acceptance.length }} 条</span>
-                  </div>
-                </m3e-list-item>
-                <m3e-list-item v-if="taskRefs(dispatchTask).length" class="form-item">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
-                  <h3 class="fl-title">引用</h3>
-                  <div slot="supporting-text" class="fl-body">
-                    <span class="disp-val">{{ taskRefs(dispatchTask).length }} 个引用任务</span>
-                  </div>
-                </m3e-list-item>
-              </m3e-list>
-              <p v-if="dispatchBlockReason(dispatchTask)" class="disp-block disp-reason">
-                <span class="material-symbols-rounded" aria-hidden="true">info</span>
-                {{ dispatchBlockReason(dispatchTask) }}
-              </p>
-            </div>
-            <template #actions>
-              <m3e-button variant="text" @click="dispatchFor = ''">
-                <m3e-dialog-action return-value="cancel">取消</m3e-dialog-action>
-              </m3e-button>
-              <m3e-button
-                v-if="dispatchTask && dispatchActionOf(dispatchTask).kind === 'approve' && dispatchTask.proposal"
-                variant="outlined" :disabled="!canDispatchTask(dispatchTask)" @click="reproposeFromDialog">
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">autorenew</span>
-                <m3e-dialog-action return-value="repropose">重新评估</m3e-dialog-action>
-              </m3e-button>
-              <m3e-button variant="filled" :disabled="!canDispatchTask(dispatchTask)" @click="confirmDispatch">
-                <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
-                  dispatchActionOf(dispatchTask).icon }}</span>
-                <m3e-dialog-action return-value="confirm">{{ dispatchActionOf(dispatchTask).confirmLabel
-                }}</m3e-dialog-action>
-              </m3e-button>
-            </template>
-          </AppDialog>
+          <!-- 派发确认弹窗（共享组件）：详情里的派发 / 批准 / 评估入口都先经过这里 -->
+          <TaskDispatchDialog
+            :task="dispatchTask"
+            :title="dispatchTask ? taskTitle(dispatchTask) : ''"
+            :agents="agents"
+            :info="info"
+            :contracts="contracts"
+            :unattended-ids="unattendedIds"
+            :busy="dispatchTask ? taskBusy(dispatchTask.id) : false"
+            @close="dispatchFor = ''"
+            @confirm="confirmDispatch"
+            @repropose="reproposeFromDialog"
+          />
 
           <!-- 删除任务确认 -->
           <AppDialog :open="!!confirmDelete" alert dismissible max-width="440px" @close="confirmDelete = null">
@@ -3401,6 +2934,11 @@ onUnmounted(() => {
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
                   板块：{{ sectorName(sectorFilter) }}
                 </m3e-input-chip>
+                <m3e-input-chip v-if="contractFilter" class="sector-filter-chip" variant="tonal" removable
+                  remove-label="清除协作组筛选" @remove="contractFilter = ''; ensureSelectedVisible()">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">handshake</span>
+                  契约：{{ contractOf(contractFilter)?.title || contractFilter }}
+                </m3e-input-chip>
                 <span class="grow"></span>
                 <m3e-dropdown class="sort-select" label="排序" hide-label hide-subscript="always" :value="sortBy"
                   @change="setSort($event.target.value || sortBy)">
@@ -3445,6 +2983,11 @@ onUnmounted(() => {
                       <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
                       <span class="tk-meta-line">
                         <span>#{{ t.id }} · {{ agentName(t.agent) }}</span>
+                        <span v-if="contractOf(t.contract_id)" class="tk-contract-badge"
+                          :title="`契约《${contractOf(t.contract_id).title}》v${contractOf(t.contract_id).version}${t.contract_clause ? ' · 条款 ' + t.contract_clause : ''}`">
+                          <span class="material-symbols-rounded" aria-hidden="true">handshake</span>
+                          {{ contractOf(t.contract_id).title }} · v{{ contractOf(t.contract_id).version }}
+                        </span>
                       </span>
                       <span class="tk-sub">
                         <span class="tk-metrics">
@@ -3557,6 +3100,12 @@ onUnmounted(() => {
                         <span class="material-symbols-rounded" slot="icon" :class="{ spin: isRedispatchBusy(sel.id) }"
                           aria-hidden="true">{{ isRedispatchBusy(sel.id) ? "progress_activity" : "restart_alt" }}</span>
                         {{ isRedispatchBusy(sel.id) ? "重新派发中…" : "重新派发" }}
+                      </m3e-button>
+                      <m3e-button v-if="contractOf(sel.contract_id)" variant="tonal" size="small"
+                        title="到协作组按契约条款运行联合验收"
+                        @click="openContractGroup(sel.contract_id)">
+                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">fact_check</span>
+                        联合验收
                       </m3e-button>
                       <m3e-icon-button v-if="sel.status === 'review' && sel.branch" variant="outlined"
                         aria-label="合并到主分支" :title="isMerging(sel.id) ? '合并中' : '合并到主分支'"
@@ -3755,6 +3304,29 @@ onUnmounted(() => {
                           }}</span>
                         </m3e-list-item>
 
+                      </m3e-list>
+
+                      <m3e-list v-if="sel.contract_id && contractOf(sel.contract_id)" variant="segmented">
+                        <m3e-list-item>
+                          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">handshake</span>
+                          契约约束
+                          <span slot="trailing" class="tiny">
+                            v{{ contractOf(sel.contract_id).version }}{{ sel.contract_clause ? ` · ${sel.contract_clause}` : "" }}
+                          </span>
+                          <div slot="supporting-text" class="tab-block">
+                            <div class="contract-summary">
+                              <b>《{{ contractOf(sel.contract_id).title }}》</b>
+                              <StatusChip plain :tone="contractStale(sel) ? 'warn' : 'ok'">
+                                {{ contractStale(sel) ? "版本过期，需重新对齐" : "版本一致" }}
+                              </StatusChip>
+                            </div>
+                            <p v-if="selContractClause" class="quiet">
+                              {{ selContractClause.id }} {{ selContractClause.title }}（{{ selContractClause.owner || "未指定归属" }}）：{{ selContractClause.assertion }}
+                            </p>
+                            <MarkdownView class="goal"
+                              :source="contractOf(sel.contract_id).body || contractOf(sel.contract_id).goal || ''" />
+                          </div>
+                        </m3e-list-item>
                       </m3e-list>
 
                       <m3e-list variant="segmented">
@@ -4127,6 +3699,13 @@ onUnmounted(() => {
   overflow: hidden;
 }
 
+/* 协作组视图（子组件单根）：占满页头以下的剩余高度，内部自行滚动 */
+.tasks-page.fixed-layout>.tasks-body>.contracts-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .tasks-page.fixed-layout .list {
   min-width: 0;
   min-height: 0;
@@ -4215,6 +3794,11 @@ onUnmounted(() => {
   }
 
   .tasks-page.fixed-layout>.tasks-body>.act-embed {
+    flex: none;
+    overflow: visible;
+  }
+
+  .tasks-page.fixed-layout>.tasks-body>.contracts-wrap {
     flex: none;
     overflow: visible;
   }
@@ -4397,12 +3981,7 @@ onUnmounted(() => {
   user-select: text;
 }
 
-/* 操作行在窄宽下换行，避免按钮挤压 */
-.action-row {
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: 0.5rem 0;
-}
+
 
 .answer.big {
   max-height: none;
@@ -4413,13 +3992,7 @@ onUnmounted(() => {
   --md-sys-density-scale: -3;
 }
 
-.tab-block {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-}
+
 
 /* 状态徽标：无底色、图标+文字，按内容自适应宽度；仅图标时仍由 min-width 保持 24px 占位对齐 */
 .status-pill {
@@ -4560,9 +4133,6 @@ onUnmounted(() => {
   font-size: 14px;
   line-height: 20px;
   font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .tmeta {
@@ -4578,68 +4148,21 @@ onUnmounted(() => {
   text-overflow: ellipsis;
 }
 
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  overflow: hidden;
-  animation: detail-in 260ms var(--ease-spatial) both;
-}
 
-@keyframes detail-in {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
 
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
-.detail-fixed {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 18px 20px 0;
-}
 
-.detail-panel {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  gap: 14px;
-  padding: 16px 20px 96px;
-}
 
-.detail-panel>m3e-list {
-  flex: none;
-  overflow: visible;
-}
 
-.detail-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
 
-.detail-head h3 {
-  margin: 0;
-  min-width: 0;
-  line-height: 28px;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-}
 
-.goal {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  word-break: break-word;
-  user-select: text;
-}
+
+
+
+
+
+
+
 
 /* 验收标准：所有验证项集中在一个 list-item 里，逐行勾选 */
 .acc-block {
@@ -4896,51 +4419,15 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   opacity: 0.82;
 }
 
-.ref-item {
-  min-width: 0;
-}
 
-.ref-title {
-  display: block;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
 
-.ref-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
 
-/* #id / Agent 名都是不换行的长串：必须允许收缩并单行省略，否则长 #id 会把详情面板撑出横向滚动条 */
-.ref-meta .mono {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-.ref-agent {
-  flex: 0 0 auto;
-  min-width: 0;
-  max-width: 35%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+
+
+
+
+
 
 .branch-sub {
   display: inline-flex;
@@ -4996,58 +4483,13 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
 <style scoped>
 /* m3e 元素接入后的补充样式 */
 
-/* 全局 .quiet / .err 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
-.quiet,
-.err {
-  font-size: 14px;
-  line-height: 20px;
-}
 
-.form-ta {
-  display: block;
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 12px 14px;
-  border: none;
-  border-radius: var(--r-xl);
-  outline: none;
-  resize: none;
-  background: var(--surface);
-  color: var(--on-surface);
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 24px;
-  caret-color: var(--primary);
-}
 
-.form-input {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 12px 14px;
-  border: none;
-  border-radius: var(--r-xl);
-  outline: none;
-  background: var(--surface);
-  color: var(--on-surface);
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 24px;
-  caret-color: var(--primary);
-}
 
-.form-ta::placeholder,
-.form-input::placeholder {
-  color: var(--on-surface-variant);
-}
 
-.form-ta:focus-visible,
-.form-input:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--primary);
-}
+
+
+
 
 .acc-check {
   font-size: 14px;
@@ -5057,31 +4499,11 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   font-size: 16px;
 }
 
-/* 任务列表项：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
-.task-list {
-  flex: none;
-  overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container);
-  --m3e-list-item-selected-container-color: var(--secondary-container);
-  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
-  --m3e-list-item-tracking: normal;
-}
 
-.tk-item {
-  flex: none;
-}
 
-.tk-item-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
+
+
+
 
 .trail {
   display: inline-flex;
@@ -5091,55 +4513,17 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin-left: auto;
 }
 
-.tk-item .tmeta {
-  margin-top: 4px;
-}
 
-/* 任务弹窗：内容拆成多个步骤，stepper 固定在弹窗头部，步骤内容在滚动区 */
-.task-form {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding: 0 2px 20px;
-  position: relative;
-}
 
-.task-stepper {
-  min-width: 0;
-  margin-top: 8px;
-  --m3e-step-padding: 10px 10px;
-  --m3e-step-icon-size: 20px;
-  --m3e-step-icon-label-space: 6px;
-  --m3e-step-icon-shape: var(--r-full);
-  --m3e-step-divider-color: var(--outline-variant);
-  --m3e-step-selected-icon-container-color: var(--primary);
-  --m3e-step-selected-icon-color: var(--on-primary);
-  --m3e-step-completed-icon-container-color: var(--secondary-container);
-  --m3e-step-completed-icon-color: var(--on-secondary-container);
-  --m3e-step-unselected-icon-container-color: var(--surface-container-highest);
-  --m3e-step-unselected-icon-color: var(--on-surface-variant);
-  --m3e-step-label-color: var(--on-surface);
-}
 
-.task-stepper m3e-step {
-  --m3e-step-font-size: 13px;
-  --m3e-step-line-height: 20px;
-}
 
-/* 弹窗内的分段 list：沿用页面其他详情区的 list-item 变体，只统一容器色与字号 */
-.form-list {
-  flex: none;
-  overflow: visible;
-  min-width: 0;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
-}
 
-.form-item {
-  min-width: 0;
-}
+
+
+
+
+
+
 
 .goal-item .form-ta {
   min-height: 132px;
@@ -5204,21 +4588,11 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   flex: none;
 }
 
-.accept-ai-tools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 
-.accept-ai-tools .fl-hint {
-  flex: 1 1 180px;
-}
 
-.accept-err {
-  margin: 0;
-}
+
+
+
 
 .ref-selected {
   display: flex;
@@ -5274,30 +4648,11 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   color: var(--on-surface-variant);
 }
 
-.fl-title {
-  display: block;
-  margin: 0;
-  font: inherit;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
-.fl-hint {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
 
-.fl-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  color: var(--on-surface);
-  --m3e-form-field-width: 100%;
-}
+
+
+
 
 .agent-radios {
   display: flex;
@@ -5344,42 +4699,15 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   margin-top: 0;
 }
 
-/* 派发确认弹窗：内容区沿用 form-list / list-item 变体，只保留值排版与阻塞提示 */
-.disp-val {
-  min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
-  color: var(--on-surface);
-  word-break: break-word;
-  user-select: text;
-}
 
-.goal-prev {
-  max-height: 132px;
-  overflow-y: auto;
-}
 
-.disp-block {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin: 0;
-  padding: 9px 12px;
-  border-radius: var(--r-md);
-  background: var(--warn-container);
-  color: var(--on-warn-container);
-  font-size: 12px;
-  line-height: 16px;
-}
 
-.disp-reason {
-  margin: 12px 0 0;
-}
 
-.disp-block .material-symbols-rounded {
-  font-size: 16px;
-  margin-top: 1px;
-}
+
+
+
+
+
 
 .dlg-text {
   margin: 0;
@@ -5495,13 +4823,7 @@ m3e-menu-item-checkbox[checked] .ref-menu-meta {
   max-width: 240px;
 }
 
-/* 任务列表项：分类标签 + 标题 + goal 摘要 + 元信息 */
-.ttl {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
+
 
 .tk-ttl-text {
   flex: 1 1 auto;
@@ -5558,18 +4880,7 @@ h3 .tk-cat .material-symbols-rounded {
   color: var(--on-surface-variant);
 }
 
-.tk-item .tmeta {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  margin-top: 4px;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  white-space: normal;
-  overflow: visible;
-}
+
 
 .tk-goal {
   display: block;
@@ -5581,58 +4892,44 @@ h3 .tk-cat .material-symbols-rounded {
   white-space: nowrap;
 }
 
-.tk-sub {
-  display: flex;
+
+
+
+
+
+
+.tk-contract-badge {
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  min-width: 0;
-  white-space: nowrap;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  max-width: 60%;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
+  vertical-align: middle;
 }
 
-.tk-meta-line {
-  align-self: stretch;
-  min-width: 0;
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  margin-top: 0.25rem
+.tk-contract-badge .material-symbols-rounded {
+  font-size: 13px;
 }
 
-.tk-meta-line>span {
-  white-space: nowrap;
-}
-
-.tk-metrics {
-  flex: 1 1 auto;
-  min-width: 0;
+.contract-summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  overflow: hidden;
-}
-
-.tk-metric {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  white-space: nowrap;
-}
-
-.tk-m-icon {
+  flex-wrap: wrap;
   font-size: 14px;
-  line-height: 1;
-  color: var(--on-surface-variant);
 }
+
+
+
+
+
+
 
 .tk-time {
   flex: none;
@@ -5642,14 +4939,7 @@ h3 .tk-cat .material-symbols-rounded {
   line-height: 16px;
 }
 
-/* 详情头：归档标签 / goal 摘要 */
-.detail-sub {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
-  flex-wrap: wrap;
-}
+
 
 .tk-arch-tag {
   display: inline-flex;
@@ -5774,48 +5064,17 @@ h3 .tk-cat .material-symbols-rounded {
 }
 
 
-/* 详情标题栏下方：中断警告 / 最近错误（原继续会话弹窗中的提示） */
-.detail-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  min-width: 0;
-}
 
-.detail-alert>.material-symbols-rounded {
-  flex: none;
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--tertiary, #7a5900);
-}
 
-.detail-alert.bad>.material-symbols-rounded {
-  color: var(--error);
-}
 
-.detail-alert-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
 
-.detail-alert-text b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
 
-.detail-alert-text .tiny {
-  color: var(--on-surface-variant);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
+
+
+
+
+
+
 
 /* 任务详情：解决合并冲突进度与放弃入口 */
 .resolve-banner {
@@ -5875,19 +5134,9 @@ h3 .tk-cat .material-symbols-rounded {
   user-select: text;
 }
 
-.spin {
-  animation: tk-spin 0.9s linear infinite;
-}
 
-@keyframes tk-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
-}
+
+
+
 </style>

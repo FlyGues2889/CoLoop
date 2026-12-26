@@ -1,5 +1,6 @@
 //! CoLoop Tauri 外壳：把 coloop-core 的能力暴露给前端。
 
+mod contract_verify;
 mod gate;
 mod gitmaint;
 mod session;
@@ -13,6 +14,7 @@ use coloop_core::check::{
     check_agent, data_dir, load_check_record, save_check_record, setup_env, AgentCheck, CheckRecord,
 };
 use coloop_core::cli::{self, CliStatus, ProcessRestartReport, ResetReport};
+use coloop_core::contract::{self, Contract};
 use coloop_core::gitops;
 use coloop_core::gitops::{
     abort_worktree_merge, branch_exists, branch_merge, branch_precheck,
@@ -2274,6 +2276,225 @@ async fn task_acceptance_generate(
     Ok(items)
 }
 
+/// 从 AI 回复中提取契约 JSON 对象
+fn parse_contract_json(raw: &str) -> Option<serde_json::Value> {
+    let s = raw.trim();
+    let start = s.find('{')?;
+    let end = s.rfind('}')?;
+    if end <= start {
+        return None;
+    }
+    serde_json::from_str(&s[start..=end]).ok()
+}
+
+/// 列出项目协作契约
+#[tauri::command]
+fn contract_list(root: String) -> Vec<Contract> {
+    contract::load(&clean_dir(&root))
+}
+
+/// 让主 Agent 先产出方案与结构化契约（只读生成草稿，不自动锁定）
+#[tauri::command]
+async fn contract_generate(
+    root: String,
+    title: String,
+    goal: String,
+    agent: Option<String>,
+) -> Result<Contract, String> {
+    let root_p = clean_dir(&root);
+    let prompt = format!(
+        "你是多 Agent 协作的方案与契约设计助手。请基于下面的需求，先定清楚接口、职责归属与幂等约束，再产出一份可供多个 Agent 分头执行的契约。\n\
+要求：\n\
+1. 明确接口定义（数据格式、字段、调用方式），避免两侧各自假设；\n\
+2. 每条职责只归属一个角色，注明由哪个角色负责，其他角色不得重复实现；\n\
+3. 写出可逐条机器或人工核验的断言，尤其要防止重复处理（如重复加水印、重复计数）；\n\
+4. 契约用中文，简洁可执行，不空谈。\n\
+需求名称：{}\n需求说明：\n{}\n\
+只输出一个 JSON 对象，格式：{{\"title\":\"契约名称\",\"goal\":\"目标摘要\",\"body\":\"Markdown 方案正文（含接口定义、职责归属、幂等约束）\",\"clauses\":[{{\"title\":\"条款标题\",\"owner\":\"职责归属角色\",\"assertion\":\"可检断言\"}}]}}，不要输出其他文字。",
+        title.trim(),
+        goal.trim()
+    );
+    let ag = pick_helper_agent(&root_p, agent.as_deref())
+        .ok_or_else(|| "没有可用的 Agent 生成契约，请先在 Agent 页完成自检".to_string())?;
+    let raw = run_helper_prompt(&root_p, ag, &root_p, prompt, 120).await?;
+    let v = parse_contract_json(&raw)
+        .ok_or_else(|| "AI 未返回可解析的契约 JSON，请手工填写方案与条款".to_string())?;
+    let clauses: Vec<coloop_core::contract::Clause> = v
+        .get("clauses")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .enumerate()
+                .map(|(i, c)| coloop_core::contract::Clause {
+                    id: format!("C{}", i + 1),
+                    title: c.get("title").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    owner: c.get("owner").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    assertion: c.get("assertion").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let body = v.get("body").and_then(|x| x.as_str()).unwrap_or("").to_string();
+    if body.trim().is_empty() && clauses.is_empty() {
+        return Err("AI 生成的契约缺少方案正文与条款，请手工补充".to_string());
+    }
+    let out = Contract {
+        id: String::new(),
+        title: v
+            .get("title")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(title.trim())
+            .to_string(),
+        goal: v
+            .get("goal")
+            .and_then(|x| x.as_str())
+            .unwrap_or(goal.trim())
+            .to_string(),
+        body,
+        clauses,
+        ..Default::default()
+    };
+    Ok(contract::upsert(&root_p, &out)?.into_iter().next().unwrap_or(out))
+}
+
+/// 保存契约草稿，或对已锁定契约升版保存
+#[tauri::command]
+fn contract_save(root: String, item: Contract) -> Result<Vec<Contract>, String> {
+    contract::upsert(&clean_dir(&root), &item)
+}
+
+/// 人工审批并锁定契约版本
+#[tauri::command]
+fn contract_approve(root: String, id: String, version: Option<u32>) -> Result<Contract, String> {
+    contract::approve(&clean_dir(&root), &id.trim(), version)
+}
+
+#[tauri::command]
+fn contract_delete(root: String, id: String) -> Result<Vec<Contract>, String> {
+    contract::delete(&clean_dir(&root), &id.trim())
+}
+
+/// 读取契约最近一次联合验收结果（未验收返回 null）
+#[tauri::command]
+fn contract_verify_get(
+    root: String,
+    id: String,
+) -> Option<contract_verify::VerifyResult> {
+    contract_verify::load_all(&clean_dir(&root)).remove(&id)
+}
+
+/// 联合验收：按契约条款逐条核对同组任务分支的 diff，结果落盘并参与合并阻断
+#[tauri::command]
+async fn contract_verify(
+    root: String,
+    id: String,
+) -> Result<contract_verify::VerifyResult, String> {
+    let root_p = clean_dir(&root);
+    let c = contract::get(&root_p, &id.trim())
+        .ok_or_else(|| format!("契约不存在：{}", id.trim()))?;
+    if !contract::is_locked(&c) {
+        return Err("契约尚未审批锁定，不能联合验收".to_string());
+    }
+    if c.clauses.is_empty() {
+        return Err("契约没有可检条款，无法联合验收".to_string());
+    }
+    let all = task::load_tasks(&root_p);
+    let group: Vec<&Task> = all
+        .iter()
+        .filter(|t| t.contract_id.as_deref().map(str::trim) == Some(c.id.as_str()))
+        .collect();
+    if group.is_empty() {
+        return Err("该契约还没有绑定任务".to_string());
+    }
+    let pending: Vec<String> = group
+        .iter()
+        .filter(|t| t.status == "draft" || t.status == "running")
+        .map(|t| t.id.clone())
+        .collect();
+    if !pending.is_empty() {
+        return Err(format!("还有任务未进入待审查：{}", pending.join("、")));
+    }
+
+    let mut clauses_text = String::new();
+    for cl in &c.clauses {
+        clauses_text.push_str(&format!(
+            "- {} {}（归属：{}）：{}\n",
+            cl.id,
+            cl.title,
+            if cl.owner.is_empty() { "未指定" } else { cl.owner.as_str() },
+            cl.assertion
+        ));
+    }
+    let mut diffs = String::new();
+    let mut heads: HashMap<String, String> = HashMap::new();
+    let mut task_ids: Vec<String> = Vec::new();
+    for t in &group {
+        let Some(b) = t.branch.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        task_ids.push(t.id.clone());
+        heads.insert(b.to_string(), coloop_core::gitops::rev_parse(&root_p, b).unwrap_or_default());
+        let diff = coloop_core::gitops::branch_diff(&root_p, b, 6000);
+        diffs.push_str(&format!(
+            "\n### 任务 {}「{}」· 负责条款 {} · 分支 {}\n```diff\n{}\n```\n",
+            t.id,
+            if t.title.trim().is_empty() { t.id.as_str() } else { t.title.trim() },
+            t.contract_clause.as_deref().unwrap_or("未指定"),
+            b,
+            if diff.is_empty() { "（无 diff）" } else { diff.as_str() }
+        ));
+    }
+    if diffs.is_empty() {
+        return Err("组内任务均无任务分支，无法联合验收".to_string());
+    }
+    let prompt = format!(
+        "你是多 Agent 协作的契约联合验收助手。请只读对照契约条款与各任务分支的实际 diff，严格逐条核验；不要修改任何文件，不要推测未出现在 diff 中的实现。\n\
+契约《{}》v{}\n方案正文：\n{}\n条款：\n{}\n各任务分支改动：{}\n\
+请只输出一个 JSON 数组，每个元素对应一条条款（顺序与上面一致），格式 [{{\"id\":\"C1\",\"passed\":true,\"reason\":\"简短依据，注明对应文件\"}}]，不要输出其他文字。",
+        c.title,
+        c.version,
+        c.body,
+        clauses_text,
+        diffs
+    );
+    let ag = pick_helper_agent(&root_p, None)
+        .ok_or_else(|| "没有可用的 Agent 执行联合验收，请先在 Agent 页完成自检".to_string())?;
+    let raw = run_helper_prompt(&root_p, ag, &root_p, prompt, 180).await?;
+    let verdicts = contract_verify::parse_verdicts(&raw, c.clauses.len())
+        .ok_or_else(|| "AI 返回的联合验收结果无法解析".to_string())?;
+    let clauses: Vec<contract_verify::ClauseVerdict> = c
+        .clauses
+        .iter()
+        .zip(verdicts)
+        .map(|(cl, (passed, reason))| contract_verify::ClauseVerdict {
+            id: cl.id.clone(),
+            title: cl.title.clone(),
+            owner: cl.owner.clone(),
+            assertion: cl.assertion.clone(),
+            passed,
+            reason,
+        })
+        .collect();
+    let passed = clauses.iter().all(|x| x.passed);
+    let res = contract_verify::VerifyResult {
+        contract_id: c.id.clone(),
+        version: c.version,
+        passed,
+        ran_at: chrono::Utc::now().timestamp(),
+        task_ids,
+        heads,
+        clauses,
+        note: if passed {
+            "全部契约条款通过".to_string()
+        } else {
+            "存在未通过的契约条款".to_string()
+        },
+    };
+    contract_verify::save_result(&root_p, &res)?;
+    Ok(res)
+}
+
 fn fallback_gate_config(root: &Path) -> gate::GateConfig {
     let mut cfg = gate::GateConfig::default();
     let pm = if root.join("pnpm-lock.yaml").exists() {
@@ -2707,6 +2928,34 @@ struct TaskRunOverrides {
     thought_level: Option<String>,
 }
 
+/// 契约版本校验：任务绑定了契约时，契约必须已审批锁定且版本一致，否则拒绝派发 / 合并
+fn contract_check(root: &Path, t: &Task) -> Result<(), String> {
+    let Some(cid) = t
+        .contract_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(());
+    };
+    let Some(c) = contract::get(root, cid) else {
+        return Err(format!("任务绑定的契约不存在（{cid}），请重新对齐契约后再继续"));
+    };
+    if !contract::is_locked(&c) {
+        return Err(format!(
+            "契约《{}》尚未审批锁定，不能派发绑定任务",
+            c.title
+        ));
+    }
+    if t.contract_version != c.version {
+        return Err(format!(
+            "契约《{}》已升级到 v{}，本任务绑定 v{}，请重新对齐后再继续",
+            c.title, c.version, t.contract_version
+        ));
+    }
+    Ok(())
+}
+
 /// 派发任务：Git 仓库走「一任务一分支 + 独立 worktree」；非 Git 仓库退化为直接在工作区执行。
 /// `resume_note = Some(note)` 表示用 `session/load` 在原会话里续聊（note 为可选的补充说明）。
 /// `redispatch = true` 表示「带补充说明重新派发」：保留原任务书与上一次回复作为引用，开新会话。
@@ -2822,6 +3071,7 @@ async fn task_dispatch_impl(
         if let Some(reason) = taskmeta::refs_block_reason(&all, &t) {
             return Err(reason);
         }
+        contract_check(&root_p, &t)?;
     }
 
     // 板块 → 路径沙箱范围（支持多选；兼容旧任务的单个 sector 字段）
@@ -2921,6 +3171,14 @@ async fn task_dispatch_impl(
         knowledge::write_prompt_file_for(&root_p, &run_ws, kb_scope, &sector_names)
             .map_err(|e| format!("准备项目知识库失败：{e}"))?
     };
+    let contract_file = if inquiry {
+        None
+    } else if let Some(cid) = t.contract_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        contract::write_prompt_file(&root_p, &run_ws, cid)
+            .map_err(|e| format!("准备协作契约失败：{e}"))?
+    } else {
+        None
+    };
 
     // 先占住执行槽位再落盘 running 状态：避免应用重启回收孤立任务时误伤刚派发的任务
     let cancel = session::CancelToken::with_scopes(scope_dirs.clone());
@@ -2990,6 +3248,15 @@ async fn task_dispatch_impl(
     if kb_file.is_some() || (inquiry && root_p.join(knowledge::PROMPT_FILE).exists()) {
         prompt.push_str("\n\n");
         prompt.push_str(&knowledge::prompt_instruction());
+    }
+    if contract_file.is_some() || (inquiry && root_p.join(contract::PROMPT_FILE).exists()) {
+        prompt.push_str("\n\n");
+        prompt.push_str(&contract::prompt_instruction());
+    }
+    if let Some(clause) = t.contract_clause.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        prompt.push_str(&format!(
+            "\n本任务负责的契约条款：{clause}；其他条款由协作组内的其他任务负责，不要越权实现。"
+        ));
     }
     if !t.acceptance.is_empty() {
         prompt.push_str("\n\n验收标准：\n");
@@ -3811,6 +4078,10 @@ async fn task_merge(
         if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, &t) {
             return Err(reason.into());
         }
+        contract_check(&root_p, &t)?;
+        if let Some(reason) = contract_verify::block_reason(&root_p, &t) {
+            return Err(reason.into());
+        }
         // worktree 里未提交的改动先落到任务分支：否则分支领先 0 提交会被当作「已合并」，
         // 随后清理 worktree 时强制移除，改动全部丢失。补提交后再做测试门禁校验（HEAD 变了门禁需重跑）
         let pending_note = gitmaint::commit_pending_task_worktree(&root_p, &mut t, &branch)?;
@@ -3989,6 +4260,10 @@ async fn branch_merge_run(
             // 前置任务校验：引用的任务必须全部已合并或已完成
             let all_tasks = task::load_tasks(&root_p);
             if let Some(reason) = taskmeta::refs_block_reason(&all_tasks, task) {
+                return Err(reason.into());
+            }
+            contract_check(&root_p, task)?;
+            if let Some(reason) = contract_verify::block_reason(&root_p, task) {
                 return Err(reason.into());
             }
         }
@@ -5208,6 +5483,13 @@ pub fn run() {
             revert,
             git_reset,
             integrations_shared,
+            contract_list,
+            contract_generate,
+            contract_save,
+            contract_approve,
+            contract_delete,
+            contract_verify,
+            contract_verify_get,
             knowledge_list,
             knowledge_upsert,
             knowledge_delete,

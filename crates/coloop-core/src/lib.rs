@@ -4,6 +4,7 @@ pub mod agent;
 pub mod audit;
 pub mod check;
 pub mod cli;
+pub mod contract;
 pub mod elicitation;
 pub mod gitops;
 pub mod integrations;

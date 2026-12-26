@@ -1337,8 +1337,8 @@ watch(
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 1.6rem;
+  height: 1.6rem;
   margin-top: -1px;
   line-height: 1;
   border-radius: 999px;
@@ -1351,7 +1351,7 @@ watch(
 }
 
 .kb-kind .material-symbols-rounded {
-  font-size: 14px;
+  font-size: 1rem;
 }
 
 /* 条目正文最多显示 3 行，完整内容点开弹窗查看 */

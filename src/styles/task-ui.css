@@ -1,0 +1,456 @@
+/* 任务页与协作组（内嵌在任务页里）共用的任务列表、详情卡、表单与派发提示样式。
+   全部挂在 .task-ui 之下：任务页根节点、协作组根节点与派发确认弹窗带这个类，
+   其他视图（分支 / 知识库 / Agent / 设置）即使有同名 scoped 类也不会被命中。 */
+
+/* ---------- 任务列表行 ---------- */
+.task-ui .task-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.task-ui .tk-item {
+  flex: none;
+}
+
+.task-ui .tk-item-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.task-ui .ttl {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ui .tk-item .tmeta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow: visible;
+}
+
+.task-ui .tk-meta-line {
+  align-self: stretch;
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  margin-top: 0.25rem;
+}
+
+.task-ui .tk-meta-line > span {
+  white-space: nowrap;
+}
+
+.task-ui .tk-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.task-ui .tk-metrics {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.task-ui .tk-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+}
+
+.task-ui .tk-m-icon {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--on-surface-variant);
+}
+
+/* ---------- 详情卡 ---------- */
+.task-ui .detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  animation: detail-in 260ms var(--ease-spatial) both;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.task-ui .detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
+}
+
+.task-ui .detail-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  padding: 16px 20px 96px;
+}
+
+.task-ui .detail-panel > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
+.task-ui .detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.task-ui .detail-head h3 {
+  margin: 0;
+  min-width: 0;
+  line-height: 28px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.task-ui .detail-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.task-ui .action-row {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0.5rem 0;
+}
+
+.task-ui .tab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.task-ui .detail-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  min-width: 0;
+}
+
+.task-ui .detail-alert > .material-symbols-rounded {
+  flex: none;
+  font-size: 20px;
+  line-height: 24px;
+  color: var(--tertiary, #7a5900);
+}
+
+.task-ui .detail-alert.bad > .material-symbols-rounded {
+  color: var(--error);
+}
+
+.task-ui .detail-alert-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.task-ui .detail-alert-text b {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.task-ui .detail-alert-text .tiny {
+  color: var(--on-surface-variant);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---------- 引用任务行 / 组内任务行 ---------- */
+.task-ui .ref-item {
+  min-width: 0;
+}
+
+.task-ui .ref-title {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.task-ui .ref-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.task-ui .ref-meta .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ui .ref-agent {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 正文与提示文本 ---------- */
+.task-ui .goal {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  word-break: break-word;
+  user-select: text;
+}
+
+/* 全局 .quiet / .err 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.task-ui .quiet,
+.task-ui .err {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* ---------- 弹窗表单 ---------- */
+.task-ui .task-form {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 0 2px 20px;
+  position: relative;
+}
+
+.task-ui .task-stepper {
+  min-width: 0;
+  margin-top: 8px;
+  --m3e-step-padding: 10px 10px;
+  --m3e-step-icon-size: 20px;
+  --m3e-step-icon-label-space: 6px;
+  --m3e-step-icon-shape: var(--r-full);
+  --m3e-step-divider-color: var(--outline-variant);
+  --m3e-step-selected-icon-container-color: var(--primary);
+  --m3e-step-selected-icon-color: var(--on-primary);
+  --m3e-step-completed-icon-container-color: var(--secondary-container);
+  --m3e-step-completed-icon-color: var(--on-secondary-container);
+  --m3e-step-unselected-icon-container-color: var(--surface-container-highest);
+  --m3e-step-unselected-icon-color: var(--on-surface-variant);
+  --m3e-step-label-color: var(--on-surface);
+}
+
+.task-ui .task-stepper m3e-step {
+  --m3e-step-font-size: 13px;
+  --m3e-step-line-height: 20px;
+}
+
+.task-ui .form-list {
+  flex: none;
+  overflow: visible;
+  min-width: 0;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+}
+
+.task-ui .form-item {
+  min-width: 0;
+}
+
+.task-ui .fl-title {
+  display: block;
+  margin: 0;
+  font: inherit;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ui .fl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: var(--on-surface);
+  --m3e-form-field-width: 100%;
+}
+
+.task-ui .fl-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.task-ui .form-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: none;
+  border-radius: var(--r-xl);
+  outline: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  caret-color: var(--primary);
+}
+
+.task-ui .form-ta {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  border: none;
+  border-radius: var(--r-xl);
+  outline: none;
+  resize: none;
+  background: var(--surface);
+  color: var(--on-surface);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 24px;
+  caret-color: var(--primary);
+}
+
+.task-ui .form-ta::placeholder,
+.task-ui .form-input::placeholder {
+  color: var(--on-surface-variant);
+}
+
+.task-ui .form-ta:focus-visible,
+.task-ui .form-input:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+
+.task-ui .accept-ai-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.task-ui .accept-ai-tools .fl-hint {
+  flex: 1 1 180px;
+}
+
+/* ---------- 派发 / 错误提示块 ---------- */
+.task-ui .disp-block {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.task-ui .disp-block .material-symbols-rounded {
+  font-size: 16px;
+  margin-top: 1px;
+}
+
+.task-ui .disp-block.accept-err {
+  margin: 0;
+}
+
+/* ---------- 加载中图标 ---------- */
+.task-ui .spin {
+  animation: tk-spin 0.9s linear infinite;
+}
+
+@keyframes tk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-ui .spin {
+    animation: none;
+  }
+}

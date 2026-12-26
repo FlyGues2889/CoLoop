@@ -552,14 +552,13 @@ onUnmounted(() => {
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
-        <span class="tb-mark" aria-hidden="true"><img src="/appIcon.svg" alt="" /></span>
-        <span class="tb-name" data-tauri-drag-region>CoLoop</span>
+        <span class="tb-name" data-tauri-drag-region>CoLoop WorkSpace</span>
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
           <span class="material-symbols-rounded" aria-hidden="true">remove</span>
         </button>
-        <button class="win-btn" :aria-label="maximized ? '还原' : '最大化'" :title="maximized ? '还原' : '最大化'"
+        <button class="win-btn middle-btn" :aria-label="maximized ? '还原' : '最大化'" :title="maximized ? '还原' : '最大化'"
           @click="toggleMaxWin">
           <span class="material-symbols-rounded" aria-hidden="true">{{ maximized ? "filter_none" : "crop_square"
             }}</span>
@@ -641,7 +640,7 @@ onUnmounted(() => {
       </m3e-content-pane>
     </div>
 
-    <!-- 全局加载器：挂在 .shell 下（与标题栏平级），覆盖包括标题栏在内的整个窗口 -->
+    <!-- 全局加载器：挂在 .shell 下（与标题栏平级），只覆盖标题栏以下区域，启动期间仍可拖动和操作窗口 -->
     <GlobalLoader :show="!proj.ready" :text="bootProgress.text" />
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
@@ -684,8 +683,8 @@ onUnmounted(() => {
   height: 100%;
 }
 
-/* 启动遮罩未撤下前，标题栏/侧栏/主区一律不参与绘制，杜绝首帧内部元素露出 */
-.shell.is-booting > :not(.global-loader) {
+/* 启动遮罩未撤下前，只隐藏标题栏以下的侧栏与主区；标题栏保持可见可操作 */
+.shell.is-booting > .app {
   visibility: hidden;
 }
 
@@ -704,7 +703,6 @@ onUnmounted(() => {
 
 .tb-brand {
   display: flex;
-  align-items: center;
   gap: 8px;
   min-width: 0;
   flex: 1;
@@ -729,11 +727,13 @@ onUnmounted(() => {
 }
 
 .tb-name {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 1rem;
+  font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--on-surface);
+  color: var(--secondary);
   flex: none;
+
+  margin-left: 0.5rem;
 }
 
 .tb-actions {
@@ -758,7 +758,11 @@ onUnmounted(() => {
 }
 
 .win-btn .material-symbols-rounded {
-  font-size: 16px;
+  font-size: 1.25rem;
+}
+
+.middle-btn .material-symbols-rounded {
+  font-size: 1rem;
 }
 
 .win-btn:hover {

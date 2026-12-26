@@ -344,7 +344,7 @@ pub struct CommitOutcome {
 }
 
 /// CoLoop 自己生成的临时文件：只给 Agent 阅读，不进版本库，也不算改动
-pub const EPHEMERAL_PATHS: &[&str] = &[".project-os/knowledge.md"];
+pub const EPHEMERAL_PATHS: &[&str] = &[".project-os/knowledge.md", ".project-os/contract.md"];
 /// 临时目录前缀：匹配前缀下的所有文件（复制的 Skill）
 pub const EPHEMERAL_PREFIXES: &[&str] = &[".project-os/skills/"];
 
@@ -2032,6 +2032,40 @@ fn synth_untracked_diff(root: &Path, rel: &str) -> String {
         }
     }
     out
+}
+
+/// 任务分支相对主分支合并基准的 diff（只读，供协作契约联合验收；不含注入文件，超长截断）
+pub fn branch_diff(root: &Path, branch: &str, max_chars: usize) -> String {
+    let main = detect_main(root, &current_branch(root));
+    let Ok(raw) = git_run(
+        root,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--unified=2",
+            &format!("{main}...{branch}"),
+        ],
+    ) else {
+        return String::new();
+    };
+    let mut kept = String::new();
+    for line in raw.lines() {
+        if line.starts_with("diff --git ") {
+            let p = line.split_once(" b/").map(|(_, b)| b).unwrap_or("");
+            if p.starts_with(".project-os/") {
+                continue;
+            }
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    if kept.chars().count() > max_chars {
+        let head: String = kept.chars().take(max_chars).collect();
+        format!("{head}\n…（diff 已截断）")
+    } else {
+        kept
+    }
 }
 
 pub fn file_diff(root: &Path, path: &str, staged: bool) -> Result<String, String> {

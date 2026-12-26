@@ -301,12 +301,10 @@ pub fn write_prompt_file_for(
     Ok(Some(path))
 }
 
-/// 相对路径是否是派发时生成的知识库文件
+/// 相对路径是否是派发时生成的只读注入文件（知识库 / 协作契约）
 pub fn is_prompt_file(rel: &str) -> bool {
-    rel.trim()
-        .trim_start_matches("./")
-        .replace('\\', "/")
-        .eq_ignore_ascii_case(PROMPT_FILE)
+    let n = rel.trim().trim_start_matches("./").replace('\\', "/");
+    n.eq_ignore_ascii_case(PROMPT_FILE) || crate::contract::is_prompt_file(&n)
 }
 
 #[cfg(test)]

@@ -151,6 +151,15 @@ pub struct Task {
     /// 被后续任务引用并一并完成时，记录来源任务 id
     #[serde(default)]
     pub resolved_by: Option<String>,
+    /// 绑定的协作契约 id（同一协作组的子任务共享同一契约）
+    #[serde(default)]
+    pub contract_id: Option<String>,
+    /// 派发时锁定的契约版本（契约升版后旧版本任务需重新对齐）
+    #[serde(default)]
+    pub contract_version: u32,
+    /// 本任务负责的契约条款号，如 C1
+    #[serde(default)]
+    pub contract_clause: Option<String>,
     /// 任务完成时生成的知识候选（在任务内确认或忽略）
     #[serde(default)]
     pub knowledge_candidate: Option<KnowledgeCandidate>,

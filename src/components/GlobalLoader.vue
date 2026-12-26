@@ -1,5 +1,6 @@
 <script setup>
-/* 全局加载器：应用首次启动、窗口元素尚未渲染完成时铺满整个窗口（含标题栏）。
+/* 全局加载器：应用首次启动、窗口元素尚未渲染完成时铺满标题栏以下区域，
+   露出自制标题栏以便拖动窗口与最小化 / 最大化 / 关闭。
    由 contained 加载指示器（m3e-loading-indicator）与实时启动阶段文案组成，
    文案由 useBootProgress 按实际执行中的步骤更新；初始化完成（proj.ready）后由父级自动隐藏。
 
@@ -32,7 +33,10 @@ defineProps({
 <style scoped>
 .global-loader {
   position: absolute;
-  inset: 0;
+  top: var(--titlebar-h, 40px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 60;
   display: flex;
   flex-direction: column;

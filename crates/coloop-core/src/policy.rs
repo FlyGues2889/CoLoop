@@ -499,6 +499,22 @@ mod tests {
     }
 
     #[test]
+    fn contract_file_readable_but_not_writable() {
+        let p = Policy::builtin();
+        assert_eq!(
+            evaluate(&p, &info("read", ".project-os/contract.md")).decision,
+            "allow"
+        );
+        assert_eq!(
+            evaluate(&p, &info("edit", ".project-os/contract.md")).decision,
+            "deny"
+        );
+        let mut mixed = info("read", ".project-os/contract.md");
+        mixed.rel_paths.push(".project-os/contracts.json".to_string());
+        assert_eq!(evaluate(&p, &mixed).decision, "deny");
+    }
+
+    #[test]
     fn skill_files_readable_but_other_project_os_still_denied() {
         let p = Policy::builtin();
         assert_eq!(

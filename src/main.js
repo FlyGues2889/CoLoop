@@ -4,6 +4,7 @@ import "material-symbols/rounded.css";
 import "./assets/font.css";
 import "./m3e.js";
 import "./style.css";
+import "./styles/task-ui.css";
 import { initTheme } from "./theme.js";
 import App from "./App.vue";
 
