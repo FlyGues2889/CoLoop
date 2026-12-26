@@ -1,4 +1,4 @@
-/* 任务页与协作组（内嵌在任务页里）共用的任务列表、详情卡、表单与派发提示样式。
+/* 任务页与协作组（独立导航页）共用的任务列表、详情卡、表单与派发提示样式。
    全部挂在 .task-ui 之下：任务页根节点、协作组根节点与派发确认弹窗带这个类，
    其他视图（分支 / 知识库 / Agent / 设置）即使有同名 scoped 类也不会被命中。 */
 
@@ -531,7 +531,31 @@
 
 /* ---------- 协作组局部样式（自包含，限定在 .contracts-wrap.task-ui 内，不再依赖任务页 scoped） ---------- */
 
-/* ---------- 内嵌视图：占满任务页页头以下的剩余高度，列表与详情各自滚动 ---------- */
+/* 协作组独立页面：沿用 tasks-page 的宽屏宽度；页头固定，列表与详情占满页头以下高度、各自滚动 */
+.contracts-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.contracts-page.fixed-layout > .contracts-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.contracts-page.fixed-layout > .contracts-body > .page-head {
+  flex: none;
+}
+
+.contracts-page.fixed-layout > .contracts-body > .contracts-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* ---------- 协作组内容区：占满页头以下剩余高度，列表与详情各自滚动 ---------- */
 .contracts-wrap.task-ui {
   flex: 1 1 0;
   min-height: 0;
@@ -585,6 +609,22 @@
 }
 
 @container stage (max-width: 680px) {
+  .contracts-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
+  }
+
+  .contracts-page.fixed-layout > .contracts-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .contracts-page.fixed-layout > .contracts-body > .contracts-wrap {
+    flex: none;
+    min-height: auto;
+  }
+
   .contracts-wrap.task-ui {
     flex: none;
     min-height: auto;
@@ -592,6 +632,8 @@
   }
 
   .contracts-wrap.task-ui > .split {
+    flex: none;
+    min-height: auto;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     overflow: visible;

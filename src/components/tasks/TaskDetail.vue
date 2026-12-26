@@ -61,7 +61,6 @@ const {
   markCompleteTask,
   mergeTask,
   openActivity,
-  openContractGroup,
   openReplyHistory,
   openTask,
   propose,
@@ -105,6 +104,7 @@ const {
   taskTitle,
   toggleAcceptance,
   useRedispatchFallback,
+  work,
 } = ctx;
 </script>
 
@@ -205,7 +205,7 @@ const {
         </m3e-button>
         <m3e-button v-if="contractOf(sel.contract_id)" variant="tonal" size="small"
           title="到协作组按契约条款运行联合验收"
-          @click="openContractGroup(sel.contract_id)">
+          @click="go('contracts'); work.selectContract(sel.contract_id)">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">fact_check</span>
           联合验收
         </m3e-button>

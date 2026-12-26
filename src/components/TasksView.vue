@@ -1,10 +1,9 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, inject, provide } from "vue";
+import { ref, watch, nextTick, onMounted, onActivated, onDeactivated, onUnmounted, inject, provide } from "vue";
 import "@m3e/web/search";
 import "@m3e/web/radio-group";
 import "@m3e/web/stepper";
 import ActivityView from "./ActivityView.vue";
-import ContractView from "./ContractView.vue";
 import AppDialog from "./AppDialog.vue";
 import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import PageHeader from "./PageHeader.vue";
@@ -29,7 +28,7 @@ import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, writeTasks } from "../composables/useProjectScan.js";
 import { recoverOrphansOnce } from "../composables/useInvokeCache.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
-import { useProjectWork, PROJECT_WORK } from "../composables/useProjectWork.js";
+import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
 import { useAgentModels } from "../composables/useAgentModels.js";
 import { useTasksData } from "../composables/useTasksData.js";
@@ -52,22 +51,28 @@ const activityFocus = inject("activityFocus", null);
 const { memory, loaded: memoryLoaded, load: loadMemory, save: saveMemory, agentPref } =
   useProjectMemory(() => proj.root);
 
-/* 项目工作数据（任务 / 契约 / 联合验收 / Agent / 项目信息）由 useProjectWork 统一持有：
-   任务页提供、协作组注入同一份，避免两处各拉一份数据、操作后互不同步 */
-const work = useProjectWork({
-  root: () => proj.root,
-  onSnap: (snap) => applySnap(snap),
-});
-provide(PROJECT_WORK, work);
-const { tasks, agents, info, contracts, taskById, contractOf, contractStale } = work;
+/* 项目工作数据（任务 / 项目信息 / 契约 / 联合验收 / Agent / 无人值守）由 App 统一持有并提供：
+   任务页与协作组消费同一份，避免两处各拉一份数据、操作后互不同步 */
+const work = injectProjectWork();
+const {
+  tasks,
+  agents,
+  info,
+  contracts,
+  unattendedIds,
+  taskById,
+  contractOf,
+  contractStale,
+} = work;
 
 useNow();
 
 const mode = ref("tasks");
-const pageTitle = computed(() => (mode.value === "contracts" ? "协作组" : "任务"));
-const pageSubtitle = computed(() =>
-  mode.value === "contracts" ? "先定契约，再分头执行，最后联合验收" : ""
-);
+const pageTitle = "任务";
+const pageSubtitle = "";
+/* KeepAlive 失活时清掉快照钩子，交给共享层默认落地；重新激活时补注册并按需补载当前项目 */
+let viewActive = true;
+let loadedRoot = "";
 const activitySession = ref("");
 const activitySector = ref("");
 /* 列表工具栏的下拉同理：挂载后再塞选项，否则关闭态显示为空 */
@@ -75,7 +80,7 @@ const toolbarDdReady = ref(false);
 const busy = ref(false); // 只有第一次加载（没有缓存）才显示骨架屏
 const refreshing = ref(false); // 手动刷新：按钮转圈
 
-/* 共享数据由 useProjectWork 统一持有：任务页提供、协作组注入同一份 */
+/* 共享数据由 App 持有的 useProjectWork 提供：任务页与协作组消费同一份 */
 let actions;
 const data = useTasksData({
   proj,
@@ -83,19 +88,19 @@ const data = useTasksData({
   info,
   agents,
   contracts,
+  unattendedIds,
+  clearUnattended: work.clearTaskUnattended,
   taskBusy: (id) => actions.taskBusy(id),
   setTasks,
   setResult: (id, res) => actions.setResult(id, res),
 });
 const {
   selectedId,
-  unattendedIds,
   filter,
   search,
   sectorFilter,
   contractFilter,
   normalizeTask,
-  loadUnattended,
   sel,
   taskTitle,
   taskHaystack,
@@ -200,8 +205,8 @@ const editingCtx = useTaskEditing({
   taskById,
   contractOf,
   isUnattended: data.isUnattended,
-  setTaskUnattended: data.setTaskUnattended,
-  syncUnattended: data.syncUnattended,
+  setTaskUnattended: work.setTaskUnattended,
+  syncUnattended: work.syncUnattended,
   canEditTask: data.canEditTask,
   rawTaskTitle: data.rawTaskTitle,
   selectedId,
@@ -329,17 +334,17 @@ function setTasks(list) {
 async function rescan() {
   try {
     await work.rescan();
-    await loadUnattended(proj.root, { force: true });
+    await work.loadUnattended(proj.root, { force: true });
   } catch (_) { }
 }
 
 async function loadProject(r, { manual = false } = {}) {
+  loadedRoot = r || "";
   if (!r) {
     work.reset();
-    unattendedIds.value = [];
     return;
   }
-  void loadUnattended(r, { force: manual });
+  void work.loadUnattended(r, { force: manual });
   const cached = entryOf(r);
   if (cached) applySnap(cached); // 以前扫过：先铺页面，再静默重扫
   if (manual) refreshing.value = true;
@@ -373,15 +378,6 @@ function openTask(t) {
 function pickTask(id) {
   openTask({ id });
 }
-function openContractTask(id) {
-  mode.value = "tasks";
-  nextTick(() => pickTask(id));
-}
-function openContractGroup(id) {
-  contractFilter.value = id || "";
-  work.selectContract(id || null);
-  mode.value = "contracts";
-}
 
 /* 从其他页面「去任务」跳过来：等任务列表可用后选中目标任务，并清掉挡住它的筛选 */
 let lastFocusTs = 0;
@@ -396,7 +392,7 @@ function applyTaskFocus() {
   if (search.value.trim() && !taskHaystack(t).includes(search.value.trim().toLowerCase())) {
     search.value = "";
   }
-  /* 跨页「去任务」统一落到任务视图：即使当前停在协作组 / 活动页签也切回来 */
+  /* 跨页「去任务」统一落到任务视图：即使当前停在活动页签也切回来 */
   mode.value = "tasks";
   selectedId.value = t.id;
   setResult(t.id, null);
@@ -464,7 +460,8 @@ watch(
       info.value = null;
       tasks.value = [];
     }
-    loadProject(r);
+    if (viewActive) loadProject(r);
+    else loadedRoot = "";
   },
   { immediate: true }
 );
@@ -482,9 +479,26 @@ watch(
   }
 );
 
-onMounted(async () => {
+onMounted(() => {
+  work.setOnSnap(applySnap);
   nextTick(() => { toolbarDdReady.value = true; });
   void work.loadAgents();
+});
+
+/* KeepAlive 页面：失活时让出快照钩子，重新激活时注册并按需补载当前项目 */
+onActivated(() => {
+  viewActive = true;
+  work.setOnSnap(applySnap);
+  if (proj.root && loadedRoot !== proj.root) loadProject(proj.root);
+});
+
+onDeactivated(() => {
+  viewActive = false;
+  work.setOnSnap(null);
+});
+
+onUnmounted(() => {
+  work.setOnSnap(null);
 });
 
 function openActivity(t) {
@@ -520,6 +534,7 @@ const page = {
   agents,
   info,
   contracts,
+  unattendedIds,
   taskById,
   contractOf,
   contractStale,
@@ -533,8 +548,6 @@ const page = {
   kindLabel,
   kindCls,
   mode,
-  pageTitle,
-  pageSubtitle,
   activitySession,
   activitySector,
   toolbarDdReady,
@@ -554,8 +567,6 @@ const page = {
   onTaskActionStart,
   openTask,
   pickTask,
-  openContractTask,
-  openContractGroup,
   openActivity,
   dispatchTask: dialogs.dispatchTask,
   confirmDelete: data.confirmDelete,
@@ -565,7 +576,7 @@ provide(TASK_PAGE, page);
 
 <template>
   <m3e-content-pane class="page tasks-page task-ui"
-    :class="{ 'fixed-layout': mode === 'activity' || ((mode === 'tasks' || mode === 'contracts') && !!proj.root) }">
+    :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
     <div class="tasks-body">
       <PageHeader :title="pageTitle" :subtitle="pageSubtitle">
         <template #actions>
@@ -574,10 +585,6 @@ provide(TASK_PAGE, page);
             <m3e-button variant="tonal" toggle data-mode="tasks" :selected="mode === 'tasks'">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
               任务
-            </m3e-button>
-            <m3e-button variant="tonal" toggle data-mode="contracts" :selected="mode === 'contracts'">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">handshake</span>
-              协作组
             </m3e-button>
             <m3e-button variant="tonal" toggle data-mode="activity" :selected="mode === 'activity'">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
@@ -601,9 +608,6 @@ provide(TASK_PAGE, page);
       </PageFab>
 
       <ActivityView v-if="mode === 'activity'" embedded :focus-session="activitySession" :sector-id="activitySector" />
-      <!-- 协作组注入共享工作数据（useProjectWork），不再单独传任务 / 契约 / 聚焦属性 -->
-      <ContractView v-else-if="mode === 'contracts'" :unattended-ids="unattendedIds"
-        @open-task="openContractTask" />
 
       <template v-else>
         <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
@@ -708,8 +712,8 @@ provide(TASK_PAGE, page);
 }
 
 /* 固定区块（页头 / 弹窗 / 空状态 / 内嵌视图）默认不参与伸缩；.split 与 .act-embed 在下面显式占满剩余高度。
-   协作组 .contracts-wrap 的高度由 ContractView 自己的 scoped 规则声明，这里不再覆盖 */
-.tasks-page.fixed-layout>.tasks-body>*:not(.contracts-wrap) {
+   协作组已是独立页面，不再需要从这里排除 .contracts-wrap */
+.tasks-page.fixed-layout>.tasks-body>* {
   flex: none;
 }
 

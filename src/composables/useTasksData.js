@@ -13,21 +13,16 @@ import { sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
-import {
-  CACHE_TTL,
-  cacheKey,
-  peekCached,
-  writeCached,
-  fetchTaskUnattended,
-} from "./useInvokeCache.js";
 
-/* 任务页数据层：状态 / 分类 / 标题等展示规则、列表筛选搜索排序、归档、无人值守、选中项与验收勾选 */
+/* 任务页数据层：状态 / 分类 / 标题等展示规则、列表筛选搜索排序、归档、无人值守筛选、选中项与验收勾选 */
 export function useTasksData({
   proj,
   tasks,
   info,
   agents,
   contracts,
+  unattendedIds,
+  clearUnattended,
   taskBusy,
   setTasks,
   setResult,
@@ -35,7 +30,6 @@ export function useTasksData({
   const contractFilter = ref("");
   const filter = ref("all");
   const selectedId = ref(null);
-  const unattendedIds = ref([]);
   const sectorFilter = ref("");
   const confirmDelete = ref(null);
 
@@ -261,36 +255,6 @@ function showPrimaryDispatch(t) {
 function isUnattended(id) {
   return !!id && unattendedIds.value.includes(id);
 }
-async function loadUnattended(root, { force = false } = {}) {
-  if (!root) {
-    unattendedIds.value = [];
-    return;
-  }
-  const hit = peekCached(cacheKey.unattended(root), CACHE_TTL.unattended);
-  if (!force && hit !== undefined) {
-    if (proj.root === root) unattendedIds.value = Array.isArray(hit) ? hit : [];
-    return;
-  }
-  try {
-    const ids = await fetchTaskUnattended(root, { force });
-    if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
-  } catch (_) { }
-}
-async function setTaskUnattended(id, on, root = proj.root) {
-  if (!id || !root) return;
-  try {
-    const ids = await invokeSafe("task_unattended_set", { root, id, on: !!on }, 15000, "同步无人值守模式超时");
-    writeCached(cacheKey.unattended(root), Array.isArray(ids) ? ids : []);
-    if (proj.root === root) unattendedIds.value = Array.isArray(ids) ? ids : [];
-  } catch (e) {
-    showError(e);
-  }
-}
-async function syncUnattended(root, id, on) {
-  if (!id || !root) return;
-  if (unattendedIds.value.includes(id) === !!on) return;
-  await setTaskUnattended(id, on, root);
-}
 async function archiveTasks(ids, archived) {
   const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
   if (!list.length || archiveBusy.value) return;
@@ -361,7 +325,7 @@ async function confirmRemoveTask() {
   if (!target) return;
   try {
     setTasks(await invokeSafe("task_delete", { root: proj.root, id: target.id }, TASK_PREP_TIMEOUT_MS, "删除请求超时，请重试"));
-    unattendedIds.value = unattendedIds.value.filter((x) => x !== target.id);
+    if (typeof clearUnattended === "function") clearUnattended(target.id);
     if (selectedId.value === target.id) {
       selectedId.value = tasks.value.length ? tasks.value[0].id : null;
     }
@@ -384,7 +348,6 @@ function sectorApprovalMeta(t) {
     contractFilter,
     filter,
     selectedId,
-    unattendedIds,
     sectorFilter,
     confirmDelete,
     search,
@@ -433,9 +396,6 @@ function sectorApprovalMeta(t) {
     dispatchBlockReason,
     showPrimaryDispatch,
     isUnattended,
-    loadUnattended,
-    setTaskUnattended,
-    syncUnattended,
     archiveTasks,
     archiveFinished,
     purgeArchived,

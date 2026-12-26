@@ -1,10 +1,21 @@
 <script setup>
-import { ref, computed, nextTick, provide } from "vue";
+import {
+  ref,
+  computed,
+  nextTick,
+  provide,
+  inject,
+  onMounted,
+  onActivated,
+  onDeactivated,
+  watch,
+} from "vue";
 import "@m3e/web/stepper";
 import { invoke } from "@tauri-apps/api/core";
 import AppDialog from "./AppDialog.vue";
 import EmptyState from "./EmptyState.vue";
 import PageFab from "./PageFab.vue";
+import PageHeader from "./PageHeader.vue";
 import TaskDispatchDialog from "./TaskDispatchDialog.vue";
 import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import ContractList from "./contracts/ContractList.vue";
@@ -19,14 +30,8 @@ import { useTaskActions } from "../composables/useTaskActions.js";
 import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
 
-defineProps({
-  /* 无人值守任务 id（派发确认弹窗里展示权限模式） */
-  unattendedIds: { type: Array, default: () => [] },
-});
-const emit = defineEmits(["open-task"]);
-
-/* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息）来自任务页 provide 的 useProjectWork，
-   协作组不再自己 invoke contract_list / contract_verify_get，也不维护副本；选中的契约同样是共享状态 */
+/* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
+   协作组不再自己维护副本；选中的契约同样是共享状态 */
 const work = injectProjectWork();
 const {
   root,
@@ -34,10 +39,66 @@ const {
   agents,
   info,
   contracts,
+  unattendedIds,
   selectedContractId: selectedId,
   selectContract,
   contractVerify,
 } = work;
+
+/* 跨页打开任务：通过 App 提供的 openTask 切回任务页并选中任务 */
+const go = inject("go", () => { });
+const openTask = inject("openTask", (id) => {
+  if (id) go("tasks");
+});
+
+/* 独立页面进入 / 切回时刷新：契约与验收结果必刷；项目工作数据尚未加载时整套加载任务、项目信息与 Agent */
+let pageActive = false;
+let refreshPromise = null;
+let refreshRoot = "";
+function refreshPage() {
+  const r = root.value;
+  if (!r) return Promise.resolve();
+  if (refreshPromise && refreshRoot === r) return refreshPromise;
+  refreshRoot = r;
+  const p = (async () => {
+    try {
+      if (!info.value) {
+        try {
+          await work.refresh({ force: false });
+        } catch (e) {
+          showError(e);
+        }
+        return;
+      }
+      try {
+        await work.scan({ force: false });
+      } catch (e) {
+        showError(e);
+      }
+      await work.refreshContracts(r);
+      await work.loadUnattended(r);
+      void work.loadAgents();
+    } finally {
+      if (refreshPromise === p) {
+        refreshPromise = null;
+        refreshRoot = "";
+      }
+    }
+  })();
+  refreshPromise = p;
+  return p;
+}
+onMounted(() => {
+  pageActive = true;
+  void refreshPage();
+});
+onActivated(() => {
+  pageActive = true;
+  void refreshPage();
+});
+onDeactivated(() => {
+  pageActive = false;
+});
 
 const editing = ref(null);
 const editStep = ref(0);
@@ -89,6 +150,20 @@ const {
   tasks: () => tasks.value,
   titleOf: (t) => taskTitle(t),
   merge: runMerge,
+});
+
+/* 切换项目：清掉旧项目的弹窗 / 验收结果 / 合并冲突；当前就在协作组页时按新 root 重新加载，互不串数据 */
+watch(root, (r) => {
+  editing.value = null;
+  editStep.value = 0;
+  splitFor.value = null;
+  splitRows.value = [];
+  verifyResult.value = null;
+  confirmDelete.value = null;
+  dispatchFor.value = "";
+  clearConflict();
+  if (!pageActive || !r) return;
+  void refreshPage();
 });
 
 const editSteps = [
@@ -225,7 +300,7 @@ function goResolveConflict() {
   const id = mergeConflict.value?.taskId;
   if (!id) return;
   clearConflict();
-  emit("open-task", id);
+  openTask(id);
 }
 
 /* 草稿数据：条款以「标题 | 归属 | 断言」每行一条维护，保存时结构化 */
@@ -543,61 +618,67 @@ const ctx = {
   saveDraft,
   approveContract,
   removeContract,
-  openTask: (id) => emit("open-task", id),
+  openTask: (id) => openTask(id),
 };
 provide(CONTRACT_CTX, ctx);
 </script>
 
 <template>
-  <div class="contracts-wrap task-ui">
-      <PageFab v-if="root">
-        <m3e-fab variant="primary" aria-label="新建契约" title="新建契约" @click="startNew">
-          <span class="material-symbols-rounded" aria-hidden="true">add</span>
-        </m3e-fab>
-      </PageFab>
+  <m3e-content-pane class="page tasks-page contracts-page fixed-layout task-ui">
+    <div class="contracts-body">
+      <PageHeader title="协作组" subtitle="先定契约，再分头执行，最后联合验收" />
 
-      <EmptyState v-if="!root" icon="folder_open" title="暂无项目" brand fill />
-      <template v-else>
-        <div class="split">
-          <ContractList />
-          <ContractDetail />
-        </div>
-      </template>
+      <div class="contracts-wrap task-ui">
+        <PageFab v-if="root">
+          <m3e-fab variant="primary" aria-label="新建契约" title="新建契约" @click="startNew">
+            <span class="material-symbols-rounded" aria-hidden="true">add</span>
+          </m3e-fab>
+        </PageFab>
 
-      <!-- 删除确认 -->
-      <AppDialog :open="!!confirmDelete" alert dismissible max-width="440px" @close="confirmDelete = null">
-        <template #header><h2 class="dlg-title">删除契约</h2></template>
-        <p class="quiet">确定删除《{{ confirmDelete?.title }}》吗？已拆出的任务会保留，但不再受契约版本约束。</p>
-        <template #actions>
-          <span class="grow"></span>
-          <m3e-button variant="outlined" @click="confirmDelete = null">取消</m3e-button>
-          <m3e-button variant="filled" @click="removeContract">删除</m3e-button>
+        <EmptyState v-if="!root" icon="folder_open" title="暂无项目" brand fill />
+        <template v-else>
+          <div class="split">
+            <ContractList />
+            <ContractDetail />
+          </div>
         </template>
-      </AppDialog>
 
-      <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与任务页共用 -->
-      <TaskMergeDialogs
-        :gate-warn="gateWarn"
-        :gate-title="gateWarnTitle"
-        :merge-dlg="mergeDlg"
-        @cancel-gate="cancelGateWarn"
-        @confirm-gate="confirmGateWarn"
-        @cancel-dirty="cancelMergeDirty"
-        @confirm-dirty="confirmMergeDirty"
-      />
+        <!-- 删除确认 -->
+        <AppDialog :open="!!confirmDelete" alert dismissible max-width="440px" @close="confirmDelete = null">
+          <template #header><h2 class="dlg-title">删除契约</h2></template>
+          <p class="quiet">确定删除《{{ confirmDelete?.title }}》吗？已拆出的任务会保留，但不再受契约版本约束。</p>
+          <template #actions>
+            <span class="grow"></span>
+            <m3e-button variant="outlined" @click="confirmDelete = null">取消</m3e-button>
+            <m3e-button variant="filled" @click="removeContract">删除</m3e-button>
+          </template>
+        </AppDialog>
 
-      <!-- 派发确认弹窗：与任务页共用同一组件，草稿派发 / 失败任务重新派发都先经过这里 -->
-      <TaskDispatchDialog
-        :task="dispatchTask"
-        :title="dispatchTask ? taskTitle(dispatchTask) : ''"
-        :agents="agents"
-        :info="info"
-        :contracts="contracts"
-        :unattended-ids="unattendedIds"
-        :busy="dispatchTask ? rowBusy(dispatchTask) : false"
-        @close="dispatchFor = ''"
-        @confirm="confirmDispatchFromDialog"
-        @repropose="reproposeFromDialog"
-      />
-  </div>
+        <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与任务页共用 -->
+        <TaskMergeDialogs
+          :gate-warn="gateWarn"
+          :gate-title="gateWarnTitle"
+          :merge-dlg="mergeDlg"
+          @cancel-gate="cancelGateWarn"
+          @confirm-gate="confirmGateWarn"
+          @cancel-dirty="cancelMergeDirty"
+          @confirm-dirty="confirmMergeDirty"
+        />
+
+        <!-- 派发确认弹窗：与任务页共用同一组件，草稿派发 / 失败任务重新派发都先经过这里 -->
+        <TaskDispatchDialog
+          :task="dispatchTask"
+          :title="dispatchTask ? taskTitle(dispatchTask) : ''"
+          :agents="agents"
+          :info="info"
+          :contracts="contracts"
+          :unattended-ids="unattendedIds"
+          :busy="dispatchTask ? rowBusy(dispatchTask) : false"
+          @close="dispatchFor = ''"
+          @confirm="confirmDispatchFromDialog"
+          @repropose="reproposeFromDialog"
+        />
+      </div>
+    </div>
+  </m3e-content-pane>
 </template>

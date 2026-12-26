@@ -4,7 +4,7 @@
 
 ### 新变化
 
-- **协作组（契约先行）**：任务页新增「协作组」视图，按「主 Agent 出方案与契约 → 人工审批锁定 → 按条款拆分任务 → 分头执行 → 联合验收」推进。契约存于 `.project-os/contracts.json`，含接口定义、职责归属、幂等约束与可检断言；派发时注入工作区 `.project-os/contract.md` 并绑定版本，契约升版或联合验收未通过时拒绝派发 / 合并。
+- **协作组（契约先行）**：左侧导航新增「协作组」独立入口，按「主 Agent 出方案与契约 → 人工审批锁定 → 按条款拆分任务 → 分头执行 → 联合验收」推进。契约存于 `.project-os/contracts.json`，含接口定义、职责归属、幂等约束与可检断言；派发时注入工作区 `.project-os/contract.md` 并绑定版本，契约升版或联合验收未通过时拒绝派发 / 合并。
 - **多平台 ACP 与自定义 ACP 登记**：AgentId 从 4 个受管枚举扩展为动态注册表，内置 Claude Agent、Codex、Gemini CLI、GitHub Copilot CLI、Cursor、Qwen Code、Kimi Code、GLM Agent、MiniMax Code、Cline、Kilo、Kiro CLI、Auggie CLI、Amp、Goose、Junie、Qoder CLI 共 17 个通用 ACP 目录条目（仅在本机已安装时自动发现，不代为下载安装），并支持在 Agent 页添加、编辑、删除任意自定义 ACP CLI；Agent 页按「受管 / 自定义 / 通用目录」分组，配置向导默认只列受管与已安装项。通用 ACP 与受管平台以「通用 ACP」标识区分，仅提供协议级权限回调、板块沙箱与审计，不声明平台级防篡改。
 - **ACP 结构化提问（elicitation）**：Agent 发来的 `elicitation/create` 不再被误当作权限请求处理，也不会产生权限裁决。支持表单（文本、数字、整数、布尔、单选、多选，含必填、默认值、范围与长度校验）和 URL 两种模式；非标准参数或非法 `content` 会被安全拒绝，未知方法返回 JSON-RPC `-32601`。
 - **提问等待与弹窗队列**：提问挂起时通知前端并弹系统通知「CoLoop · 提问待回答」，实时面板显示「等待你的回答」及摘要；权限确认、范围申请与提问弹窗按到达顺序串行展示。超时自动 `cancel`，自检模式自动 `decline`，任务取消 / 会话结束 / 进程退出时立即取消挂起提问。审计仅记录模式、`message` 摘要与最终动作，不保存用户填写内容。

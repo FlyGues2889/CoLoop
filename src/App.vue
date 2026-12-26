@@ -15,6 +15,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import ProjectsView from "./components/ProjectsView.vue";
 import TasksView from "./components/TasksView.vue";
+import ContractView from "./components/ContractView.vue";
 import AgentsView from "./components/AgentsView.vue";
 import BranchesView from "./components/BranchesView.vue";
 import KnowledgeView from "./components/KnowledgeView.vue";
@@ -26,6 +27,7 @@ import AppDialog from "./components/AppDialog.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { showError, snackState } from "./composables/useSnackbar.js";
+import { useProjectWork, PROJECT_WORK } from "./composables/useProjectWork.js";
 import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
 import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
 import { ensureIntegrations, applyIntegrations } from "./composables/useIntegrations.js";
@@ -237,9 +239,15 @@ const proj = reactive({
 });
 provide("project", proj);
 
+/* 项目工作数据提到应用层：任务页与协作组共用同一份任务 / 契约 / 验收 / Agent / 无人值守数据，
+   从地图直接进入协作组时也能正常加载 */
+const work = useProjectWork({ root: () => proj.root });
+provide(PROJECT_WORK, work);
+
 const tabs = [
   { id: "map", label: "地图", icon: "map" },
   { id: "tasks", label: "任务", icon: "checklist" },
+  { id: "contracts", label: "协作组", icon: "handshake" },
   { id: "branches", label: "分支", icon: "call_split" },
   { id: "knowledge", label: "知识库", icon: "library_books" },
 ];
@@ -277,6 +285,7 @@ const pendingBranches = computed(() => {
 function badgeOf(id) {
   if (id === "tasks") return unfinishedTasks.value.length;
   if (id === "branches") return pendingBranches.value.length;
+  /* 协作组不显示角标 */
   return 0;
 }
 function badgeDetailOf(id) {
@@ -295,6 +304,7 @@ function badgeTitleOf(id) {
 const VIEWS = {
   map: ProjectsView,
   tasks: TasksView,
+  contracts: ContractView,
   agents: AgentsView,
   branches: BranchesView,
   knowledge: KnowledgeView,

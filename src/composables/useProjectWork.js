@@ -3,29 +3,37 @@ import { invoke } from "@tauri-apps/api/core";
 import { showError } from "./useSnackbar.js";
 import { contractOf as findContract, isContractStale } from "../lib/taskRules.js";
 import { scanProject, syncTasks, writeTasks } from "./useProjectScan.js";
-import { CACHE_TTL, cacheKey, peekCached, fetchListAgents } from "./useInvokeCache.js";
-import { TASK_SYNC_TIMEOUT_MS, withTimeout } from "./useTaskActions.js";
+import {
+  CACHE_TTL,
+  cacheKey,
+  peekCached,
+  writeCached,
+  fetchListAgents,
+  fetchTaskUnattended,
+} from "./useInvokeCache.js";
+import { TASK_SYNC_TIMEOUT_MS, withTimeout, invokeSafe } from "./useTaskActions.js";
 
-/* 项目工作数据的唯一来源：任务、契约、联合验收结果、Agent 列表与项目信息。
-   任务页创建并持有，协作组通过 provide/inject 消费同一份 ref，不再各自 invoke / 维护副本。
-   数据来源仍是现有命令：scanProject（project_open + tasks_list）、contract_list、contract_verify_get、list_agents。 */
+/* 项目工作数据的唯一来源：任务、项目信息、契约、联合验收结果、Agent 列表与无人值守任务。
+   由 App 创建并持有，任务页与协作组通过 provide/inject 消费同一份 ref，不再各自 invoke / 维护副本。
+   数据来源仍是现有命令：scanProject（project_open + tasks_list）、contract_list、contract_verify_get、list_agents、task_unattended_list。 */
 
 export const PROJECT_WORK = Symbol("coloop.project-work");
 
-/* 协作组等内嵌视图取共享数据；未提供时直接报错，避免悄悄退回到第二份数据源 */
+/* 任务页 / 协作组取共享数据；未提供时直接报错，避免悄悄退回到第二份数据源 */
 export function injectProjectWork() {
   const work = inject(PROJECT_WORK, null);
-  if (!work) throw new Error("项目工作数据尚未提供：请在任务页内使用协作组视图");
+  if (!work) throw new Error("项目工作数据尚未提供：请在应用根组件提供 PROJECT_WORK");
   return work;
 }
 
 export function useProjectWork(options = {}) {
   const {
     root: rootOf = () => "",
-    /* 整仓扫描结果落到调用方页面的钩子（任务页的 applySnap：同步时间、乐观状态保护、清残留「取消中」） */
-    onSnap = null,
+    /* 整仓扫描结果落到页面的钩子（任务页的 applySnap：同步时间、乐观状态保护、清残留「取消中」） */
+    onSnap: initialOnSnap = null,
     onError = (e) => showError(e),
   } = options;
+  let onSnap = typeof initialOnSnap === "function" ? initialOnSnap : null;
 
   const root = computed(() => String(rootOf() || ""));
   const tasks = ref([]);
@@ -33,13 +41,17 @@ export function useProjectWork(options = {}) {
   const contracts = ref([]);
   const verifyMap = ref({});
   const agents = ref([]);
+  const unattendedIds = ref([]);
   /* 协作组当前选中的契约：任务详情「联合验收」跳转与协作组内部选择共用同一个 id */
   const selectedContractId = ref(null);
 
-  /* 切换项目：上一个项目的契约与联合验收结果先清空，等 refreshContracts 回来再铺 */
+  /* 切换项目：上一个项目的任务、项目信息、契约与联合验收结果先清空，等页面刷新回来再铺 */
   watch(root, () => {
+    tasks.value = [];
+    info.value = null;
     contracts.value = [];
     verifyMap.value = {};
+    unattendedIds.value = [];
     selectedContractId.value = null;
   });
   /* 契约列表变化后保证选中项仍然有效：当前选中被删 / 不存在时回退到第一个 */
@@ -79,9 +91,13 @@ export function useProjectWork(options = {}) {
   }
 
   /* ---- 扫描快照落地 ---- */
+  /* 页面注册自己的落地钩子（任务页的 applySnap）；失活 / 卸载后传 null 恢复默认行为 */
+  function setOnSnap(fn) {
+    onSnap = typeof fn === "function" ? fn : null;
+  }
   function applySnap(snap) {
     if (!snap) return;
-    if (typeof onSnap === "function") {
+    if (onSnap) {
       onSnap(snap);
       return;
     }
@@ -205,23 +221,73 @@ export function useProjectWork(options = {}) {
     return agents.value;
   }
 
+  /* ---- 无人值守任务 id（task_unattended_list / task_unattended_set，带缓存） ---- */
+  async function loadUnattended(r = rootOf(), { force = false } = {}) {
+    if (!r) {
+      unattendedIds.value = [];
+      return;
+    }
+    const hit = peekCached(cacheKey.unattended(r), CACHE_TTL.unattended);
+    if (!force && hit !== undefined) {
+      if (rootOf() === r) unattendedIds.value = Array.isArray(hit) ? hit : [];
+      return;
+    }
+    try {
+      const ids = await fetchTaskUnattended(r, { force });
+      if (rootOf() === r) unattendedIds.value = Array.isArray(ids) ? ids : [];
+    } catch (_) { }
+  }
+
+  async function setTaskUnattended(id, on, r = rootOf()) {
+    if (!id || !r) return;
+    try {
+      const ids = await invokeSafe(
+        "task_unattended_set",
+        { root: r, id, on: !!on },
+        15000,
+        "同步无人值守模式超时"
+      );
+      writeCached(cacheKey.unattended(r), Array.isArray(ids) ? ids : []);
+      if (rootOf() === r) unattendedIds.value = Array.isArray(ids) ? ids : [];
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  async function syncUnattended(r, id, on) {
+    if (!id || !r) return;
+    if (unattendedIds.value.includes(id) === !!on) return;
+    await setTaskUnattended(id, on, r);
+  }
+
+  function clearTaskUnattended(id) {
+    if (!id) return;
+    unattendedIds.value = unattendedIds.value.filter((x) => x !== id);
+  }
+
   /* 全部清空（当前没有打开项目） */
   function reset() {
     info.value = null;
     tasks.value = [];
     contracts.value = [];
     verifyMap.value = {};
+    unattendedIds.value = [];
     selectedContractId.value = null;
   }
 
-  /* 全量刷新当前项目：任务与项目信息、契约与联合验收结果、Agent 列表 */
+  /* 全量刷新当前项目：任务与项目信息、契约与联合验收结果、Agent 列表、无人值守任务 */
   async function refresh({ force = true } = {}) {
     const r = rootOf();
     if (!r) {
       reset();
       return;
     }
-    const results = await Promise.allSettled([scan({ force }), refreshContracts(r), loadAgents()]);
+    const results = await Promise.allSettled([
+      scan({ force }),
+      refreshContracts(r),
+      loadAgents(),
+      loadUnattended(r, { force }),
+    ]);
     const failed = results.find((x) => x.status === "rejected");
     if (failed) throw failed.reason;
   }
@@ -233,6 +299,7 @@ export function useProjectWork(options = {}) {
     contracts,
     verifyMap,
     agents,
+    unattendedIds,
     selectedContractId,
     taskById,
     contractOf,
@@ -241,12 +308,17 @@ export function useProjectWork(options = {}) {
     selectContract,
     setContracts,
     setVerify,
+    setOnSnap,
     scan,
     rescan,
     refreshTasks,
     refreshVerify,
     refreshContracts,
     loadAgents,
+    loadUnattended,
+    setTaskUnattended,
+    syncUnattended,
+    clearTaskUnattended,
     reset,
     refresh,
   };
