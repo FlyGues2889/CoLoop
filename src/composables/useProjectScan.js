@@ -1,6 +1,6 @@
 import { reactive } from "vue";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { invoke } from "../lib/tauri.js";
+import { listen } from "../lib/events.js";
 
 /* 项目扫描缓存：打开项目先用上次的结果把页面铺出来，再后台静默重扫，回来后更新。
    - 同一 root 的并发扫描合并成一次：切换页面、多个视图同时要数据时不重复扫
@@ -187,8 +187,15 @@ export function startProjectPoller(getRoot, { everyMs = 15000, scanEvery = 8 } =
     if (typeof document !== "undefined" && document.hidden) return;
     run();
   };
+  /* 服务桥重连成功：事件订阅可能有缺口，主动重扫当前项目补齐状态 */
+  const onReconnected = () => {
+    const root = getRoot();
+    if (!root) return;
+    Promise.resolve(scanProject(root)).catch(() => {});
+  };
   document.addEventListener("visibilitychange", onWake);
   window.addEventListener("focus", onWake);
+  window.addEventListener("coloop:reconnected", onReconnected);
   unbind = () => {
     stopped = true;
     clearTimeout(pushTimer);
@@ -201,6 +208,7 @@ export function startProjectPoller(getRoot, { everyMs = 15000, scanEvery = 8 } =
     }
     document.removeEventListener("visibilitychange", onWake);
     window.removeEventListener("focus", onWake);
+    window.removeEventListener("coloop:reconnected", onReconnected);
   };
 }
 

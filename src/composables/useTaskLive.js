@@ -1,5 +1,5 @@
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events.js";
 import { markdownToPlain } from "../lib/markdown.js";
 import { summarize, textOf, toolCallId, parsePayload } from "../eventFormat.js";
 
@@ -232,6 +232,13 @@ const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
     liveThoughtOpen.value = false;
   });
 
+  /* 服务桥重连成功：重连期间可能漏掉事件，重置运行中任务的实时面板，等新事件重新累积 */
+  const onReconnected = () => {
+    for (const t of tasks.value) {
+      if (t.status === "running") resetLive(t.id);
+    }
+  };
+
   onMounted(async () => {
     timer = setInterval(() => (now.value = Date.now()), 1000);
     unlisten = await listen("task-event", (e) => pushLive(e.payload));
@@ -240,12 +247,14 @@ const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
       const p = e?.payload || {};
       if (p.taskId && String(p.reason || "") === "task_finished") markDispatchEnded(p.taskId);
     });
+    window.addEventListener("coloop:reconnected", onReconnected);
   });
 
   onUnmounted(() => {
     if (unlisten) unlisten();
     if (unlistenChanged) unlistenChanged();
     if (timer) clearInterval(timer);
+    window.removeEventListener("coloop:reconnected", onReconnected);
   });
 
   return {

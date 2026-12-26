@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch, onBeforeUnmount } from "vue";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "../lib/platform.js";
 import { renderMarkdown, renderMarkdownStreaming, renderInlineMarkdown } from "../lib/markdown.js";
 
 const props = defineProps({

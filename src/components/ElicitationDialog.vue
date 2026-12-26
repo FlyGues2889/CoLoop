@@ -4,7 +4,7 @@
    - url：展示完整 URL，调用系统浏览器打开，等待后端 elicitation/complete 通知后由 App 移出队列关闭
    - 按钮：提交回答 / 无法回答/ 取消请求；ESC 等同取消请求 */
 import { computed, reactive, ref } from "vue";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "../lib/platform.js";
 import AppDialog from "./AppDialog.vue";
 import MarkdownView from "./MarkdownView.vue";
 import {
