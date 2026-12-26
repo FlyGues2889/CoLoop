@@ -182,11 +182,11 @@ async function loadProject(r, { force = false } = {}) {
     }
     return;
   }
-  /* 项目策略 / 任务 / 会话数 / 路径互不依赖，并行请求且共享缓存 */
-  const [pi, ts, ss, pa] = await Promise.allSettled([
+  /* 项目策略 / 任务 / 路径互不依赖，并行请求且共享缓存；
+     会话数只在还没有执行过任务时才需要，避免在已有执行记录时白跑一次全库会话聚合 */
+  const [pi, ts, pa] = await Promise.allSettled([
     fetchPolicyInfo(r, { force }),
     cachedInvoke(cacheKey.tasksList(r), "tasks_list", { root: r }, { ttl: CACHE_TTL.tasks, force }),
-    fetchAuditSessions(1, { force }),
     fetchAppPaths(r, { force }),
   ]);
   if (mine !== projectSeq) return;
@@ -195,10 +195,16 @@ async function loadProject(r, { force = false } = {}) {
   else errs.push(pi.reason);
   if (ts.status === "fulfilled") tasks.value = ts.value || [];
   else errs.push(ts.reason);
-  if (ss.status === "fulfilled") sessionCount.value = (ss.value || []).length;
-  else errs.push(ss.reason);
   if (pa.status === "fulfilled") paths.value = pa.value;
   else errs.push(pa.reason);
+  if (tasks.value.some((t) => t.status !== "draft")) {
+    sessionCount.value = 1;
+  } else {
+    const [ss] = await Promise.allSettled([fetchAuditSessions(1, { force })]);
+    if (mine !== projectSeq) return;
+    if (ss.status === "fulfilled") sessionCount.value = (ss.value || []).length;
+    else errs.push(ss.reason);
+  }
   if (errs.length && !loadError.value) loadError.value = errorText(errs[0]);
 }
 

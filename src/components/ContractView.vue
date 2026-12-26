@@ -654,6 +654,10 @@ provide(CONTRACT_CTX, ctx);
           </template>
         </AppDialog>
 
+        <ContractEditDialog />
+        <ContractSplitDialog />
+        <ContractVerifyDialog />
+
         <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与任务页共用 -->
         <TaskMergeDialogs
           :gate-warn="gateWarn"

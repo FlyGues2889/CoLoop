@@ -1,4 +1,6 @@
 <script setup>
+import { nextTick, onActivated, onMounted, ref } from "vue";
+
 defineProps({
   title: { type: String, default: "" },
   sub: { type: String, default: "" },
@@ -9,10 +11,65 @@ defineProps({
   /* 铺满页面可用高度并整体居中（用于整页空状态） */
   fill: { type: Boolean, default: false },
 });
+
+const rootEl = ref(null);
+const plainParent = ref(false);
+const flexParent = ref(false);
+
+/* 父容器没有底色卡片（透明）时，让空态占满父容器并在正中心显示图标与提示文字；
+   有底色的卡片（如 m3e-card 详情卡片）保持原有顶部内边距布局。 */
+function checkParentBackground() {
+  const parent = rootEl.value?.parentElement;
+  const el = rootEl.value;
+  if (el) {
+    for (const side of ["top", "right", "bottom", "left"]) {
+      el.style.removeProperty(`--empty-pad-${side}`);
+    }
+  }
+  if (!parent) {
+    plainParent.value = false;
+    flexParent.value = false;
+    return;
+  }
+  if (parent.tagName === "M3E-CARD") {
+    plainParent.value = false;
+    flexParent.value = false;
+    return;
+  }
+  const cs = getComputedStyle(parent);
+  const bg = cs.backgroundColor || "";
+  const transparent =
+    !bg ||
+    bg === "transparent" ||
+    /^rgba?\([^)]*,\s*0(?:\.0+)?\)$/.test(bg);
+  const hasImage = cs.backgroundImage && cs.backgroundImage !== "none";
+  plainParent.value = transparent && !hasImage;
+  flexParent.value = plainParent.value && /flex|grid/.test(cs.display || "");
+  if (!el) return;
+  /* flex/grid 父容器的内边距会压缩内容区：把空态盒扩展到父容器内边距外沿，
+     让图标与提示文字落在父容器（而非去掉内边距后的内容区）的正中心 */
+  if (flexParent.value) {
+    el.style.setProperty("--empty-pad-top", cs.paddingTop);
+    el.style.setProperty("--empty-pad-right", cs.paddingRight);
+    el.style.setProperty("--empty-pad-bottom", cs.paddingBottom);
+    el.style.setProperty("--empty-pad-left", cs.paddingLeft);
+  }
+}
+
+/* 挂载 / KeepAlive 激活时页面可能尚未完成布局（getComputedStyle 读不到 display），
+   等渲染落地并到下一帧再检测父容器背景与内边距 */
+function scheduleParentCheck() {
+  nextTick(checkParentBackground);
+  requestAnimationFrame(checkParentBackground);
+}
+
+onMounted(scheduleParentCheck);
+onActivated(scheduleParentCheck);
 </script>
 
 <template>
-  <div class="empty" :class="{ 'is-fill': fill }">
+  <div ref="rootEl" class="empty"
+    :class="{ 'is-fill': fill, 'is-plain-parent': plainParent, 'is-flex-parent': flexParent }">
     <img v-if="brand" class="empty-brand" src="/appIcon.svg" alt="" aria-hidden="true" />
     <span v-else class="material-symbols-rounded empty-icon" aria-hidden="true">{{ icon }}</span>
     <p v-if="title || $slots.title" class="empty-title">
@@ -42,6 +99,24 @@ defineProps({
 
 .empty.is-fill {
   min-height: calc(100vh - 190px);
+}
+
+/* 透明父容器：占满父容器高度，图标与提示文字整体居中 */
+.empty.is-plain-parent {
+  align-self: stretch;
+  box-sizing: border-box;
+  height: 100%;
+}
+
+/* flex/grid 父容器带内边距时，把空态盒扩展到父容器内边距外沿，确保落在父容器正中心 */
+.empty.is-plain-parent.is-flex-parent {
+  flex: 1 1 auto;
+  height: calc(100% + var(--empty-pad-top, 0px) + var(--empty-pad-bottom, 0px));
+  min-height: calc(100% + var(--empty-pad-top, 0px) + var(--empty-pad-bottom, 0px));
+  margin-top: calc(-1 * var(--empty-pad-top, 0px));
+  margin-right: calc(-1 * var(--empty-pad-right, 0px));
+  margin-bottom: calc(-1 * var(--empty-pad-bottom, 0px));
+  margin-left: calc(-1 * var(--empty-pad-left, 0px));
 }
 
 .empty-icon {

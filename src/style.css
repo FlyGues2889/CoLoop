@@ -308,14 +308,14 @@ select:focus-visible {
   }
 }
 
+/* 只做不改变布局位置的淡入：fixed-layout 页面高度占满阶段容器，若用 translateY
+   会在动画期间把外层 stage 撑出 3px 溢出，切页时闪出外层滚动条 */
 @keyframes page-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 

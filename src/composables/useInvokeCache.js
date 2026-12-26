@@ -135,10 +135,14 @@ export function fetchAuditStats({ force = false } = {}) {
 }
 
 export function fetchAuditSessions(limit, { force = false } = {}) {
-  return cachedInvoke(cacheKey.auditSessions(limit), "audit_sessions", { limit }, {
+  const n = Number(limit) || 0;
+  if (n <= 0) return Promise.resolve([]);
+  /* audit_sessions 每次都要对整张 events 表做会话聚合，LIMIT 大小几乎不影响耗时；
+     统一按 40 条缓存，设置页（1 条）与活动页（40 条）共用同一次查询结果。 */
+  return cachedInvoke(cacheKey.auditSessions(40), "audit_sessions", { limit: 40 }, {
     ttl: CACHE_TTL.auditSessions,
     force,
-  });
+  }).then((list) => (Array.isArray(list) ? list.slice(0, n) : []));
 }
 
 export function fetchAuditEvents(sessionId, limit = 600, { force = false } = {}) {
@@ -165,15 +169,12 @@ export function recoverOrphansOnce(root) {
 /* 应用就绪后的空闲预热：把其余分页首屏要用的数据提前拉进缓存，首次切页也能立刻渲染。
    只做 best-effort，任何失败都吞掉，不影响当前页面。 */
 export function warmPageCaches(root) {
+  /* 不预热 audit_sessions / audit_events：大型审计库上的会话聚合是同步重查询，
+     启动空闲阶段触发会长时间阻塞主线程，让刚加载完的切页明显卡顿；交给活动 / 设置页按需加载。 */
   const jobs = [
     fetchCliStatus(),
     fetchListAgents(),
     fetchAuditStats(),
-    fetchAuditSessions(1),
-    fetchAuditSessions(40).then((list) => {
-      const first = list?.[0]?.session_id;
-      if (first) return fetchAuditEvents(first, 600);
-    }),
   ];
   if (root) {
     jobs.push(
