@@ -8,9 +8,11 @@ import {
   onUnmounted,
   KeepAlive,
 } from "vue";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { listen } from "./lib/events.js";
+import { invoke } from "./lib/tauri.js";
+import { initService, retryConnect } from "./lib/service.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import RemotePairGate from "./components/RemotePairGate.vue";
 import ProjectsView from "./components/ProjectsView.vue";
 import TasksView from "./components/TasksView.vue";
 import ContractView from "./components/ContractView.vue";
@@ -40,6 +42,43 @@ import {
 } from "./composables/useProjectScan.js";
 
 const tab = ref("map");
+/* 启动服务桥状态：connecting / pairing / failed / ready。
+   服务未连上时整页展示连接中 / 重试 / 配对界面，不进入业务视图，避免黑屏与空调用。 */
+const bootGate = reactive({ phase: "connecting", error: "" });
+
+async function bootService() {
+  const svc = await initService();
+  if (svc.state === "need_pairing") {
+    bootGate.phase = "pairing";
+    return;
+  }
+  if (svc.state === "failed") {
+    bootGate.phase = "failed";
+    bootGate.error = svc.lastError;
+    return;
+  }
+  bootGate.phase = "ready";
+}
+
+async function onRetryService() {
+  bootGate.phase = "connecting";
+  bootGate.error = "";
+  const svc = await retryConnect();
+  if (svc.state === "need_pairing") {
+    bootGate.phase = "pairing";
+  } else if (svc.state === "failed") {
+    bootGate.phase = "failed";
+    bootGate.error = svc.lastError;
+  } else {
+    bootGate.phase = "ready";
+  }
+}
+
+/* 重连成功后各视图由 composable 自行刷新；这里补一次项目列表与当前项目快照 */
+function onServiceReconnected() {
+  proj.refresh().catch(() => {});
+}
+
 /* 首次使用且还没有可控 Agent 时自动打开配置向导 */
 const guideOpen = ref(false);
 /* 权限请求 / 范围申请 / 结构化提问共用到达顺序队列：同一时刻只显示一个弹窗 */
@@ -435,6 +474,10 @@ function dismissElicit() {
 }
 
 onMounted(async () => {
+  /* 先等本地服务桥连上（或进入配对 / 失败兜底态），再订阅事件与加载首屏数据 */
+  await bootService();
+  if (bootGate.phase !== "ready") return;
+  window.addEventListener("coloop:reconnected", onServiceReconnected);
   /* 先订阅后台启动阶段事件，再执行后续步骤，保证 project_open 的实时进度不丢 */
   setBootProgress("正在连接后台事件通道…");
   unlistenBoot = await listenBootProgress();
@@ -498,6 +541,8 @@ onMounted(async () => {
   } finally {
     setBootProgress("正在准备界面…");
     proj.ready = true;
+    /* 首帧已渲染：通知壳显示主窗口（浏览器环境下为空操作） */
+    invoke("app_ready").catch(() => {});
     /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
     startProjectPoller(() => proj.root);
     scheduleWarmCaches();
@@ -531,6 +576,7 @@ function scheduleWarmCaches() {
 
 onUnmounted(() => {
   if (warmTimer) clearTimeout(warmTimer);
+  window.removeEventListener("coloop:reconnected", onServiceReconnected);
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();
   if (unlistenElicit) unlistenElicit();
@@ -545,6 +591,29 @@ onUnmounted(() => {
 
 <template>
   <div class="shell" :class="{ 'is-booting': !proj.ready }">
+    <RemotePairGate v-if="bootGate.phase === 'pairing'" @paired="bootService" />
+
+    <div v-else-if="bootGate.phase !== 'ready'" class="gate-screen">
+      <m3e-loading-indicator
+        v-if="bootGate.phase === 'connecting'"
+        class="gate-indicator"
+        variant="contained"
+        aria-hidden="true"
+      ></m3e-loading-indicator>
+      <span v-else class="material-symbols-rounded gate-fail-icon" aria-hidden="true">cloud_off</span>
+      <p class="gate-title">{{ bootGate.phase === "connecting" ? "正在连接 CoLoop 本地服务" : "本地服务连接失败" }}</p>
+      <p v-if="bootGate.error" class="gate-error">{{ bootGate.error }}</p>
+      <m3e-button
+        v-if="bootGate.phase === 'failed'"
+        variant="filled"
+        class="gate-retry"
+        @click="onRetryService"
+      >
+        重试
+      </m3e-button>
+    </div>
+
+    <template v-else>
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
@@ -672,6 +741,7 @@ onUnmounted(() => {
       :duration="snackState.current.duration"
       @close="dismissSnackbar"
     />
+    </template>
   </div>
 </template>
 
@@ -687,6 +757,52 @@ onUnmounted(() => {
 .shell.is-booting > .app {
   visibility: hidden;
 }
+
+/* 服务桥连接中 / 失败兜底整页：居中面板，不依赖业务视图 */
+.gate-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  background: var(--surface-container-low);
+  color: var(--on-surface);
+}
+
+.gate-indicator {
+  scale: 1.2;
+}
+
+.gate-fail-icon {
+  font-size: 32px;
+  color: var(--error);
+}
+
+.gate-title {
+  margin: 0;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.gate-error {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--error);
+  text-align: center;
+  word-break: break-all;
+}
+
+.gate-retry {
+  margin-top: 8px;
+}
+
 
 /* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */
 .titlebar {
