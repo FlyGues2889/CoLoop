@@ -88,6 +88,7 @@ async fn elicitation_roundtrip_with_mock_agent() {
                 .push((kind.to_string(), payload.to_string()));
         })),
         sector_scopes: vec![],
+        permission_preset: coloop_core::policy::PermissionPreset::Supervised,
         mcp_servers: vec![],
     })
     .await;

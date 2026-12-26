@@ -217,6 +217,7 @@ const editingCtx = useTaskEditing({
   isUnattended: data.isUnattended,
   setTaskUnattended: work.setTaskUnattended,
   syncUnattended: work.syncUnattended,
+  setTaskPermissionPreset: work.setTaskPermissionPreset,
   canEditTask: data.canEditTask,
   rawTaskTitle: data.rawTaskTitle,
   selectedId,

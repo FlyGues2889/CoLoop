@@ -45,6 +45,41 @@ use std::sync::Mutex;
 pub const CATEGORIES: &[&str] = &["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
 /// 询问分类：只回答问题、给出建议，不修改文件，也不涉及板块
 pub const INQUIRY_CATEGORY: &str = "询问";
+
+/// 权限预设四档（与 `coloop_core::policy::PermissionPreset` 对应）
+pub const PRESET_SUPERVISED: &str = "supervised";
+pub const PRESET_FULL: &str = "full";
+
+pub fn valid_preset(s: &str) -> bool {
+    coloop_core::policy::PermissionPreset::parse(s).is_some()
+}
+
+/// 生效档位：显式值 > 旧无人值守（映射 full）> 项目默认 > supervised。
+/// 返回 `(档位, 是否显式指定)`。
+pub fn resolve_preset(
+    explicit: Option<&str>,
+    mem_default: Option<&str>,
+    unattended: bool,
+) -> (String, bool) {
+    if let Some(p) = explicit.and_then(coloop_core::policy::PermissionPreset::parse) {
+        return (p.as_str().to_string(), true);
+    }
+    if unattended {
+        return (PRESET_FULL.to_string(), false);
+    }
+    if let Some(p) = mem_default.and_then(coloop_core::policy::PermissionPreset::parse) {
+        return (p.as_str().to_string(), false);
+    }
+    (PRESET_SUPERVISED.to_string(), false)
+}
+
+/// 读取旧的无人值守任务 id 列表（兼容 `unattended.json`，新数据走 `permission_preset`）
+fn load_unattended_ids(root: &Path) -> Vec<String> {
+    std::fs::read_to_string(root.join(".project-os").join("unattended.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Vec<String>>(&t).ok())
+        .unwrap_or_default()
+}
 const LEGACY_CATEGORIES: &[&str] = &[
     "修复", "新增", "增加功能", "删除", "优化", "重构", "文档", "询问",
 ];
@@ -108,6 +143,9 @@ pub struct TaskMeta {
     /// 最近一次回退到的回合号（0 = 未回退过）
     #[serde(default)]
     pub reverted_turn: u32,
+    /// 显式指定的权限预设（`supervised | accept_edits | auto | full`；缺省走项目默认）
+    #[serde(default)]
+    pub permission_preset: Option<String>,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -238,10 +276,17 @@ pub fn display_title_with(task: &Task, meta: &TaskMeta) -> String {
 }
 
 /// 给前端的任务 JSON：合并扩展字段并统一展示标题
-pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
+pub fn enrich_task_with(
+    task: &Task,
+    meta: &TaskMeta,
+    mem_default: Option<&str>,
+    unattended: bool,
+) -> Value {
     let category = effective_category(&task.title, &meta.category).unwrap_or_default();
     let title = clean_title(&task.title, &task.goal, &category);
     let display = display_title_with(task, meta);
+    let (permission_preset, permission_preset_explicit) =
+        resolve_preset(meta.permission_preset.as_deref(), mem_default, unattended);
     let replies: Vec<ReplyEntry> = if !meta.replies.is_empty() {
         meta.replies
             .iter()
@@ -276,12 +321,19 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
         o.insert("replies".into(), json!(replies));
         o.insert("session_desynced".into(), json!(meta.session_desynced));
         o.insert("reverted_turn".into(), json!(meta.reverted_turn));
+        o.insert("permission_preset".into(), json!(permission_preset));
+        o.insert(
+            "permission_preset_explicit".into(),
+            json!(permission_preset_explicit),
+        );
     }
     v
 }
 
 pub fn enrich_task(root: &Path, task: &Task) -> Value {
-    let mut v = enrich_task_with(task, &get(root, &task.id));
+    let mem_default = coloop_core::memory::load_memory(root).default_permission_preset;
+    let unattended = load_unattended_ids(root).contains(&task.id);
+    let mut v = enrich_task_with(task, &get(root, &task.id), mem_default.as_deref(), unattended);
     if let Some(o) = v.as_object_mut() {
         let turns = coloop_core::checkpoint::list(root, &task.id).turns.len();
         o.insert("checkpoint_turns".into(), json!(turns));
@@ -292,11 +344,14 @@ pub fn enrich_task(root: &Path, task: &Task) -> Value {
 pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
     let all = load_all(root);
     let counts = coloop_core::checkpoint::turn_counts(root);
+    let mem_default = coloop_core::memory::load_memory(root).default_permission_preset;
+    let unattended_ids = load_unattended_ids(root);
     tasks
         .iter()
         .map(|t| {
             let meta = all.get(&t.id).cloned().unwrap_or_default();
-            let mut v = enrich_task_with(t, &meta);
+            let unattended = unattended_ids.contains(&t.id);
+            let mut v = enrich_task_with(t, &meta, mem_default.as_deref(), unattended);
             if let Some(o) = v.as_object_mut() {
                 let turns = counts.get(&t.id).copied().unwrap_or(0);
                 o.insert("checkpoint_turns".into(), json!(turns));
@@ -377,6 +432,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn resolve_preset_maps_legacy_defaults_and_explicit() {
+        // 显式值生效
+        assert_eq!(
+            resolve_preset(Some("auto"), None, false),
+            ("auto".to_string(), true)
+        );
+        // 旧无人值守映射为 full，优先于项目默认
+        assert_eq!(
+            resolve_preset(None, Some("auto"), true),
+            ("full".to_string(), false)
+        );
+        // 显式值非法时回退到旧无人值守
+        assert_eq!(
+            resolve_preset(Some("bogus"), None, true),
+            ("full".to_string(), false)
+        );
+        // 无显式、无旧数据时取项目默认
+        assert_eq!(
+            resolve_preset(None, Some("full"), false),
+            ("full".to_string(), false)
+        );
+        // 全部缺省 → supervised
+        assert_eq!(
+            resolve_preset(None, None, false),
+            ("supervised".to_string(), false)
+        );
+    }
+
+    #[test]
+    fn enrich_carries_effective_preset() {
+        let t = Task {
+            id: "t-preset".into(),
+            title: "修复".into(),
+            goal: "示例".into(),
+            ..Default::default()
+        };
+        let meta = TaskMeta::default();
+        let v = enrich_task_with(&t, &meta, Some("auto"), true);
+        assert_eq!(v["permission_preset"], "full");
+        assert_eq!(v["permission_preset_explicit"], false);
+    }
+
+    #[test]
     fn legacy_category_title_is_split() {
         let t = Task {
             id: "t-1".into(),
@@ -385,7 +483,7 @@ mod tests {
             ..Default::default()
         };
         let meta = TaskMeta::default();
-        let v = enrich_task_with(&t, &meta);
+        let v = enrich_task_with(&t, &meta, None, false);
         assert_eq!(v["category"], "优化");
         assert_eq!(v["title"], "");
         assert_eq!(v["display_title"], "优化#t-1");
@@ -397,7 +495,7 @@ mod tests {
             goal: "加一个导出按钮".into(),
             ..Default::default()
         };
-        let v2 = enrich_task_with(&t2, &meta);
+        let v2 = enrich_task_with(&t2, &meta, None, false);
         assert_eq!(v2["category"], "新增");
         assert_eq!(v2["title"], "");
         assert_eq!(v2["display_title"], "新增#t-2");
@@ -408,7 +506,7 @@ mod tests {
             goal: "看一下 README".into(),
             ..Default::default()
         };
-        let v3 = enrich_task_with(&t3, &meta);
+        let v3 = enrich_task_with(&t3, &meta, None, false);
         assert_eq!(v3["category"], "");
         assert_eq!(v3["title"], "检查文档");
 
@@ -420,7 +518,7 @@ mod tests {
             goal: "修一下".into(),
             ..Default::default()
         };
-        let v4 = enrich_task_with(&t4, &meta4);
+        let v4 = enrich_task_with(&t4, &meta4, None, false);
         assert_eq!(v4["title"], "");
         assert_eq!(v4["display_title"], "修复#t-4");
     }
@@ -470,7 +568,7 @@ mod tests {
             title: "x".into(),
             ..Default::default()
         };
-        let v = enrich_task_with(&t, &meta);
+        let v = enrich_task_with(&t, &meta, None, false);
         assert_eq!(v["merge_state"]["conflicts"][0], "docs/a.md");
         assert_eq!(v["merge_state"]["main_head"], "abc123");
 

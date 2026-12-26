@@ -12,6 +12,7 @@ import {
   isContractStale,
   taskRefs,
 } from "../lib/taskRules.js";
+import { presetLabel } from "../lib/presets.js";
 
 /* 派发确认弹窗：任务页与协作组共用。
    是否可确认、阻塞原因、确认按钮文案都由任务当前状态推导，两处调用参数一致；
@@ -46,9 +47,11 @@ const showRepropose = computed(
 );
 const sectorsText = computed(() => dispatchSectorsText(props.task, sectors.value));
 const agentName = computed(() => (props.task ? agentDisplayName(props.agents, props.task.agent) : ""));
-const unattended = computed(
-  () => !!props.task && (props.unattendedIds || []).includes(props.task.id)
-);
+const presetText = computed(() => {
+  const id = props.task?.permission_preset;
+  if (!id || id === "supervised") return "执行中逐次询问";
+  return presetLabel(id);
+});
 const refCount = computed(() => (props.task ? taskRefs(props.task).length : 0));
 </script>
 
@@ -90,7 +93,7 @@ const refCount = computed(() => (props.task ? taskRefs(props.task).length : 0));
           <h3 class="fl-title">权限</h3>
           <div slot="supporting-text" class="fl-body">
             <span class="disp-val">
-              {{ unattended ? "无人值守 · 自动允许所有操作" : "执行中逐次询问" }}
+              {{ presetText }}
             </span>
           </div>
         </m3e-list-item>

@@ -508,6 +508,15 @@ pub(crate) async fn task_dispatch_impl(
     let gate = state.gate.clone();
     let key = format!("task:{}", id);
     let unattended = !inquiry && load_unattended(&root_p).iter().any(|x| x == &id);
+    let dispatch_meta = taskmeta::get(&root_p, &id);
+    let mem_default_preset = memory::load_memory(&root_p).default_permission_preset;
+    let (preset_str, _preset_explicit) = taskmeta::resolve_preset(
+        dispatch_meta.permission_preset.as_deref(),
+        mem_default_preset.as_deref(),
+        unattended,
+    );
+    let permission_preset =
+        coloop_core::policy::PermissionPreset::parse(&preset_str).unwrap_or_default();
     let thought = match (
         t.thought_config_id.clone(),
         t.thought_level.clone(),
@@ -559,6 +568,7 @@ pub(crate) async fn task_dispatch_impl(
         gate,
         key,
         unattended,
+        permission_preset,
         agent.clone(),
         run_ws,
         &root_p,

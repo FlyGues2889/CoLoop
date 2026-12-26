@@ -4,6 +4,7 @@
 
 ### 新变化
 
+- **权限预设四档**：把任务「无人值守」独立开关替换为「受监督 / 自动接受修改 / 自动 / 完全访问」四档权限预设，映射到底层 policy 裁决，不改写 `policy.json`。core 提供 `PermissionPreset` 纯判定与表驱动单测；任务元数据记录生效档位，旧无人值守数据映射为完全访问；新增命令 `task_set_permission_preset`，权限弹窗、派发确认与任务详情展示当前预设，安全页可设项目默认预设。旧 `task_unattended_set / list` 命令保留兼容。
 - **回合检查点与安全回退**：每轮 Agent 执行结束自动把任务 worktree 快照到隐藏 git ref（`refs/coloop/checkpoints/<任务>/<回合>`，记录存 `.project-os/checkpoints.json`），不新增任务分支提交。任务详情新增「回合」页签：按回序列出各回合的文件改动与增删行数，可展开单回合 diff，也可把文件回退到某个回合结束时的状态（`read-tree --reset -u`，任务分支 HEAD 不动，回退差异留在工作区；更晚回合的检查点删除）。Agent 对话无法回退，回退后任务标记「会话已失配」，下次「继续会话」自动改开新会话并带入交接说明。新增命令 `task_checkpoints`、`task_checkpoint_diff`、`task_checkpoint_revert`、`task_journal`。
 - **运行事件日志与收尾 outbox**：项目内 `.project-os/journal.db`（SQLite）记录 `turn_started` / `turn_ended` / `checkpoint_captured` / `finalized` / `checkpoint_reverted` / `orphan_recovered` 事件，并在同一事务里为非致命收尾步骤排 outbox（同步主分支、AI 验收、级联引用任务、清理 worktree）。「provider 回合结束」与「收尾完成」拆成两个里程碑：回合结束立刻落日志，收尾各步骤逐个回写 done / failed；崩溃重启回收孤儿任务时区分「回合已结束、收尾未完成」与「执行中被打断」，遗留的 pending 步骤标为 interrupted。前端「回合」页签同时展示运行记录（两个里程碑时间、outbox 状态与最近事件）。
 - **后端模块拆分与 RPC 契约**：`src-tauri/src/lib.rs` 从 5000 余行拆为按领域划分的 `src-tauri/src/commands/*`（agents、audit、projects、tasks、gates、orchestrator、branches、knowledge、settings、turns）与 `rpc_contract`。新增 `rpc_contract` 测试扫描全部 `#[tauri::command]` 生成 `src/lib/rpcContract.generated.js`，`cargo test` 校验生成文件与源码同步；前端 `invokeRpc` 先按白名单校验命令名。

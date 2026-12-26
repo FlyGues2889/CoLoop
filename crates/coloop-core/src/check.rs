@@ -3,7 +3,7 @@
 
 use crate::agent::AgentId;
 use crate::audit::AuditStore;
-use crate::policy::Policy;
+use crate::policy::{PermissionPreset, Policy};
 use crate::runner::{run_session, PermissionMode, RunOutcome, RunRequest};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -246,6 +246,7 @@ async fn probe_once(
         elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        permission_preset: PermissionPreset::Supervised,
         mcp_servers: vec![],
     })
     .await

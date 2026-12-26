@@ -1,12 +1,21 @@
 <script setup>
 /* 权限请求：单次允许 / 本会话无限制 / 拒绝；本会话无限制后所有操作自动放行，不再询问。
    也承载「跨出板块申请」：sectorOutside 为真时展示板块范围说明与对应提示。 */
+import { computed } from "vue";
 import AppDialog from "./AppDialog.vue";
+import { presetLabel } from "../lib/presets.js";
 
 const props = defineProps({
   req: { type: Object, required: true },
 });
 const emit = defineEmits(["answer"]);
+
+const presetId = computed(() => props.req.permissionPreset || "supervised");
+const dangerHint = computed(() =>
+  ["accept_edits", "auto"].includes(presetId.value)
+    ? "高危操作仍需人工确认（当前预设不放行高危）"
+    : "高危操作，需要逐次确认。"
+);
 
 const kindLabels = {
   read: "读取",
@@ -22,7 +31,7 @@ const kindLabels = {
     <template #header>
       <span class="dlg-title">{{ req.sectorOutside ? "跨出板块申请" : "权限请求" }}</span>
       <span class="dlg-sub">
-        {{ `${req.tool || req.kind} · ${kindLabels[req.kind] || req.kind} · ${req.timeoutSecs} 秒后自动拒绝` }}
+        {{ `${req.tool || req.kind} · ${kindLabels[req.kind] || req.kind} · 预设：${presetLabel(req.permissionPreset)} · ${req.timeoutSecs} 秒后自动拒绝` }}
       </span>
     </template>
 
@@ -33,7 +42,7 @@ const kindLabels = {
       </div>
       <div v-else-if="req.dangerous" class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">warning</span>
-        <span>{{ req.dangerReason || "高危操作" }}；选择「本会话无限制」后本会话自动放行。</span>
+        <span>{{ req.dangerReason || "高危操作" }}；{{ dangerHint }}</span>
       </div>
       <div v-if="req.title" class="line">
         <span class="k">操作</span>

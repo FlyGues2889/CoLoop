@@ -14,8 +14,8 @@ use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, UntypedMessage};
 use coloop_core::audit::VerdictRow;
 use coloop_core::knowledge::is_prompt_file;
 use coloop_core::policy::{
-    dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
-    Policy,
+    dangerous_reason, decide_with_preset, is_tool_file, path_in_scope, rel_to_workspace,
+    PermissionInfo, PermissionPreset, Policy,
 };
 use coloop_core::reply::ReplyTracker;
 use coloop_core::runner::{
@@ -464,6 +464,8 @@ struct State {
     on_event: Option<EventHandler>,
     elicitation_handler: Option<ElicitationHandler>,
     sector_scopes: Vec<String>,
+    /// 权限预设
+    permission_preset: PermissionPreset,
     allow_all: bool,
     last_activity: std::time::Instant,
     pending_asks: usize,
@@ -851,6 +853,7 @@ async fn run_once(
             .as_ref()
             .map(|t| t.scopes())
             .unwrap_or_else(|| req.sector_scopes.clone()),
+        permission_preset: req.permission_preset,
         allow_all: false,
         last_activity: std::time::Instant::now(),
         pending_asks: 0,
@@ -1058,52 +1061,42 @@ async fn run_once(
                 // 1) 取裁决（锁内）
                 let (mut decision, mut reason, mode, audit, sid, ag, sector_scopes) = {
                     let s = st_perm.lock().unwrap();
-                    let v = evaluate(&s.policy, &info);
-                    let mode = s.mode;
-                    let mut decision = v.decision.clone();
-                    let mut reason = v.reason.clone();
-                    if mode == PermissionMode::RejectAll {
-                        decision = "deny".to_string();
-                        reason = "自检模式：一律拒绝".to_string();
-                    }
-                    if decision == "ask" && s.allow_all && danger.is_none() {
-                        decision = "allow".to_string();
-                        reason = "批量放行（本会话内全部允许）".to_string();
-                    }
-                    // 板块沙箱：路径超出所选板块范围时不再直接拒绝，改为弹窗让用户确认是否允许跨出；
-                    // 策略本身拒绝（如 .project-os 禁止写入）或自检模式保持拒绝。
-                    // 允许范围：以取消令牌里的实时范围为准（运行中批准额外范围后立即生效）
+                    let reject_all = s.mode == PermissionMode::RejectAll;
                     let scopes_now = cancel_perm
                         .as_ref()
                         .map(|t| t.scopes())
                         .unwrap_or_else(|| s.sector_scopes.clone());
-                    let mut sector_scopes: Vec<String> = Vec::new();
-                    if !scopes_now.is_empty()
+                    // 板块沙箱：路径超出所选板块范围时不再直接拒绝，改为弹窗让用户确认是否允许跨出；
+                    // 策略本身拒绝（如 .project-os 禁止写入）或自检模式保持拒绝。
+                    // 允许范围：以取消令牌里的实时范围为准（运行中批准额外范围后立即生效）
+                    let sector_outside = !scopes_now.is_empty()
                         && !info.rel_paths.is_empty()
-                        && decision != "deny"
-                    {
-                        let outside = info.rel_paths.iter().any(|rp| {
+                        && info.rel_paths.iter().any(|rp| {
                             !is_prompt_file(rp)
                                 && !is_tool_file(rp)
                                 && !scopes_now.iter().any(|sc| path_in_scope(sc, rp))
                         });
-                        if outside {
-                            sector_scopes = scopes_now.clone();
-                            if s.allow_all && danger.is_none() {
-                                decision = "allow".to_string();
-                                reason = format!(
-                                    "本会话无限制：允许跨出板块限制（{}）",
-                                    sector_scopes.join("、")
-                                );
-                            } else {
-                                decision = "ask".to_string();
-                                reason = format!(
-                                    "{SECTOR_REQUEST_PREFIX}当前仅允许 {}",
-                                    sector_scopes.join("、")
-                                );
-                            }
-                        }
-                    }
+                    let mut sector_scopes = if sector_outside {
+                        scopes_now.clone()
+                    } else {
+                        Vec::new()
+                    };
+                    let (d, r) = decide_with_preset(
+                        &s.policy,
+                        s.permission_preset,
+                        &info,
+                        danger.as_deref(),
+                        sector_outside,
+                        &scopes_now,
+                        s.allow_all,
+                        reject_all,
+                    );
+                    let mut decision = d;
+                    let mut reason = if sector_outside && decision == "ask" {
+                        format!("{SECTOR_REQUEST_PREFIX}{r}")
+                    } else {
+                        r
+                    };
                     // 内置 coloop 范围申请工具不直接操作文件，由 scope-request 弹窗负责真正的范围确认；
                     // 这里直接放行其通用权限层，避免先弹权限框或“本会话无限制”把范围弹窗吞掉
                     if decision == "ask" && is_coloop_scope_tool(&info) {
@@ -1114,7 +1107,7 @@ async fn run_once(
                     (
                         decision,
                         reason,
-                        mode,
+                        s.mode,
                         s.audit.clone(),
                         s.session_id.clone(),
                         s.agent_id.clone(),
@@ -1158,6 +1151,7 @@ async fn run_once(
                                 }
                                 Some(format!("{SECTOR_REQUEST_PREFIX}{msg}"))
                             };
+                            let preset_str = st_perm.lock().unwrap().permission_preset.as_str().to_string();
                             let p = AskPrompt {
                                 tool: rec.tool.clone(),
                                 kind: rec.kind.clone(),
@@ -1167,6 +1161,7 @@ async fn run_once(
                                 timeout_secs,
                                 dangerous: danger.is_some() || !sector_scopes.is_empty(),
                                 danger_reason: sector_reason.or_else(|| danger.clone()),
+                                permission_preset: Some(preset_str),
                             };
                             handler(p).await
                         } else {
@@ -1813,6 +1808,7 @@ mod tests {
             elicitation_handler: None,
             on_event: None,
             sector_scopes: vec![],
+            permission_preset: coloop_core::policy::PermissionPreset::Supervised,
             mcp_servers: vec![],
         };
 

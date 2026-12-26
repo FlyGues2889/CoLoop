@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import StatusChip from "./StatusChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { PERMISSION_PRESETS } from "../lib/presets.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -21,6 +22,31 @@ const agents = ref([]);
 const stats = ref({ allow: 0, deny: 0, total: 0 });
 const pinfo = ref(null);
 const loading = ref(false);
+const defaultPreset = ref("supervised");
+
+/* 项目默认权限预设（存 memory.json 的 default_permission_preset） */
+async function loadDefaultPreset() {
+  if (!proj.root) {
+    defaultPreset.value = "supervised";
+    return;
+  }
+  try {
+    const m = await invoke("memory_get", { root: proj.root });
+    defaultPreset.value = (m && m.default_permission_preset) || "supervised";
+  } catch {
+    defaultPreset.value = "supervised";
+  }
+}
+
+async function setDefaultPreset(preset) {
+  if (!proj.root) return;
+  try {
+    await invoke("memory_save", { root: proj.root, patch: { default_permission_preset: preset } });
+    defaultPreset.value = preset;
+  } catch (e) {
+    showError(e);
+  }
+}
 
 const okCount = computed(() => agents.value.filter((a) => a.ok === true).length);
 
@@ -161,7 +187,10 @@ async function initPolicy() {
   }
 }
 
-watch(() => proj.root, (r) => loadPolicy(r));
+watch(() => proj.root, (r) => {
+  loadPolicy(r);
+  loadDefaultPreset();
+});
 onMounted(() => load());
 
 defineExpose({ reload, loading });
@@ -181,6 +210,26 @@ defineExpose({ reload, loading });
             <span>{{ l.text }}</span>
             <span v-if="l.extra" class="sec-extra">{{ l.extra }}</span>
           </span>
+        </m3e-list-item>
+      </m3e-list>
+
+      <m3e-list variant="segmented" class="seg-list" aria-label="默认权限预设">
+        <m3e-list-item>
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>
+          <span class="sec-title">默认权限预设</span>
+          <span slot="supporting-text" class="sec-support">新建任务默认套用此预设，可在任务内单独调整</span>
+        </m3e-list-item>
+        <m3e-list-item v-for="p in PERMISSION_PRESETS" :key="p.id" class="preset-option"
+          :selected="defaultPreset === p.id" @click="setDefaultPreset(p.id)">
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">
+            {{ defaultPreset === p.id ? "check_circle" : p.icon }}
+          </span>
+          <span class="sec-title">{{ p.label }}</span>
+          <span slot="supporting-text" class="sec-support">{{ p.hint }}</span>
+        </m3e-list-item>
+        <m3e-list-item>
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">info</span>
+          <span slot="supporting-text" class="sec-support">项目策略里的拒绝规则与高危确认不会被预设越过。</span>
         </m3e-list-item>
       </m3e-list>
 

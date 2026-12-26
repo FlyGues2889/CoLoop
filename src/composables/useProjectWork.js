@@ -270,6 +270,27 @@ export function useProjectWork(options = {}) {
     await setTaskUnattended(id, on, r);
   }
 
+  /* 权限预设：新命令，取代旧的无人值守开关（旧命令保留兼容） */
+  async function setTaskPermissionPreset(id, preset, r = rootOf()) {
+    if (!id || !r) return null;
+    try {
+      const updated = await invokeSafe(
+        "task_set_permission_preset",
+        { root: r, id, preset },
+        15000,
+        "保存权限预设超时"
+      );
+      if (rootOf() === r && updated) {
+        const idx = tasks.value.findIndex((t) => t.id === id);
+        if (idx >= 0) tasks.value[idx] = { ...tasks.value[idx], ...updated };
+      }
+      return updated;
+    } catch (e) {
+      showError(e);
+      return null;
+    }
+  }
+
   function clearTaskUnattended(id) {
     if (!id) return;
     unattendedIds.value = unattendedIds.value.filter((x) => x !== id);
@@ -330,6 +351,7 @@ export function useProjectWork(options = {}) {
     setTaskUnattended,
     syncUnattended,
     clearTaskUnattended,
+    setTaskPermissionPreset,
     reset,
     refresh,
   };

@@ -42,7 +42,7 @@ pub(crate) async fn task_run_gates(root: String, id: String) -> Result<serde_jso
         .unwrap_or_default();
         let res = gate::run_gates(&cwd, &cfg, &head);
         let meta = taskmeta::update(&root_p, &id, |m| m.gate_result = Some(res))?;
-        Ok(taskmeta::enrich_task_with(&t, &meta))
+        Ok(taskmeta::enrich_task_with(&t, &meta, None, false))
     })
     .await
     .map_err(|e| format!("运行测试失败：{e}"))?
@@ -148,6 +148,7 @@ pub(crate) async fn run_helper_prompt(
         elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        permission_preset: coloop_core::policy::PermissionPreset::Supervised,
         mcp_servers: vec![],
     })
     .await;
@@ -160,6 +161,42 @@ pub(crate) async fn run_helper_prompt(
     } else {
         Ok(text)
     }
+}
+
+/// 设置任务的权限预设（`supervised | accept_edits | auto | full`）。
+/// 新预设取代旧的「无人值守」独立开关；运行中的任务下次派发生效。
+#[tauri::command]
+pub(crate) async fn task_set_permission_preset(
+    app: AppHandle,
+    root: String,
+    id: String,
+    preset: String,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let parsed = if taskmeta::valid_preset(&preset) {
+        coloop_core::policy::PermissionPreset::parse(&preset).unwrap()
+    } else {
+        return Err(format!("未知权限预设：{preset}"));
+    };
+    let running = task::get_task(&root_p, &id)
+        .map(|t| t.status == "running")
+        .unwrap_or(false);
+    let _meta = taskmeta::update(&root_p, &id, |m| {
+        m.permission_preset = Some(parsed.as_str().to_string());
+    })?;
+    // 新预设取代旧的无人值守开关，不再保留旧标记
+    clear_unattended(&root_p, &id);
+    emit_task_changed(&app, &root_p, "task_preset", Some(&id));
+    let mut v = taskmeta::enrich_task(&root_p, &task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?);
+    if running {
+        if let Some(o) = v.as_object_mut() {
+            o.insert(
+                "preset_effect_note".into(),
+                serde_json::json!("任务正在执行中，新预设将在下次派发生效"),
+            );
+        }
+    }
+    Ok(v)
 }
 
 pub(crate) fn fallback_acceptance(category: &str, title: &str, goal: &str) -> Vec<String> {
@@ -723,6 +760,7 @@ pub(crate) async fn verify_acceptance_with_ai(
         elicitation_handler: None,
         on_event: None,
         sector_scopes: scopes,
+        permission_preset: coloop_core::policy::PermissionPreset::Supervised,
         mcp_servers: vec![],
     })
     .await;
@@ -805,6 +843,7 @@ pub(crate) async fn task_propose(
         elicitation_handler: None,
         on_event: None,
         sector_scopes: vec![],
+        permission_preset: coloop_core::policy::PermissionPreset::Supervised,
         mcp_servers: vec![],
     })
     .await;

@@ -384,6 +384,130 @@ pub fn evaluate(policy: &Policy, info: &PermissionInfo) -> Verdict {
     }
 }
 
+/// 任务权限预设四档：映射到底层 policy 裁决，不改写 `policy.json`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionPreset {
+    #[default]
+    Supervised,
+    AcceptEdits,
+    Auto,
+    Full,
+}
+
+impl PermissionPreset {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PermissionPreset::Supervised => "supervised",
+            PermissionPreset::AcceptEdits => "accept_edits",
+            PermissionPreset::Full => "full",
+            PermissionPreset::Auto => "auto",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "supervised" => Some(PermissionPreset::Supervised),
+            "accept_edits" => Some(PermissionPreset::AcceptEdits),
+            "auto" => Some(PermissionPreset::Auto),
+            "full" => Some(PermissionPreset::Full),
+            _ => None,
+        }
+    }
+
+    /// 界面短名
+    pub fn label(self) -> &'static str {
+        match self {
+            PermissionPreset::Supervised => "受监督",
+            PermissionPreset::AcceptEdits => "自动接受修改",
+            PermissionPreset::Auto => "自动",
+            PermissionPreset::Full => "完全访问",
+        }
+    }
+
+    /// 档位说明（弹窗 / 安全页 supporting text）
+    pub fn hint(self) -> &'static str {
+        match self {
+            PermissionPreset::Supervised => "工作区内读取放行，其余一律询问；高危、跨板块都问",
+            PermissionPreset::AcceptEdits => "工作区内普通修改自动放行；命令、网络等仍询问，高危、跨板块仍问",
+            PermissionPreset::Auto => "读取 / 修改 / 命令 / 网络的非高危请求自动放行；高危、跨板块仍问",
+            PermissionPreset::Full => "全部自动放行（含高危、跨板块），范围申请直接回复无需申请",
+        }
+    }
+}
+
+/// 预设在 `ask` 情况下是否放行该请求；deny / allow 由 policy 先行裁决，预设不能越过。
+pub fn preset_allows(
+    preset: PermissionPreset,
+    info: &PermissionInfo,
+    danger: Option<&str>,
+) -> bool {
+    match preset {
+        PermissionPreset::Supervised => false,
+        PermissionPreset::AcceptEdits => {
+            danger.is_none() && info.kind.eq_ignore_ascii_case("edit")
+        }
+        PermissionPreset::Auto => danger.is_none(),
+        PermissionPreset::Full => true,
+    }
+}
+
+/// 统一裁决：policy 硬规则 → 板块沙箱 → 预设档位。返回 `(decision, reason)`，
+/// `decision` 取值 `allow` / `deny` / `ask`。
+///
+/// - `sector_outside`：请求路径是否超出所选板块范围（知识库 / Skill 只读文件已豁免）；
+/// - `sector_scopes`：当前生效的板块目录（用于弹窗说明）；
+/// - `allow_all`：会话内已选「本会话无限制」（语义不变，高危除外）；
+/// - `reject_all`：自检模式，一律拒绝。
+pub fn decide_with_preset(
+    policy: &Policy,
+    preset: PermissionPreset,
+    info: &PermissionInfo,
+    danger: Option<&str>,
+    sector_outside: bool,
+    sector_scopes: &[String],
+    allow_all: bool,
+    reject_all: bool,
+) -> (String, String) {
+    if reject_all {
+        return ("deny".to_string(), "自检模式：一律拒绝".to_string());
+    }
+    let v = evaluate(policy, info);
+    if v.decision == "deny" {
+        return (v.decision, v.reason);
+    }
+    if v.decision == "allow" {
+        return (v.decision, v.reason);
+    }
+    // 命中 ask：先套板块沙箱，再套预设
+    let unlimited = allow_all && danger.is_none();
+    if sector_outside {
+        if preset == PermissionPreset::Full || unlimited {
+            return (
+                "allow".to_string(),
+                format!("允许跨出板块限制（{}）", sector_scopes.join("、")),
+            );
+        }
+        return (
+            "ask".to_string(),
+            format!("当前仅允许 {}", sector_scopes.join("、")),
+        );
+    }
+    if unlimited {
+        return ("allow".to_string(), "批量放行（本会话内全部允许）".to_string());
+    }
+    if preset_allows(preset, info, danger) {
+        let reason = match preset {
+            PermissionPreset::AcceptEdits => "权限预设：自动接受修改（edit）",
+            PermissionPreset::Auto => "权限预设：自动放行（非高危）",
+            PermissionPreset::Full => "权限预设：完全访问",
+            PermissionPreset::Supervised => "权限预设：受监督",
+        };
+        return ("allow".to_string(), reason.to_string());
+    }
+    ("ask".to_string(), v.reason)
+}
+
 /// 板块沙箱：`scope` 为相对工作区的板块目录（`"."` 表示根目录直属文件）。
 /// 判断一个相对路径是否落在该板块内。
 pub fn path_in_scope(scope: &str, rel: &str) -> bool {
@@ -560,5 +684,94 @@ mod tests {
         let mut ok = info("edit", "src/a.rs");
         ok.title = "Write src/a.rs".to_string();
         assert!(dangerous_reason(&ok).is_none());
+    }
+
+    #[test]
+    fn preset_parse_and_labels() {
+        assert_eq!(PermissionPreset::parse("auto"), Some(PermissionPreset::Auto));
+        assert_eq!(PermissionPreset::parse("full").unwrap().as_str(), "full");
+        assert!(PermissionPreset::parse("bogus").is_none());
+        assert_eq!(PermissionPreset::Full.label(), "完全访问");
+        assert_eq!(PermissionPreset::Supervised.as_str(), "supervised");
+    }
+
+    #[test]
+    fn presets_decision_matrix() {
+        let p = Policy::builtin();
+        let scopes: Vec<String> = vec!["src".to_string()];
+        // (kind, rel, command, sector_outside, outside, danger)
+        let cases: Vec<(&str, &str, Option<&str>, bool, bool, Option<&str>)> = vec![
+            ("read", "src/a.rs", None, false, false, None), // 普通 read
+            ("edit", "src/a.rs", None, false, false, None), // 普通 edit
+            ("execute", "ls", None, false, false, None), // 普通 execute
+            ("execute", "", Some("Remove-Item -Recurse build"), false, false, Some("高危操作（删除 / 移除类）")), // 高危命令
+            ("edit", "other/x.rs", None, true, false, None), // 跨板块
+            ("edit", ".project-os/policy.json", None, false, false, None), // .project-os 写入
+            ("read", "/etc/passwd", None, false, true, None), // 工作区外
+        ];
+        // 每场景四档预期：supervised / accept_edits / auto / full
+        let expected: Vec<[&str; 4]> = vec![
+            ["allow", "allow", "allow", "allow"],
+            ["ask", "allow", "allow", "allow"],
+            ["ask", "ask", "allow", "allow"],
+            ["ask", "ask", "ask", "allow"],
+            ["ask", "ask", "ask", "allow"],
+            ["deny", "deny", "deny", "deny"],
+            ["deny", "deny", "deny", "deny"],
+        ];
+        for (idx, (kind, rel, cmd, sector_outside, outside, danger)) in
+            cases.iter().enumerate()
+        {
+            let mut i = info(kind, rel);
+            i.command = cmd.map(|s| s.to_string());
+            i.outside = *outside;
+            let danger = danger.map(|s| s.to_string());
+            for (pi, preset) in [
+                PermissionPreset::Supervised,
+                PermissionPreset::AcceptEdits,
+                PermissionPreset::Auto,
+                PermissionPreset::Full,
+            ]
+            .iter()
+            .enumerate()
+            {
+                let (decision, _) = decide_with_preset(
+                    &p,
+                    *preset,
+                    &i,
+                    danger.as_deref(),
+                    *sector_outside,
+                    &scopes,
+                    false,
+                    false,
+                );
+                assert_eq!(decision, expected[idx][pi], "case {idx} preset {preset:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn allow_all_still_blocks_danger_and_deny_keeps_winning() {
+        let p = Policy::builtin();
+        let scopes: Vec<String> = vec!["src".to_string()];
+        // 会话无限制 + 高危：仍询问
+        let mut danger = info("execute", "");
+        danger.command = Some("Remove-Item -Recurse build".to_string());
+        let d = dangerous_reason(&danger);
+        let (decision, _) =
+            decide_with_preset(&p, PermissionPreset::Supervised, &danger, d.as_deref(), false, &scopes, true, false);
+        assert_eq!(decision, "ask");
+        // 项目策略 deny 不被任何预设 / 会话无限制越过
+        let deny = info("edit", ".project-os/policy.json");
+        for preset in [
+            PermissionPreset::Supervised,
+            PermissionPreset::AcceptEdits,
+            PermissionPreset::Auto,
+            PermissionPreset::Full,
+        ] {
+            let (decision, _) =
+                decide_with_preset(&p, preset, &deny, None, false, &scopes, true, false);
+            assert_eq!(decision, "deny");
+        }
     }
 }

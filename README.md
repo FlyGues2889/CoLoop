@@ -27,7 +27,7 @@
 - **安全分级**：受管 4 个平台有平台级策略注入与专属自检；通用 ACP（内置目录与自定义）只提供协议级权限回调（`allow_once`）、板块沙箱与审计，不声明平台级防篡改，界面以「通用 ACP」标识区分。
 - 策略 `.project-os/policy.json` 按「先命中先生效」裁决 `read` / `edit` / `execute` 等操作，默认 `ask`；`.project-os/**` 与 `.codebuddy/**` 禁止写入；任务还会按所选板块收窄可写路径。
 - **额外修改范围申请（MCP）**：非只读任务会启动仅监听 `127.0.0.1` 的内置 scope MCP 服务（带一次性令牌）。Agent 需要改范围外文件时调用 `request_extra_scope(paths, reason)`，桌面端弹窗由用户批准或拒绝；批准后的路径加入本任务及后续继续会话的允许范围，`.project-os`、`.git`、`.codebuddy` 等受保护路径不可申请，未批准前 Agent 不得修改范围外文件。
-- 命中 `ask` 的权限请求在界面弹窗确认，超时自动拒绝。
+- 命中 `ask` 的权限请求在界面弹窗确认，超时自动拒绝。任务可选择权限预设（受监督 / 自动接受修改 / 自动 / 完全访问），在预设档位内自动放行对应请求，高危与跨板块仍需确认；策略拒绝规则不被预设越过。
 - 取消执行时向 Agent 发送取消请求，超过宽限时间仍未退出则终止其进程；取消后该任务后续的权限请求自动拒绝。上次运行退出时仍在执行的任务，下次打开项目时标为失败并保留会话，可直接继续会话。
 - 全量事件与裁决存入本地审计库 `%LOCALAPPDATA%\CoLoop\audit.db`；CLI 派发时另将裁决摘要写入仓库 `.project-os/audit/<session>.json`。
 - 桌面端配置了 CSP（`tauri.conf.json` 的 `app.security.csp` / `devCsp`），打包已启用（`bundle.active = true`）。
@@ -71,7 +71,7 @@ Agent 的可执行文件与参数可用 `COLOOP_<ID>_BIN`、`COLOOP_<ID>_ARGS` �
 
 - 应用数据：`%LOCALAPPDATA%\CoLoop\`（`audit.db`、`checks/`、`worktrees/`、`managed/`、`models/`、`_probe/`、`_check/`）
 - 项目内（随 Git 版本化的项目配置）：`.project-os/policy.json`（权限策略）、`.project-os/sectors.json`（自定义板块）、`.project-os/integrations.json`（可选，MCP / Skill 联动配置）、`.project-os/contracts.json`（协作契约）
-- 项目内（运行态文件，只留本地，已加入 `.gitignore`，不随任务自动提交）：`.project-os/tasks.json`、`.project-os/memory.json`、`.project-os/knowledge.json`、`.project-os/knowledge.md`、`.project-os/contract.md`、`.project-os/contract-verify.json`、`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果、合并预检与冲突状态）、`.project-os/gates.json`（测试门禁命令）、`.project-os/unattended.json`（无人值守放行的任务）、`.project-os/map-snapshots.json`（地图扫描快照）、`.project-os/skills/`、`.project-os/exports/`、`.project-os/audit/`、`.project-os/checkpoints.json`（回合检查点）、`.project-os/journal.db`（事件日志与 outbox）
+- 项目内（运行态文件，只留本地，已加入 `.gitignore`，不随任务自动提交）：`.project-os/tasks.json`、`.project-os/memory.json`、`.project-os/knowledge.json`、`.project-os/knowledge.md`、`.project-os/contract.md`、`.project-os/contract-verify.json`、`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果、合并预检与冲突状态）、`.project-os/gates.json`（测试门禁命令）、`.project-os/unattended.json`（旧版无人值守放行任务，兼容读取并映射为「完全访问」预设）、`.project-os/map-snapshots.json`（地图扫描快照）、`.project-os/skills/`、`.project-os/exports/`、`.project-os/audit/`、`.project-os/checkpoints.json`（回合检查点）、`.project-os/journal.db`（事件日志与 outbox）
 
 打开旧仓库时，CoLoop 会自动把被跟踪的运行态文件 `git rm --cached` 取消跟踪，补齐 `.gitignore` 规则并提交一次，工作区文件保持不变。
 

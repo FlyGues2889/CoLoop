@@ -36,6 +36,7 @@ export function useTaskEditing({
   isUnattended,
   setTaskUnattended,
   syncUnattended,
+  setTaskPermissionPreset,
   canEditTask,
   rawTaskTitle,
   selectedId,
@@ -192,11 +193,17 @@ const editPrimaryAction = computed(() => {
   }
   return { label: "派发", icon: "send" };
 });
-function toggleUnattended(on) {
+function setPermissionPreset(preset) {
   if (!editing.value) return;
-  editing.value.unattended = !!on;
-  void saveMemory({ unattended: !!on });
-  if (editing.value.id) void setTaskUnattended(editing.value.id, !!on);
+  editing.value.permissionPreset = preset;
+  if (editing.value.id) {
+    if (typeof setTaskPermissionPreset === "function") {
+      void setTaskPermissionPreset(editing.value.id, preset);
+    }
+  } else {
+    /* 新任务：档位同时记为项目默认，下次新建任务沿用 */
+    saveMemory({ default_permission_preset: preset });
+  }
 }
 function rememberChoices() {
   const e = editing.value;
@@ -210,7 +217,6 @@ function rememberChoices() {
   const patch = {
     default_agent: e.agent,
     agents,
-    unattended: !!e.unattended,
   };
   if (!isInquiryCategory(e.category)) patch.sector_mode = e.sectorMode || "fixed";
   saveMemory(patch);
@@ -221,7 +227,6 @@ function rememberTask(t) {
   if (!t) return;
   const patch = {
     default_agent: t.agent || "",
-    unattended: isUnattended(t.id),
   };
   const cat = taskCategory(t);
   if (cat) patch.last_category = cat;
@@ -286,7 +291,7 @@ async function startNew() {
     contract_id: null,
     contract_version: 0,
     contract_clause: null,
-    unattended: memory.value.unattended === true,
+    permissionPreset: memory.value.default_permission_preset || "supervised",
   };
   customMode.value = false;
   taskStep.value = 0;
@@ -327,7 +332,7 @@ function startEdit(t) {
     contract_id: t.contract_id || null,
     contract_version: t.contract_version || 0,
     contract_clause: t.contract_clause || null,
-    unattended: isUnattended(t.id),
+    permissionPreset: t.permission_preset || "supervised",
   };
   customMode.value = false;
   taskStep.value = 0;
@@ -380,7 +385,9 @@ async function saveDraftNow(e, root) {
   const list = await invokeSafe("task_upsert", { root, task }, TASK_PREP_TIMEOUT_MS, "保存任务超时，请重试");
   if (wasNew && list.length) e.id = list[0].id;
   if (proj.root === root) setTasks(list);
-  if (e.id) await syncUnattended(root, e.id, !!e.unattended);
+  if (e.id && typeof setTaskPermissionPreset === "function") {
+    await setTaskPermissionPreset(e.id, e.permissionPreset || "supervised", root);
+  }
   return list;
 }
 
@@ -652,7 +659,7 @@ watch(
     setTaskStep,
     onTaskStepChange,
     editPrimaryAction,
-    toggleUnattended,
+    setPermissionPreset,
     rememberChoices,
     rememberTask,
     pickAgent,
