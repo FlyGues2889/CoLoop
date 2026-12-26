@@ -30,6 +30,7 @@ use coloop_core::gitops::{
 };
 use coloop_core::knowledge::{self, KnowledgeItem};
 use coloop_core::integrations;
+use coloop_core::journal;
 use coloop_core::memory::{self, MemoryPatch, ProjectMemory};
 use coloop_core::models::{self, AgentModelInfo};
 use coloop_core::policy::{self, Policy};
@@ -856,9 +857,14 @@ fn handle_scope_control_conn(
         return;
     }
     let reply = match serde_json::from_str::<scope_mcp::ScopeControlRequest>(line.trim()) {
-        Ok(req) if req.token == token => {
-            handle_scope_request(&app, &gate, &running, &connections, req)
-        }
+        Ok(req) if req.token() == token => match &req {
+            scope_mcp::ScopeControlRequest::Scope(s) => {
+                handle_scope_request(&app, &gate, &running, &connections, s)
+            }
+            scope_mcp::ScopeControlRequest::Delegate(d) => {
+                handle_delegate_request(&app, &gate, &running, &connections, d)
+            }
+        },
         Ok(_) => scope_control_reply(false, "控制令牌无效", &[]),
         Err(e) => scope_control_reply(false, format!("请求格式错误：{e}"), &[]),
     };
@@ -873,7 +879,7 @@ fn handle_scope_request(
     gate: &Arc<Mutex<PermGate>>,
     running: &Arc<Mutex<HashMap<String, session::CancelToken>>>,
     connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
-    req: scope_mcp::ScopeControlRequest,
+    req: &scope_mcp::ScopeRequest,
 ) -> serde_json::Value {
     let root = clean_dir(&req.project_root);
     if req.task_id.trim().is_empty() {
@@ -1041,6 +1047,159 @@ fn handle_scope_request(
             &current,
         ),
     }
+}
+
+// ---------------- 委派子任务：delegate_task 控制通道 ----------------
+
+fn handle_delegate_request(
+    app: &AppHandle,
+    _gate: &Arc<Mutex<PermGate>>,
+    _running: &Arc<Mutex<HashMap<String, session::CancelToken>>>,
+    _connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    req: &scope_mcp::DelegateControlRequest,
+) -> serde_json::Value {
+    let root = clean_dir(&req.project_root);
+    if req.task_id.trim().is_empty() {
+        return scope_control_reply(false, "缺少任务标识，无法委派子任务", &[]);
+    }
+    let Some(parent) = task::get_task(&root, &req.task_id) else {
+        return scope_control_reply(false, "父任务不存在或已被删除", &[]);
+    };
+    let parent_meta = taskmeta::get(&root, &parent.id);
+    let known_agents: Vec<String> = AgentId::all().iter().map(|a| a.id().to_string()).collect();
+    match delegate_create(&root, &parent, &parent_meta, &req.delegate, &known_agents) {
+        Ok(child) => {
+            let _ = journal::append(
+                &root,
+                &journal::NewEvent {
+                    task_id: child.id.clone(),
+                    kind: journal::EV_TASK_DELEGATED.into(),
+                    payload: serde_json::json!({
+                        "child_id": child.id,
+                        "parent_id": parent.id,
+                        "title": child.title,
+                    }),
+                    outbox: vec![],
+                },
+            );
+            emit_task_changed(app, &root, journal::EV_TASK_DELEGATED, Some(&child.id));
+            let display = taskmeta::display_title(&child);
+            taskbar_notify(
+                app,
+                taskbar::NoticeKind::Done,
+                Some(&child.id),
+                "CoLoop · Agent 委派了新任务",
+                &display,
+            );
+            let message = format!(
+                "已创建草稿子任务「{}」（{}），状态为草稿，等待用户批准并派发；请不要假设它已开始执行，你可以继续完成父任务中不依赖它的部分。",
+                display, child.id
+            );
+            scope_control_reply(true, message, &[])
+        }
+        Err(e) => scope_control_reply(false, e, &[]),
+    }
+}
+
+/// 委派创建子任务：校验层级 / 数量 / Agent / 条款，继承父任务板块与契约字段，落盘草稿子任务。
+/// 不接触 AppHandle，便于单测。
+fn delegate_create(
+    root: &Path,
+    parent: &Task,
+    parent_meta: &taskmeta::TaskMeta,
+    input: &scope_mcp::DelegateInput,
+    known_agents: &[String],
+) -> Result<Task, String> {
+    if taskmeta::is_inquiry_category(&parent_meta.category) {
+        return Err("询问类只读任务不能委派子任务".to_string());
+    }
+    if parent_meta.parent_id.is_some() {
+        return Err("只允许一层委派：当前任务本身已是子任务，不能再委派子任务".to_string());
+    }
+    let all = task::load_tasks(root);
+    let all_meta = taskmeta::load_all(root);
+    let children = all
+        .iter()
+        .filter(|t| {
+            all_meta
+                .get(&t.id)
+                .map(|m| {
+                    m.parent_id.as_deref() == Some(parent.id.as_str()) && !m.archived
+                })
+                .unwrap_or(false)
+        })
+        .count();
+    if children >= scope_mcp::MAX_DELEGATE_CHILDREN {
+        return Err(format!(
+            "每个父任务最多委派 {} 个子任务",
+            scope_mcp::MAX_DELEGATE_CHILDREN
+        ));
+    }
+    // Agent：空沿用父任务；非空必须是已知 Agent
+    let agent = match input.agent.as_deref().filter(|s| !s.is_empty()) {
+        Some(a) => {
+            let id = AgentId::parse(a).ok_or_else(|| {
+                format!("未知 Agent：{}；可用 Agent：{}", a, known_agents.join("、"))
+            })?;
+            if !known_agents.iter().any(|x| x == id.id()) {
+                return Err(format!("未知 Agent：{}；可用 Agent：{}", a, known_agents.join("、")));
+            }
+            id.id().to_string()
+        }
+        None => parent.agent.clone(),
+    };
+    // 条款：仅父任务绑定契约时生效，校验条款存在；父任务无契约则忽略 clause_id
+    let mut contract_clause = parent.contract_clause.clone();
+    if let Some(clause) = input.clause_id.as_deref().filter(|s| !s.is_empty()) {
+        if let Some(cid) = parent.contract_id.as_deref() {
+            let contract = contract::get(root, cid)
+                .ok_or_else(|| "父任务绑定的契约不存在".to_string())?;
+            if !contract.clauses.iter().any(|c| c.id == clause) {
+                return Err(format!("契约条款 {} 不存在", clause));
+            }
+            contract_clause = Some(clause.to_string());
+        }
+    }
+    let acceptance = input
+        .acceptance
+        .iter()
+        .map(|text| task::AcceptanceItem {
+            text: text.clone(),
+            done: false,
+            note: None,
+        })
+        .collect();
+    let child = Task {
+        id: String::new(),
+        title: input.title.clone(),
+        goal: input.goal.clone(),
+        acceptance,
+        acceptance_mode: "manual".to_string(),
+        agent,
+        model: parent.model.clone(),
+        thought_config_id: parent.thought_config_id.clone(),
+        thought_level: parent.thought_level.clone(),
+        sector: parent.sector.clone(),
+        sectors: parent.sectors.clone(),
+        sector_mode: parent.sector_mode.clone(),
+        sector_approved: parent.sector_approved,
+        proposal: parent.proposal.clone(),
+        status: "draft".to_string(),
+        contract_id: parent.contract_id.clone(),
+        contract_version: parent.contract_version,
+        contract_clause,
+        ..Default::default()
+    };
+    let list = task::upsert_task(root, &child)?;
+    let saved = list.first().cloned().ok_or_else(|| "保存子任务失败".to_string())?;
+    let parent_category =
+        taskmeta::effective_category(&parent.title, &parent_meta.category).unwrap_or_default();
+    taskmeta::update(root, &saved.id, |m| {
+        m.parent_id = Some(parent.id.clone());
+        m.delegate_reason = input.reason.clone();
+        m.category = parent_category;
+    })?;
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -1453,6 +1612,208 @@ mod scope_request_tests {
             );
             assert!(matches!(still_out, scope_mcp::ScopePrecheck::NeedsApproval { .. }));
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod delegate_tests {
+    use super::*;
+    use coloop_core::contract::{Clause, Contract};
+    use coloop_core::scope_mcp::DelegateInput;
+
+    fn root_for(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("coloop-del-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".project-os")).unwrap();
+        root
+    }
+
+    fn make_parent(root: &Path) -> Task {
+        let parent = Task {
+            id: String::new(),
+            title: "父任务：整体改造登录流程".to_string(),
+            goal: "整体改造登录流程。".to_string(),
+            acceptance: vec![],
+            acceptance_mode: "manual".to_string(),
+            agent: "opencode".to_string(),
+            sectors: vec!["frontend".to_string()],
+            sector_mode: "agent".to_string(),
+            sector_approved: true,
+            contract_id: Some("c-1".to_string()),
+            contract_clause: Some("C1".to_string()),
+            contract_version: 1,
+            ..Default::default()
+        };
+        let list = task::upsert_task(root, &parent).unwrap();
+        list.first().cloned().unwrap()
+    }
+
+    fn delegate_input(clause_id: Option<&str>) -> DelegateInput {
+        DelegateInput {
+            title: "修登录页".to_string(),
+            goal: "修复登录页校验提示，确保错误信息可见。".to_string(),
+            acceptance: vec!["校验提示可见".to_string()],
+            agent: None,
+            reason: "登录校验独立成项".to_string(),
+            clause_id: clause_id.map(|s| s.to_string()),
+        }
+    }
+
+    fn known_agents() -> Vec<String> {
+        vec!["opencode".to_string(), "workbuddy".to_string()]
+    }
+
+    fn save_contract(root: &Path) {
+        let contract = Contract {
+            id: "c-1".to_string(),
+            title: "登录流程契约".to_string(),
+            clauses: vec![Clause {
+                id: "C1".to_string(),
+                title: "前端校验".to_string(),
+                owner: "前端".to_string(),
+                assertion: "校验提示可见".to_string(),
+            }],
+            version: 1,
+            status: "locked".to_string(),
+            ..Default::default()
+        };
+        contract::save(root, &[contract]).unwrap();
+    }
+
+    #[test]
+    fn delegate_creates_draft_child_and_inherits_fields() {
+        let root = root_for("ok");
+        let parent = make_parent(&root);
+        taskmeta::update(&root, &parent.id, |m| m.category = "开发".to_string()).unwrap();
+        let parent_meta = taskmeta::get(&root, &parent.id);
+
+        let child = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(None),
+            &known_agents(),
+        )
+        .unwrap();
+
+        assert_eq!(child.status, "draft");
+        assert_eq!(child.agent, "opencode");
+        assert_eq!(child.sectors, vec!["frontend".to_string()]);
+        assert_eq!(child.sector_mode, "agent");
+        assert!(child.sector_approved);
+        assert_eq!(child.contract_id, Some("c-1".to_string()));
+        assert_eq!(child.contract_clause, Some("C1".to_string()));
+
+        let meta = taskmeta::get(&root, &child.id);
+        assert_eq!(meta.parent_id, Some(parent.id.clone()));
+        assert_eq!(meta.delegate_reason, "登录校验独立成项");
+        assert_eq!(meta.category, "开发");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delegate_rejects_second_level() {
+        let root = root_for("level2");
+        let parent = make_parent(&root);
+        let mut parent_meta = taskmeta::get(&root, &parent.id);
+        parent_meta.parent_id = Some("t-other".to_string());
+        let err = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(None),
+            &known_agents(),
+        )
+        .unwrap_err();
+        assert!(err.contains("一层"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delegate_rejects_sixth_child() {
+        let root = root_for("sixth");
+        let parent = make_parent(&root);
+        let parent_meta = taskmeta::get(&root, &parent.id);
+        for i in 0..5 {
+            let child = Task {
+                id: String::new(),
+                title: format!("子任务 {i}"),
+                goal: "子任务任务说明。".to_string(),
+                ..Default::default()
+            };
+            let list = task::upsert_task(&root, &child).unwrap();
+            let cid = list.first().unwrap().id.clone();
+            taskmeta::update(&root, &cid, |m| m.parent_id = Some(parent.id.clone())).unwrap();
+        }
+        let err = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(None),
+            &known_agents(),
+        )
+        .unwrap_err();
+        assert!(err.contains("最多"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delegate_rejects_unknown_agent() {
+        let root = root_for("agent");
+        let parent = make_parent(&root);
+        let parent_meta = taskmeta::get(&root, &parent.id);
+        let mut input = delegate_input(None);
+        input.agent = Some("nope".to_string());
+        let err = delegate_create(&root, &parent, &parent_meta, &input, &known_agents()).unwrap_err();
+        assert!(err.contains("未知 Agent"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delegate_rejects_inquiry_parent() {
+        let root = root_for("inquiry");
+        let parent = make_parent(&root);
+        let mut parent_meta = taskmeta::get(&root, &parent.id);
+        parent_meta.category = "询问".to_string();
+        let err = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(None),
+            &known_agents(),
+        )
+        .unwrap_err();
+        assert!(err.contains("只读"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delegate_clause_id_existing_accepted_missing_rejected() {
+        let root = root_for("clause");
+        save_contract(&root);
+        let parent = make_parent(&root);
+        let parent_meta = taskmeta::get(&root, &parent.id);
+
+        let ok = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(Some("C1")),
+            &known_agents(),
+        )
+        .unwrap();
+        assert_eq!(ok.contract_clause, Some("C1".to_string()));
+
+        let err = delegate_create(
+            &root,
+            &parent,
+            &parent_meta,
+            &delegate_input(Some("C9")),
+            &known_agents(),
+        )
+        .unwrap_err();
+        assert!(err.contains("C9"));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

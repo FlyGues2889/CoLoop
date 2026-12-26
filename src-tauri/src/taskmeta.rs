@@ -108,6 +108,12 @@ pub struct TaskMeta {
     /// 最近一次回退到的回合号（0 = 未回退过）
     #[serde(default)]
     pub reverted_turn: u32,
+    /// 委派来源：父任务 id（由 Agent 通过 `delegate_task` 工具创建的子任务才有）
+    #[serde(default)]
+    pub parent_id: Option<String>,
+    /// 委派原因：Agent 说明为什么拆分、和父任务的关系
+    #[serde(default)]
+    pub delegate_reason: String,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -276,15 +282,25 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
         o.insert("replies".into(), json!(replies));
         o.insert("session_desynced".into(), json!(meta.session_desynced));
         o.insert("reverted_turn".into(), json!(meta.reverted_turn));
+        o.insert("parent_id".into(), json!(meta.parent_id));
+        o.insert("delegate_reason".into(), json!(meta.delegate_reason));
+        o.insert("delegated".into(), json!(meta.parent_id.is_some()));
     }
     v
 }
 
 pub fn enrich_task(root: &Path, task: &Task) -> Value {
-    let mut v = enrich_task_with(task, &get(root, &task.id));
+    let meta = get(root, &task.id);
+    let mut v = enrich_task_with(task, &meta);
     if let Some(o) = v.as_object_mut() {
         let turns = coloop_core::checkpoint::list(root, &task.id).turns.len();
         o.insert("checkpoint_turns".into(), json!(turns));
+        let parent_title = meta
+            .parent_id
+            .as_deref()
+            .and_then(|pid| task::get_task(root, pid))
+            .map(|p| display_title(&p));
+        o.insert("parent_title".into(), json!(parent_title));
     }
     v
 }
@@ -292,6 +308,7 @@ pub fn enrich_task(root: &Path, task: &Task) -> Value {
 pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
     let all = load_all(root);
     let counts = coloop_core::checkpoint::turn_counts(root);
+    let by_id: HashMap<&str, &Task> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
     tasks
         .iter()
         .map(|t| {
@@ -300,6 +317,12 @@ pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
             if let Some(o) = v.as_object_mut() {
                 let turns = counts.get(&t.id).copied().unwrap_or(0);
                 o.insert("checkpoint_turns".into(), json!(turns));
+                let parent_title = meta
+                    .parent_id
+                    .as_deref()
+                    .and_then(|pid| by_id.get(pid))
+                    .map(|p| display_title(p));
+                o.insert("parent_title".into(), json!(parent_title));
             }
             v
         })

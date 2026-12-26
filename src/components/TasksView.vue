@@ -22,7 +22,8 @@ import TaskReplyHistoryDialog from "./tasks/TaskReplyHistoryDialog.vue";
 import { TASK_PAGE } from "./tasks/taskContext.js";
 import { canMarkComplete, dispatchActionOf, isInquiryCategory, taskCategory, taskSectors } from "../lib/taskRules.js";
 import { fmtTime, kindLabel, kindCls } from "../eventFormat.js";
-import { showError } from "../composables/useSnackbar.js";
+import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { listen } from "@tauri-apps/api/event";
 import { useTaskActions } from "../composables/useTaskActions.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, writeTasks } from "../composables/useProjectScan.js";
@@ -489,10 +490,18 @@ watch(
   }
 );
 
+let unlistenDelegate = null;
+
 onMounted(() => {
   work.setOnSnap(applySnap);
   nextTick(() => { toolbarDdReady.value = true; });
   void work.loadAgents();
+  unlistenDelegate = listen("task-changed", ({ payload }) => {
+    if (payload?.reason !== "task_delegated") return;
+    const t = taskById(payload.taskId);
+    const title = t ? taskTitle(t) : `#${payload.taskId}`;
+    showSnackbar(`Agent 委派了新任务：${title}`);
+  });
 });
 
 /* KeepAlive 页面：失活时让出快照钩子，重新激活时注册并按需补载当前项目 */
@@ -510,6 +519,7 @@ onDeactivated(() => {
 
 onUnmounted(() => {
   work.setOnSnap(null);
+  unlistenDelegate?.();
 });
 
 function openActivity(t) {

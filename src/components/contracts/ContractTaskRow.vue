@@ -34,6 +34,10 @@ const {
       :icon="statusOf(task.status).icon"
     >{{ statusOf(task.status).label }}</StatusChip>
     <span class="mono tiny">{{ task.contract_clause || "—" }}</span>
+    <span v-if="task.parent_id" class="mono tiny delegated-from"
+      :title="`由 #${task.parent_id} 委派${task.delegate_reason ? '：' + task.delegate_reason : ''}`">
+      由 #{{ task.parent_id }} 委派
+    </span>
     <span class="ref-agent" :title="agentName(task.agent)">{{ agentName(task.agent) }}</span>
   </span>
   <span slot="trailing" class="ref-actions" @click.stop @keydown.stop>

@@ -496,6 +496,23 @@
   font-size: 14px;
 }
 
+.task-ui .tk-delegated {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  border-radius: 999px;
+  color: var(--md-sys-color-tertiary, #6750a4);
+  background: color-mix(in srgb, var(--md-sys-color-tertiary, #6750a4) 12%, transparent);
+}
+
+.task-ui .tk-delegated .material-symbols-rounded {
+  font-size: 14px;
+}
+
 /* ---------- 协作组局部样式（自包含，限定在 .contracts-wrap.task-ui 内，不再依赖任务页 scoped） ---------- */
 
 /* 协作组独立页面：沿用 tasks-page 的宽屏宽度；页头固定，列表与详情占满页头以下高度、各自滚动 */

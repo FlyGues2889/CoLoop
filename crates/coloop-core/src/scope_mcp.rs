@@ -5,7 +5,7 @@
 
 use crate::policy::path_in_scope;
 use agent_client_protocol::v1::schema::{EnvVariable, McpServer, McpServerStdio};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
 use std::net::TcpStream;
@@ -18,6 +18,18 @@ pub const MCP_FLAG: &str = "--coloop-mcp";
 pub const SERVER_NAME: &str = "coloop";
 /// 暴露给 AI 的工具名
 pub const TOOL_NAME: &str = "request_extra_scope";
+/// 委派子任务工具名
+pub const TOOL_NAME_DELEGATE: &str = "delegate_task";
+
+/// 委派入参长度上限
+pub const MAX_DELEGATE_TITLE: usize = 60;
+pub const MIN_DELEGATE_GOAL: usize = 10;
+pub const MAX_DELEGATE_GOAL: usize = 4000;
+pub const MAX_DELEGATE_ACCEPTANCE: usize = 8;
+pub const MAX_DELEGATE_ACCEPTANCE_ITEM: usize = 200;
+pub const MAX_DELEGATE_REASON: usize = 300;
+/// 每个父任务名下未归档子任务上限
+pub const MAX_DELEGATE_CHILDREN: usize = 5;
 
 pub const ENV_CONTROL_ADDR: &str = "COLOOP_CONTROL_ADDR";
 pub const ENV_CONTROL_TOKEN: &str = "COLOOP_CONTROL_TOKEN";
@@ -37,10 +49,25 @@ pub fn normalize_timeout_secs(raw: u64) -> u64 {
     raw.clamp(MIN_TIMEOUT_SECS, MAX_TIMEOUT_SECS)
 }
 
-/// MCP 服务子进程 → 桌面端控制通道的请求行
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// 委派子任务入参（已裁剪、校验通过）
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct DelegateInput {
+    pub title: String,
+    pub goal: String,
+    #[serde(default)]
+    pub acceptance: Vec<String>,
+    #[serde(default)]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default)]
+    pub clause_id: Option<String>,
+}
+
+/// 范围申请请求（旧格式，缺省 `op` 即 scope）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct ScopeControlRequest {
+pub struct ScopeRequest {
     pub token: String,
     pub project_root: String,
     pub task_id: String,
@@ -50,6 +77,77 @@ pub struct ScopeControlRequest {
     pub reason: String,
     #[serde(default)]
     pub timeout_secs: u64,
+}
+
+/// 委派子任务请求
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegateControlRequest {
+    pub token: String,
+    pub project_root: String,
+    pub task_id: String,
+    #[serde(default)]
+    pub delegate: DelegateInput,
+}
+
+/// MCP 子进程 → 桌面端控制通道的请求行；按 `op` 区分范围申请与委派。
+/// 旧版请求没有 `op` 字段，反序列化时按 scope 处理。
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ScopeControlRequest {
+    Scope(ScopeRequest),
+    Delegate(DelegateControlRequest),
+}
+
+impl<'de> Deserialize<'de> for ScopeControlRequest {
+    fn deserialize<D>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let v = Value::deserialize(d)?;
+        let op = v.get("op").and_then(|x| x.as_str()).unwrap_or("scope");
+        match op {
+            "delegate" => Ok(Self::Delegate(
+                serde_json::from_value(v).map_err(<D::Error as serde::de::Error>::custom)?,
+            )),
+            _ => Ok(Self::Scope(
+                serde_json::from_value(v).map_err(<D::Error as serde::de::Error>::custom)?,
+            )),
+        }
+    }
+}
+
+impl ScopeControlRequest {
+    pub fn token(&self) -> &str {
+        match self {
+            Self::Scope(r) => &r.token,
+            Self::Delegate(r) => &r.token,
+        }
+    }
+    pub fn project_root(&self) -> &str {
+        match self {
+            Self::Scope(r) => &r.project_root,
+            Self::Delegate(r) => &r.project_root,
+        }
+    }
+    pub fn task_id(&self) -> &str {
+        match self {
+            Self::Scope(r) => &r.task_id,
+            Self::Delegate(r) => &r.task_id,
+        }
+    }
+    pub fn scope(&self) -> Option<&ScopeRequest> {
+        match self {
+            Self::Scope(r) => Some(r),
+            Self::Delegate(_) => None,
+        }
+    }
+    pub fn delegate(&self) -> Option<&DelegateControlRequest> {
+        match self {
+            Self::Scope(_) => None,
+            Self::Delegate(r) => Some(r),
+        }
+    }
 }
 
 /// 桌面端 → MCP 服务子进程的应答行
@@ -333,20 +431,25 @@ fn handle_message_with(
         "tools/list" => Some(json!({
             "jsonrpc": "2.0",
             "id": id,
-            "result": { "tools": [tool_definition()] },
+            "result": { "tools": [tool_definition(), delegate_tool_definition()] },
         })),
         "tools/call" => {
             let name = msg
                 .pointer("/params/name")
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
-            if name != TOOL_NAME {
-                return Some(rpc_error(id, -32602, &format!("未知工具：{name}")));
-            }
             let args = msg.pointer("/params/arguments").cloned().unwrap_or(Value::Null);
             let outcome = match test_client {
-                Some((client, read_timeout)) => call_tool_with(&args, client, read_timeout),
-                None => call_tool(&args),
+                Some((client, read_timeout)) => match name {
+                    TOOL_NAME => call_scope_tool_with(&args, client, read_timeout),
+                    TOOL_NAME_DELEGATE => call_delegate_tool_with(&args, client, read_timeout),
+                    _ => return Some(rpc_error(id, -32602, &format!("未知工具：{name}"))),
+                },
+                None => match name {
+                    TOOL_NAME => call_scope_tool(&args),
+                    TOOL_NAME_DELEGATE => call_delegate_tool(&args),
+                    _ => return Some(rpc_error(id, -32602, &format!("未知工具：{name}"))),
+                },
             };
             Some(tool_call_response(id, outcome))
         }
@@ -408,6 +511,131 @@ pub fn tool_definition() -> Value {
     })
 }
 
+/// 委派子任务工具定义
+pub fn delegate_tool_definition() -> Value {
+    json!({
+        "name": TOOL_NAME_DELEGATE,
+        "description": "把一部分工作拆成一个新任务，交给另一个（或同一个）Agent 执行；新任务先进入草稿，等待用户在 CoLoop 中确认并派发，不会立即执行。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": {
+                    "type": "string",
+                    "description": format!("子任务标题，最多 {} 字", MAX_DELEGATE_TITLE)
+                },
+                "goal": {
+                    "type": "string",
+                    "description": format!("子任务任务书，{}–{} 字", MIN_DELEGATE_GOAL, MAX_DELEGATE_GOAL)
+                },
+                "acceptance": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": format!("验收标准，最多 {} 条，每条最多 {} 字", MAX_DELEGATE_ACCEPTANCE, MAX_DELEGATE_ACCEPTANCE_ITEM)
+                },
+                "agent": {
+                    "type": "string",
+                    "description": "可选：Agent id，默认沿用当前任务"
+                },
+                "reason": {
+                    "type": "string",
+                    "description": format!("可选：为什么拆分、和父任务的关系，最多 {} 字", MAX_DELEGATE_REASON)
+                },
+                "clause_id": {
+                    "type": "string",
+                    "description": "可选：协作组条款 id（父任务绑定契约时生效）"
+                }
+            },
+            "required": ["title", "goal"]
+        }
+    })
+}
+
+/// 解析并校验委派入参；裁剪空白、长度超限直接报错
+pub fn parse_delegate_args(args: &Value) -> Result<DelegateInput, String> {
+    let args = if let Some(s) = args.as_str() {
+        serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
+    } else {
+        args.clone()
+    };
+    let title = args
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if title.is_empty() {
+        return Err("缺少 title：请传入子任务标题".to_string());
+    }
+    if title.chars().count() > MAX_DELEGATE_TITLE {
+        return Err(format!(
+            "title 最多 {} 字（当前 {} 字）",
+            MAX_DELEGATE_TITLE,
+            title.chars().count()
+        ));
+    }
+    let goal = args
+        .get("goal")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if goal.chars().count() < MIN_DELEGATE_GOAL {
+        return Err(format!(
+            "goal 至少 {} 字（当前 {} 字）",
+            MIN_DELEGATE_GOAL,
+            goal.chars().count()
+        ));
+    }
+    if goal.chars().count() > MAX_DELEGATE_GOAL {
+        return Err(format!("goal 最多 {} 字", MAX_DELEGATE_GOAL));
+    }
+    let acceptance: Vec<String> = match args.get("acceptance") {
+        Some(Value::Array(a)) => a
+            .iter()
+            .filter_map(|x| x.as_str())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .take(MAX_DELEGATE_ACCEPTANCE)
+            .collect(),
+        _ => Vec::new(),
+    };
+    for item in &acceptance {
+        if item.chars().count() > MAX_DELEGATE_ACCEPTANCE_ITEM {
+            return Err(format!(
+                "验收标准每条最多 {} 字（当前 {} 字）",
+                MAX_DELEGATE_ACCEPTANCE_ITEM,
+                item.chars().count()
+            ));
+        }
+    }
+    let agent = args
+        .get("agent")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let reason = args
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(MAX_DELEGATE_REASON)
+        .collect();
+    let clause_id = args
+        .get("clause_id")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Ok(DelegateInput {
+        title,
+        goal,
+        acceptance,
+        agent,
+        reason,
+        clause_id,
+    })
+}
+
 fn parse_paths(args: &Value) -> Vec<String> {
     let val = args.get("paths").or_else(|| args.get("path"));
     match val {
@@ -455,20 +683,11 @@ impl ScopeControlClient {
         })
     }
 
-    fn request(
+    fn send(
         &self,
-        paths: &[String],
-        reason: &str,
+        req: &ScopeControlRequest,
         read_timeout_override: Option<Duration>,
     ) -> Result<ScopeControlReply, String> {
-        let req = ScopeControlRequest {
-            token: self.token.clone(),
-            project_root: self.project_root.clone(),
-            task_id: self.task_id.clone(),
-            paths: paths.to_vec(),
-            reason: reason.to_string(),
-            timeout_secs: self.timeout_secs,
-        };
         let line = serde_json::to_string(&req).map_err(|e| format!("序列化申请失败：{e}"))?;
         let mut stream = TcpStream::connect(&self.addr).map_err(|e| format!("连接 CoLoop 失败：{e}"))?;
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
@@ -489,6 +708,37 @@ impl ScopeControlClient {
             return Err("等待用户决定超时或失败：桌面端连接已断开，未收到应答".to_string());
         }
         serde_json::from_str(resp_line.trim()).map_err(|e| format!("解析 CoLoop 应答失败：{e}"))
+    }
+
+    fn request_scope(
+        &self,
+        paths: &[String],
+        reason: &str,
+        read_timeout_override: Option<Duration>,
+    ) -> Result<ScopeControlReply, String> {
+        let req = ScopeControlRequest::Scope(ScopeRequest {
+            token: self.token.clone(),
+            project_root: self.project_root.clone(),
+            task_id: self.task_id.clone(),
+            paths: paths.to_vec(),
+            reason: reason.to_string(),
+            timeout_secs: self.timeout_secs,
+        });
+        self.send(&req, read_timeout_override)
+    }
+
+    fn request_delegate(
+        &self,
+        input: &DelegateInput,
+        read_timeout_override: Option<Duration>,
+    ) -> Result<ScopeControlReply, String> {
+        let req = ScopeControlRequest::Delegate(DelegateControlRequest {
+            token: self.token.clone(),
+            project_root: self.project_root.clone(),
+            task_id: self.task_id.clone(),
+            delegate: input.clone(),
+        });
+        self.send(&req, read_timeout_override)
     }
 }
 
@@ -513,19 +763,34 @@ fn parse_tool_args(args: &Value) -> Result<(Vec<String>, String), String> {
     Ok((raw_paths, reason))
 }
 
-fn call_tool(args: &Value) -> Result<ScopeControlReply, String> {
+fn call_scope_tool(args: &Value) -> Result<ScopeControlReply, String> {
     let (paths, reason) = parse_tool_args(args)?;
     let client = ScopeControlClient::from_env()?;
-    client.request(&paths, &reason, None)
+    client.request_scope(&paths, &reason, None)
 }
 
-fn call_tool_with(
+fn call_scope_tool_with(
     args: &Value,
     client: &ScopeControlClient,
     read_timeout_override: Option<Duration>,
 ) -> Result<ScopeControlReply, String> {
     let (paths, reason) = parse_tool_args(args)?;
-    client.request(&paths, &reason, read_timeout_override)
+    client.request_scope(&paths, &reason, read_timeout_override)
+}
+
+fn call_delegate_tool(args: &Value) -> Result<ScopeControlReply, String> {
+    let input = parse_delegate_args(args)?;
+    let client = ScopeControlClient::from_env()?;
+    client.request_delegate(&input, None)
+}
+
+fn call_delegate_tool_with(
+    args: &Value,
+    client: &ScopeControlClient,
+    read_timeout_override: Option<Duration>,
+) -> Result<ScopeControlReply, String> {
+    let input = parse_delegate_args(args)?;
+    client.request_delegate(&input, read_timeout_override)
 }
 
 /// 判断一组范围是否已经覆盖某个路径（供桌面端判断是否重复申请）
@@ -715,8 +980,18 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], SERVER_NAME);
 
         let list = handle_message(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" })).unwrap();
-        assert_eq!(list["result"]["tools"][0]["name"], TOOL_NAME);
-        assert!(list["result"]["tools"][0]["inputSchema"]["properties"]["paths"].is_object());
+        let tools = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0]["name"], TOOL_NAME);
+        assert!(tools[0]["inputSchema"]["properties"]["paths"].is_object());
+        assert_eq!(tools[1]["name"], TOOL_NAME_DELEGATE);
+        let schema = tools[1]["inputSchema"]["properties"].as_object().unwrap();
+        assert!(schema["title"].is_object());
+        assert!(schema["goal"].is_object());
+        assert!(schema["acceptance"].is_object());
+        assert!(schema["agent"].is_object());
+        assert!(schema["reason"].is_object());
+        assert!(schema["clause_id"].is_object());
 
         assert!(handle_message(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })).is_none());
         let unknown = handle_message(&json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "nope" } })).unwrap();
@@ -749,11 +1024,12 @@ mod tests {
         assert_eq!(resp["result"]["isError"], false);
         assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("已批准"));
         let req = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(req.token, "tok-test");
-        assert_eq!(req.task_id, "t-scope");
-        assert_eq!(req.paths, vec!["docs".to_string()]);
-        assert_eq!(req.reason, "需要改文档");
-        assert_eq!(req.timeout_secs, 55);
+        let scope = req.scope().expect("应为范围申请");
+        assert_eq!(scope.token, "tok-test");
+        assert_eq!(scope.task_id, "t-scope");
+        assert_eq!(scope.paths, vec!["docs".to_string()]);
+        assert_eq!(scope.reason, "需要改文档");
+        assert_eq!(scope.timeout_secs, 55);
     }
 
     #[test]
@@ -795,7 +1071,7 @@ mod tests {
         assert_eq!(resp["result"]["isError"], true);
         assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("等待用户决定超时"));
         let req = rx.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert!(req.timeout_secs <= 55);
+        assert!(req.scope().unwrap().timeout_secs <= 55);
     }
 
     #[test]
@@ -909,5 +1185,138 @@ mod tests {
         assert!(note.contains("`src`"));
         assert!(note.contains(TOOL_NAME));
         assert!(note.contains(SERVER_NAME));
+    }
+
+    #[test]
+    fn parse_delegate_args_validates_and_trims() {
+        // 缺少标题
+        assert!(parse_delegate_args(&json!({ "goal": "这是一段至少十个字的任务说明" }))
+            .unwrap_err()
+            .contains("title"));
+        // 标题超长
+        let long_title: String = "标".repeat(MAX_DELEGATE_TITLE + 1);
+        assert!(parse_delegate_args(&json!({ "title": long_title, "goal": "这是一段至少十个字的任务说明" }))
+            .unwrap_err()
+            .contains("title"));
+        // 任务书过短 / 过长
+        assert!(parse_delegate_args(&json!({ "title": "子任务", "goal": "太短" }))
+            .unwrap_err()
+            .contains("goal"));
+        let long_goal: String = "目".repeat(MAX_DELEGATE_GOAL + 1);
+        assert!(parse_delegate_args(&json!({ "title": "子任务", "goal": long_goal }))
+            .unwrap_err()
+            .contains("goal"));
+        // 验收条目超长
+        let long_item: String = "条".repeat(MAX_DELEGATE_ACCEPTANCE_ITEM + 1);
+        assert!(parse_delegate_args(&json!({
+            "title": "子任务", "goal": "这是一段至少十个字的任务说明", "acceptance": [long_item]
+        }))
+        .unwrap_err()
+        .contains("验收标准"));
+
+        let input = parse_delegate_args(&json!({
+            "title": "  修一下登录页  ",
+            "goal": "  修复登录页的校验提示，确保错误信息可见。  ",
+            "acceptance": ["  ", "校验提示可见", "  密码错误提示", "a", "b", "c", "d", "e", "f", "g"],
+            "agent": "  ",
+            "reason": "拆分原因：登录校验独立成项。",
+            "clause_id": "  ",
+        }))
+        .unwrap();
+        assert_eq!(input.title, "修一下登录页");
+        assert_eq!(input.goal, "修复登录页的校验提示，确保错误信息可见。");
+        assert_eq!(input.acceptance.len(), MAX_DELEGATE_ACCEPTANCE);
+        assert_eq!(input.acceptance[0], "校验提示可见");
+        assert!(input.agent.is_none());
+        assert!(input.clause_id.is_none());
+        assert!(input.reason.starts_with("拆分原因"));
+
+        let with_agent = parse_delegate_args(&json!({
+            "title": "子任务", "goal": "这是一段至少十个字的任务说明", "agent": "opencode", "clause_id": "C2"
+        }))
+        .unwrap();
+        assert_eq!(with_agent.agent.as_deref(), Some("opencode"));
+        assert_eq!(with_agent.clause_id.as_deref(), Some("C2"));
+    }
+
+    #[test]
+    fn control_request_compat_old_format_and_delegate() {
+        // 旧格式：没有 op 字段，反序列化按 scope 处理
+        let old: ScopeControlRequest = serde_json::from_value(json!({
+            "token": "t", "projectRoot": "/root", "taskId": "t-1",
+            "paths": ["docs"], "reason": "改文档", "timeoutSecs": 30
+        }))
+        .unwrap();
+        let scope = old.scope().expect("旧格式应为 scope");
+        assert_eq!(scope.token, "t");
+        assert_eq!(scope.task_id, "t-1");
+        assert_eq!(scope.paths, vec!["docs".to_string()]);
+        assert!(old.delegate().is_none());
+
+        // 显式 op=scope 同样识别为 scope
+        let explicit: ScopeControlRequest = serde_json::from_value(json!({
+            "op": "scope", "token": "t", "projectRoot": "/root", "taskId": "t-2", "paths": []
+        }))
+        .unwrap();
+        assert!(explicit.scope().is_some());
+
+        // delegate 请求
+        let del: ScopeControlRequest = serde_json::from_value(json!({
+            "op": "delegate", "token": "t", "projectRoot": "/root", "taskId": "t-3",
+            "delegate": { "title": "子任务", "goal": "这是一段至少十个字的任务说明", "acceptance": ["验收一"] }
+        }))
+        .unwrap();
+        let d = del.delegate().expect("应为 delegate 请求");
+        assert_eq!(d.task_id, "t-3");
+        assert_eq!(d.delegate.title, "子任务");
+        assert_eq!(d.delegate.acceptance, vec!["验收一".to_string()]);
+        assert!(del.scope().is_none());
+
+        // 序列化往返：带 op 标签
+        let text = serde_json::to_string(&del).unwrap();
+        assert!(text.contains("\"op\":\"delegate\""));
+        let back: ScopeControlRequest = serde_json::from_str(&text).unwrap();
+        assert!(back.delegate().is_some());
+    }
+
+    #[test]
+    fn delegate_tool_call_roundtrip_and_text_passthrough() {
+        let (addr, rx) = mock_control(
+            Some(ScopeControlReply {
+                approved: true,
+                message: "已创建草稿子任务「修登录页」（t-abc123），等待用户批准并派发。".to_string(),
+                scopes: vec![],
+            }),
+            Duration::from_millis(1),
+        );
+        let client = test_client(addr, 30);
+        let resp = handle_message_with(
+            &json!({
+                "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+                "params": { "name": TOOL_NAME_DELEGATE, "arguments": {
+                    "title": "修登录页", "goal": "修复登录页校验提示，确保错误信息可见。", "reason": "登录校验独立"
+                } }
+            }),
+            Some((&client, Some(Duration::from_secs(2)))),
+        )
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("草稿子任务") && text.contains("等待用户批准并派发"));
+        let req = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let d = req.delegate().expect("应为 delegate 请求");
+        assert_eq!(d.delegate.title, "修登录页");
+        assert_eq!(d.delegate.reason, "登录校验独立");
+    }
+
+    #[test]
+    fn delegate_tool_rejects_invalid_args() {
+        let resp = handle_message(&json!({
+            "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+            "params": { "name": TOOL_NAME_DELEGATE, "arguments": { "title": "x" } }
+        }))
+        .unwrap();
+        assert_eq!(resp["result"]["isError"], true);
+        assert!(resp["result"]["content"][0]["text"].as_str().unwrap().contains("goal"));
     }
 }
