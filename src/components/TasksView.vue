@@ -492,9 +492,10 @@ onActivated(() => {
   if (proj.root && loadedRoot !== proj.root) loadProject(proj.root);
 });
 
+/* 失活时仍保留快照钩子：协作组页触发的扫描 / 同步继续走任务页的规范化与乐观保护，
+   避免共享 tasks 被默认分支写入未经 normalizeTask 的原始列表；卸载时才交还默认钩子 */
 onDeactivated(() => {
   viewActive = false;
-  work.setOnSnap(null);
 });
 
 onUnmounted(() => {
