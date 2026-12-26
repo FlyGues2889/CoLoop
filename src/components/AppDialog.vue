@@ -31,15 +31,42 @@ const actionsEl = ref(null);
 const headerH = ref(0);
 const actionsH = ref(0);
 let chromeObserver = null;
+/* 弹窗 shadowRoot 样式只注入一次：dialog 面板与 UA scrim 从标题栏下沿开始，
+   不再盖住自绘标题栏（标题栏仍可拖动 / 最小化 / 关闭） */
+let shadowStylesInjected = false;
+
+async function injectShadowStyles() {
+  const el = dlg.value;
+  if (!el || shadowStylesInjected) return;
+  const root = el.shadowRoot;
+  if (!root) return;
+  shadowStylesInjected = true;
+  try {
+    if (el.updateComplete) await el.updateComplete.catch(() => {});
+  } catch (_) {}
+  const style = document.createElement("style");
+  style.textContent = `
+    .base { top: var(--titlebar-h, 40px) !important; bottom: 0 !important; }
+    .base::backdrop, .base[open]::backdrop {
+      top: var(--titlebar-h, 40px) !important;
+      bottom: 0 !important;
+      left: 0 !important;
+      right: 0 !important;
+    }
+  `;
+  root.appendChild(style);
+}
+
 function measureChrome() {
   headerH.value = headerEl.value?.offsetHeight || 0;
   actionsH.value = actionsEl.value?.offsetHeight || 0;
 }
 
-/* 宽度和高度都不允许超过窗口：任何窗口尺寸下弹窗四周都留出至少 24px 边距 */
+/* 宽度和高度都不允许超过窗口：任何窗口尺寸下弹窗四周都留出至少 24px 边距；
+   高度扣除自绘标题栏，剩余区域内由 UA margin:auto 垂直居中 */
 const style = computed(() => {
   const vw = "calc(100vw - 48px)";
-  const vh = "calc(100vh - 48px)";
+  const vh = "calc(100vh - var(--titlebar-h, 40px) - 24px)";
   const s = {
     "--m3e-dialog-max-width": `min(${props.width || props.maxWidth}, ${vw})`,
     "--m3e-dialog-max-height": `min(${props.height || props.maxHeight}, ${vh})`,
@@ -62,6 +89,7 @@ const style = computed(() => {
 async function apply(open) {
   const el = dlg.value;
   if (!el) return;
+  await injectShadowStyles();
   try {
     if (open) await el.show();
     else await el.hide();
@@ -150,6 +178,7 @@ onMounted(() => {
   if (props.open) stackPush();
   document.addEventListener("keydown", onDocKeydown);
   nextTick(measureChrome);
+  nextTick(injectShadowStyles);
   if (typeof ResizeObserver !== "undefined") {
     chromeObserver = new ResizeObserver(measureChrome);
     if (headerEl.value) chromeObserver.observe(headerEl.value);

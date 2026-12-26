@@ -29,6 +29,7 @@ const RECONNECT_MAX_MS = 8_000;
 /* 连接状态：connecting / connected / disconnected / need_pairing / failed */
 let state = "idle";
 let lastError = "";
+let lastDetail = "";
 let role = "";
 let serviceInfo = null;
 
@@ -44,18 +45,34 @@ let everConnected = false;
 const pending = new Map(); // id -> { resolve, reject, timer }
 const subscriptions = new Map(); // event name -> Set<handler>
 
-function setState(next, error = "") {
+function setState(next, error = "", detail = "") {
   state = next;
   lastError = error || "";
+  lastDetail = detail || "";
 }
 
 export function getServiceState() {
   return {
     state,
     lastError,
+    lastDetail,
     role,
     serviceId: serviceInfo?.serviceId || "",
   };
+}
+
+/* 壳命令未注册 / 旧壳 / 正在重编译时，service_info 调用会报 unknown command 之类错误；
+   这类情况给出更可操作的中文提示，原始错误仍作为小字详情保留。 */
+function describeShellInfoError(raw) {
+  const missing = /not found|unknown command|not registered|未注册|找不到|no such/i.test(raw);
+  if (missing) {
+    return {
+      message:
+        "当前桌面壳尚未提供本地服务接口，可能仍在重新编译或为旧版本；请稍候点击重试，若持续出现请重启开发进程。",
+      detail: raw,
+    };
+  }
+  return { message: `无法获取本地服务信息：${raw}`, detail: raw };
 }
 
 function clearPending(error) {
@@ -227,7 +244,9 @@ export async function initService() {
       serviceInfo = await nativeInvoke("service_info");
       authToken = serviceInfo?.token || "";
     } catch (e) {
-      setState("failed", `无法获取本地服务信息：${e?.message || e}`);
+      const raw = String(e?.message || e);
+      const { message, detail } = describeShellInfoError(raw);
+      setState("failed", message, detail);
       return getServiceState();
     }
   } else {

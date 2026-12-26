@@ -49,8 +49,8 @@ Tauri 壳内：  WebView ── service_info（壳命令）── 取 { port, to
 
 1. `onMounted` 先 `initService()`，不先订阅事件或拉首屏数据。
 2. 服务连上（`connected`）→ 进入原有启动流程：订阅后台事件、加载项目列表、准备界面，`proj.ready` 后撤下启动遮罩并调 `app_ready` 显示主窗口。
-3. 浏览器且无设备令牌 → 整页展示配对页（`RemotePairGate.vue`）。
-4. 连接失败 → 整页「正在连接 CoLoop 本地服务」/「本地服务连接失败」+ 重试按钮；不会黑屏、不会空跑业务请求。
+3. 浏览器且无设备令牌 → 标题栏以下展示配对页（`RemotePairGate.vue`）。
+4. 连接失败 → 标题栏以下展示「正在连接 CoLoop 本地服务」/「本地服务连接失败」+ 重试按钮；`service_info` 未注册（旧壳 / 正在重编译）时给出可操作的中文提示，原始错误作为小字详情保留；不会黑屏、不会空跑业务请求。
 
 ## 4. 远程配对页（`RemotePairGate.vue`）
 
@@ -58,6 +58,16 @@ Tauri 壳内：  WebView ── service_info（壳命令）── 取 { port, to
 - 输入 6 位数字配对码 + 设备名（设备名记忆到 `localStorage.coloop.deviceName`），提交 `POST /v1/pair { code, deviceName }`。
 - 成功后令牌落 `localStorage`，重新初始化服务桥并进入主界面；错码/过期/超次由服务端拒绝，页面内联显示错误。
 - 配对接口仅在远程监听开启时可用；默认仅监听本机，远程接入开关与设备管理在设置页（后端落地后补）。
+
+## 4.1 全局遮罩与标题栏规范
+
+窗口为 `decorations:false` 自绘标题栏（高 `--titlebar-h, 40px`，整条可拖动，右上三个窗口按钮）。所有全屏遮罩层必须遵守：
+
+- 标题栏始终渲染、始终可交互（拖动 / 最小化 / 最大化 / 关闭），不得被遮罩覆盖或随遮罩一起卸载。
+- 遮罩只覆盖标题栏以下区域：使用全局工具类 `.below-titlebar`（`position:absolute; top: var(--titlebar-h,40px); right:0; bottom:0; left:0`），不要用 `inset:0` 铺满整个窗口。
+- 启动加载页沿用 `GlobalLoader.vue` 范式（`top: var(--titlebar-h,40px)`，与标题栏平级挂在 `.shell` 下）；连接中 / 失败 / 配对页 / 页面级 loading 遮罩同样限高。
+- 弹窗（`AppDialog`）的面板与 UA scrim 从标题栏下沿开始：在弹窗 `shadowRoot` 内注入样式，`.base` 与 `::backdrop` 的 `top` 设为 `var(--titlebar-h,40px)`、`bottom:0`；弹窗最大高度扣除标题栏与边距，避免小窗口下底部被裁。
+- 浏览器（非 Tauri）环境不渲染窗口控制按钮，也不调用窗口 API。
 
 ## 5. 批量 import 改写脚本
 

@@ -197,6 +197,17 @@ html[data-theme="dark"] m3e-theme {
   box-sizing: border-box;
 }
 
+/* 覆盖层工具类：只盖住标题栏以下的剩余区域，标题栏始终可见、可拖动与操作。
+   所有全屏遮罩（连接中 / 失败 / 配对页 / 启动加载 / 页面级 loading）都应使用此类，
+   不要用 inset: 0 铺满整个窗口。 */
+.below-titlebar {
+  position: absolute;
+  top: var(--titlebar-h, 40px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+}
+
 html,
 body,
 #app {

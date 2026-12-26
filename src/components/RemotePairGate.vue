@@ -95,8 +95,7 @@ async function submit() {
 
 <style scoped>
 .pair-gate {
-  position: absolute;
-  inset: 0;
+  /* 位置由 App 传入的全局类 .below-titlebar 限定在标题栏以下，不在此写 inset:0 */
   display: flex;
   align-items: center;
   justify-content: center;

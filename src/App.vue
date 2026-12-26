@@ -11,6 +11,7 @@ import {
 import { listen } from "./lib/events.js";
 import { invoke } from "./lib/tauri.js";
 import { initService, retryConnect } from "./lib/service.js";
+import { isTauri } from "./lib/platform.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import RemotePairGate from "./components/RemotePairGate.vue";
 import ProjectsView from "./components/ProjectsView.vue";
@@ -42,33 +43,42 @@ import {
 } from "./composables/useProjectScan.js";
 
 const tab = ref("map");
+/* 服务桥是否在 Tauri 壳内：浏览器环境不渲染窗口控制按钮，也不调用窗口 API */
+const inTauri = isTauri();
 /* 启动服务桥状态：connecting / pairing / failed / ready。
-   服务未连上时整页展示连接中 / 重试 / 配对界面，不进入业务视图，避免黑屏与空调用。 */
-const bootGate = reactive({ phase: "connecting", error: "" });
+   服务未连上时在标题栏以下展示连接中 / 重试 / 配对界面，标题栏始终保留可拖动与操作。 */
+const bootGate = reactive({ phase: "connecting", error: "", detail: "" });
 
 async function bootService() {
   const svc = await initService();
   if (svc.state === "need_pairing") {
     bootGate.phase = "pairing";
+    bootGate.error = "";
+    bootGate.detail = "";
     return;
   }
   if (svc.state === "failed") {
     bootGate.phase = "failed";
     bootGate.error = svc.lastError;
+    bootGate.detail = svc.lastDetail || "";
     return;
   }
   bootGate.phase = "ready";
+  bootGate.error = "";
+  bootGate.detail = "";
 }
 
 async function onRetryService() {
   bootGate.phase = "connecting";
   bootGate.error = "";
+  bootGate.detail = "";
   const svc = await retryConnect();
   if (svc.state === "need_pairing") {
     bootGate.phase = "pairing";
   } else if (svc.state === "failed") {
     bootGate.phase = "failed";
     bootGate.error = svc.lastError;
+    bootGate.detail = svc.lastDetail || "";
   } else {
     bootGate.phase = "ready";
   }
@@ -590,36 +600,13 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="shell" :class="{ 'is-booting': !proj.ready }">
-    <RemotePairGate v-if="bootGate.phase === 'pairing'" @paired="bootService" />
-
-    <div v-else-if="bootGate.phase !== 'ready'" class="gate-screen">
-      <m3e-loading-indicator
-        v-if="bootGate.phase === 'connecting'"
-        class="gate-indicator"
-        variant="contained"
-        aria-hidden="true"
-      ></m3e-loading-indicator>
-      <span v-else class="material-symbols-rounded gate-fail-icon" aria-hidden="true">cloud_off</span>
-      <p class="gate-title">{{ bootGate.phase === "connecting" ? "正在连接 CoLoop 本地服务" : "本地服务连接失败" }}</p>
-      <p v-if="bootGate.error" class="gate-error">{{ bootGate.error }}</p>
-      <m3e-button
-        v-if="bootGate.phase === 'failed'"
-        variant="filled"
-        class="gate-retry"
-        @click="onRetryService"
-      >
-        重试
-      </m3e-button>
-    </div>
-
-    <template v-else>
-    <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
+  <div class="shell" :class="{ 'is-booting': !proj.ready, 'gate-active': bootGate.phase !== 'ready' }">
+    <!-- 自制标题栏：始终渲染，去掉系统边框，只保留右上角三个窗口操作；浏览器环境不渲染按钮 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
         <span class="tb-name" data-tauri-drag-region>CoLoop</span>
       </div>
-      <div class="tb-actions">
+      <div class="tb-actions" v-if="inTauri">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">
           <span class="material-symbols-rounded" aria-hidden="true">remove</span>
         </button>
@@ -634,7 +621,31 @@ onUnmounted(() => {
       </div>
     </header>
 
-    <div class="app">
+    <RemotePairGate v-if="bootGate.phase === 'pairing'" class="below-titlebar" @paired="bootService" />
+
+    <div v-else-if="bootGate.phase !== 'ready'" class="gate-screen below-titlebar">
+      <m3e-loading-indicator
+        v-if="bootGate.phase === 'connecting'"
+        class="gate-indicator"
+        variant="contained"
+        aria-hidden="true"
+      ></m3e-loading-indicator>
+      <span v-else class="material-symbols-rounded gate-fail-icon" aria-hidden="true">cloud_off</span>
+      <p class="gate-title">{{ bootGate.phase === "connecting" ? "正在连接 CoLoop 本地服务" : "本地服务连接失败" }}</p>
+      <p v-if="bootGate.phase === 'connecting'" class="gate-hint">首次启动或服务正在重新编译时可能需要稍候，可点击下方重试。</p>
+      <p v-if="bootGate.error" class="gate-error">{{ bootGate.error }}</p>
+      <p v-if="bootGate.detail" class="gate-detail">{{ bootGate.detail }}</p>
+      <m3e-button
+        v-if="bootGate.phase !== 'pairing'"
+        :variant="bootGate.phase === 'failed' ? 'filled' : 'text'"
+        class="gate-retry"
+        @click="onRetryService"
+      >
+        重试
+      </m3e-button>
+    </div>
+
+    <div v-if="bootGate.phase === 'ready'" class="app">
       <!-- 展开式导航轨道（M3 Expressive 推荐替代 drawer）：顶部即项目选择器 -->
       <aside class="rail">
         <div class="rail-top">
@@ -706,7 +717,7 @@ onUnmounted(() => {
     </div>
 
     <!-- 全局加载器：挂在 .shell 下（与标题栏平级），只覆盖标题栏以下区域，启动期间仍可拖动和操作窗口 -->
-    <GlobalLoader :show="!proj.ready" :text="bootProgress.text" />
+    <GlobalLoader v-if="bootGate.phase === 'ready'" :show="!proj.ready" :text="bootProgress.text" />
 
     <PermissionDialog v-if="perm" :req="perm" @answer="answer" />
     <ScopeRequestDialog v-if="scopeReq" :key="scopeReq.id" :req="scopeReq" @answer="answerScope" />
@@ -741,7 +752,6 @@ onUnmounted(() => {
       :duration="snackState.current.duration"
       @close="dismissSnackbar"
     />
-    </template>
   </div>
 </template>
 
@@ -758,10 +768,14 @@ onUnmounted(() => {
   visibility: hidden;
 }
 
-/* 服务桥连接中 / 失败兜底整页：居中面板，不依赖业务视图 */
+/* 服务桥未就绪期间，标题栏以下的业务视图隐藏，标题栏仍保留可拖动与操作 */
+.shell.gate-active > .app {
+  visibility: hidden;
+}
+
+/* 服务桥连接中 / 失败兜底面板：位置由 .below-titlebar 限定在标题栏以下 */
 .gate-screen {
-  position: absolute;
-  inset: 0;
+  z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -789,12 +803,31 @@ onUnmounted(() => {
   text-align: center;
 }
 
+.gate-hint {
+  margin: 0;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+  text-align: center;
+}
+
 .gate-error {
   margin: 0;
   max-width: 420px;
   font-size: 13px;
   line-height: 18px;
   color: var(--error);
+  text-align: center;
+  word-break: break-all;
+}
+
+.gate-detail {
+  margin: 0;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
   text-align: center;
   word-break: break-all;
 }
