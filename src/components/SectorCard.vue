@@ -35,6 +35,9 @@ const style = computed(() => {
   return s;
 });
 
+const shownAgents = computed(() => props.agents.slice(0, 3));
+const moreAgents = computed(() => Math.max(0, props.agents.length - shownAgents.value.length));
+
 const pct = (l) => Math.max(3, Math.round((l.share || 0) * 100)) + "%";
 
 function colorFor(name) {
@@ -115,7 +118,7 @@ function sizeText(b) {
       <span class="sec-agents-info" :class="{ empty: !showAgents || !agents.length }">
         <template v-if="showAgents && agents.length">
           <AgentLogo
-            v-for="a in agents.slice(0, 4)"
+            v-for="a in shownAgents"
             :key="a.agent"
             :agent="a.agent"
             :size="18"
@@ -123,6 +126,7 @@ function sizeText(b) {
             :class="a.active ? 'active' : 'past'"
             :title="`${agentName(a.agent)} · ${a.active ? '执行中' : '经手过'}`"
           />
+          <span v-if="moreAgents" class="sec-agent-more" :title="`还有 ${moreAgents} 个 Agent`">+{{ moreAgents }}</span>
         </template>
         <span v-if="related" class="sec-related" :title="`关联 ${related} 个板块`">
           <span class="material-symbols-rounded" aria-hidden="true">hub</span>{{ related }}
@@ -440,6 +444,22 @@ function sizeText(b) {
 .sec-agents-info .sec-agent.active {
   opacity: 1;
   box-shadow: 0 0 0 2px var(--surface-container-low), 0 0 0 3.5px var(--tertiary);
+}
+
+.sec-agents-info .sec-agent-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  height: 18px;
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--surface-container-high);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 600;
 }
 
 .sec-related {

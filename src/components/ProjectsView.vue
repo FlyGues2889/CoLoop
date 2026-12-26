@@ -147,22 +147,29 @@ const sectorTasks = computed(() => {
   return m;
 });
 
+const AGENT_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
+
 const sectorAgents = computed(() => {
   const m = {};
+  const cutoff = nowMs.value - AGENT_RECENT_MS;
   for (const t of tasks.value) {
     if (!t.agent) continue;
     if (t.status === "draft" && !t.branch && !t.session_id) continue;
     const ids = sectorIdsByTask.value[t.id];
     if (!ids) continue;
     const active = t.status === "running";
+    const ts = (t.updated_at || t.created_at || 0) * 1000;
+    if (!active && (!ts || ts < cutoff)) continue;
+    const seenAt = ts || (active ? nowMs.value : 0);
     for (const sid of ids) {
       if (!m[sid]) m[sid] = [];
       let entry = m[sid].find((x) => x.agent === t.agent);
       if (!entry) {
-        entry = { agent: t.agent, active: false, tasks: 0, running: 0 };
+        entry = { agent: t.agent, active: false, tasks: 0, running: 0, lastAt: 0 };
         m[sid].push(entry);
       }
       entry.tasks += 1;
+      entry.lastAt = Math.max(entry.lastAt, seenAt);
       if (active) {
         entry.active = true;
         entry.running += 1;
@@ -170,7 +177,13 @@ const sectorAgents = computed(() => {
     }
   }
   for (const sid of Object.keys(m)) {
-    m[sid].sort((a, b) => Number(b.active) - Number(a.active) || b.running - a.running);
+    m[sid].sort(
+      (a, b) =>
+        b.lastAt - a.lastAt ||
+        Number(b.active) - Number(a.active) ||
+        b.running - a.running ||
+        b.tasks - a.tasks
+    );
   }
   return m;
 });
