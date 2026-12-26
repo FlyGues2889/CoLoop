@@ -46,3 +46,7 @@ target/
 .workbuddy/memory/2026-12-24.md
 .project-os/contract.md
 .project-os/contract-verify.json
+.project-os/checkpoints.json
+.project-os/journal.db
+.project-os/journal.db-wal
+.project-os/journal.db-shm
