@@ -24,7 +24,7 @@ import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import ElicitationDialog from "./components/ElicitationDialog.vue";
-import AppDialog from "./components/AppDialog.vue";
+import AppDialog, { hasOpenModalDialog } from "./components/AppDialog.vue";
 import AppSnackbar from "./components/AppSnackbar.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
@@ -172,6 +172,43 @@ async function closeWin() {
   } catch (e) {
     console.error(e);
   }
+}
+
+/* ---- 模态弹窗打开时标题栏仍可拖动 / 操作 ----
+   m3e-dialog 走 <dialog>.showModal()，打开期间对话框以外的文档内容全部 inert：
+   标题栏虽然可见（scrim 从标题栏下沿开始），但 DOM 事件到不了它的按钮与拖动区。
+   这里在 document 捕获阶段兜底：模态弹窗打开且按在标题栏区域内时，按坐标转成
+   拖动窗口 / 最小化 / 最大化 / 关闭。弹窗未打开时完全不介入。 */
+const titlebarEl = ref(null);
+const WIN_BTN_W = 46; // 与 .win-btn 宽度一致
+function onTitlebarPointerDownWhenModal(e) {
+  if (e.button !== 0 || !hasOpenModalDialog()) return;
+  const bar = titlebarEl.value;
+  if (!bar) return;
+  const rect = bar.getBoundingClientRect();
+  if (
+    e.clientY < rect.top ||
+    e.clientY >= rect.bottom ||
+    e.clientX < rect.left ||
+    e.clientX > rect.right
+  ) {
+    return;
+  }
+  const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+  /* 事件本来就落在标题栏或弹窗内（非 inert 情况）：交给正常路径，不重复处理 */
+  if (path.includes(bar) || path.some((n) => n && n.tagName === "DIALOG")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const fromRight = rect.right - e.clientX;
+  if (inTauri && fromRight <= WIN_BTN_W * 3) {
+    if (fromRight <= WIN_BTN_W) closeWin();
+    else if (fromRight <= WIN_BTN_W * 2) toggleMaxWin();
+    else minimizeWin();
+    return;
+  }
+  try {
+    appWindow?.startDragging?.();
+  } catch (_) { }
 }
 
 function go(id) {
@@ -484,6 +521,7 @@ function dismissElicit() {
 }
 
 onMounted(async () => {
+  document.addEventListener("pointerdown", onTitlebarPointerDownWhenModal, true);
   /* 先等本地服务桥连上（或进入配对 / 失败兜底态），再订阅事件与加载首屏数据 */
   await bootService();
   if (bootGate.phase !== "ready") return;
@@ -585,6 +623,7 @@ function scheduleWarmCaches() {
 }
 
 onUnmounted(() => {
+  document.removeEventListener("pointerdown", onTitlebarPointerDownWhenModal, true);
   if (warmTimer) clearTimeout(warmTimer);
   window.removeEventListener("coloop:reconnected", onServiceReconnected);
   if (unlisten) unlisten();
@@ -602,7 +641,7 @@ onUnmounted(() => {
 <template>
   <div class="shell" :class="{ 'is-booting': !proj.ready, 'gate-active': bootGate.phase !== 'ready' }">
     <!-- 自制标题栏：始终渲染，去掉系统边框，只保留右上角三个窗口操作；浏览器环境不渲染按钮 -->
-    <header class="titlebar" data-tauri-drag-region>
+    <header ref="titlebarEl" class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
         <span class="tb-name" data-tauri-drag-region>CoLoop</span>
       </div>

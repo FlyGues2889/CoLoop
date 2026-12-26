@@ -1,6 +1,11 @@
 <script>
 /* 所有弹窗共用的打开栈：回车只作用于最顶层的弹窗 */
 const openDialogStack = [];
+
+/* 是否有模态弹窗正在打开（App.vue 的标题栏穿透用：showModal 打开期间页面其余部分 inert） */
+export function hasOpenModalDialog() {
+  return openDialogStack.length > 0;
+}
 </script>
 
 <script setup>
