@@ -1,15 +1,18 @@
 <script setup>
-import { ref, computed, nextTick } from "vue";
+import { ref, computed, nextTick, provide } from "vue";
 import "@m3e/web/stepper";
 import { invoke } from "@tauri-apps/api/core";
 import AppDialog from "./AppDialog.vue";
 import EmptyState from "./EmptyState.vue";
-import MarkdownView from "./MarkdownView.vue";
 import PageFab from "./PageFab.vue";
-import StatusChip from "./StatusChip.vue";
-import ItemArrow from "./ItemArrow.vue";
 import TaskDispatchDialog from "./TaskDispatchDialog.vue";
 import TaskMergeDialogs from "./TaskMergeDialogs.vue";
+import ContractList from "./contracts/ContractList.vue";
+import ContractDetail from "./contracts/ContractDetail.vue";
+import ContractEditDialog from "./contracts/ContractEditDialog.vue";
+import ContractSplitDialog from "./contracts/ContractSplitDialog.vue";
+import ContractVerifyDialog from "./contracts/ContractVerifyDialog.vue";
+import { CONTRACT_CTX } from "./contracts/contractContext.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { useTaskActions } from "../composables/useTaskActions.js";
@@ -478,6 +481,71 @@ async function runVerify() {
     verifying.value = false;
   }
 }
+
+/* 子组件通过 CONTRACT_CTX inject 取同一份状态与操作，事件仍由本组件统一 emit / 刷新 */
+const ctx = {
+  root,
+  tasks,
+  agents,
+  info,
+  contracts,
+  selectedId,
+  selectContract,
+  editing,
+  editStep,
+  editSteps,
+  generating,
+  saving,
+  selectableAgents,
+  sectorOptions,
+  sel,
+  selTasks,
+  selVerify,
+  selDone,
+  selReview,
+  selPending,
+  dispatchFor,
+  dispatchTask,
+  mergeConflict,
+  selConflictTask,
+  gateWarn,
+  gateWarnTitle,
+  mergeDlg,
+  cancelGateWarn,
+  confirmGateWarn,
+  cancelMergeDirty,
+  confirmMergeDirty,
+  versionLabel,
+  statusTone,
+  statusText,
+  agentName,
+  taskTitle,
+  statusOf,
+  rowActionOf,
+  rowBusy,
+  onRowAction,
+  confirmDispatchFromDialog,
+  reproposeFromDialog,
+  goResolveConflict,
+  splitFor,
+  splitRows,
+  splitDdReady,
+  splitting,
+  openSplit,
+  submitSplit,
+  verifyResult,
+  verifying,
+  runVerify,
+  confirmDelete,
+  startNew,
+  startEdit,
+  generateContract,
+  saveDraft,
+  approveContract,
+  removeContract,
+  openTask: (id) => emit("open-task", id),
+};
+provide(CONTRACT_CTX, ctx);
 </script>
 
 <template>
@@ -491,498 +559,10 @@ async function runVerify() {
       <EmptyState v-if="!root" icon="folder_open" title="暂无项目" brand fill />
       <template v-else>
         <div class="split">
-          <div class="list">
-            <EmptyState
-              v-if="!contracts.length"
-              icon="handshake"
-              title="暂无协作契约"
-              sub="先让主 Agent 产出方案与契约，审批锁定后再拆分任务"
-            />
-            <m3e-selection-list
-              v-else
-              variant="segmented"
-              hide-selection-indicator
-              class="task-list"
-              aria-label="契约列表"
-              @change="selectContract($event.target.value)"
-            >
-              <m3e-list-option
-                v-for="c in contracts"
-                :key="c.id"
-                :value="c.id"
-                :selected="selectedId === c.id"
-                class="tk-item nav-item"
-              >
-                <span class="tk-item-top">
-                  <span class="ttl">{{ c.title }}</span>
-                  <StatusChip
-                    plain
-                    class="status-pill"
-                    :tone="statusTone(c)"
-                    :icon="c.status === 'locked' ? 'lock' : 'edit_note'"
-                  >{{ statusText(c) }}</StatusChip>
-                </span>
-                <span slot="supporting-text" class="tmeta">
-                  <span class="tk-meta-line">
-                    <span class="mono tiny">{{ versionLabel(c) }}</span>
-                    <span>· {{ (c.clauses || []).length }} 条条款</span>
-                  </span>
-                  <span class="tk-sub">
-                    <span class="tk-metrics">
-                      <span class="tk-metric">
-                        <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">checklist</span>
-                        {{ tasks.filter((t) => t.contract_id === c.id).length }} 个子任务
-                      </span>
-                    </span>
-                  </span>
-                </span>
-              </m3e-list-option>
-            </m3e-selection-list>
-          </div>
-
-          <div class="detail-col">
-            <m3e-card v-if="sel" :key="sel.id" class="detail">
-              <div class="detail-fixed">
-                <div class="detail-head">
-                  <div class="grow">
-                    <h3>{{ sel.title }}</h3>
-                    <div class="detail-sub">
-                      <span class="mono tiny">{{ sel.id }} · {{ versionLabel(sel) }}</span>
-                      <StatusChip plain :tone="statusTone(sel)">{{ statusText(sel) }}</StatusChip>
-                    </div>
-                  </div>
-                  <m3e-button
-                    v-if="sel.status !== 'locked'"
-                    variant="filled"
-                    size="small"
-                    @click="approveContract(sel)"
-                  >
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">lock</span>
-                    审批并锁定 v1
-                  </m3e-button>
-                  <m3e-button v-else variant="tonal" size="small" @click="approveContract(sel)">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">upgrade</span>
-                    升版 v{{ (sel.version || 1) + 1 }}
-                  </m3e-button>
-                </div>
-
-                <div class="row action-row">
-                  <m3e-button
-                    variant="tonal"
-                    :disabled="splitting || selPending > 0"
-                    :title="selPending > 0 ? '组内还有草稿或执行中的任务，先完成再验收' : '按契约条款核对各任务分支改动'"
-                    @click="runVerify"
-                  >
-                    <span
-                      class="material-symbols-rounded"
-                      slot="icon"
-                      :class="{ spin: verifying }"
-                      aria-hidden="true"
-                    >{{ verifying ? "progress_activity" : "fact_check" }}</span>
-                    {{ verifying ? "验收中…" : "联合验收" }}
-                  </m3e-button>
-                  <m3e-button variant="tonal" :disabled="splitting" @click="openSplit(sel)">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add_task</span>
-                    按契约拆分任务
-                  </m3e-button>
-                  <span class="grow"></span>
-                  <m3e-icon-button
-                    variant="standard"
-                    aria-label="编辑契约"
-                    title="编辑契约"
-                    @click="startEdit(sel)"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">edit</span>
-                  </m3e-icon-button>
-                  <m3e-icon-button
-                    variant="standard"
-                    aria-label="删除契约"
-                    title="删除契约"
-                    @click="confirmDelete = sel"
-                  >
-                    <span class="material-symbols-rounded" aria-hidden="true">delete</span>
-                  </m3e-icon-button>
-                </div>
-
-                <div
-                  v-if="selVerify && !selVerify.passed"
-                  class="detail-alert bad"
-                  role="status"
-                >
-                  <span class="material-symbols-rounded" aria-hidden="true">error</span>
-                  <div class="grow detail-alert-text">
-                    <b>联合验收未通过</b>
-                    <span class="tiny">
-                      {{ selVerify.clauses.filter((x) => !x.passed).map((x) => `${x.id} ${x.title}`).join("、") }}
-                      · 修复后重新验收，未通过前组内任务无法合并
-                    </span>
-                  </div>
-                </div>
-
-                <!-- 合并被冲突阻断：给出后端原因并指路到任务页处理 -->
-                <div v-if="selConflictTask && mergeConflict" class="detail-alert bad" role="status">
-                  <span class="material-symbols-rounded" aria-hidden="true">error</span>
-                  <div class="grow detail-alert-text">
-                    <b>合并被冲突阻断：{{ taskTitle(selConflictTask) }}</b>
-                    <span class="tiny">{{ mergeConflict.message }}</span>
-                    <span class="tiny">请到任务页打开该任务，在分支页让 Agent 解决冲突后再重新合并</span>
-                  </div>
-                  <m3e-button variant="tonal" size="small" @click="goResolveConflict">
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">open_in_new</span>
-                    去任务页处理
-                  </m3e-button>
-                </div>
-              </div>
-
-              <div class="detail-panel scroll-y">
-                <m3e-list v-if="sel.goal" variant="segmented">
-                  <m3e-list-item>
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">flag</span>
-                    目标
-                    <div slot="supporting-text" class="tab-block">
-                      <MarkdownView class="goal" :source="sel.goal" />
-                    </div>
-                  </m3e-list-item>
-                </m3e-list>
-
-                <m3e-list v-if="(sel.clauses || []).length" variant="segmented">
-                  <m3e-list-item>
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
-                    条款与职责归属
-                    <span slot="trailing" class="tiny">{{ sel.clauses.length }}</span>
-                    <div slot="supporting-text" class="tab-block clause-list">
-                      <div v-for="cl in sel.clauses" :key="cl.id" class="clause-item">
-                        <div class="clause-head">
-                          <span class="mono clause-id">{{ cl.id }}</span>
-                          <b>{{ cl.title }}</b>
-                          <span v-if="cl.owner" class="clause-owner">{{ cl.owner }}</span>
-                          <StatusChip
-                            v-if="selVerify"
-                            plain
-                            :tone="selVerify.clauses.find((v) => v.id === cl.id)?.passed ? 'ok' : 'bad'"
-                          >{{ selVerify.clauses.find((v) => v.id === cl.id)?.passed ? "通过" : "未通过" }}</StatusChip>
-                        </div>
-                        <p v-if="cl.assertion" class="quiet">断言：{{ cl.assertion }}</p>
-                        <p
-                          v-if="selVerify?.clauses.find((v) => v.id === cl.id)?.reason"
-                          class="tiny clause-reason"
-                        >依据：{{ selVerify.clauses.find((v) => v.id === cl.id)?.reason }}</p>
-                      </div>
-                    </div>
-                  </m3e-list-item>
-                </m3e-list>
-
-                <m3e-list v-if="sel.body" variant="segmented">
-                  <m3e-list-item>
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
-                    方案正文
-                    <div slot="supporting-text" class="tab-block">
-                      <MarkdownView class="goal" :source="sel.body" />
-                    </div>
-                  </m3e-list-item>
-                </m3e-list>
-
-                <m3e-list variant="segmented">
-                  <m3e-list-item>
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_kanban</span>
-                    组内任务
-                    <span slot="trailing" class="tiny">
-                      {{ selDone }}/{{ selTasks.length }} 已合并 · {{ selReview }} 待审查
-                    </span>
-                  </m3e-list-item>
-                  <m3e-list-action
-                    v-for="t in selTasks"
-                    :key="t.id"
-                    class="ref-item nav-item"
-                    @click="emit('open-task', t.id)"
-                  >
-                    <span class="ref-title">{{ taskTitle(t) }}</span>
-                    <span slot="supporting-text" class="ref-meta">
-                      <StatusChip
-                        plain
-                        :tone="statusOf(t.status).cls"
-                        :icon="statusOf(t.status).icon"
-                      >{{ statusOf(t.status).label }}</StatusChip>
-                      <span class="mono tiny">{{ t.contract_clause || "—" }}</span>
-                      <span class="ref-agent" :title="agentName(t.agent)">{{ agentName(t.agent) }}</span>
-                    </span>
-                    <span slot="trailing" class="ref-actions" @click.stop @keydown.stop>
-                      <m3e-button
-                        v-if="rowActionOf(t)"
-                        variant="tonal"
-                        size="extra-small"
-                        :disabled="rowBusy(t)"
-                        @click="onRowAction(t)"
-                      >
-                        <span
-                          class="material-symbols-rounded"
-                          slot="icon"
-                          aria-hidden="true"
-                          :class="{ spin: rowBusy(t) }"
-                        >{{ rowBusy(t) ? "progress_activity" : rowActionOf(t).icon }}</span>
-                        {{ rowBusy(t) ? rowActionOf(t).busy : rowActionOf(t).label }}
-                      </m3e-button>
-                      <ItemArrow />
-                    </span>
-                  </m3e-list-action>
-                  <m3e-list-item v-if="!selTasks.length">
-                    组内任务
-                    <span slot="supporting-text" class="quiet">暂无子任务，点击「按契约拆分任务」开始分派</span>
-                  </m3e-list-item>
-                </m3e-list>
-              </div>
-            </m3e-card>
-            <m3e-card v-else class="detail">
-              <EmptyState icon="handshake" title="选择一个契约查看详情" />
-            </m3e-card>
-          </div>
+          <ContractList />
+          <ContractDetail />
         </div>
       </template>
-
-      <!-- 新建 / 编辑契约弹窗 -->
-      <AppDialog
-        :open="!!editing"
-        dismissible
-        width="760px"
-        height="760px"
-        aria-label="协作契约"
-        @close="editing = null"
-      >
-        <template #header>
-          <h2 class="dlg-title">{{ editing?._mode === "edit" ? "编辑契约" : "新建契约" }}</h2>
-          <m3e-stepper class="task-stepper">
-            <m3e-step
-              v-for="(s, i) in editSteps"
-              :key="s.id"
-              :selected="editStep === i"
-              :completed="i < editStep"
-            >
-              <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
-              {{ s.label }}
-            </m3e-step>
-          </m3e-stepper>
-        </template>
-
-        <div v-if="editing" class="task-form">
-          <m3e-list v-if="editStep === 0" variant="segmented" class="form-list" aria-label="方案与契约">
-            <m3e-list-item class="form-item">
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">title</span>
-              <h3 class="fl-title">契约名称</h3>
-              <div slot="supporting-text" class="fl-body">
-                <input
-                  class="form-input"
-                  type="text"
-                  aria-label="契约名称"
-                  placeholder="例如：图片水印协作流程"
-                  :value="editing.title"
-                  @input="editing.title = $event.target.value"
-                />
-              </div>
-            </m3e-list-item>
-            <m3e-list-item class="form-item">
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
-              <h3 class="fl-title">需求说明</h3>
-              <div slot="supporting-text" class="fl-body">
-                <textarea
-                  class="form-ta"
-                  aria-label="需求说明"
-                  placeholder="要协作完成的目标、背景与约束"
-                  :value="editing.goal"
-                  @input="editing.goal = $event.target.value"
-                ></textarea>
-                <div class="accept-ai-tools">
-                  <span class="fl-hint">先让主 Agent 定接口与职责，再由人工审批</span>
-                  <m3e-button
-                    variant="outlined"
-                    size="small"
-                    :disabled="generating"
-                    @click="generateContract"
-                  >
-                    <span
-                      class="material-symbols-rounded"
-                      slot="icon"
-                      :class="{ spin: generating }"
-                      aria-hidden="true"
-                    >{{ generating ? "progress_activity" : "auto_awesome" }}</span>
-                    {{ generating ? "生成中…" : "AI 生成方案" }}
-                  </m3e-button>
-                </div>
-              </div>
-            </m3e-list-item>
-            <m3e-list-item class="form-item">
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
-              <h3 class="fl-title">方案正文（Markdown）</h3>
-              <div slot="supporting-text" class="fl-body">
-                <textarea
-                  class="form-ta contract-body-ta"
-                  aria-label="方案正文"
-                  placeholder="接口定义、职责归属、幂等约束"
-                  :value="editing.body"
-                  @input="editing.body = $event.target.value"
-                ></textarea>
-              </div>
-            </m3e-list-item>
-            <m3e-list-item class="form-item">
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
-              <h3 class="fl-title">可检条款</h3>
-              <div slot="supporting-text" class="fl-body">
-                <p class="fl-hint">每行一条：条款标题 | 职责归属 | 可检断言</p>
-                <textarea
-                  class="form-ta contract-body-ta"
-                  aria-label="可检条款"
-                  placeholder="后端只加一次水印 | 后端 | 后端仅一处加水印，前端不做水印处理"
-                  :value="editing.clausesText"
-                  @input="editing.clausesText = $event.target.value"
-                ></textarea>
-              </div>
-            </m3e-list-item>
-            <p v-if="editing.error" class="disp-block accept-err" role="alert">
-              <span class="material-symbols-rounded" aria-hidden="true">error</span>
-              {{ editing.error }}
-            </p>
-          </m3e-list>
-
-          <m3e-list v-else variant="segmented" class="form-list" aria-label="拆分任务">
-            <m3e-list-item>
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">info</span>
-              <h3 class="fl-title">下一步</h3>
-              <div slot="supporting-text" class="fl-body">
-                <p class="quiet">先保存并审批锁定契约，再在契约详情页按条款拆分任务。</p>
-              </div>
-            </m3e-list-item>
-          </m3e-list>
-        </div>
-
-        <template #actions>
-          <span class="grow"></span>
-          <m3e-icon-button v-if="editStep > 0" variant="tonal" @click="editStep = 0">
-            <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
-          </m3e-icon-button>
-          <m3e-button variant="outlined" @click="editing = null">取消</m3e-button>
-          <m3e-button
-            v-if="editStep === 0"
-            variant="filled"
-            :disabled="saving"
-            @click="saveDraft"
-          >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
-            {{ saving ? "保存中…" : "保存草稿" }}
-          </m3e-button>
-          <m3e-button v-else variant="filled" @click="editStep = 0">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
-            返回契约
-          </m3e-button>
-        </template>
-      </AppDialog>
-
-      <!-- 按契约拆分任务弹窗 -->
-      <AppDialog
-        :open="!!splitFor"
-        dismissible
-        width="760px"
-        height="680px"
-        aria-label="按契约拆分任务"
-        @close="splitFor = null"
-      >
-        <template #header>
-          <h2 class="dlg-title">按契约拆分任务</h2>
-          <div class="dlg-sub">
-            {{ splitFor ? `《${splitFor.title}》v${splitFor.version} · 每条条款对应一个独立任务` : "" }}
-          </div>
-        </template>
-        <div v-if="splitFor" class="task-form">
-          <m3e-list variant="segmented" class="form-list">
-            <m3e-list-item v-for="(r, i) in splitRows" :key="i" class="form-item split-row">
-              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">task</span>
-              <h3 class="fl-title">{{ r.clause }} {{ r.title }}<span v-if="r.owner"> · {{ r.owner }}</span></h3>
-              <div slot="supporting-text" class="fl-body">
-                <input
-                  class="form-input"
-                  type="text"
-                  aria-label="子任务标题"
-                  placeholder="子任务标题"
-                  :value="r.taskTitle"
-                  @input="splitRows[i].taskTitle = $event.target.value"
-                />
-                <div class="split-selects">
-                  <m3e-dropdown
-                    label="执行 Agent"
-                    hide-label
-                    hide-subscript="always"
-                    :value="r.agent"
-                    @change="splitRows[i].agent = $event.target.value"
-                  >
-                    <template v-if="splitDdReady">
-                      <m3e-option v-for="a in selectableAgents" :key="a.id" :value="a.id">
-                        {{ a.display }}
-                      </m3e-option>
-                    </template>
-                  </m3e-dropdown>
-                  <m3e-dropdown
-                    label="板块"
-                    hide-label
-                    hide-subscript="always"
-                    :value="r.sector"
-                    @change="splitRows[i].sector = $event.target.value"
-                  >
-                    <template v-if="splitDdReady">
-                      <m3e-option value="">不限</m3e-option>
-                      <m3e-option v-for="s in sectorOptions" :key="s.id" :value="s.id">
-                        {{ s.name }}
-                      </m3e-option>
-                    </template>
-                  </m3e-dropdown>
-                </div>
-              </div>
-            </m3e-list-item>
-          </m3e-list>
-        </div>
-        <template #actions>
-          <span class="grow"></span>
-          <m3e-button variant="outlined" @click="splitFor = null">取消</m3e-button>
-          <m3e-button variant="filled" :disabled="splitting" @click="submitSplit">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add_task</span>
-            {{ splitting ? "创建中…" : "创建子任务" }}
-          </m3e-button>
-        </template>
-      </AppDialog>
-
-      <!-- 联合验收结果弹窗 -->
-      <AppDialog
-        :open="!!verifyResult"
-        dismissible
-        max-width="600px"
-        aria-label="联合验收结果"
-        @close="verifyResult = null"
-      >
-        <template #header>
-          <h2 class="dlg-title">契约联合验收</h2>
-          <div class="dlg-sub">{{ verifyResult?.note }}</div>
-        </template>
-        <div v-if="verifyResult" class="task-form">
-          <m3e-list variant="segmented" class="form-list">
-            <m3e-list-item v-for="cl in verifyResult.clauses" :key="cl.id" class="form-item">
-              <span
-                slot="leading"
-                class="material-symbols-rounded"
-                aria-hidden="true"
-              >{{ cl.passed ? "check_circle" : "error" }}</span>
-              <h3 class="fl-title">{{ cl.id }} {{ cl.title }}</h3>
-              <div slot="supporting-text" class="fl-body">
-                <p class="quiet">断言：{{ cl.assertion }}</p>
-                <p class="tiny clause-reason">{{ cl.reason || "（无依据）" }}</p>
-              </div>
-              <StatusChip slot="trailing" plain :tone="cl.passed ? 'ok' : 'bad'">
-                {{ cl.passed ? "通过" : "未通过" }}
-              </StatusChip>
-            </m3e-list-item>
-          </m3e-list>
-        </div>
-        <template #actions>
-          <span class="grow"></span>
-          <m3e-button variant="filled" @click="verifyResult = null">关闭</m3e-button>
-        </template>
-      </AppDialog>
 
       <!-- 删除确认 -->
       <AppDialog :open="!!confirmDelete" alert dismissible max-width="440px" @close="confirmDelete = null">
@@ -1021,191 +601,3 @@ async function runVerify() {
       />
   </div>
 </template>
-
-<style scoped>
-/* ---------- 内嵌视图：占满任务页页头以下的剩余高度，列表与详情各自滚动 ---------- */
-.contracts-wrap {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.contracts-wrap > .split {
-  flex: 1 1 0;
-  min-height: 0;
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  overflow: hidden;
-}
-
-.contracts-wrap .list {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-  padding-bottom: 1rem;
-  margin-bottom: 1rem;
-}
-
-.contracts-wrap .detail-col {
-  min-width: 0;
-  min-height: 0;
-  height: 100%;
-  max-height: 100%;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.contracts-wrap .detail {
-  flex: 1 1 0;
-  min-height: 0;
-  height: auto;
-  max-height: 100%;
-  margin-bottom: 1rem;
-}
-
-/* 详情区直接作为滚动面板（无 tabs）：占满卡片剩余高度并内部滚动 */
-.contracts-wrap .detail-panel {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-@container stage (max-width: 680px) {
-  .contracts-wrap {
-    flex: none;
-    min-height: auto;
-    overflow: visible;
-  }
-
-  .contracts-wrap > .split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    overflow: visible;
-  }
-
-  .contracts-wrap .list,
-  .contracts-wrap .detail-col {
-    height: auto;
-    max-height: none;
-    overflow: visible;
-    padding-bottom: 0;
-  }
-
-  .contracts-wrap .detail {
-    flex: none;
-    height: auto;
-  }
-
-  .contracts-wrap .detail-panel {
-    overflow: visible;
-  }
-}
-
-/* 组内任务行标题撑满行宽：共享 .task-ui .ttl 只提供省略号与对齐的基础排版 */
-.contracts-wrap .ttl {
-  flex: 1 1 auto;
-}
-
-.status-pill {
-  justify-content: center;
-  min-width: 24px;
-  padding: 0;
-  flex: none;
-}
-
-/* ---------- 契约条款 ---------- */
-.clause-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.clause-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: var(--surface-container-low);
-}
-
-.clause-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.clause-id {
-  font-size: 12px;
-  line-height: 16px;
-  padding: 2px 6px;
-  border-radius: var(--r-sm);
-  background: var(--secondary-container);
-  color: var(--on-secondary-container);
-}
-
-.clause-owner {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.clause-reason {
-  margin: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  user-select: text;
-}
-
-/* ---------- 组内任务行：排版走共享 .task-ui 样式，这里只补指针与行内操作 ---------- */
-.ref-item {
-  cursor: pointer;
-}
-
-.ref-actions {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-/* ---------- 弹窗表单：共享 .task-ui 样式已覆盖字阶与控件，这里只留局部差异 ---------- */
-.dlg-sub {
-  margin-top: 2px;
-}
-
-.fl-hint {
-  margin: 0;
-}
-
-.contract-body-ta {
-  min-height: 168px;
-}
-
-.split-row .fl-title {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-}
-
-.split-selects {
-  display: flex;
-  gap: 10px;
-  margin-top: 2px;
-}
-
-.split-selects m3e-dropdown {
-  flex: 1;
-  min-width: 0;
-}
-</style>

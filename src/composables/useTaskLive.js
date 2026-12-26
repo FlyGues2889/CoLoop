@@ -1,0 +1,278 @@
+import { ref, computed, watch, onMounted, onUnmounted } from "vue";
+import { listen } from "@tauri-apps/api/event";
+import { markdownToPlain } from "../lib/markdown.js";
+import { summarize, textOf, toolCallId, parsePayload } from "../eventFormat.js";
+
+/* 派发过程中的实时状态：监听 task-event / task-changed，按任务 id 累积实时回复、思考与过程事件 */
+export function useTaskLive({ tasks, sel, selectedId, elicit, perm, resultOf, markDispatchEnded }) {
+  const lives = ref({});
+  const now = ref(Date.now());
+  let unlisten = null;
+  let unlistenChanged = null;
+  let timer = null;
+
+  /* 实时预览的累积文本必须有上限：整段 diff / 超长回复无限拼接会让 Markdown 区块持续膨胀，
+     既拖慢流式重渲染，也容易在详情面板里撑爆布局 */
+  const LIVE_THOUGHT_MAX = 1600;
+  const LIVE_REPLY_MAX = 12000;
+function tailCapped(prev, add, max) {
+  const s = (prev || "") + (add || "");
+  if (s.length <= max) return s;
+  const cut = s.slice(-max);
+  const nl = cut.indexOf("\n");
+  return nl >= 0 ? cut.slice(nl + 1) : cut;
+}
+
+function resetLive(taskId) {
+  lives.value = {
+    ...lives.value,
+    [taskId]: { taskId, startedAt: Date.now(), events: [], reply: "", replySegs: [], thought: "", interjects: [], last: "", asking: null },
+  };
+}
+
+function pushLive(ev) {
+  if (!ev || !ev.taskId) return;
+  let l = lives.value[ev.taskId];
+  if (!l) {
+    /* 页面重新挂载 / 切页回来：任务仍在执行时重新接上实时面板 */
+    const running = tasks.value.some((t) => t.id === ev.taskId && t.status === "running");
+    if (!running) return;
+    l = { taskId: ev.taskId, startedAt: Date.now(), events: [], reply: "", replySegs: [], thought: "", interjects: [], last: "", asking: null };
+  }
+  if (ev.kind === "elicitation_request") {
+    const d = parsePayload(ev.payload) || {};
+    if (d.phase === "pending") {
+      const item = { kind: "elicitation_request", text: summarize(ev.kind, ev.payload), ts: ev.ts, elicitId: d.id || "" };
+      lives.value = {
+        ...lives.value,
+        [ev.taskId]: {
+          ...l,
+          events: [...(l.events || []), item].slice(-40),
+          asking: d.message || "（无说明）",
+          last: "elicitation_request",
+        },
+      };
+    } else {
+      const list = (l.events || []).map((x) =>
+        x.kind === "elicitation_request" && x.elicitId && x.elicitId === d.id
+          ? { ...x, text: summarize(ev.kind, ev.payload), ts: ev.ts }
+          : x
+      );
+      lives.value = {
+        ...lives.value,
+        [ev.taskId]: { ...l, events: list, asking: null },
+      };
+    }
+    return;
+  }
+  if (ev.kind === "elicitation_complete") return;
+  if (ev.kind === "user_interject") {
+    const item = { text: textOf(ev.payload), ts: ev.ts };
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: { ...l, interjects: [...(l.interjects || []), item] },
+    };
+    return;
+  }
+  if (ev.kind === "agent_message") {
+    /* 同一轮回复（连续的 agent_message 分片）合并到一段；中间插入了工具调用 / 思考等事件
+       则视为新一轮回答，另起一段，展示时用 divider 分割 */
+    const segs = [...(l.replySegs || [])];
+    const text = textOf(ev.payload);
+    if (l.last === "agent_message" && segs.length) {
+      segs[segs.length - 1] = tailCapped(segs[segs.length - 1], text, LIVE_REPLY_MAX);
+    } else {
+      segs.push(tailCapped("", text, LIVE_REPLY_MAX));
+    }
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: {
+        ...l,
+        replySegs: segs,
+        reply: segs.join(""),
+        last: "agent_message",
+      },
+    };
+    return;
+  }
+  if (ev.kind === "agent_thought") {
+    lives.value = {
+      ...lives.value,
+      [ev.taskId]: {
+        ...l,
+        thought: tailCapped(l.thought, textOf(ev.payload), LIVE_THOUGHT_MAX),
+        last: "agent_thought",
+      },
+    };
+    return;
+  }
+  const item = {
+    kind: ev.kind,
+    text: summarize(ev.kind, ev.payload),
+    ts: ev.ts,
+    id: toolCallId(ev.payload),
+  };
+  /* 工具阶段短文案用工具类型（read / edit / execute…），没有类型时退回截短的工具标题 */
+  if (ev.kind === "tool_call" || ev.kind === "tool_call_update") {
+    const d = parsePayload(ev.payload) || {};
+    const kind = String(d.kind || "").trim();
+    const title = String(d.title || "").trim();
+    const tool = kind || (title ? (title.length > 14 ? `${title.slice(0, 14)}…` : title) : "");
+    if (tool) item.tool = tool;
+  }
+  const list = [...l.events];
+  const merge =
+    (ev.kind === "tool_call" || ev.kind === "tool_call_update") && item.id
+      ? list.findIndex((x) => x.id === item.id)
+      : ev.kind === "usage"
+        ? list.findIndex((x) => x.kind === "usage")
+        : -1;
+  if (merge >= 0) list[merge] = { ...list[merge], ...item };
+  else list.push(item);
+  lives.value = { ...lives.value, [ev.taskId]: { ...l, events: list.slice(-40), last: ev.kind } };
+}
+
+function liveToolName(l) {
+  const list = l?.events || [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const e = list[i];
+    if (e.kind !== "tool_call" && e.kind !== "tool_call_update") continue;
+    if (e.tool) return e.tool;
+  }
+  return "";
+}
+
+function liveStatusText(taskId, l) {
+  if (l?.asking) return "等待回答";
+  if (elicit?.value && elicit.value.taskId && elicit.value.taskId === taskId) {
+    return "等待回答";
+  }
+  if (perm?.value && perm.value.taskId && perm.value.taskId === taskId) {
+    return "等待权限确认";
+  }
+  if (!l) return "等待响应";
+  switch (l.last) {
+    case "tool_call":
+    case "tool_call_update": {
+      const name = liveToolName(l);
+      return name ? `工具 · ${name}` : "工具 · 调用";
+    }
+    case "agent_message":
+      return "正在回复";
+    case "agent_thought":
+      return "思考中";
+    case "permission_request":
+      return "权限已裁决";
+    case "usage":
+      return "运行中";
+    default:
+      return "等待响应";
+  }
+}
+
+function liveElapsedOf(l) {
+  if (!l?.startedAt) return "00:00";
+  const s = Math.max(0, Math.floor((now.value - l.startedAt) / 1000));
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/* 实时面板折叠状态：切任务时重置为默认收起 */
+const liveReplyOpen = ref(false);
+const liveEventsOpen = ref(false);
+const liveThoughtOpen = ref(false);
+const LIVE_EVENTS_PREVIEW = 5;
+const LIVE_EVENTS_LIMIT = 40;
+
+const selLive = computed(() => (sel.value ? lives.value[sel.value.id] || null : null));
+const selLiveActive = computed(() => !!sel.value && sel.value.status === "running");
+const selLiveStatus = computed(() => (sel.value ? liveStatusText(sel.value.id, selLive.value) : ""));
+const selLiveElapsed = computed(() => liveElapsedOf(selLive.value));
+const selLiveReplySegsDesc = computed(() => [...(selLive.value?.replySegs || [])].reverse());
+const selLiveEarlierReplies = computed(() => selLiveReplySegsDesc.value.slice(1));
+/* 过程事件：工具 / 权限 / 提问等事件与插话按时间倒序合成一条时间线，最多保留 40 条 */
+const selLiveTimeline = computed(() => {
+  const l = selLive.value;
+  if (!l) return [];
+  const rows = [];
+  for (const e of l.events || []) {
+    rows.push({ key: `ev-${e.id || ""}-${e.ts}-${rows.length}`, ts: e.ts, kind: e.kind, text: e.text || "" });
+  }
+  for (const x of l.interjects || []) {
+    rows.push({
+      key: `ij-${x.ts}-${rows.length}`,
+      ts: x.ts,
+      kind: "user_interject",
+      text: markdownToPlain(x.text || "").replace(/\s+/g, " ").trim(),
+    });
+  }
+  rows.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+  return rows.slice(0, LIVE_EVENTS_LIMIT);
+});
+const selLiveTimelineTotal = computed(() => selLiveTimeline.value.length);
+const selLiveTimelineShown = computed(() =>
+  liveEventsOpen.value ? selLiveTimeline.value : selLiveTimeline.value.slice(0, LIVE_EVENTS_PREVIEW)
+);
+/* 思考过程：默认只显示最近约 2 行纯文本预览，展开后显示完整 Markdown */
+const selThoughtPlain = computed(() => markdownToPlain(selLive.value?.thought || ""));
+const selThoughtExpandable = computed(() => {
+  const raw = String(selLive.value?.thought || "");
+  const lines = raw.split(/\r?\n/).filter((s) => s.trim());
+  return lines.length > 2 || selThoughtPlain.value.length > 64;
+});
+const selThoughtPreview = computed(() => {
+  const raw = String(selLive.value?.thought || "");
+  const lines = raw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  return markdownToPlain(lines.slice(-2).join("\n")) || selThoughtPlain.value;
+});
+const selResult = computed(() => (sel.value ? resultOf(sel.value.id) : null));
+
+  watch(selectedId, () => {
+    liveReplyOpen.value = false;
+    liveEventsOpen.value = false;
+    liveThoughtOpen.value = false;
+  });
+
+  onMounted(async () => {
+    timer = setInterval(() => (now.value = Date.now()), 1000);
+    unlisten = await listen("task-event", (e) => pushLive(e.payload));
+    /* 后端推送「执行结束」：解除对本地乐观执行中状态的保护，下一次同步会把最终状态落下来 */
+    unlistenChanged = await listen("task-changed", (e) => {
+      const p = e?.payload || {};
+      if (p.taskId && String(p.reason || "") === "task_finished") markDispatchEnded(p.taskId);
+    });
+  });
+
+  onUnmounted(() => {
+    if (unlisten) unlisten();
+    if (unlistenChanged) unlistenChanged();
+    if (timer) clearInterval(timer);
+  });
+
+  return {
+    lives,
+    now,
+    resetLive,
+    pushLive,
+    liveToolName,
+    liveStatusText,
+    liveElapsedOf,
+    liveReplyOpen,
+    liveEventsOpen,
+    liveThoughtOpen,
+    LIVE_EVENTS_PREVIEW,
+    LIVE_EVENTS_LIMIT,
+    selLive,
+    selLiveActive,
+    selLiveStatus,
+    selLiveElapsed,
+    selLiveReplySegsDesc,
+    selLiveEarlierReplies,
+    selLiveTimeline,
+    selLiveTimelineTotal,
+    selLiveTimelineShown,
+    selThoughtPlain,
+    selThoughtExpandable,
+    selThoughtPreview,
+    selResult,
+  };
+}

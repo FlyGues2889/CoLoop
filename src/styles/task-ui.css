@@ -454,3 +454,265 @@
     animation: none;
   }
 }
+
+/* ---------- 任务详情 / 列表 / 弹窗共用局部类（来自原 TasksView scoped，统一限制在 .task-ui 下） ---------- */
+.task-ui .answer.big {
+  max-height: none;
+}
+
+/* 状态徽标：无底色、图标+文字，按内容自适应宽度；仅图标时仍由 min-width 保持 24px 占位对齐 */
+.task-ui .status-pill {
+  justify-content: center;
+  min-width: 24px;
+  padding: 0;
+}
+
+.task-ui .answer {
+  margin: 0;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  word-break: break-word;
+  max-height: 260px;
+  overflow-y: auto;
+  user-select: text;
+}
+
+.task-ui .goal-item .form-ta {
+  min-height: 132px;
+}
+
+.task-ui .agent-radios {
+  display: flex;
+  flex-wrap: nowrap;
+  flex-direction: column;
+  gap: 6px;
+  --m3e-radio-container-size: 28px;
+  --m3e-radio-icon-size: 18px;
+}
+
+.task-ui .agent-radio {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 10px 0 1px;
+  border-radius: var(--r-full);
+  color: var(--on-surface);
+  font-size: 13px;
+  line-height: 18px;
+  cursor: pointer;
+  user-select: none;
+  transition: background var(--dur-effects) var(--ease-effects), color var(--dur-effects) var(--ease-effects);
+}
+
+.task-ui .agent-radio-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-ui .tk-cat {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  line-height: 1;
+  border-radius: 999px;
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.task-ui .tk-cat .material-symbols-rounded {
+  font-size: 14px;
+}
+
+/* ---------- 协作组局部样式（自包含，限定在 .contracts-wrap.task-ui 内，不再依赖任务页 scoped） ---------- */
+
+/* ---------- 内嵌视图：占满任务页页头以下的剩余高度，列表与详情各自滚动 ---------- */
+.contracts-wrap.task-ui {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.contracts-wrap.task-ui > .split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.contracts-wrap.task-ui .list {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+}
+
+.contracts-wrap.task-ui .detail-col {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.contracts-wrap.task-ui .detail {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  margin-bottom: 1rem;
+}
+
+/* 详情区直接作为滚动面板（无 tabs）：占满卡片剩余高度并内部滚动 */
+.contracts-wrap.task-ui .detail-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@container stage (max-width: 680px) {
+  .contracts-wrap.task-ui {
+    flex: none;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .contracts-wrap.task-ui > .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .contracts-wrap.task-ui .list,
+  .contracts-wrap.task-ui .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .contracts-wrap.task-ui .detail {
+    flex: none;
+    height: auto;
+  }
+
+  .contracts-wrap.task-ui .detail-panel {
+    overflow: visible;
+  }
+}
+
+/* 组内任务行标题撑满行宽：共享 .task-ui .ttl 只提供省略号与对齐的基础排版 */
+.contracts-wrap.task-ui .ttl {
+  flex: 1 1 auto;
+}
+
+.contracts-wrap.task-ui .status-pill {
+  justify-content: center;
+  min-width: 24px;
+  padding: 0;
+  flex: none;
+}
+
+/* ---------- 契约条款 ---------- */
+.contracts-wrap.task-ui .clause-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contracts-wrap.task-ui .clause-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-low);
+}
+
+.contracts-wrap.task-ui .clause-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.contracts-wrap.task-ui .clause-id {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.contracts-wrap.task-ui .clause-owner {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.contracts-wrap.task-ui .clause-reason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  user-select: text;
+}
+
+/* ---------- 组内任务行：排版走共享 .task-ui 样式，这里只补指针与行内操作 ---------- */
+.contracts-wrap.task-ui .ref-item {
+  cursor: pointer;
+}
+
+.contracts-wrap.task-ui .ref-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ---------- 弹窗表单：共享 .task-ui 样式已覆盖字阶与控件，这里只留局部差异 ---------- */
+.contracts-wrap.task-ui .dlg-sub {
+  margin-top: 2px;
+}
+
+.contracts-wrap.task-ui .fl-hint {
+  margin: 0;
+}
+
+.contracts-wrap.task-ui .contract-body-ta {
+  min-height: 168px;
+}
+
+.contracts-wrap.task-ui .split-row .fl-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.contracts-wrap.task-ui .split-selects {
+  display: flex;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.contracts-wrap.task-ui .split-selects m3e-dropdown {
+  flex: 1;
+  min-width: 0;
+}

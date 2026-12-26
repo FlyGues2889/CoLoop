@@ -1,0 +1,166 @@
+<script setup>
+import { inject } from "vue";
+import EmptyState from "../EmptyState.vue";
+import StatusChip from "../StatusChip.vue";
+import { TASK_PAGE } from "./taskContext.js";
+
+const ctx = inject(TASK_PAGE);
+const {
+  CATEGORY_ICONS,
+  agentName,
+  ago,
+  contractOf,
+  filter,
+  fullTime,
+  goalSummary,
+  pickTask,
+  search,
+  selectedId,
+  showGoalLine,
+  statusOf,
+  taskAcceptanceDone,
+  taskCategory,
+  taskListHiddenTitle,
+  taskTitle,
+  tasks,
+  visible,
+} = ctx;
+</script>
+
+<template>
+<!-- 列表 -->
+<div class="list">
+  <EmptyState v-if="!visible.length"
+    :icon="search.trim() ? 'search_off' : tasks.length ? 'filter_alt_off' : 'checklist'"
+    :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '暂无归档任务' : tasks.length ? '没有该状态的任务' : '暂无任务'" />
+  <m3e-selection-list v-else variant="segmented" hide-selection-indicator class="task-list"
+    aria-label="任务列表" @change="pickTask($event.target.value)">
+    <m3e-list-option v-for="t in visible" :key="t.id" :value="t.id" :selected="selectedId === t.id"
+      class="tk-item nav-item">
+      <span class="tk-item-top">
+        <span class="ttl">
+          <span v-if="taskCategory(t)" class="tk-cat" role="img" :title="`分类：${taskCategory(t)}`"
+            :aria-label="`分类：${taskCategory(t)}`">
+            <span class="material-symbols-rounded" aria-hidden="true">{{ CATEGORY_ICONS[taskCategory(t)]
+              ||
+              "label"
+            }}</span>
+          </span>
+          <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
+        </span>
+        <span class="trail">
+          <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
+            aria-label="已归档">archive</span>
+          <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls"
+            :icon="statusOf(t.status).icon" :title="statusOf(t.status).label"
+            :aria-label="statusOf(t.status).label">{{
+              statusOf(t.status).label }}</StatusChip>
+        </span>
+      </span>
+      <span slot="supporting-text" class="tmeta tk-meta" :title="taskListHiddenTitle(t)">
+        <span v-if="showGoalLine(t)" class="tk-goal">{{ goalSummary(t.goal, 64) }}</span>
+        <span class="tk-meta-line">
+          <span>#{{ t.id }} · {{ agentName(t.agent) }}</span>
+          <span v-if="contractOf(t.contract_id)" class="tk-contract-badge"
+            :title="`契约《${contractOf(t.contract_id).title}》v${contractOf(t.contract_id).version}${t.contract_clause ? ' · 条款 ' + t.contract_clause : ''}`">
+            <span class="material-symbols-rounded" aria-hidden="true">handshake</span>
+            {{ contractOf(t.contract_id).title }} · v{{ contractOf(t.contract_id).version }}
+          </span>
+        </span>
+        <span class="tk-sub">
+          <span class="tk-metrics">
+            <span v-if="t.acceptance.length" class="tk-metric">
+              <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">fact_check</span>
+              {{ taskAcceptanceDone(t) }}/{{ t.acceptance.length }}
+            </span>
+            <span v-if="t.changed_files?.length" class="tk-metric">
+              <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">description</span>
+              {{ t.changed_files.length }}
+            </span>
+          </span>
+          <span class="tk-time" :title="fullTime(t.updated_at)">{{ ago(t.updated_at) }}</span>
+        </span>
+      </span>
+    </m3e-list-option>
+  </m3e-selection-list>
+</div>
+</template>
+
+<style scoped>
+.ttl {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.tmeta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  font-size: 12px;
+  line-height: 16px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  margin-left: auto;
+}
+
+.tk-ttl-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-archived {
+  font-size: 16px;
+  color: var(--on-surface-variant);
+}
+
+.tk-goal {
+  display: block;
+  max-width: 100%;
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tk-contract-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.tk-contract-badge .material-symbols-rounded {
+  font-size: 13px;
+}
+
+.tk-time {
+  flex: none;
+  margin-left: auto;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 16px;
+}
+</style>

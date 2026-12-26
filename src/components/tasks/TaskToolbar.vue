@@ -1,0 +1,204 @@
+<script setup>
+import { inject } from "vue";
+import { TASK_PAGE } from "./taskContext.js";
+
+const ctx = inject(TASK_PAGE);
+const {
+  MORE_FILTERS,
+  PRIMARY_FILTERS,
+  SORT_OPTIONS,
+  archiveBusy,
+  archiveFinished,
+  archivedTasks,
+  confirmPurge,
+  contractFilter,
+  contractOf,
+  countOf,
+  ensureSelectedVisible,
+  filter,
+  filterIcon,
+  filterLabel,
+  finishedCount,
+  moreFilterLabel,
+  moreFilterValue,
+  onMoreFilterChange,
+  search,
+  sectorFilter,
+  sectorName,
+  setFilter,
+  setSearch,
+  setSort,
+  sortBy,
+  toolbarDdReady,
+} = ctx;
+</script>
+
+<template>
+<div class="task-tools">
+  <div class="list-tools">
+    <m3e-search-bar class="tk-search" clearable clear-label="清空搜索" @input="setSearch($event.target.value)"
+      @clear="setSearch('')">
+      <span slot="leading" class="material-symbols-rounded tk-search-ic" aria-hidden="true">search</span>
+      <input slot="input" aria-label="搜索任务" placeholder="搜索任务" autocomplete="off" autocorrect="off"
+        autocapitalize="off" spellcheck="false" :value="search" @input="setSearch($event.target.value)" />
+    </m3e-search-bar>
+    <m3e-button v-if="finishedCount" variant="tonal" size="small" :disabled="archiveBusy"
+      :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`" @click="archiveFinished">
+      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
+      归档已结束 · {{ finishedCount }}
+    </m3e-button>
+    <m3e-button v-if="filter === 'archived' && archivedTasks.length" variant="outlined" size="small"
+      :disabled="archiveBusy" @click="confirmPurge = true">
+      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
+      清空已归档
+    </m3e-button>
+  </div>
+
+  <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
+    <m3e-button-group class="filter-group" variant="connected" size="extra-small" aria-label="按状态筛选任务"
+      @change="setFilter($event.target.dataset.filter || filter)">
+      <m3e-button v-for="f in PRIMARY_FILTERS" :key="f" :variant="filter === f ? 'tonal' : 'text'"
+        size="extra-small" toggle :data-filter="f" :selected="filter === f"
+        :aria-label="`${filterLabel(f)} · ${countOf(f)}`" :title="`${filterLabel(f)} · ${countOf(f)}`">
+        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
+        {{ filterLabel(f) }}
+        <span class="fcnt">{{ countOf(f) }}</span>
+      </m3e-button>
+    </m3e-button-group>
+    <m3e-dropdown class="status-more-select" label="更多状态" hide-label hide-subscript="always"
+      :value="moreFilterValue" @change="onMoreFilterChange">
+      <template v-if="toolbarDdReady">
+        <m3e-option value="__more__">{{ moreFilterLabel }}</m3e-option>
+        <m3e-option v-for="f in MORE_FILTERS" :key="f" :value="f">{{ filterLabel(f) }} · {{ countOf(f)
+        }}</m3e-option>
+      </template>
+    </m3e-dropdown>
+    <m3e-input-chip v-if="sectorFilter" class="sector-filter-chip" variant="tonal" removable
+      remove-label="清除板块筛选" @remove="sectorFilter = ''; ensureSelectedVisible()">
+      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
+      板块：{{ sectorName(sectorFilter) }}
+    </m3e-input-chip>
+    <m3e-input-chip v-if="contractFilter" class="sector-filter-chip" variant="tonal" removable
+      remove-label="清除协作组筛选" @remove="contractFilter = ''; ensureSelectedVisible()">
+      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">handshake</span>
+      契约：{{ contractOf(contractFilter)?.title || contractFilter }}
+    </m3e-input-chip>
+    <span class="grow"></span>
+    <m3e-dropdown class="sort-select" label="排序" hide-label hide-subscript="always" :value="sortBy"
+      @change="setSort($event.target.value || sortBy)">
+      <template v-if="toolbarDdReady">
+        <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
+      </template>
+    </m3e-dropdown>
+  </div>
+</div>
+</template>
+
+<style scoped>
+/* 列表工具区：搜索行 + 状态两行 + 排序一行 */
+.task-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tk-search {
+  flex: 1;
+  min-width: 0;
+  --m3e-search-bar-container-color: var(--surface-container-high);
+  --m3e-search-bar-container-height: 42px;
+}
+
+.tk-search-ic {
+  font-size: 22px;
+  color: var(--on-surface-variant);
+}
+
+.list-tools>m3e-button {
+  flex: none;
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-row m3e-button-group {
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.filter-row m3e-button {
+  --m3e-button-height: 32px;
+  --m3e-button-padding-inline-start: 6px;
+  --m3e-button-padding-inline-end: 6px;
+  --m3e-button-hero-icon-size: 18px;
+}
+
+.filter-row .fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.filter-row m3e-button .material-symbols-rounded {
+  font-size: 18px;
+}
+
+/* 状态 / 排序：5 个排序图标改成文字下拉，状态多余项收进「状态」下拉 */
+.status-more-select,
+.sort-select {
+  flex: none;
+  width: 132px;
+  --m3e-form-field-width: 132px;
+  --m3e-form-field-icon-size: 18px;
+  --m3e-form-field-font-size: 12px;
+  --m3e-form-field-line-height: 16px;
+  --m3e-form-field-label-font-size: 12px;
+  --m3e-form-field-label-line-height: 16px;
+  --m3e-form-field-subscript-font-size: 12px;
+  --m3e-form-field-subscript-line-height: 16px;
+  --md-sys-density-scale: -4;
+}
+
+.status-more-select {
+  width: 112px;
+  --m3e-form-field-width: 112px;
+}
+
+.filter-row .status-more-select m3e-option,
+.filter-row .sort-select m3e-option {
+  font-size: 13px;
+}
+
+.sector-filter-chip {
+  --md-sys-density-scale: -2;
+  max-width: 240px;
+}
+</style>
