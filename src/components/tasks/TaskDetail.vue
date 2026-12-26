@@ -1,5 +1,5 @@
 <script setup>
-import { inject } from "vue";
+import { computed, inject } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
@@ -104,6 +104,28 @@ const {
   useRedispatchFallback,
   work,
 } = ctx;
+
+/* 验收审查状态：按验收标准逐条打勾 / AI 核验结果汇总成徽标 */
+const acceptanceStatus = computed(() => {
+  const t = sel.value;
+  const items = t?.acceptance || [];
+  const total = items.length;
+  const done = items.filter((a) => a.done).length;
+  if (total && done === total) {
+    return { tone: "ok", icon: "check_circle", label: "验收通过", detail: `${done}/${total} 条通过` };
+  }
+  const reviewed = items.some((a) => !!a.note) || /AI 已逐条验证验收标准/.test(t?.note || "");
+  if (done > 0 || reviewed) {
+    return { tone: "bad", icon: "error", label: "验收未通过", detail: `${done}/${total} 条通过` };
+  }
+  if (/AI 验收验证未完成/.test(t?.note || "")) {
+    return { tone: "warn", icon: "pending_actions", label: "验收未完成", detail: `${done}/${total} 条通过` };
+  }
+  if (["review", "merged", "completed", "failed", "terminated"].includes(t?.status)) {
+    return { tone: "bad", icon: "error", label: "验收未通过", detail: `${done}/${total} 条通过` };
+  }
+  return { tone: "neutral", icon: "pending_actions", label: "待验收", detail: `${done}/${total} 条通过` };
+});
 </script>
 
 <template>
@@ -428,10 +450,16 @@ const {
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
             验收标准
-            <span slot="trailing" class="tiny">
-              {{sel.acceptance.filter((a) => a.done).length}}/{{ sel.acceptance.length }}
-            </span>
-            <div slot="supporting-text" class="tab-block acc-block">
+            <StatusChip
+              slot="trailing"
+              plain
+              :tone="acceptanceStatus.tone"
+              :icon="acceptanceStatus.icon"
+              :title="acceptanceStatus.detail"
+            >{{ acceptanceStatus.label }}</StatusChip>
+          </m3e-list-item>
+          <m3e-list-item>
+            <div class="tab-block acc-block">
               <div v-for="(a, i) in sel.acceptance" :key="i" class="acc-line" :class="{ done: a.done }"
                 :title="a.note ? `AI 验证：${a.note}` : ''"
                 @click="!taskBusy(sel.id) && toggleAcceptance(sel, i)">
@@ -940,7 +968,7 @@ const {
   gap: 6px;
 }
 
-/* 验收标准：所有验证项集中在一个 list-item 里，逐行勾选 */
+/* 验收标准：标题单独一个 list-item，验证项集中放在下一个 item 里逐行勾选 */
 .acc-block {
   gap: 2px;
 }
