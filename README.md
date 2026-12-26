@@ -8,6 +8,7 @@
 
 - **地图**：把仓库扫描为「板块」，展示经手 AI、语言构成与板块状态。
 - **任务**：分类与标题分开填写（标题留空时取任务说明首行），填写任务书与验收标准，选择 Agent、模型和板块（可多选，不选 = 不限；也可由 Agent 提议板块，经人工审批后开工）。派发后自动建任务分支与 worktree，状态流转为 `draft → awaiting_approval → running → review → merged / completed / terminated / failed`（系统未识别完成时可在任务或分支详情手动「标记完成」），并在「活动」中记录事件流。列表展示分类、目标摘要、改动文件数与耗时，支持关键词搜索、按更新时间 / 创建时间 / 耗时 / 改动文件数 / 分类排序、按状态筛选；执行中的任务可取消，失败、已终止或待审查的任务可在原会话上继续执行；已结束的任务可一键归档，归档后可批量清理。任务可填写引用的前置任务（`refs`），只有前置任务全部已合并或已完成才允许派发与合并，本任务完成时级联把引用的旧任务一并标记完成。任务执行结束或手动提交后，自动把最新主分支并入任务分支、刷新冲突预检并重跑已配置的测试门禁。任务详情按提示词、验收标准、引用 / 关联任务、Agent 信息、涉及板块、工作状态等分区展示，其中工作状态直接列出任务分支与 worktree，并可跳转到分支页查看。
+- **回合检查点与运行记录**：每轮执行结束自动快照任务 worktree 到隐藏 git ref（不新增任务分支提交）。任务详情的「回合」页签按回序列出文件改动与增删行数，可展开单回合 diff，也可把文件回退到某回合结束时的状态（任务分支 HEAD 不动；Agent 会话没法回退，回退后标记「会话已失配」，下次继续会话自动开新会话并带交接说明）；同一页签展示运行记录里的「回合结束 → 收尾完成」两个里程碑、收尾 outbox 状态与最近事件，崩溃回收时据此区分收尾未完成与执行中断。详见 [docs/turn-checkpoints-and-journal.md](docs/turn-checkpoints-and-journal.md)。
 - **Git 工作台**：分支页除了按任务分支、其他分支、历史记录分类查看，还提供提交图与提交详情、分支 / 标签引用、工作区状态与文件差异；支持暂存 / 取消暂存 / 丢弃改动、提交、Stash、新建 / 切换 / 重命名 / 删除分支、创建与删除标签、拉取 / 推送远端以及 cherry-pick、revert、reset。合并前先生成合并计划（分支改动、主工作区脏文件、重叠与冲突），重叠时可选提交 / 暂存 / 放弃；有冲突时可在隔离 worktree 中手动解决，或让原任务 Agent 解决，主工作区保持干净。
 - **合并门禁**：分支详情可配置检查命令与测试命令，在任务工作区一键运行并查看输出。配置后，合并前必须运行通过，否则拒绝合并；未配置验证命令时，点击合并会先弹警告确认，确认后仍可合并（合并结果备注会记录已跳过）。合并或提交后自动重跑门禁刷新结果。
 - **Agent**：按「受管 Agent / 自定义 ACP / 通用 ACP 目录」分组展示各 CLI 的路径来源、版本、登录/环境状态、最近自检与模型；支持「刷新状态」「指定 CLI」（可用文件选择器指定可执行文件与启动参数）与「重置 CLI」（先退出登录：OpenCode 逐个 `auth logout` 已保存凭据、豆包 `auth logout`、DSH 删除 `DEEPSEEK_API_KEY` 用户环境变量；WorkBuddy 与通用 ACP 的登录由 CLI 自身管理不代为退出；随后清除应用侧自检记录、模型缓存、临时探测工作区与自定义路径，不动项目文件）。通用 ACP 目录内置 Claude Agent、Codex、Gemini CLI、GitHub Copilot CLI、Cursor、Qwen Code、Kimi Code、GLM Agent、MiniMax Code、Cline、Kilo、Kiro CLI、Auggie CLI、Amp、Goose、Junie、Qoder CLI 共 17 项，仅在本机已安装时自动发现，也可通过「添加 ACP」登记任意自定义 ACP CLI（支持从目录一键填入启动参数、编辑与删除）；CoLoop 不代为下载或安装。诊断区会把失败翻译为原因与下一步建议（如豆包桌面端冲突、未登录、超时、路径失效），并使用 tertiary 色系提示框。首次使用且没有可控 Agent 时自动打开三步配置向导（检测 CLI → 登录/环境 → 安全自检），也可随时从 Agent 页或设置页打开。自检结果有效期为 7 天，过期后显示「已过期」，需要重新自检才能派发任务。
@@ -70,11 +71,11 @@ Agent 的可执行文件与参数可用 `COLOOP_<ID>_BIN`、`COLOOP_<ID>_ARGS` �
 
 - 应用数据：`%LOCALAPPDATA%\CoLoop\`（`audit.db`、`checks/`、`worktrees/`、`managed/`、`models/`、`_probe/`、`_check/`）
 - 项目内（随 Git 版本化的项目配置）：`.project-os/policy.json`（权限策略）、`.project-os/sectors.json`（自定义板块）、`.project-os/integrations.json`（可选，MCP / Skill 联动配置）、`.project-os/contracts.json`（协作契约）
-- 项目内（运行态文件，只留本地，已加入 `.gitignore`，不随任务自动提交）：`.project-os/tasks.json`、`.project-os/memory.json`、`.project-os/knowledge.json`、`.project-os/knowledge.md`、`.project-os/contract.md`、`.project-os/contract-verify.json`、`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果、合并预检与冲突状态）、`.project-os/gates.json`（测试门禁命令）、`.project-os/unattended.json`（无人值守放行的任务）、`.project-os/map-snapshots.json`（地图扫描快照）、`.project-os/skills/`、`.project-os/exports/`、`.project-os/audit/`
+- 项目内（运行态文件，只留本地，已加入 `.gitignore`，不随任务自动提交）：`.project-os/tasks.json`、`.project-os/memory.json`、`.project-os/knowledge.json`、`.project-os/knowledge.md`、`.project-os/contract.md`、`.project-os/contract-verify.json`、`.project-os/task-meta.json`（任务分类、标题摘要、归档、起止时间、门禁结果、合并预检与冲突状态）、`.project-os/gates.json`（测试门禁命令）、`.project-os/unattended.json`（无人值守放行的任务）、`.project-os/map-snapshots.json`（地图扫描快照）、`.project-os/skills/`、`.project-os/exports/`、`.project-os/audit/`、`.project-os/checkpoints.json`（回合检查点）、`.project-os/journal.db`（事件日志与 outbox）
 
 打开旧仓库时，CoLoop 会自动把被跟踪的运行态文件 `git rm --cached` 取消跟踪，补齐 `.gitignore` 规则并提交一次，工作区文件保持不变。
 
-数据格式与规则见 [docs/task-control-and-gates.md](docs/task-control-and-gates.md)、[docs/knowledge-tools.md](docs/knowledge-tools.md)、[docs/git-dirty-and-conflict-handling.md](docs/git-dirty-and-conflict-handling.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
+数据格式与规则见 [docs/task-control-and-gates.md](docs/task-control-and-gates.md)、[docs/turn-checkpoints-and-journal.md](docs/turn-checkpoints-and-journal.md)、[docs/knowledge-tools.md](docs/knowledge-tools.md)、[docs/git-dirty-and-conflict-handling.md](docs/git-dirty-and-conflict-handling.md)，版本变更见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可证
 

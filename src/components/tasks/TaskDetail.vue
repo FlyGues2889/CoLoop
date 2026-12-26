@@ -3,6 +3,7 @@ import { computed, inject } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
+import TaskTurnsPanel from "./TaskTurnsPanel.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -43,6 +44,7 @@ const {
   fullTime,
   go,
   hasReply,
+  hasTurns,
   isCommitting,
   isCompleting,
   isDispatching,
@@ -705,6 +707,11 @@ const acceptanceStatus = computed(() => {
             </div>
           </m3e-list-item>
         </m3e-list>
+      </m3e-tab-panel>
+
+      <!-- 回合：按回合检查点（可看差异 / 回退文件）+ 运行记录（事件日志与收尾 outbox） -->
+      <m3e-tab-panel v-if="hasTurns" id="task-tab-turns" class="detail-panel scroll-y">
+        <TaskTurnsPanel />
       </m3e-tab-panel>
     </m3e-tabs>
   </m3e-card>

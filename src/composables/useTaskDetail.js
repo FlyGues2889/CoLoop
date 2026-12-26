@@ -4,7 +4,7 @@ import { taskRefs } from "../lib/taskRules.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 
-/* 任务详情：概览 / 工作 / 回复三分区所需的状态、只读信息行、回复历史与知识候选 */
+/* 任务详情：回复 / 概览 / 工作 / 回合四分区所需的状态、只读信息行、回复历史与知识候选 */
 export function useTaskDetail({
   proj,
   tasks,
@@ -26,6 +26,7 @@ export function useTaskDetail({
   DEFAULT_OPT,
   ago,
   fullTime,
+  hasTurns,
 }) {
   const detailTab = ref("overview");
   const replyHistoryOpen = ref(false);
@@ -36,6 +37,7 @@ const detailTabs = computed(() => {
     { value: "overview", label: "概览" },
     { value: "work", label: "工作" },
   ];
+  if (hasTurns?.value) tabs.push({ value: "turns", label: "回合" });
   return hasReply.value ? [{ value: "reply", label: "回复" }, ...tabs] : tabs;
 });
 const selContractClause = computed(() => {
@@ -200,6 +202,9 @@ watch(hasReply, (ready) => {
     if (detailTab.value === "reply") detailTab.value = "overview";
     replyHistoryOpen.value = false;
   }
+});
+watch(hasTurns, (ready) => {
+  if (!ready && detailTab.value === "turns") detailTab.value = "overview";
 });
 watch(
   () => selReplyEntries.value.length,

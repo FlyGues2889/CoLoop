@@ -102,6 +102,12 @@ pub struct TaskMeta {
     /// 多轮执行的历史回复（按时间从旧到新追加）
     #[serde(default)]
     pub replies: Vec<ReplyEntry>,
+    /// 文件已回退到某个回合，但 Agent 会话没法回退：下一次继续会话要开新会话并带交接说明
+    #[serde(default)]
+    pub session_desynced: bool,
+    /// 最近一次回退到的回合号（0 = 未回退过）
+    #[serde(default)]
+    pub reverted_turn: u32,
 }
 
 pub fn meta_path(root: &Path) -> PathBuf {
@@ -268,21 +274,34 @@ pub fn enrich_task_with(task: &Task, meta: &TaskMeta) -> Value {
         o.insert("gate_result".into(), json!(meta.gate_result));
         o.insert("merge_state".into(), json!(meta.merge_state));
         o.insert("replies".into(), json!(replies));
+        o.insert("session_desynced".into(), json!(meta.session_desynced));
+        o.insert("reverted_turn".into(), json!(meta.reverted_turn));
     }
     v
 }
 
 pub fn enrich_task(root: &Path, task: &Task) -> Value {
-    enrich_task_with(task, &get(root, &task.id))
+    let mut v = enrich_task_with(task, &get(root, &task.id));
+    if let Some(o) = v.as_object_mut() {
+        let turns = coloop_core::checkpoint::list(root, &task.id).turns.len();
+        o.insert("checkpoint_turns".into(), json!(turns));
+    }
+    v
 }
 
 pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
     let all = load_all(root);
+    let counts = coloop_core::checkpoint::turn_counts(root);
     tasks
         .iter()
         .map(|t| {
             let meta = all.get(&t.id).cloned().unwrap_or_default();
-            enrich_task_with(t, &meta)
+            let mut v = enrich_task_with(t, &meta);
+            if let Some(o) = v.as_object_mut() {
+                let turns = counts.get(&t.id).copied().unwrap_or(0);
+                o.insert("checkpoint_turns".into(), json!(turns));
+            }
+            v
         })
         .collect()
 }

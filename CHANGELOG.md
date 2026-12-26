@@ -4,6 +4,10 @@
 
 ### 新变化
 
+- **回合检查点与安全回退**：每轮 Agent 执行结束自动把任务 worktree 快照到隐藏 git ref（`refs/coloop/checkpoints/<任务>/<回合>`，记录存 `.project-os/checkpoints.json`），不新增任务分支提交。任务详情新增「回合」页签：按回序列出各回合的文件改动与增删行数，可展开单回合 diff，也可把文件回退到某个回合结束时的状态（`read-tree --reset -u`，任务分支 HEAD 不动，回退差异留在工作区；更晚回合的检查点删除）。Agent 对话无法回退，回退后任务标记「会话已失配」，下次「继续会话」自动改开新会话并带入交接说明。新增命令 `task_checkpoints`、`task_checkpoint_diff`、`task_checkpoint_revert`、`task_journal`。
+- **运行事件日志与收尾 outbox**：项目内 `.project-os/journal.db`（SQLite）记录 `turn_started` / `turn_ended` / `checkpoint_captured` / `finalized` / `checkpoint_reverted` / `orphan_recovered` 事件，并在同一事务里为非致命收尾步骤排 outbox（同步主分支、AI 验收、级联引用任务、清理 worktree）。「provider 回合结束」与「收尾完成」拆成两个里程碑：回合结束立刻落日志，收尾各步骤逐个回写 done / failed；崩溃重启回收孤儿任务时区分「回合已结束、收尾未完成」与「执行中被打断」，遗留的 pending 步骤标为 interrupted。前端「回合」页签同时展示运行记录（两个里程碑时间、outbox 状态与最近事件）。
+- **后端模块拆分与 RPC 契约**：`src-tauri/src/lib.rs` 从 5000 余行拆为按领域划分的 `src-tauri/src/commands/*`（agents、audit、projects、tasks、gates、orchestrator、branches、knowledge、settings、turns）与 `rpc_contract`。新增 `rpc_contract` 测试扫描全部 `#[tauri::command]` 生成 `src/lib/rpcContract.generated.js`，`cargo test` 校验生成文件与源码同步；前端 `invokeRpc` 先按白名单校验命令名。
+- **Provider Driver / Adapter 注册表**：`coloop-core::provider` 统一描述各 Agent 平台画像（展示名、来源、防篡改、是否支持会话续接、默认 CLI / 参数 / 模型、登录命令与提示），`ManagedProvider`（opencode / workbuddy / dsh / doubao）与 `GenericAcpProvider`（内置通用目录 / 自定义 / 未知）实现同一 `ProviderAdapter` 接口，`agent.rs` 改为委托注册表。
 - **协作组（契约先行）**：左侧导航新增「协作组」独立入口，按「主 Agent 出方案与契约 → 人工审批锁定 → 按条款拆分任务 → 分头执行 → 联合验收」推进。契约存于 `.project-os/contracts.json`，含接口定义、职责归属、幂等约束与可检断言；派发时注入工作区 `.project-os/contract.md` 并绑定版本，契约升版或联合验收未通过时拒绝派发 / 合并。
 - **多平台 ACP 与自定义 ACP 登记**：AgentId 从 4 个受管枚举扩展为动态注册表，内置 Claude Agent、Codex、Gemini CLI、GitHub Copilot CLI、Cursor、Qwen Code、Kimi Code、GLM Agent、MiniMax Code、Cline、Kilo、Kiro CLI、Auggie CLI、Amp、Goose、Junie、Qoder CLI 共 17 个通用 ACP 目录条目（仅在本机已安装时自动发现，不代为下载安装），并支持在 Agent 页添加、编辑、删除任意自定义 ACP CLI；Agent 页按「受管 / 自定义 / 通用目录」分组，配置向导默认只列受管与已安装项。通用 ACP 与受管平台以「通用 ACP」标识区分，仅提供协议级权限回调、板块沙箱与审计，不声明平台级防篡改。
 - **ACP 结构化提问（elicitation）**：Agent 发来的 `elicitation/create` 不再被误当作权限请求处理，也不会产生权限裁决。支持表单（文本、数字、整数、布尔、单选、多选，含必填、默认值、范围与长度校验）和 URL 两种模式；非标准参数或非法 `content` 会被安全拒绝，未知方法返回 JSON-RPC `-32601`。
@@ -18,6 +22,7 @@
 
 ### 文档与验证
 
+- 新增 [docs/turn-checkpoints-and-journal.md](docs/turn-checkpoints-and-journal.md)，说明回合检查点与回退、事件日志与 outbox 收尾编排、后端模块拆分 / RPC 契约 / Provider 注册表。`checkpoints.json`、`journal.db` 加入运行态忽略规则。
 - 新增 [docs/acp-elicitation.md](docs/acp-elicitation.md)，说明请求分流、校验上限、等待与取消、前端交互、能力声明与降级流程。
 - `cargo test --manifest-path crates/coloop-core/Cargo.toml`（含本地 mock ACP Agent 的 `elicitation/create` 端到端往返测试）、`cargo test --lib --manifest-path src-tauri/Cargo.toml` 与 `pnpm build` 均通过；真实 OpenCode / WorkBuddy / DSH / 豆包 的结构化提问与桌面界面交互未人工实测。
 - 契约先行与联合验收补充 `contract.rs`、`contract_verify.rs` 与策略放行单测；`cargo test`（core 87 + 集成 1、src-tauri 27）、`cargo check` 与 `pnpm build` 均通过；真实多 Agent 派发与联合验收的端到端桌面流程未人工实测。

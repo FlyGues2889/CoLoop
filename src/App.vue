@@ -548,7 +548,7 @@ onUnmounted(() => {
     <!-- 自制标题栏：去掉系统边框，只保留右上角三个窗口操作 -->
     <header class="titlebar" data-tauri-drag-region>
       <div class="tb-brand" data-tauri-drag-region>
-        <span class="tb-name" data-tauri-drag-region>CoLoop WorkSpace</span>
+        <span class="tb-name" data-tauri-drag-region>CoLoop</span>
       </div>
       <div class="tb-actions">
         <button class="win-btn" aria-label="最小化" title="最小化" @click="minimizeWin">

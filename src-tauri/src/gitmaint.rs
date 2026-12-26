@@ -27,6 +27,10 @@ const RUNTIME_IGNORE_RULES: &[&str] = &[
     ".project-os/skills/",
     ".project-os/exports/",
     ".project-os/audit/",
+    ".project-os/checkpoints.json",
+    ".project-os/journal.db",
+    ".project-os/journal.db-wal",
+    ".project-os/journal.db-shm",
 ];
 
 const RUNTIME_IGNORE_HEADER: &str = "# CoLoop 运行态文件（只留本地，不入库）";

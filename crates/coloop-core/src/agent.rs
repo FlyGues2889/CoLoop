@@ -388,14 +388,14 @@ impl AgentId {
         }
     }
 
-    /// 是否受管平台（有平台级策略注入与专属自检）
+    /// 是否受管平台（有平台级策略注入与专属自检）——由 Provider 驱动注册表决定
     pub fn is_managed(&self) -> bool {
-        !matches!(self, AgentId::Generic(_))
+        crate::provider::adapter_of(self).is_managed(self)
     }
 
-    /// 是否支持用 session/load 在原会话续聊（DSH 未声明 load_session；通用 ACP 由握手能力判定）
+    /// 是否支持用 session/load 在原会话续聊（DSH 未声明 load_session；通用 ACP 由握手能力判定）——见 provider::driver_of
     pub fn supports_session_resume(&self) -> bool {
-        !matches!(self, AgentId::Dsh)
+        crate::provider::adapter_of(self).supports_session_resume(self)
     }
 
     /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 内置默认/自动发现
@@ -475,21 +475,7 @@ impl AgentId {
     }
 
     pub fn default_bin(&self) -> String {
-        match self {
-            AgentId::OpenCode => DEFAULT_OPENCODE_BIN.to_string(),
-            AgentId::WorkBuddy => DEFAULT_WORKBUDDY_BIN.to_string(),
-            AgentId::Dsh => DEFAULT_DSH_BIN.to_string(),
-            AgentId::Doubao => DEFAULT_DOUBAO_BIN.to_string(),
-            AgentId::Generic(id) => {
-                if let Some(b) = builtin_spec(id) {
-                    b.launchers.first().copied().unwrap_or("").to_string()
-                } else if let Some(c) = custom_agent(id) {
-                    c.bin
-                } else {
-                    String::new()
-                }
-            }
-        }
+        crate::provider::driver_of(self).default_bin
     }
 
     /// 参数：`COLOOP_<ID>_ARGS`（空格分隔）> 界面自定义 > 内置默认
@@ -511,21 +497,7 @@ impl AgentId {
     }
 
     pub fn default_args(&self) -> Vec<String> {
-        match self {
-            AgentId::OpenCode => vec!["acp".to_string()],
-            AgentId::WorkBuddy => vec![DEFAULT_WORKBUDDY_SCRIPT.to_string()],
-            AgentId::Dsh => vec!["--profile".to_string(), "acp".to_string()],
-            AgentId::Doubao => vec!["acp".to_string(), "serve".to_string()],
-            AgentId::Generic(id) => {
-                if let Some(b) = builtin_spec(id) {
-                    b.args.iter().map(|s| s.to_string()).collect()
-                } else if let Some(c) = custom_agent(id) {
-                    c.args
-                } else {
-                    vec![]
-                }
-            }
-        }
+        crate::provider::driver_of(self).default_args
     }
 
     /// 可执行文件来源：env（环境变量覆盖）/ custom（界面自定义）/ detected（自动发现）/ default（内置默认）
@@ -556,39 +528,16 @@ impl AgentId {
 
     /// 是否需要显式设置模型（WorkBuddy 的默认模型会静默空转）
     pub fn default_model(&self) -> Option<String> {
-        match self {
-            AgentId::WorkBuddy => Some(DEFAULT_WORKBUDDY_MODEL.to_string()),
-            _ => None,
-        }
+        crate::provider::driver_of(self).default_model
     }
 
     /// 登录命令提示（通用 ACP 目录条目）
     pub fn login_command(&self) -> Option<String> {
-        match self {
-            AgentId::OpenCode => Some("opencode auth login".into()),
-            AgentId::Doubao => Some("doubao auth login".into()),
-            AgentId::Generic(id) => {
-                if let Some(b) = builtin_spec(id) {
-                    b.login_command.map(|s| s.to_string())
-                } else {
-                    custom_agent(id).and_then(|c| c.login_command)
-                }
-            }
-            _ => None,
-        }
+        crate::provider::driver_of(self).login_command
     }
 
     pub fn login_hint(&self) -> Option<String> {
-        match self {
-            AgentId::Generic(id) => {
-                if let Some(b) = builtin_spec(id) {
-                    Some(b.login_hint.to_string())
-                } else {
-                    custom_agent(id).and_then(|c| c.login_hint)
-                }
-            }
-            _ => None,
-        }
+        crate::provider::driver_of(self).login_hint
     }
 
     pub fn exists(&self) -> bool {

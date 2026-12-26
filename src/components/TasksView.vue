@@ -1,5 +1,5 @@
 <script setup>
-import { ref, watch, nextTick, onMounted, onActivated, onDeactivated, onUnmounted, inject, provide } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onActivated, onDeactivated, onUnmounted, inject, provide } from "vue";
 import "@m3e/web/search";
 import "@m3e/web/radio-group";
 import "@m3e/web/stepper";
@@ -35,6 +35,7 @@ import { useTasksData } from "../composables/useTasksData.js";
 import { useTaskLive } from "../composables/useTaskLive.js";
 import { useTaskResolve } from "../composables/useTaskResolve.js";
 import { useTaskDetail } from "../composables/useTaskDetail.js";
+import { useTaskTurns } from "../composables/useTaskTurns.js";
 import { useTaskEditing } from "../composables/useTaskEditing.js";
 import { useTaskDialogs } from "../composables/useTaskDialogs.js";
 
@@ -169,6 +170,14 @@ const { lives, resetLive } = live;
 const models = useAgentModels({ proj, agents });
 const { ensureModels } = models;
 
+/* 回合检查点 / 运行记录：任务跑过、有检查点或会话已失配时才在详情里多出「回合」页签 */
+const turnsCtx = useTaskTurns({ root: () => proj.root, tasks: () => tasks.value, setTasks });
+const hasTurns = computed(() => {
+  const t = sel.value;
+  if (!t) return false;
+  return (Number(t.checkpoint_turns) || 0) > 0 || !!t.session_desynced || Number(t.started_at || 0) > 0;
+});
+
 const detail = useTaskDetail({
   proj,
   tasks,
@@ -190,6 +199,7 @@ const detail = useTaskDetail({
   DEFAULT_OPT: models.DEFAULT_OPT,
   ago,
   fullTime,
+  hasTurns,
 });
 
 const editingCtx = useTaskEditing({
@@ -453,6 +463,7 @@ watch(
   (r) => {
     lives.value = {};
     resetTaskActions();
+    turnsCtx.resetTurns();
     const cached = entryOf(r);
     if (cached) applySnap(cached);
     else {
@@ -513,9 +524,11 @@ const page = {
   ...actions,
   ...live,
   ...detail,
+  ...turnsCtx,
   ...editingCtx,
   ...dialogs,
   ...resolve,
+  hasTurns,
   ...{
     gateWarn,
     mergeDlg,
