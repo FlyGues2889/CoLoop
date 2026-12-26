@@ -2371,16 +2371,33 @@ async fn contract_generate(
     Ok(contract::upsert(&root_p, &out)?.into_iter().next().unwrap_or(out))
 }
 
-/// 保存契约草稿，或对已锁定契约升版保存
+/// 保存契约草稿，或对已锁定契约修改后升版保存
 #[tauri::command]
 fn contract_save(root: String, item: Contract) -> Result<Vec<Contract>, String> {
-    contract::upsert(&clean_dir(&root), &item)
+    let root_p = clean_dir(&root);
+    let old_version = if item.id.trim().is_empty() {
+        None
+    } else {
+        contract::get(&root_p, item.id.trim()).map(|c| c.version)
+    };
+    let list = contract::upsert(&root_p, &item)?;
+    if let Some(old) = old_version {
+        if let Some(saved) = list.iter().find(|c| c.id == item.id.trim()) {
+            if saved.version != old {
+                contract_verify::remove_result(&root_p, &saved.id);
+            }
+        }
+    }
+    Ok(list)
 }
 
 /// 人工审批并锁定契约版本
 #[tauri::command]
 fn contract_approve(root: String, id: String, version: Option<u32>) -> Result<Contract, String> {
-    contract::approve(&clean_dir(&root), &id.trim(), version)
+    let root_p = clean_dir(&root);
+    let out = contract::approve(&root_p, &id.trim(), version)?;
+    contract_verify::remove_result(&root_p, &out.id);
+    Ok(out)
 }
 
 #[tauri::command]

@@ -5,6 +5,7 @@ import { CONTRACT_CTX } from "./contractContext.js";
 
 const ctx = inject(CONTRACT_CTX);
 const {
+  editDirty,
   editStep,
   editStepEnterable,
   editSteps,
@@ -12,7 +13,7 @@ const {
   generateContract,
   generating,
   onEditStepChange,
-  saveDraft,
+  saveContract,
   saving,
   setEditStep,
 } = ctx;
@@ -28,7 +29,7 @@ const {
   @close="editing = null"
 >
   <template #header>
-    <h2 class="dlg-title">{{ editing?._mode === "edit" ? "编辑契约" : "新建契约" }}</h2>
+    <h2 class="dlg-title">{{ editing?._mode === "edit" ? (editing.locked ? "编辑契约并升版" : "编辑契约") : "新建契约" }}</h2>
     <m3e-stepper class="task-stepper" @change="onEditStepChange">
       <m3e-step
         v-for="(s, i) in editSteps"
@@ -114,7 +115,7 @@ const {
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">info</span>
         <h3 class="fl-title">下一步</h3>
         <div slot="supporting-text" class="fl-body">
-          <p class="quiet">保存并审批锁定后，在契约详情页拆分任务。</p>
+          <p class="quiet">{{ editing.locked ? "保存并升版后，在契约详情页拆分任务。" : "保存并审批锁定后，在契约详情页拆分任务。" }}</p>
         </div>
       </m3e-list-item>
     </m3e-list>
@@ -149,11 +150,16 @@ const {
     <m3e-button
       v-if="editStep === 0"
       variant="filled"
-      :disabled="saving"
-      @click="saveDraft"
+      :disabled="saving || !editDirty"
+      :title="editing?.locked && !editDirty ? '未修改契约内容' : ''"
+      @click="saveContract"
     >
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
-      {{ saving ? "保存中…" : "保存草稿" }}
+      {{
+        saving
+          ? editing?.locked ? "升版中…" : "保存中…"
+          : editing?.locked ? `保存并升版 v${(editing.version || 1) + 1}` : "保存草稿"
+      }}
     </m3e-button>
     <m3e-button v-else variant="filled" @click="setEditStep(0)">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>

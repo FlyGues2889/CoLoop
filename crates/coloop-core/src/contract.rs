@@ -97,7 +97,7 @@ pub fn get(root: &Path, id: &str) -> Option<Contract> {
     load(root).into_iter().find(|c| c.id == id)
 }
 
-/// 新建或更新契约；`id` 为空则新建。已锁定契约的正文/条款变更必须升版，不允许原地改写。
+/// 新建或更新契约；`id` 为空则新建。已锁定契约的内容变更必须升版，不允许原地改写。
 pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
     let _guard = lock_store();
     let mut items = load(root);
@@ -130,9 +130,12 @@ pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
         items.insert(0, c);
     } else if let Some(slot) = items.iter_mut().find(|x| x.id == c.id) {
         if is_locked(slot) {
-            let changed = slot.body != c.body || slot.clauses != c.clauses;
+            let changed = slot.title != c.title
+                || slot.goal != c.goal
+                || slot.body != c.body
+                || slot.clauses != c.clauses;
             if changed && c.version <= slot.version {
-                return Err("已锁定契约的正文或条款有变更，请升版后再保存（版本号需大于当前版本）".to_string());
+                return Err("已锁定契约内容有变更，请编辑后升版保存（版本号需大于当前版本）".to_string());
             }
             c.status = "locked".to_string();
             if changed {
@@ -288,11 +291,26 @@ mod tests {
         edited.version = 2;
         let list = upsert(&root, &edited).unwrap();
         assert_eq!(list[0].version, 2);
+        assert!(is_locked(&list[0]));
+
+        // 只改标题 / 目标也必须升版；未改动的保存不会空升版本
+        let mut title_only = list[0].clone();
+        title_only.title = "水印流程（修订）".into();
+        assert!(upsert(&root, &title_only).is_err());
+        title_only.version = 3;
+        let list = upsert(&root, &title_only).unwrap();
+        assert_eq!(list[0].version, 3);
+        assert_eq!(list[0].title, "水印流程（修订）");
+
+        let mut unchanged = list[0].clone();
+        unchanged.version = 4;
+        let list = upsert(&root, &unchanged).unwrap();
+        assert_eq!(list[0].version, 3);
 
         let ws = temp_root("ws");
         let written = write_prompt_file(&root, &ws, &id).unwrap().expect("应写出契约文件");
         let md = std::fs::read_to_string(written).unwrap();
-        assert!(md.contains("v2"));
+        assert!(md.contains("v3"));
         assert!(md.contains("C1 水印只加一次"));
         assert!(is_prompt_file(".project-os/contract.md"));
         assert!(!is_prompt_file(".project-os/contracts.json"));

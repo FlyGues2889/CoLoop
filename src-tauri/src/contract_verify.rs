@@ -57,11 +57,35 @@ pub fn save_result(root: &Path, res: &VerifyResult) -> Result<(), String> {
     std::fs::write(&p, text).map_err(|e| format!("写入联合验收结果失败：{e}"))
 }
 
-/// 合并前检查：任务绑定契约时，若最近一次联合验收未通过或分支已变更，阻断合并
+/// 契约内容变更或升版后清掉旧版本的验收结果，避免继续沿用过期结论
+pub fn remove_result(root: &Path, contract_id: &str) {
+    let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = load_all(root);
+    if all.remove(contract_id).is_none() {
+        return;
+    }
+    let p = store_path(root);
+    if let Some(d) = p.parent() {
+        let _ = std::fs::create_dir_all(d);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(&all) {
+        let _ = std::fs::write(&p, text);
+    }
+}
+
+/// 合并前检查：任务绑定契约时，若最近一次联合验收未通过、版本不匹配或分支已变更，阻断合并
 pub fn block_reason(root: &Path, t: &Task) -> Option<String> {
     let cid = t.contract_id.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
     let all = load_all(root);
     let res = all.get(cid)?;
+    if let Some(c) = coloop_core::contract::get(root, cid) {
+        if res.version != c.version {
+            return Some(format!(
+                "契约已升级到 v{}，当前联合验收结果基于 v{}，请重新运行契约联合验收",
+                c.version, res.version
+            ));
+        }
+    }
     let branch = t.branch.as_deref().unwrap_or("");
     if !branch.is_empty() {
         let expected = res.heads.get(branch).map(|s| s.as_str()).unwrap_or("");
@@ -159,6 +183,43 @@ mod tests {
         };
         save_result(&root, &res).unwrap();
         assert_eq!(load_all(&root).get("c-1").unwrap().passed, false);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn version_mismatch_and_remove_result() {
+        let root = std::env::temp_dir().join(format!("coloop-verify-version-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let contract = coloop_core::contract::Contract {
+            title: "版本校验".into(),
+            ..Default::default()
+        };
+        coloop_core::contract::upsert(&root, &contract).unwrap();
+        let id = coloop_core::contract::load(&root)[0].id.clone();
+        coloop_core::contract::approve(&root, &id, Some(1)).unwrap();
+        save_result(
+            &root,
+            &VerifyResult {
+                contract_id: id.clone(),
+                version: 1,
+                passed: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let task = Task {
+            contract_id: Some(id.clone()),
+            ..Default::default()
+        };
+        assert!(block_reason(&root, &task).is_none());
+
+        coloop_core::contract::approve(&root, &id, Some(2)).unwrap();
+        let reason = block_reason(&root, &task).expect("旧版本验收结果应阻断合并");
+        assert!(reason.contains("契约已升级到 v2"));
+
+        remove_result(&root, &id);
+        assert!(block_reason(&root, &task).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

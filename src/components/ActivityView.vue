@@ -34,11 +34,20 @@ const loading = ref(false);
 const eventsLoading = ref(false);
 const kindFilter = ref("all");
 const autoFollow = ref(true);
+const detailTab = ref("events");
 let unlisten = null;
+
+const DETAIL_TABS = [
+  { value: "events", label: "事件" },
+  { value: "verdicts", label: "裁决" },
+];
 
 const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", doubao: "豆包" };
 
 const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
+watch(selectedId, () => {
+  detailTab.value = "events";
+});
 
 /* 按板块过滤：会话 → 任务 → 显式板块 / 改动文件 / 任务分支命中的板块 */
 const sectorName = computed(() => {
@@ -238,66 +247,80 @@ onUnmounted(() => {
 
       <!-- 详情 -->
       <div v-if="sel" :key="sel.session_id" class="act-detail">
-        <m3e-card>
-<div class="panel">
-          <div class="row">
-            <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
-            <span class="grow"></span>
-            <StatusChip tone="neutral">{{ sel.event_count }} 事件</StatusChip>
-            <StatusChip :tone="sel.verdict_count ? 'accent' : 'neutral'">
-              {{ sel.verdict_count }} 裁决
-            </StatusChip>
-          </div>
-          <div class="tiny sid">{{ sel.session_id }}</div>
-          <div class="tiny">
-            {{ fmtTime(sel.started_at) }} → {{ fmtTime(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
-          </div>
-
-          <div v-if="sel.verdicts.length" class="verdicts">
-            <div v-for="(v, i) in sel.verdicts" :key="i" class="verdict">
-              <StatusChip :tone="v.decision === 'allow' ? 'ok' : 'bad'">
-                {{ v.decision === "allow" ? "允许" : "拒绝" }}
+        <m3e-card class="act-card detail">
+          <div class="act-fixed detail-fixed">
+            <div class="row act-head">
+              <span class="aname big">{{ NAMES[sel.agent] || sel.agent }}</span>
+              <span class="grow"></span>
+              <StatusChip tone="neutral">{{ sel.event_count }} 事件</StatusChip>
+              <StatusChip :tone="sel.verdict_count ? 'accent' : 'neutral'">
+                {{ sel.verdict_count }} 裁决
               </StatusChip>
-              <span class="vmain">
-                <span class="vtool">{{ v.tool || v.kind }}</span>
-                <span class="mono vtarget">{{ v.target }}</span>
-              </span>
-              <span class="tiny vreason" :title="v.reason">{{ v.reason }}</span>
+            </div>
+            <div class="tiny sid">{{ sel.session_id }}</div>
+            <div class="tiny">
+              {{ fmtTime(sel.started_at) }} → {{ fmtTime(sel.last_at) }} · {{ fmtDay(sel.started_at) }}
             </div>
           </div>
-          <p v-else class="quiet" style="margin-top: 10px">暂无权限裁决</p>
-        </div></m3e-card>
 
-        <m3e-card class="events">
-<div class="panel">
-          <m3e-filter-chip-set
-            class="kind-filter"
-            aria-label="按事件类型筛选"
-            @change="kindFilter = $event.target.value"
-          >
-            <m3e-filter-chip
-              v-for="k in KINDS"
-              :key="k[0]"
-              :value="k[0]"
-              :selected="kindFilter === k[0]"
-              :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
+          <m3e-tabs class="act-tabs detail-tabs" variant="primary" aria-label="活动详情分区">
+            <m3e-tab
+              v-for="t in DETAIL_TABS"
+              :key="t.value"
+              :for="`act-tab-${t.value}`"
+              :selected="detailTab === t.value"
+              @click="detailTab = t.value"
             >
-              {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
-            </m3e-filter-chip>
-          </m3e-filter-chip-set>
+              {{ t.label }}
+            </m3e-tab>
 
-          <m3e-skeleton v-if="eventsLoading" class="ev-skeleton" animation="wave">
-            <div v-for="n in 6" :key="`ev-sk-${n}`" class="ev-sk-row"></div>
-          </m3e-skeleton>
-          <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
-          <TransitionGroup v-else name="list" tag="div" class="timeline">
-            <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
-              <span class="etime">{{ fmtTime(e.ts) }}</span>
-              <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
-              <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
-            </div>
-          </TransitionGroup>
-        </div></m3e-card>
+            <m3e-tab-panel id="act-tab-events" class="act-panel detail-panel scroll-y">
+              <m3e-filter-chip-set
+                class="kind-filter"
+                aria-label="按事件类型筛选"
+                @change="kindFilter = $event.target.value"
+              >
+                <m3e-filter-chip
+                  v-for="k in KINDS"
+                  :key="k[0]"
+                  :value="k[0]"
+                  :selected="kindFilter === k[0]"
+                  :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
+                >
+                  {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
+                </m3e-filter-chip>
+              </m3e-filter-chip-set>
+
+              <m3e-skeleton v-if="eventsLoading" class="ev-skeleton" animation="wave">
+                <div v-for="n in 6" :key="`ev-sk-${n}`" class="ev-sk-row"></div>
+              </m3e-skeleton>
+              <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
+              <TransitionGroup v-else name="list" tag="div" class="timeline">
+                <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
+                  <span class="etime">{{ fmtTime(e.ts) }}</span>
+                  <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
+                  <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
+                </div>
+              </TransitionGroup>
+            </m3e-tab-panel>
+
+            <m3e-tab-panel id="act-tab-verdicts" class="act-panel detail-panel scroll-y">
+              <div v-if="sel.verdicts.length" class="verdicts">
+                <div v-for="(v, i) in sel.verdicts" :key="i" class="verdict">
+                  <StatusChip :tone="v.decision === 'allow' ? 'ok' : 'bad'">
+                    {{ v.decision === "allow" ? "允许" : "拒绝" }}
+                  </StatusChip>
+                  <span class="vmain">
+                    <span class="vtool">{{ v.tool || v.kind }}</span>
+                    <span class="mono vtarget">{{ v.target }}</span>
+                  </span>
+                  <span class="tiny vreason" :title="v.reason">{{ v.reason }}</span>
+                </div>
+              </div>
+              <p v-else class="quiet">暂无权限裁决</p>
+            </m3e-tab-panel>
+          </m3e-tabs>
+        </m3e-card>
       </div>
     </div>
   </component>
@@ -364,26 +387,7 @@ onUnmounted(() => {
 }
 
 .act-embed > .act-split > .act-detail {
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-@media (max-width: 820px) {
-  .act-embed > .act-split {
-    grid-template-rows: none;
-    overflow: visible;
-  }
-
-  .act-embed > .act-split > .act-side,
-  .act-embed > .act-split > .act-detail {
-    height: auto;
-    overflow: visible;
-  }
-
-  .act-embed > .act-split > .act-side > .act-list {
-    flex: none;
-    max-height: 620px;
-  }
+  overflow: hidden;
 }
 
 .act-sector-chip {
@@ -415,7 +419,68 @@ onUnmounted(() => {
 
 .act-detail {
   min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   animation: act-detail-in var(--spring-spatial) both;
+}
+
+.act-embed .act-detail {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.act-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.act-embed .act-card {
+  flex: 1 1 0;
+}
+
+.act-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
+}
+
+.act-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.act-tabs > m3e-tab {
+  --md-sys-density-scale: -3;
+}
+
+.act-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  min-height: 0;
+  padding: 16px 20px 96px;
+  overscroll-behavior: contain;
+}
+
+.act-page .act-tabs {
+  flex: none;
+}
+
+.act-page .act-panel {
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.act-embed .act-panel {
+  flex: 1 1 0;
+  overflow-y: auto;
 }
 
 @keyframes act-detail-in {
@@ -431,6 +496,13 @@ onUnmounted(() => {
 
 .act-split {
   grid-template-columns: 260px minmax(0, 1fr);
+}
+
+/* 窄屏会话列表与详情上下堆叠：.act-split 的列定义优先级高于全局 .split，需同级覆盖 */
+@media (max-width: 820px) {
+  .act-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .act-list {
@@ -471,7 +543,6 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 12px;
 }
 
 .verdict {
@@ -517,20 +588,14 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.events {
-  margin-top: 12px;
-}
-
 .kind-filter {
-  margin-bottom: 10px;
+  margin-bottom: 0;
 }
 
 .timeline {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 460px;
-  overflow-y: auto;
   padding-right: 4px;
 }
 
@@ -584,6 +649,39 @@ onUnmounted(() => {
 @keyframes act-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 820px) {
+  .act-embed > .act-split {
+    flex: none;
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side,
+  .act-embed > .act-split > .act-detail {
+    height: auto;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side > .act-list {
+    flex: none;
+    max-height: 620px;
+  }
+
+  .act-embed .act-card {
+    flex: none;
+  }
+
+  .act-embed .act-tabs {
+    flex: none;
+    min-height: auto;
+  }
+
+  .act-embed .act-panel {
+    flex: none;
+    overflow: visible;
   }
 }
 

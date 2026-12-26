@@ -103,6 +103,10 @@ onDeactivated(() => {
 });
 
 const editing = ref(null);
+const detailTab = ref("overview");
+watch(selectedId, () => {
+  detailTab.value = "overview";
+});
 const {
   editStep,
   editSteps,
@@ -186,9 +190,12 @@ const selTasks = computed(() =>
     ? tasks.value.filter((t) => t.contract_id === sel.value.id)
     : []
 );
-const selVerify = computed(() =>
-  sel.value ? contractVerify(sel.value.id) : null
-);
+const selVerify = computed(() => currentVerify(sel.value));
+function currentVerify(c) {
+  if (!c) return null;
+  const v = contractVerify(c.id);
+  return v && v.version === (c.version || 0) ? v : null;
+}
 const selDone = computed(
   () => selTasks.value.filter((t) => ["merged", "completed"].includes(t.status)).length
 );
@@ -211,13 +218,13 @@ function versionLabel(c) {
 }
 function statusTone(c) {
   if (c?.status !== "locked") return "warn";
-  const v = contractVerify(c.id);
+  const v = currentVerify(c);
   if (v && !v.passed) return "bad";
   return "ok";
 }
 function statusText(c) {
   if (c?.status !== "locked") return "待审批";
-  const v = contractVerify(c.id);
+  const v = currentVerify(c);
   if (v && !v.passed) return "验收未通过";
   if (v?.passed) return "验收通过";
   return "已锁定";
@@ -328,10 +335,35 @@ function clausesToForm(clauses) {
     .map((c) => [c.title, c.owner, c.assertion].filter(Boolean).join(" | "))
     .join("\n");
 }
+function clausesKey(text) {
+  return JSON.stringify(formToClauses(text));
+}
+function contractSnapshot(c) {
+  return {
+    title: String(c.title || "").trim(),
+    goal: String(c.goal || "").trim(),
+    body: String(c.body || "").trim(),
+    clauses: clausesKey(clausesToForm(c.clauses || [])),
+  };
+}
+const editDirty = computed(() => {
+  const e = editing.value;
+  if (!e) return false;
+  if (!e.locked) return true;
+  if (!e._base) return true;
+  return (
+    String(e.title || "").trim() !== e._base.title ||
+    String(e.goal || "").trim() !== e._base.goal ||
+    String(e.body || "").trim() !== e._base.body ||
+    clausesKey(e.clausesText) !== e._base.clauses
+  );
+});
 
 function startNew() {
   editing.value = {
     _mode: "new",
+    _base: null,
+    locked: false,
     id: "",
     title: "",
     goal: "",
@@ -348,6 +380,8 @@ function startNew() {
 function startEdit(c) {
   editing.value = {
     _mode: "edit",
+    _base: contractSnapshot(c),
+    locked: c.status === "locked",
     id: c.id,
     title: c.title,
     goal: c.goal || "",
@@ -394,22 +428,25 @@ async function generateContract() {
   }
 }
 
-async function saveDraft() {
+async function saveContract() {
   const e = editing.value;
   if (!e) return false;
+  if (e.locked && !editDirty.value) return false;
   e.error = "";
   e.errorField = "";
-  if (!e.title.trim()) {
+  if (!String(e.title || "").trim()) {
     e.error = "请填写契约名称";
     e.errorField = "title";
     return false;
   }
   const clauses = formToClauses(e.clausesText);
-  if (!e.body.trim() && !clauses.length) {
+  if (!String(e.body || "").trim() && !clauses.length) {
     e.error = "请填写方案正文或至少一条可检条款";
     e.errorField = "body";
     return false;
   }
+  const locked = !!e.locked;
+  const nextVersion = locked ? (e.version || 1) + 1 : 0;
   saving.value = true;
   try {
     const item = {
@@ -418,15 +455,22 @@ async function saveDraft() {
       goal: e.goal.trim(),
       body: e.body.trim(),
       clauses,
-      version: e.version || 0,
-      status: e.status || "draft",
+      version: nextVersion,
+      status: locked ? "locked" : "draft",
     };
     const list = await invoke("contract_save", { root: root.value, item });
     work.setContracts(list);
-    const saved = (list || []).find((c) => c.title === item.title);
+    const saved = item.id
+      ? (list || []).find((c) => c.id === item.id)
+      : (list || []).find((c) => c.title === item.title);
     if (saved) selectContract(saved.id);
     editing.value = null;
-    await work.refreshVerify();
+    if (locked) {
+      showSnackbar(`契约《${saved?.title || item.title}》已升版为 v${saved?.version || nextVersion}，绑定旧版本的任务需重新对齐`);
+      await work.refresh();
+    } else {
+      await work.refreshVerify();
+    }
     return true;
   } catch (err) {
     showError(err);
@@ -437,15 +481,13 @@ async function saveDraft() {
 }
 
 async function approveContract(c) {
+  if (c.status === "locked") {
+    startEdit(c);
+    return;
+  }
   try {
-    if (c.status !== "locked") {
-      await invoke("contract_approve", { root: root.value, id: c.id, version: 1 });
-      showSnackbar(`契约《${c.title}》已审批并锁定 v1`);
-    } else {
-      const next = (c.version || 1) + 1;
-      await invoke("contract_approve", { root: root.value, id: c.id, version: next });
-      showSnackbar(`契约《${c.title}》已升版为 v${next}，绑定旧版本的任务需重新对齐`);
-    }
+    await invoke("contract_approve", { root: root.value, id: c.id, version: 1 });
+    showSnackbar(`契约《${c.title}》已审批并锁定 v1`);
     /* 契约状态与任务绑定关系都变了：整套刷新，任务页与协作组同时看到新版本 / 版本过期 */
     await work.refresh();
   } catch (err) {
@@ -588,6 +630,7 @@ const ctx = {
   sel,
   selTasks,
   selVerify,
+  detailTab,
   selDone,
   selReview,
   selPending,
@@ -627,7 +670,8 @@ const ctx = {
   startNew,
   startEdit,
   generateContract,
-  saveDraft,
+  saveContract,
+  editDirty,
   approveContract,
   removeContract,
   openTask: (id) => openTask(id),

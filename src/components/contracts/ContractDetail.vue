@@ -10,6 +10,7 @@ const ctx = inject(CONTRACT_CTX);
 const {
   approveContract,
   confirmDelete,
+  detailTab,
   goResolveConflict,
   mergeConflict,
   openSplit,
@@ -29,6 +30,13 @@ const {
   verifying,
   versionLabel,
 } = ctx;
+
+const detailTabs = [
+  { value: "overview", label: "概览" },
+  { value: "clauses", label: "条款" },
+  { value: "body", label: "方案" },
+  { value: "tasks", label: "任务" },
+];
 </script>
 
 <template>
@@ -124,65 +132,91 @@ const {
       </div>
     </div>
 
-    <div class="detail-panel scroll-y">
-      <m3e-list v-if="sel.goal" variant="segmented">
-        <m3e-list-item>
-          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">flag</span>
-          目标
-          <div slot="supporting-text" class="tab-block">
-            <MarkdownView class="goal" :source="sel.goal" />
-          </div>
-        </m3e-list-item>
-      </m3e-list>
+    <m3e-tabs class="detail-tabs" variant="primary" aria-label="契约详情分区">
+      <m3e-tab
+        v-for="t in detailTabs"
+        :key="t.value"
+        :for="`contract-tab-${t.value}`"
+        :selected="detailTab === t.value"
+        @click="detailTab = t.value"
+      >
+        {{ t.label }}
+      </m3e-tab>
 
-      <m3e-list v-if="(sel.clauses || []).length" variant="segmented">
-        <m3e-list-item>
-          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
-          条款与职责归属
-          <span slot="trailing" class="tiny">{{ sel.clauses.length }}</span>
-          <div slot="supporting-text" class="tab-block clause-list">
-            <div v-for="cl in sel.clauses" :key="cl.id" class="clause-item">
-              <div class="clause-head">
-                <span class="mono clause-id">{{ cl.id }}</span>
-                <b>{{ cl.title }}</b>
-                <span v-if="cl.owner" class="clause-owner">{{ cl.owner }}</span>
-                <StatusChip
-                  v-if="selVerify"
-                  plain
-                  :tone="selVerify.clauses.find((v) => v.id === cl.id)?.passed ? 'ok' : 'bad'"
-                >{{ selVerify.clauses.find((v) => v.id === cl.id)?.passed ? "通过" : "未通过" }}</StatusChip>
+      <m3e-tab-panel id="contract-tab-overview" class="detail-panel scroll-y">
+        <m3e-list variant="segmented">
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">flag</span>
+            目标
+          </m3e-list-item>
+          <m3e-list-item>
+            <MarkdownView v-if="sel.goal" class="goal" :source="sel.goal" />
+            <p v-else class="quiet">暂无目标说明</p>
+          </m3e-list-item>
+        </m3e-list>
+      </m3e-tab-panel>
+
+      <m3e-tab-panel id="contract-tab-clauses" class="detail-panel scroll-y">
+        <m3e-list variant="segmented">
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
+            条款与职责归属
+            <span slot="trailing" class="tiny">{{ (sel.clauses || []).length }}</span>
+          </m3e-list-item>
+          <m3e-list-item>
+            <div v-if="(sel.clauses || []).length" class="tab-block clause-list">
+              <div v-for="cl in sel.clauses" :key="cl.id" class="clause-item">
+                <div class="clause-head">
+                  <span class="mono clause-id">{{ cl.id }}</span>
+                  <b>{{ cl.title }}</b>
+                  <span v-if="cl.owner" class="clause-owner">{{ cl.owner }}</span>
+                  <StatusChip
+                    v-if="selVerify"
+                    plain
+                    :tone="selVerify.clauses.find((v) => v.id === cl.id)?.passed ? 'ok' : 'bad'"
+                  >{{ selVerify.clauses.find((v) => v.id === cl.id)?.passed ? "通过" : "未通过" }}</StatusChip>
+                </div>
+                <p v-if="cl.assertion" class="quiet">断言：{{ cl.assertion }}</p>
+                <p
+                  v-if="selVerify?.clauses.find((v) => v.id === cl.id)?.reason"
+                  class="tiny clause-reason"
+                >依据：{{ selVerify.clauses.find((v) => v.id === cl.id)?.reason }}</p>
               </div>
-              <p v-if="cl.assertion" class="quiet">断言：{{ cl.assertion }}</p>
-              <p
-                v-if="selVerify?.clauses.find((v) => v.id === cl.id)?.reason"
-                class="tiny clause-reason"
-              >依据：{{ selVerify.clauses.find((v) => v.id === cl.id)?.reason }}</p>
             </div>
-          </div>
-        </m3e-list-item>
-      </m3e-list>
+            <p v-else class="quiet">暂无条款</p>
+          </m3e-list-item>
+        </m3e-list>
+      </m3e-tab-panel>
 
-      <m3e-list v-if="sel.body" variant="segmented">
-        <m3e-list-item>
-          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
-          方案正文
-          <div slot="supporting-text" class="tab-block">
-            <MarkdownView class="goal" :source="sel.body" />
-          </div>
-        </m3e-list-item>
-      </m3e-list>
+      <m3e-tab-panel id="contract-tab-body" class="detail-panel scroll-y">
+        <m3e-list variant="segmented">
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
+            方案正文
+          </m3e-list-item>
+          <m3e-list-item>
+            <MarkdownView v-if="sel.body" class="goal" :source="sel.body" />
+            <p v-else class="quiet">暂无方案正文</p>
+          </m3e-list-item>
+        </m3e-list>
+      </m3e-tab-panel>
 
-      <m3e-list variant="segmented">
-        <m3e-list-item>
-          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_kanban</span>
-          组内任务
-          <span slot="trailing" class="tiny">
-            {{ selDone }}/{{ selTasks.length }} 已合并 · {{ selReview }} 待审查
-          </span>
-        </m3e-list-item>
-    <ContractTaskRow v-for="t in selTasks" :key="t.id" :task="t" />
-      </m3e-list>
-    </div>
+      <m3e-tab-panel id="contract-tab-tasks" class="detail-panel scroll-y">
+        <m3e-list variant="segmented">
+          <m3e-list-item>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_kanban</span>
+            组内任务
+            <span slot="trailing" class="tiny">
+              {{ selDone }}/{{ selTasks.length }} 已合并 · {{ selReview }} 待审查
+            </span>
+            <div v-if="!selTasks.length" slot="supporting-text" class="tab-block">
+              <p class="quiet">暂无组内任务</p>
+            </div>
+          </m3e-list-item>
+          <ContractTaskRow v-for="t in selTasks" :key="t.id" :task="t" />
+        </m3e-list>
+      </m3e-tab-panel>
+    </m3e-tabs>
   </m3e-card>
   <m3e-card v-else class="detail">
     <EmptyState icon="handshake" title="选择一个契约查看详情" />
