@@ -145,6 +145,16 @@ export function useProjectWork(options = {}) {
     return list;
   }
 
+  /* 任务写入类操作（协作组拆分 / 编辑等）后端返回完整列表后，统一落到共享状态与扫描缓存 */
+  function applyTaskList(list, r = rootOf()) {
+    const arr = Array.isArray(list) ? list : [];
+    if (r && rootOf() === r) {
+      tasks.value = arr;
+      writeTasks(r, arr);
+    }
+    return arr;
+  }
+
   /* ---- 契约与联合验收结果（contract_list / contract_verify_get） ---- */
   function setContracts(list) {
     contracts.value = Array.isArray(list) ? list : [];
@@ -312,6 +322,7 @@ export function useProjectWork(options = {}) {
     scan,
     rescan,
     refreshTasks,
+    applyTaskList,
     refreshVerify,
     refreshContracts,
     loadAgents,

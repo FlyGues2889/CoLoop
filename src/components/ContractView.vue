@@ -22,6 +22,7 @@ import ContractList from "./contracts/ContractList.vue";
 import ContractDetail from "./contracts/ContractDetail.vue";
 import ContractEditDialog from "./contracts/ContractEditDialog.vue";
 import ContractSplitDialog from "./contracts/ContractSplitDialog.vue";
+import ContractTaskEditDialog from "./contracts/ContractTaskEditDialog.vue";
 import ContractVerifyDialog from "./contracts/ContractVerifyDialog.vue";
 import { CONTRACT_CTX } from "./contracts/contractContext.js";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
@@ -30,6 +31,8 @@ import { useTaskActions } from "../composables/useTaskActions.js";
 import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
 import { useContractSteps } from "../composables/useContractSteps.js";
+import { useAgentModels } from "../composables/useAgentModels.js";
+import { useContractTaskForms } from "../composables/useContractTaskForms.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
@@ -116,10 +119,6 @@ const {
 } = useContractSteps(editing, formToClauses);
 const generating = ref(false);
 const saving = ref(false);
-const splitFor = ref(null);
-const splitRows = ref([]);
-const splitDdReady = ref(false);
-const splitting = ref(false);
 const verifyResult = ref(null);
 const verifying = ref(false);
 const confirmDelete = ref(null);
@@ -128,6 +127,11 @@ const dispatchFor = ref("");
 /* 组内任务可直接派发 / 重新派发 / 合并：后端调用、busy 与错误提示走共享 useTaskActions，
    确认弹窗走共享 TaskDispatchDialog；任务同步通过共享数据层广播，任务页与协作组同时更新 */
 const memory = useProjectMemory(() => root.value);
+const { memory: projectMemory, load: loadMemory, agentPref } = memory;
+const taskModels = useAgentModels({
+  proj: { get root() { return root.value; } },
+  agents,
+});
 const {
   dispatching,
   taskBusy,
@@ -140,11 +144,64 @@ const {
   tasks: () => tasks.value,
   agents: () => agents.value,
   contracts: () => contracts.value,
-  askTimeout: () => memory.value?.ask_timeout_secs || null,
+  askTimeout: () => projectMemory.value?.ask_timeout_secs || 120,
   sync: (r) => work.refreshTasks(r),
   rescan: () => work.rescan(),
   titleOf: (t) => taskTitle(t),
 });
+
+/* 协作组拆分 / 组内任务编辑：与普通任务共用 TaskFormFields 与同一套字段规则 */
+const contractForms = useContractTaskForms({
+  root,
+  tasks,
+  agents,
+  info,
+  contracts,
+  unattendedIds,
+  taskById: (id) => tasks.value.find((t) => t.id === id) || null,
+  contractOf: (id) => contracts.value.find((c) => c.id === id) || null,
+  statusOf,
+  taskTitle,
+  agentName,
+  memory: projectMemory,
+  loadMemory,
+  agentPref,
+  models: taskModels,
+  isTaskBusy: taskBusy,
+  applyTaskList: work.applyTaskList,
+  syncUnattended: work.syncUnattended,
+});
+const {
+  splitFor,
+  splitRows,
+  splitGroups,
+  splitActiveIdx,
+  splitActiveRow,
+  splitCtx,
+  splitError,
+  splitStage,
+  splitting,
+  splitDirty,
+  confirmDiscardSplit,
+  openSplit,
+  requestCloseSplit,
+  closeSplitNow,
+  selectSplitRow,
+  addSplitRow,
+  removeSplitRow,
+  toggleSplitEnabled,
+  submitSplit,
+  rowErrorText,
+  editRow,
+  editCtx,
+  editError,
+  editSaving,
+  canEditTask,
+  startEditTask,
+  cancelEditTask,
+  saveEditTask,
+  resetForms,
+} = contractForms;
 
 /* 合并确认流程（未配置测试门禁警告 + 主工作区脏改动重叠三选一）与冲突提示：与任务页共用 */
 const {
@@ -168,8 +225,7 @@ const {
 watch(root, (r) => {
   editing.value = null;
   editStep.value = 0;
-  splitFor.value = null;
-  splitRows.value = [];
+  resetForms();
   verifyResult.value = null;
   confirmDelete.value = null;
   dispatchFor.value = "";
@@ -510,87 +566,7 @@ async function removeContract() {
   }
 }
 
-/* 拆包：按条款生成子任务草稿并绑定契约版本 */
-function openSplit(c) {
-  if (c.status !== "locked") {
-    showError("请先审批锁定契约，再拆分任务");
-    return;
-  }
-  splitFor.value = c;
-  splitDdReady.value = false;
-  nextTick(() => {
-    splitDdReady.value = true;
-  });
-  splitRows.value = (c.clauses || []).map((cl, i) => ({
-    clause: cl.id || `C${i + 1}`,
-    title: cl.title || "",
-    owner: cl.owner || "",
-    taskTitle: `${cl.title || cl.id}：${cl.assertion || cl.owner}`.slice(0, 60),
-    agent: selectableAgents.value[i % Math.max(1, selectableAgents.value.length)]?.id || "",
-    sector: "",
-  }));
-  if (!splitRows.value.length) {
-    splitRows.value = [
-      {
-        clause: "C1",
-        title: "待补充条款",
-        owner: "",
-        taskTitle: `${c.title} · 子任务 1`,
-        agent: selectableAgents.value[0]?.id || "",
-        sector: "",
-      },
-    ];
-  }
-}
-
-async function submitSplit() {
-  const c = splitFor.value;
-  if (!c) return;
-  const rows = splitRows.value.filter((r) => r.taskTitle.trim() && r.agent);
-  if (!rows.length) {
-    showError("请至少填写一条子任务标题并选择执行 Agent");
-    return;
-  }
-  splitting.value = true;
-  try {
-    for (const r of rows) {
-      const clause = (c.clauses || []).find((x) => x.id === r.clause);
-      const content = [
-        `所属协作契约：《${c.title}》v${c.version}`,
-        `负责条款：${r.clause} ${r.title}${r.owner ? `（归属：${r.owner}）` : ""}`,
-        clause?.assertion ? `契约断言：${clause.assertion}` : "",
-        "",
-        c.goal || c.body || "",
-      ]
-        .filter(Boolean)
-        .join("\n");
-      await invoke("task_upsert", {
-        root: root.value,
-        task: {
-          id: "",
-          category: "新增",
-          title: r.taskTitle.trim(),
-          goal: content,
-          agent: r.agent,
-          sectors: r.sector ? [r.sector] : [],
-          sector_mode: "fixed",
-          status: "draft",
-          contract_id: c.id,
-          contract_version: c.version,
-          contract_clause: r.clause,
-        },
-      });
-    }
-    splitFor.value = null;
-    showSnackbar(`已按契约创建 ${rows.length} 个草稿任务`);
-    /* 新草稿立即进共享任务列表：协作组与任务页同时可见 */
-    await work.rescan();
-  } catch (err) {
-    showError(err);
-  } finally {
-    splitting.value = false;
-  }
-}
+/* 拆包与组内任务编辑由 useContractTaskForms 统一处理（见上方 contractForms） */
 
 async function runVerify() {
   const c = sel.value;
@@ -659,10 +635,32 @@ const ctx = {
   goResolveConflict,
   splitFor,
   splitRows,
-  splitDdReady,
+  splitGroups,
+  splitActiveIdx,
+  splitActiveRow,
+  splitCtx,
+  splitError,
+  splitStage,
   splitting,
+  splitDirty,
+  confirmDiscardSplit,
   openSplit,
+  requestCloseSplit,
+  closeSplitNow,
+  selectSplitRow,
+  addSplitRow,
+  removeSplitRow,
+  toggleSplitEnabled,
   submitSplit,
+  rowErrorText,
+  editRow,
+  editCtx,
+  editError,
+  editSaving,
+  canEditTask,
+  startEditTask,
+  cancelEditTask,
+  saveEditTask,
   verifyResult,
   verifying,
   runVerify,
@@ -712,6 +710,7 @@ provide(CONTRACT_CTX, ctx);
 
         <ContractEditDialog />
         <ContractSplitDialog />
+        <ContractTaskEditDialog />
         <ContractVerifyDialog />
 
         <!-- 合并确认弹窗（未配置测试门禁警告 + 主工作区脏改动重叠三选一）：与任务页共用 -->

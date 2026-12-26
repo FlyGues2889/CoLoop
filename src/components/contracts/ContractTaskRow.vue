@@ -10,10 +10,12 @@ const task = props.task;
 const ctx = inject(CONTRACT_CTX);
 const {
   agentName,
+  canEditTask,
   onRowAction,
   openTask,
   rowActionOf,
   rowBusy,
+  startEditTask,
   statusOf,
   taskTitle,
 } = ctx;
@@ -35,6 +37,17 @@ const {
     <span class="ref-agent" :title="agentName(task.agent)">{{ agentName(task.agent) }}</span>
   </span>
   <span slot="trailing" class="ref-actions" @click.stop @keydown.stop>
+    <m3e-icon-button
+      v-if="canEditTask(task)"
+      variant="tonal"
+      size="small"
+      aria-label="编辑子任务"
+      title="编辑子任务"
+      :disabled="rowBusy(task)"
+      @click="startEditTask(task)"
+    >
+      <span class="material-symbols-rounded" aria-hidden="true">edit</span>
+    </m3e-icon-button>
     <m3e-button
       v-if="rowActionOf(task)"
       variant="tonal"

@@ -10,6 +10,13 @@ import {
 import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
+import {
+  splitAcceptanceLines,
+  taskStepsFor,
+  taskStepValidOf,
+  taskStepMissingOf,
+  buildDraftTask,
+} from "../lib/taskDraft.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 
 /* 新建 / 编辑任务弹窗：表单状态、三步校验、草稿自动暂存、引用任务选择、板块与验收标准生成 */
@@ -96,39 +103,14 @@ function setEditContract(v) {
   e.contract_id = c?.id || null;
   e.contract_version = c?.version || 0;
 }
-const taskSteps = computed(() => {
-  const steps = [
-    { id: "content", label: "内容", icon: "edit_note" },
-    { id: "exec", label: "执行配置", icon: "smart_toy" },
-  ];
-  if (!editIsInquiry.value) steps.push({ id: "sector", label: "板块", icon: "view_module" });
-  return steps;
-});
+const taskSteps = computed(() => taskStepsFor(editIsInquiry.value));
 const taskStep = ref(0);
 /* 必填项校验：内容页需要分类或标题 + 任务说明；执行配置页需要已选择 Agent */
 function taskStepValid(idx) {
-  const e = editing.value;
-  if (!e) return false;
-  if (idx === 0) {
-    return (
-      (String(e.category || "").trim().length > 0 || String(e.title || "").trim().length > 0) &&
-      String(e.goal || "").trim().length > 0
-    );
-  }
-  if (idx === 1) return !!String(e.agent || "").trim();
-  return true;
+  return taskStepValidOf(editing.value, idx);
 }
 function taskStepMissing(idx) {
-  const e = editing.value;
-  if (!e) return "";
-  if (idx === 0) {
-    const miss = [];
-    if (!String(e.category || "").trim() && !String(e.title || "").trim()) miss.push("分类或标题");
-    if (!String(e.goal || "").trim()) miss.push("任务说明");
-    return miss.length ? `还差：${miss.join("、")}` : "";
-  }
-  if (idx === 1 && !String(e.agent || "").trim()) return "请先选择 Agent";
-  return "";
+  return taskStepMissingOf(editing.value, idx);
 }
 const nextStepBlocked = computed(
   () => !!editing.value && taskStep.value < taskSteps.value.length - 1 && !taskStepValid(taskStep.value)
@@ -360,66 +342,8 @@ function onCategoryChange(e) {
 function hasDraftContent(e) {
   return !!(e && String(e.goal || "").trim());
 }
-function splitAcceptanceLines(raw) {
-  const text = String(raw ?? "").replace(/\r\n?/g, "\n");
-  const items = [];
-  for (const line0 of text.split("\n")) {
-    let line = line0.trim();
-    if (!line || /^```/.test(line)) continue;
-    line = line
-      .replace(/^[-*•·—]+\s*/, "")
-      .replace(/^[（(]\d{1,2}[)）]\s*/, "")
-      .replace(/^\d{1,2}\s*[.、)）]\s*/, "")
-      .replace(/^[一二三四五六七八九十]+\s*[、.]\s*/, "")
-      .replace(/^["“'「]+/, "")
-      .replace(/["”'」]+$/, "")
-      .replace(/[,，]+$/, "")
-      .trim();
-    if (line) items.push(line);
-  }
-  return items;
-}
-
-function parseAcceptance(text, prev = []) {
-  const prevMap = new Map((prev || []).map((a) => [a.text, a]));
-  return splitAcceptanceLines(text).map((t) => {
-    const old = prevMap.get(t);
-    const item = { text: t, done: old?.done ?? false };
-    if (old?.note) item.note = old.note;
-    return item;
-  });
-}
 function draftTask(e) {
-  const title = e.title.trim();
-  const category = String(e.category || "").trim();
-  const isEdit = e._mode === "edit" && e._base;
-  const base = isEdit ? { ...e._base } : {};
-  /* 询问任务不修改文件，也不涉及板块：不管 chip 记忆是什么，都按无板块保存 */
-  const inquiry = isInquiryCategory(category);
-  const fixed = !inquiry && (e.sectorMode || "fixed") === "fixed";
-  return {
-    ...base,
-    id: e.id || "",
-    category,
-    title,
-    goal: e.goal.trim(),
-    acceptance: parseAcceptance(e.acceptanceText, base.acceptance || []),
-    acceptance_mode: e.acceptanceMode === "manual" ? "manual" : "ai",
-    agent: e.agent || "",
-    model: e.model || null,
-    thought_config_id: e.thoughtLevel
-      ? thoughtInfo(e.agent)?.id || e.thoughtConfigId || null
-      : null,
-    thought_level: e.thoughtLevel || null,
-    sector_mode: inquiry ? "fixed" : e.sectorMode || "fixed",
-    sectors: fixed ? [...(e.sectors || [])] : [],
-    sector: fixed ? e.sectors?.[0] || null : null,
-    refs: normRefs(e.refs),
-    contract_id: e.contract_id || null,
-    contract_version: e.contract_version || 0,
-    contract_clause: e.contract_clause || null,
-    status: base.status || "draft",
-  };
+  return buildDraftTask(e, { thoughtInfo });
 }
 let autosaveTimer = null;
 let autosavePromise = null;
@@ -717,7 +641,6 @@ watch(
     onCategoryChange,
     hasDraftContent,
     splitAcceptanceLines,
-    parseAcceptance,
     draftTask,
     requestDraftSave,
     cancelEdit,

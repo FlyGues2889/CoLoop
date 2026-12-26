@@ -1,42 +1,33 @@
 <script setup>
-import { inject } from "vue";
+import { reactive } from "vue";
 import StatusChip from "../StatusChip.vue";
-import { TASK_PAGE } from "./taskContext.js";
 
-const ctx = inject(TASK_PAGE);
-const {
-  CATEGORY_ICONS,
-  agentName,
-  isRefOn,
-  refCandidates,
-  refContent,
-  statusOf,
-  taskCategory,
-  taskTitle,
-  toggleRef,
-} = ctx;
+const props = defineProps({
+  ctx: { type: Object, required: true },
+});
+const ctx = reactive(props.ctx);
 </script>
 
 <template>
 <m3e-menu id="task-ref-menu" class="ref-menu" position-x="after" position-y="below">
-  <m3e-menu-item-checkbox v-for="r in refCandidates" :key="r.id" :checked="isRefOn(r.id)"
-    @click.prevent="toggleRef(r.id)">
+  <m3e-menu-item-checkbox v-for="r in ctx.refCandidates" :key="r.id" :checked="ctx.isRefOn(r.id)"
+    @click.prevent="ctx.toggleRef(r.id)">
     <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{
-      CATEGORY_ICONS[taskCategory(r)]
+      ctx.CATEGORY_ICONS[ctx.taskCategory(r)]
       ||
       "label" }}</span>
     <span class="ref-menu-main">
-      <span class="ref-menu-title" :title="taskTitle(r)">{{ taskTitle(r) }}</span>
-      <span class="ref-menu-content" :title="refContent(r)">{{ refContent(r) }}</span>
+      <span class="ref-menu-title" :title="ctx.taskTitle(r)">{{ ctx.taskTitle(r) }}</span>
+      <span class="ref-menu-content" :title="ctx.refContent(r)">{{ ctx.refContent(r) }}</span>
       <span class="ref-menu-meta">
         <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
-        <span v-if="r.agent" class="ref-menu-agent" :title="agentName(r.agent)">{{ agentName(r.agent)
+        <span v-if="r.agent" class="ref-menu-agent" :title="ctx.agentName(r.agent)">{{ ctx.agentName(r.agent)
         }}</span>
       </span>
     </span>
     <span slot="trailing-icon" class="ref-menu-status">
-      <StatusChip plain :tone="statusOf(r.status).cls" :icon="statusOf(r.status).icon"
-        :title="statusOf(r.status).label" :aria-label="statusOf(r.status).label" />
+      <StatusChip plain :tone="ctx.statusOf(r.status).cls" :icon="ctx.statusOf(r.status).icon"
+        :title="ctx.statusOf(r.status).label" :aria-label="ctx.statusOf(r.status).label" />
     </span>
   </m3e-menu-item-checkbox>
 </m3e-menu>

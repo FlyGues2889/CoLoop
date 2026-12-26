@@ -1,16 +1,12 @@
 <script setup>
-import { inject } from "vue";
+import { reactive } from "vue";
 import StatusChip from "../StatusChip.vue";
-import { TASK_PAGE } from "./taskContext.js";
 
-const ctx = inject(TASK_PAGE);
-const {
-  refCandidates,
-  selectedRefTasks,
-  statusOf,
-  taskTitle,
-  toggleRef,
-} = ctx;
+/* 引用任务选择器：普通任务弹窗与协作组任务表单共用，由宿主传入表单上下文 */
+const props = defineProps({
+  ctx: { type: Object, required: true },
+});
+const ctx = reactive(props.ctx);
 </script>
 
 <template>
@@ -18,24 +14,24 @@ const {
   <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
   <h3 id="task-ref-label" class="fl-title">引用之前的任务</h3>
   <div slot="supporting-text" class="fl-body">
-    <div v-if="refCandidates.length" class="ref-picker">
+    <div v-if="ctx.refCandidates.length" class="ref-picker">
       <m3e-button variant="tonal" size="small" class="ref-trigger">
         <m3e-menu-trigger for="task-ref-menu">
-          {{ selectedRefTasks.length ? `已选 ${selectedRefTasks.length} 个任务` : "选择引用任务" }}
+          {{ ctx.selectedRefTasks.length ? `已选 ${ctx.selectedRefTasks.length} 个任务` : "选择引用任务" }}
           <span class="material-symbols-rounded ref-caret" aria-hidden="true">expand_more</span>
         </m3e-menu-trigger>
       </m3e-button>
     </div>
     <p v-else class="quiet">暂无可引用的任务</p>
-    <div v-if="selectedRefTasks.length" class="ref-selected">
-      <span v-for="r in selectedRefTasks" :key="r.id" class="ref-chip"
-        :title="`${taskTitle(r)}（${statusOf(r.status).label}）`">
-        <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
-          :icon="statusOf(r.status).icon" :title="statusOf(r.status).label"
-          :aria-label="statusOf(r.status).label" />
-        <span class="ref-chip-text">{{ taskTitle(r) }}</span>
+    <div v-if="ctx.selectedRefTasks.length" class="ref-selected">
+      <span v-for="r in ctx.selectedRefTasks" :key="r.id" class="ref-chip"
+        :title="`${ctx.taskTitle(r)}（${ctx.statusOf(r.status).label}）`">
+        <StatusChip plain class="status-pill" :tone="ctx.statusOf(r.status).cls"
+          :icon="ctx.statusOf(r.status).icon" :title="ctx.statusOf(r.status).label"
+          :aria-label="ctx.statusOf(r.status).label" />
+        <span class="ref-chip-text">{{ ctx.taskTitle(r) }}</span>
         <button type="button" class="ref-chip-x" aria-label="移除引用" title="移除引用"
-          @click="toggleRef(r.id)">
+          @click="ctx.toggleRef(r.id)">
           <span class="material-symbols-rounded" aria-hidden="true">close</span>
         </button>
       </span>
