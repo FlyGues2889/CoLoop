@@ -374,14 +374,68 @@ async function removeCurrent() {
 
 /* ---- Snackbar：状态驱动，留在主题树内 ---- */
 const snackEl = ref(null);
+const errorEl = ref(null);
+const errorPos = ref({ left: "0px", top: "0px", visibility: "hidden" });
+let errorTimer = null;
+
+/* 错误 / 警告气泡优先贴在触发它的控件下方；放不下时翻到上方，控件不在视口内则回退到底部居中 */
+function placeErrorPop() {
+  const cur = snackState.current;
+  const el = errorEl.value;
+  if (!cur || cur.kind === "info" || !el) return;
+  const rect = el.getBoundingClientRect();
+  const anchor = cur.anchor;
+  if (anchor && anchor.isConnected && anchor.getClientRects().length) {
+    const ar = anchor.getBoundingClientRect();
+    const inView =
+      ar.bottom > 0 && ar.top < window.innerHeight && ar.right > 0 && ar.left < window.innerWidth;
+    if (inView) {
+      const maxLeft = Math.max(12, window.innerWidth - rect.width - 12);
+      const left = Math.min(Math.max(12, ar.left + ar.width / 2 - rect.width / 2), maxLeft);
+      let top = ar.bottom + 8;
+      if (top + rect.height > window.innerHeight - 12) top = ar.top - rect.height - 8;
+      if (top < 12) top = Math.max(12, window.innerHeight - rect.height - 12);
+      errorPos.value = {
+        left: `${Math.round(left)}px`,
+        top: `${Math.round(top)}px`,
+        visibility: "visible",
+      };
+      return;
+    }
+  }
+  errorPos.value = {
+    left: "50%",
+    top: "auto",
+    bottom: "24px",
+    transform: "translateX(-50%)",
+    visibility: "visible",
+  };
+}
 
 /* open 必须等元素连进文档再设：popover 在未连接的节点上 showPopover 会抛 InvalidStateError */
 watch(
   () => snackState.current?.id,
   async (id) => {
+    clearTimeout(errorTimer);
+    errorTimer = null;
     if (!id) return;
+    const cur = snackState.current;
     await nextTick();
-    if (snackEl.value) snackEl.value.open = true;
+    if (cur.kind === "info") {
+      if (snackEl.value) snackEl.value.open = true;
+      return;
+    }
+    errorPos.value = { left: "0px", top: "0px", visibility: "hidden" };
+    const el = errorEl.value;
+    if (!el) return;
+    try {
+      if (!el.matches(":popover-open")) el.showPopover();
+    } catch (_) {}
+    await nextTick();
+    placeErrorPop();
+    errorTimer = setTimeout(() => {
+      if (snackState.current?.id === cur.id) snackState.current = null;
+    }, cur.duration);
   }
 );
 
@@ -449,6 +503,8 @@ function dismissElicit() {
 }
 
 onMounted(async () => {
+  window.addEventListener("resize", placeErrorPop);
+  window.addEventListener("scroll", placeErrorPop, true);
   /* 先订阅后台启动阶段事件，再执行后续步骤，保证 project_open 的实时进度不丢 */
   setBootProgress("正在连接后台事件通道…");
   unlistenBoot = await listenBootProgress();
@@ -544,6 +600,9 @@ function scheduleWarmCaches() {
 }
 
 onUnmounted(() => {
+  window.removeEventListener("resize", placeErrorPop);
+  window.removeEventListener("scroll", placeErrorPop, true);
+  if (errorTimer) clearTimeout(errorTimer);
   if (warmTimer) clearTimeout(warmTimer);
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();
@@ -678,7 +737,22 @@ onUnmounted(() => {
       </template>
     </AppDialog>
 
-    <m3e-snackbar v-if="snackState.current" :key="snackState.current.id" ref="snackEl" dismissible
+    <div
+      v-if="snackState.current && snackState.current.kind !== 'info'"
+      :key="`err-${snackState.current.id}`"
+      ref="errorEl"
+      popover="manual"
+      class="error-pop"
+      :class="snackState.current.kind"
+      :style="errorPos"
+      role="alert"
+    >
+      <span class="material-symbols-rounded" aria-hidden="true">{{
+        snackState.current.kind === "warn" ? "warning" : "error"
+      }}</span>
+      <span class="error-pop-text">{{ snackState.current.message }}</span>
+    </div>
+    <m3e-snackbar v-else-if="snackState.current" :key="snackState.current.id" ref="snackEl" dismissible
       :duration="snackState.current.duration" @toggle="onSnackToggle">
       {{ snackState.current.message }}
     </m3e-snackbar>
@@ -691,6 +765,39 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
+}
+
+/* 错误 / 警告气泡：使用 manual popover 进入顶层，避免被弹窗遮挡 */
+.error-pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: min(420px, calc(100vw - 24px));
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--error-container);
+  color: var(--on-error-container);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+  box-shadow: var(--elevation-2, 0 4px 14px rgba(0, 0, 0, 0.22));
+  pointer-events: none;
+}
+
+.error-pop.warn {
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+}
+
+.error-pop .material-symbols-rounded {
+  font-size: 16px;
+  line-height: 16px;
+  flex: none;
 }
 
 /* 启动遮罩未撤下前，只隐藏标题栏以下的侧栏与主区；标题栏保持可见可操作 */

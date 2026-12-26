@@ -9,6 +9,7 @@ import {
 } from "../lib/taskRules.js";
 import { buildSectorBlocks } from "../sectorLayout.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
+import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 
 /* 新建 / 编辑任务弹窗：表单状态、三步校验、草稿自动暂存、引用任务选择、板块与验收标准生成 */
@@ -499,7 +500,6 @@ async function generateAcceptance(silent = false, target = null) {
   if (!e || e.acceptanceBusy) return false;
   if (!String(e.goal || "").trim() && !String(e.title || "").trim()) {
     e.acceptanceError = "请先填写标题或任务说明";
-    if (!silent) showError(e.acceptanceError);
     return false;
   }
   e.acceptanceBusy = true;
@@ -511,7 +511,7 @@ async function generateAcceptance(silent = false, target = null) {
       title: String(e.title || "").trim(),
       goal: String(e.goal || "").trim(),
       sectors: (e.sectorMode || "fixed") === "agent" ? [] : e.sectors || [],
-      agent: e.agent || null,
+      agent: getAiHelperAgent() || e.agent || null,
     }, TASK_ACCEPTANCE_TIMEOUT_MS, "AI 生成验收标准超时，可切换到「手工填写」后重试");
     const lines = splitAcceptanceLines((Array.isArray(items) ? items : []).join("\n"))
       .filter((t, i, arr) => arr.indexOf(t) === i);
@@ -520,7 +520,6 @@ async function generateAcceptance(silent = false, target = null) {
     return lines.length > 0;
   } catch (err) {
     e.acceptanceError = String(err?.message || err || "AI 生成验收标准失败");
-    if (!silent) showError(err);
     return false;
   } finally {
     e.acceptanceBusy = false;

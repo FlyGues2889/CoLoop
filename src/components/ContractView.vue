@@ -30,6 +30,7 @@ import { useTaskActions } from "../composables/useTaskActions.js";
 import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
 import { useContractSteps } from "../composables/useContractSteps.js";
+import { getAiHelperAgent } from "../lib/aiHelper.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
    协作组不再自己维护副本；选中的契约同样是共享状态 */
@@ -340,6 +341,7 @@ function startNew() {
     status: "draft",
     generating: false,
     error: "",
+    errorField: "", aiError: "",
   };
   editStep.value = 0;
 }
@@ -355,6 +357,7 @@ function startEdit(c) {
     status: c.status || "draft",
     generating: false,
     error: "",
+    errorField: "", aiError: "",
   };
   editStep.value = 0;
 }
@@ -363,17 +366,17 @@ async function generateContract() {
   const e = editing.value;
   if (!e) return;
   if (!e.goal.trim()) {
-    e.error = "请先填写需求说明，再让 Agent 生成方案与契约";
+    e.aiError = "请先填写需求说明，再让 Agent 生成方案与契约";
     return;
   }
-  e.error = "";
+  e.aiError = "";
   generating.value = true;
   try {
     const c = await invoke("contract_generate", {
       root: root.value,
       title: e.title || "协作契约",
       goal: e.goal,
-      agent: null,
+      agent: getAiHelperAgent() || null,
     });
     editing.value = {
       ...e,
@@ -381,10 +384,11 @@ async function generateContract() {
       goal: c.goal || e.goal,
       body: c.body || "",
       clausesText: clausesToForm(c.clauses),
+      aiError: "",
     };
     showSnackbar("已生成契约草稿，请核对后人工审批锁定");
   } catch (err) {
-    e.error = String(err);
+    e.aiError = String(err);
   } finally {
     generating.value = false;
   }
@@ -393,16 +397,19 @@ async function generateContract() {
 async function saveDraft() {
   const e = editing.value;
   if (!e) return false;
+  e.error = "";
+  e.errorField = "";
   if (!e.title.trim()) {
     e.error = "请填写契约名称";
+    e.errorField = "title";
     return false;
   }
   const clauses = formToClauses(e.clausesText);
   if (!e.body.trim() && !clauses.length) {
     e.error = "请填写方案正文或至少一条可检条款";
+    e.errorField = "body";
     return false;
   }
-  e.error = "";
   saving.value = true;
   try {
     const item = {
@@ -422,7 +429,7 @@ async function saveDraft() {
     await work.refreshVerify();
     return true;
   } catch (err) {
-    e.error = String(err);
+    showError(err);
     return false;
   } finally {
     saving.value = false;
@@ -548,7 +555,7 @@ async function runVerify() {
   if (!c) return;
   verifying.value = true;
   try {
-    const res = await invoke("contract_verify", { root: root.value, id: c.id });
+    const res = await invoke("contract_verify", { root: root.value, id: c.id, agent: getAiHelperAgent() || null });
     verifyResult.value = res;
     work.setVerify(c.id, res);
     showSnackbar(res.passed ? "契约联合验收全部通过" : "发现违约条款，合并已被阻断");

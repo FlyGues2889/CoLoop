@@ -414,7 +414,8 @@ function sizeText(b) {
   gap: 0.4rem;
   min-width: 0;
   flex: 1;
-  overflow: hidden;
+  /* 不裁剪子项：执行中 Agent 的外圈高亮环需要完整显示 */
+  overflow: visible;
 }
 
 .sec-agents-info.empty {

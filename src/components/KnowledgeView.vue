@@ -8,7 +8,7 @@ import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
-import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { showError, showSnackbar, showWarning } from "../composables/useSnackbar.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
 import {
   CACHE_TTL,
@@ -110,7 +110,8 @@ async function refreshShared() {
   try {
     await refreshIntegrations();
     const warns = sharedWarnings.value.length;
-    showSnackbar(warns ? "探测完成，部分配置读取失败" : "已重新探测本机 Agent 平台");
+    if (warns) showWarning("探测完成，部分配置读取失败");
+    else showSnackbar("已重新探测本机 Agent 平台");
   } catch (_) {
     /* 错误显示在共享面板内，不影响知识库列表 */
   }
@@ -922,8 +923,9 @@ watch(
 .kb-page.fixed-layout .detail-col {
   min-width: 0;
   min-height: 0;
-  height: 100%;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -938,7 +940,6 @@ watch(
   min-height: 0;
   height: auto;
   max-height: 100%;
-  margin-bottom: 1rem;
   overflow: hidden;
 }
 
@@ -1274,18 +1275,18 @@ watch(
 }
 
 .filter-row .sort-group m3e-button {
-  --m3e-button-selected-container-color: var(--primary);
-  --m3e-button-selected-label-text-color: var(--on-primary);
-  --m3e-button-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-label-text-color: var(--on-primary);
-  --m3e-button-hover-selected-icon-color: var(--on-primary);
-  --m3e-button-hover-selected-state-layer-color: var(--on-primary);
-  --m3e-button-focus-selected-label-text-color: var(--on-primary);
-  --m3e-button-focus-selected-icon-color: var(--on-primary);
-  --m3e-button-focus-selected-state-layer-color: var(--on-primary);
-  --m3e-button-pressed-selected-label-text-color: var(--on-primary);
-  --m3e-button-pressed-selected-icon-color: var(--on-primary);
-  --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
+  --m3e-button-selected-container-color: var(--secondary);
+  --m3e-button-selected-label-text-color: var(--on-secondary);
+  --m3e-button-selected-icon-color: var(--on-secondary);
+  --m3e-button-hover-selected-label-text-color: var(--on-secondary);
+  --m3e-button-hover-selected-icon-color: var(--on-secondary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-secondary);
+  --m3e-button-focus-selected-label-text-color: var(--on-secondary);
+  --m3e-button-focus-selected-icon-color: var(--on-secondary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-secondary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-secondary);
+  --m3e-button-pressed-selected-icon-color: var(--on-secondary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-secondary);
 }
 
 

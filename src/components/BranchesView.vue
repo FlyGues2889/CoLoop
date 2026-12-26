@@ -13,6 +13,7 @@ import BranchCommitGraph from "./BranchCommitGraph.vue";
 import BranchChangesPanel from "./BranchChangesPanel.vue";
 import MarkdownView from "./MarkdownView.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
 import { useProjectMemory } from "../composables/useProjectMemory.js";
@@ -551,6 +552,8 @@ function setGateMode(mode) {
 }
 
 function gateHelperAgent() {
+  const configured = getAiHelperAgent();
+  if (configured) return configured;
   const targetId = gateRunAfter.value || sel.value?.task?.id || "";
   const targetTask = targetId ? tasks.value.find((t) => t.id === targetId) : null;
   const ready = agents.value.find((a) => a.exists && a.ok);
@@ -578,8 +581,7 @@ async function generateGateCfg(silent = false) {
     }
   } catch (e) {
     const msg = typeof e === "string" ? e : e?.message || String(e);
-    gateForm.value.error = `AI 生成失败：${msg}`;
-    if (!silent) showError(gateForm.value.error);
+    gateForm.value.error = `AI 补全失败：${msg}`;
   } finally {
     gateForm.value.busy = false;
   }
@@ -3481,7 +3483,7 @@ onDeactivated(() => {
               @click="setGateMode('ai')"
             >
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">auto_awesome</span>
-              AI 生成
+              AI 补全
             </m3e-button>
             <m3e-button
               :variant="gateForm.mode === 'manual' ? 'filled' : 'outlined'"
@@ -3493,23 +3495,7 @@ onDeactivated(() => {
               手工填写
             </m3e-button>
           </div>
-          <div v-if="gateForm.mode === 'ai'" class="gate-ai-row">
-            <span class="tiny">按项目语言与脚本生成，可修改。</span>
-            <m3e-button
-              variant="tonal"
-              size="small"
-              :disabled="gateForm.busy || gateSaving"
-              @click="generateGateCfg(false)"
-            >
-              <span
-                class="material-symbols-rounded"
-                slot="icon"
-                :class="{ spin: gateForm.busy }"
-                aria-hidden="true"
-              >{{ gateForm.busy ? "progress_activity" : "auto_awesome" }}</span>
-              {{ gateForm.busy ? "生成中…" : (gateForm.lint_command || gateForm.test_command ? "重新生成" : "AI 生成") }}
-            </m3e-button>
-          </div>
+          <span v-if="gateForm.mode === 'ai'" class="tiny">按项目语言与脚本生成，可修改。</span>
         </div>
         <m3e-text-field
           label="检查命令（lint，可选）"
@@ -3531,11 +3517,31 @@ onDeactivated(() => {
           placeholder="例如：cargo test 或 npm test"
           @input="gateForm.test_command = $event.target.value"
         ></m3e-text-field>
-        <p v-if="gateForm.error" class="tiny gate-form-error">{{ gateForm.error }}</p>
         <p class="tiny gate-form-hint">两项都留空即不启用</p>
       </div>
 
       <template #actions>
+        <div v-if="gateForm.mode === 'ai'" class="dlg-foot-ai">
+          <m3e-button
+            variant="outlined"
+            size="small"
+            :disabled="gateForm.busy || gateSaving"
+            @click="generateGateCfg(false)"
+          >
+            <span
+              class="material-symbols-rounded"
+              slot="icon"
+              :class="{ spin: gateForm.busy }"
+              aria-hidden="true"
+            >{{ gateForm.busy ? "progress_activity" : "auto_awesome" }}</span>
+            {{ gateForm.busy ? "补全中…" : "AI补全" }}
+          </m3e-button>
+          <p v-if="gateForm.error" class="inline-error" role="alert">
+            <span class="material-symbols-rounded" aria-hidden="true">error</span>
+            <span>{{ gateForm.error }}</span>
+          </p>
+        </div>
+        <span class="grow"></span>
         <m3e-button variant="text" :disabled="gateSaving" @click="gateDlg = false">取消</m3e-button>
         <m3e-button :variant="gateRunAfter ? 'tonal' : 'filled'" :disabled="gateSaving || gateForm.busy" @click="saveGateCfg(false)">
           {{ gateSaving ? "保存中…" : "保存" }}
@@ -3903,6 +3909,7 @@ onDeactivated(() => {
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  margin-bottom: 1rem;
   border-radius: var(--r-lg);
   background: var(--surface-container-low);
   overflow: hidden;
@@ -4184,11 +4191,19 @@ onDeactivated(() => {
   --empty-surface: var(--surface-container);
   min-height: 0;
   min-width: 0;
-  height: 100%;
-  max-height: 100%;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* 未选分支时的空指示器占满详情列，与已选分支的详情卡底边距一致（由 .detail-col 承担） */
+.detail-col > .empty.is-sole-child {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
 }
 
 .detail {
@@ -4196,7 +4211,6 @@ onDeactivated(() => {
   min-height: 0;
   height: auto;
   max-height: 100%;
-  margin-bottom: 1rem;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -4442,24 +4456,17 @@ onDeactivated(() => {
   min-width: 0;
 }
 
-.gate-ai-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  min-width: 0;
-}
-
-.gate-ai-row .tiny {
-  flex: 1 1 220px;
+.gate-mode > .tiny {
   color: var(--on-surface-variant);
 }
 
-.gate-form-error {
-  margin: 0;
-  color: var(--error);
-  overflow-wrap: anywhere;
+.dlg-foot-ai {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: min(360px, 100%);
 }
 
 .detail-alert {
@@ -4729,6 +4736,7 @@ onDeactivated(() => {
 
   .br-side {
     max-height: 420px;
+    margin-bottom: 0;
   }
 
   .detail-col {

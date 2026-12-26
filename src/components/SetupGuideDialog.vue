@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import StatusChip from "./StatusChip.vue";
-import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { showError, showSnackbar, showWarning } from "../composables/useSnackbar.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -137,7 +137,8 @@ async function runCheck(s) {
     const res = await invoke("run_check", { agent: s.id, root: proj?.root || null });
     await reloadOne(s.id);
     emit("changed");
-    showSnackbar(res.ok ? `${s.display} 安全自检通过` : `${s.display} 自检未通过，可查看诊断后重试`);
+    if (res.ok) showSnackbar(`${s.display} 安全自检通过`);
+    else showWarning(`${s.display} 自检未通过，可查看诊断后重试`);
   } catch (e) {
     showError(`${s.display} 自检失败：${e}`);
     await reloadOne(s.id);
@@ -150,7 +151,7 @@ async function runAll() {
   if (checkingAll.value || anyRunning.value) return;
   const targets = installed.value.slice();
   if (!targets.length) {
-    showSnackbar("暂无可自检的 CLI，请先完成第 1 步");
+    showWarning("暂无可自检的 CLI，请先完成第 1 步");
     return;
   }
   checkingAll.value = true;
