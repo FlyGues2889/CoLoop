@@ -120,9 +120,37 @@ node scripts/apply-service-bridge.mjs
 
 > 本桥落地时，其余并行改动仍按旧导入编写；脚本由主控在合并并行改动后统一执行一次，避免冲突。`@tauri-apps/api/window`（窗口控制）与 `@tauri-apps/plugin-opener` 不在改写范围。
 
-## 6. 已知限制
+## 6. 远程接入设置界面（桌面端设置页）
 
-- 5C 远程接入：监听切换、配对码生成、设备列表与撤销、`local_only` 方法远程拒绝的后端能力已在 `ServerHandle` 预留（`pair_start / devices / revoke_device / reconfigure / remote_enabled`），但对应设置命令（`service_remote_get / service_remote_set / service_pair_start / service_devices / service_device_revoke`）与设置页界面不在本次范围；路由表已为这些管理命令预留 `local_only` 标记位置，新增命令时在路由表内置 `true` 即可被远程权限判断拦截。
-- 静态资源目前为运行时探测 dist 目录（环境变量 / 可执行文件同级 `dist`），尚未嵌入二进制；远程浏览器访问的静态资源分发后续随 5C 完善。
-- 未与真实后端联调前，WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为待联调冒烟验证。
-- 远程接入的监听配置、配对码生成、设备列表与撤销、`local_only` 方法远程拒绝等界面由后端落地后补齐前端。
+设置页新增「远程」分组（设置 → 远程），对应方案 5.4 / 5C；前端界面集中在 `src/components/RemoteAccessCard.vue`，状态与调用封装在 `src/composables/useRemoteAccess.js`。
+
+### 操作步骤
+
+1. 打开「允许其他设备访问」总开关（默认关）。
+2. 选择监听方式：仅本机 `127.0.0.1`（默认）/ 局域网 `0.0.0.0` / 指定网卡 IP（下拉列本机非回环 IPv4 与网卡名，Tailscale 等虚拟组网网卡会出现在列表里）；必要时改端口（1–65535，默认 45871）。
+3. 点「保存并应用」，当前状态区显示实际监听地址与可访问地址，每条地址带复制按钮。
+4. 远程已开启时点「生成配对码」，得到 6 位等宽配对码、剩余有效期倒计时与访问地址（可复制）。
+5. 另一台设备浏览器打开访问地址，输入配对码与设备名完成配对，进入界面。
+6. 已配对设备列表显示设备名、首次连接 / 最近连接时间、来源 IP；「移除」经二次确认后该设备立即断开连接并失效，需重新配对。
+
+### 说明
+
+- 配对码一次性使用，5 分钟有效，连续输错 5 次作废；过期后提示可重新生成。
+- 只支持局域网 / 指定网卡 IP，不做公网中继；走 Tailscale 等虚拟组网时，监听方式选「指定网卡 IP」并选中对应虚拟网卡地址。
+- 撤销设备即断开其活动连接并删除令牌；远程设备看不到终端等本机敏感操作，仅限本机的命令（`local_only`）会被拒绝。
+
+### 前端 RPC 契约（后端落地后生效）
+
+| 命令 | 参数 | 返回 |
+|---|---|---|
+| `service_remote_get` | — | `{ enabled, mode, ip, port, activeBind, activeMode, lanIps: [{ name, ip }], urls: [] }` |
+| `service_remote_set` | `{ enabled, mode, ip, port }` | 同上结构 |
+| `service_pair_start` | — | `{ code, expiresAt(ms), urls: [] }` |
+| `service_devices` | — | `[{ id, name, createdAt(ms), lastSeenAt(ms), lastIp }]` |
+| `service_device_revoke` | `{ id }` | `boolean` |
+
+## 7. 已知限制
+
+- 5C 远程接入后端命令（`service_remote_get / service_remote_set / service_pair_start / service_devices / service_device_revoke`）尚未落地：监听切换、配对码生成、设备列表与撤销等在 `ServerHandle` 已预留（`pair_start / devices / revoke_device / reconfigure / remote_enabled`），前端界面（设置 → 远程）已就位，待后端命令落地并重生成 RPC 契约后联调；新增这些管理命令时在路由表内置 `local_only = true`。
+- 静态资源目前为运行时探测 dist 目录（环境变量 / 可执行文件同级 `dist`），尚未嵌入二进制；远程浏览器访问的静态资源分发待 5C 后端完善。
+- 未与真实后端联调前，WS 鉴权、事件结构、RPC 路由与错误码按方案 5.3/5.4 约定实现，端到端行为待后端落地后冒烟验证。
