@@ -1,0 +1,27 @@
+[package]
+name = "coloop-service"
+version = "0.1.0"
+edition = "2024"
+description = "CoLoop 本地服务外壳：传输层（HTTP / WebSocket JSON-RPC）、身份与配对、设备令牌管理"
+license = "MIT"
+
+[lib]
+name = "coloop_service"
+crate-type = ["rlib"]
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+rand = "0.9"
+chrono = "0.4"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
