@@ -117,8 +117,8 @@ const resumeTarget = computed(() => tasks.value.find((t) => t.id === resumeFor.v
 function canResume(t) {
   return (
     !!t &&
-    !!t.session_id &&
-    ["failed", "terminated", "review"].includes(t.status) &&
+    hasSessionId(t) &&
+    ["failed", "terminated", "review", "completed", "merged"].includes(t.status) &&
     !taskBusy(t.id)
   );
 }
@@ -126,8 +126,12 @@ function canResumeAgent(t) {
   return !!t && agentSupportsLoadSession(t.agent);
 }
 function resumeBlockReason(t) {
-  if (!t || canResumeAgent(t)) return "";
-  return `${agentName(t.agent)} 不支持恢复历史会话，请改用重新派发`;
+  if (!t) return "";
+  if (!hasSessionId(t)) return "该任务没有可续聊的会话（缺少 session_id）";
+  if (!canResumeAgent(t)) {
+    return `${agentName(t.agent)} 不支持恢复历史会话${canRedispatch(t) ? "，请改用重新派发" : ""}`;
+  }
+  return "";
 }
 function runFormOf(t) {
   return {

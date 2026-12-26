@@ -393,6 +393,11 @@ impl AgentId {
         !matches!(self, AgentId::Generic(_))
     }
 
+    /// 是否支持用 session/load 在原会话续聊（DSH 未声明 load_session；通用 ACP 由握手能力判定）
+    pub fn supports_session_resume(&self) -> bool {
+        !matches!(self, AgentId::Dsh)
+    }
+
     /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 内置默认/自动发现
     pub fn bin(&self) -> String {
         let key = format!("COLOOP_{}_BIN", self.id().to_ascii_uppercase());

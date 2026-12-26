@@ -25,7 +25,6 @@ const {
   canMarkComplete,
   canRedispatch,
   canResume,
-  canResumeAgent,
   cancelTask,
   cancelling,
   commitTask,
@@ -180,9 +179,9 @@ const {
             aria-hidden="true">{{ cancelling[sel.id] ? "progress_activity" : "stop_circle" }}</span>
           {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
         </m3e-button>
-        <m3e-button v-if="canResume(sel) || isResumeBusy(sel.id)" variant="tonal"
-          :disabled="!canResumeAgent(sel) || taskBusy(sel.id)"
-          :title="isResumeBusy(sel.id) ? '正在继续上次会话' : canResumeAgent(sel) ? '' : resumeBlockReason(sel)"
+        <m3e-button v-if="canResume(sel) || isResumeBusy(sel.id) || ['completed', 'merged'].includes(sel.status)" variant="tonal"
+          :disabled="!canResume(sel) || taskBusy(sel.id)"
+          :title="isResumeBusy(sel.id) ? '正在继续上次会话' : resumeBlockReason(sel)"
           @click="askResume(sel)">
           <span class="material-symbols-rounded" slot="icon" :class="{ spin: isResumeBusy(sel.id) }"
             aria-hidden="true">{{ isResumeBusy(sel.id) ? "progress_activity" : "resume" }}</span>

@@ -2998,6 +2998,8 @@ async fn task_dispatch_impl(
     let mut note = note;
     let mut redispatch = redispatch;
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let origin_status = t.status.clone();
+    let origin_note = t.note.clone();
     if !pre_reserved && state.running.lock().unwrap().contains_key(&id) {
         return Err("任务正在执行中".to_string());
     }
@@ -3055,23 +3057,41 @@ async fn task_dispatch_impl(
         return Err("任务正在解决合并冲突，请先放弃解决冲突或使用「继续会话」让 Agent 继续".to_string());
     }
     if resume_requested {
-        if !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
-            return Err("只有失败、已终止或待审查的任务可以继续会话".to_string());
+        if !matches!(
+            t.status.as_str(),
+            "failed" | "terminated" | "review" | "completed" | "merged"
+        ) {
+            return Err("只有失败、已终止、待审查、已完成或已合并的任务可以继续会话".to_string());
         }
-        if resume_mode
-            && !pre_reserved
-            && t.session_id
+        if resume_mode && !pre_reserved {
+            if t.session_id
                 .as_deref()
                 .map(|s| s.trim().is_empty())
                 .unwrap_or(true)
-        {
-            return Err("该任务没有可续聊的会话（缺少 session_id），请用「重新派发」".to_string());
+            {
+                return Err("该任务没有可续聊的会话（缺少 session_id），请用「重新派发」".to_string());
+            }
+            let agent =
+                AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
+            if !agent.supports_session_resume() {
+                return Err(format!(
+                    "{} 不支持恢复历史会话，请改用「重新派发」",
+                    agent.display()
+                ));
+            }
         }
     } else if t.status == "running" {
         return Err("任务正在执行中".to_string());
     }
-    if redispatch && !matches!(t.status.as_str(), "failed" | "terminated" | "review") {
-        return Err("只有失败、已终止或待审查的任务可以带补充说明重新派发".to_string());
+    if redispatch
+        && !matches!(
+            t.status.as_str(),
+            "failed" | "terminated" | "review" | "completed" | "merged"
+        )
+    {
+        return Err(
+            "只有失败、已终止、待审查、已完成或已合并的任务可以带补充说明重新派发".to_string(),
+        );
     }
     let agent = AgentId::parse(&t.agent).ok_or_else(|| format!("任务未指定有效 Agent：{}", t.agent))?;
     ensure_agent_ready(&agent)?;
@@ -3342,6 +3362,11 @@ async fn task_dispatch_impl(
             .to_string();
         if !extra.is_empty() {
             extra
+        } else if matches!(origin_status.as_str(), "completed" | "merged") {
+            format!(
+                "该任务此前已标记为「{}」，请沿用原会话的上下文继续处理。",
+                task::status_label(&origin_status)
+            )
         } else {
             let why = prev_error
                 .clone()
@@ -3518,6 +3543,14 @@ async fn task_dispatch_impl(
             None
         };
         let mut parts = note_parts.clone();
+        // 已完成 / 已合并任务继续会话：保留原备注，新收尾说明追加在后面
+        if matches!(origin_status.as_str(), "completed" | "merged") {
+            if let Some(old) = origin_note.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if !parts.iter().any(|p| p.contains(old)) {
+                    parts.insert(0, old.to_string());
+                }
+            }
+        }
         if let Some(n) = manual_note {
             if !parts.iter().any(|p| p == &n) {
                 parts.push(n);
@@ -3546,10 +3579,15 @@ async fn task_dispatch_impl(
     let ended_ts = chrono::Utc::now().timestamp();
     let prev_reply = t.last_reply.as_deref().map(str::trim).unwrap_or("").to_string();
     let prev_reply_ts = t.updated_at;
-    let prev_status = t.status.clone();
+    let prev_status = origin_status.clone();
     let _ = taskmeta::update(&root_p, &id, |m| {
         if !reply.is_empty() {
-            if m.replies.is_empty() && !prev_reply.is_empty() {
+            let last_kept = m
+                .replies
+                .last()
+                .map(|r| r.text.trim() == prev_reply)
+                .unwrap_or(false);
+            if !prev_reply.is_empty() && !last_kept {
                 let ts = if m.ended_at > 0 { m.ended_at } else { prev_reply_ts };
                 m.replies.push(taskmeta::ReplyEntry {
                     text: prev_reply.clone(),
@@ -3738,7 +3776,7 @@ async fn task_dispatch(
     task_dispatch_impl(app, state.inner(), root, id, ask_timeout, None, note, false, false, None).await
 }
 
-/// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查任务可用，可带补充说明）
+/// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明）
 /// 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。
 #[tauri::command]
 async fn task_resume(
@@ -3837,6 +3875,17 @@ async fn task_mark_complete(
     Ok(enriched)
 }
 
+/// 合并备注：保留已有备注，追加新说明（已包含时不重复追加）
+fn append_note_text(existing: Option<&str>, addition: &str) -> String {
+    let addition = addition.trim();
+    let old = existing.map(str::trim).filter(|s| !s.is_empty());
+    match old {
+        Some(old) if addition.is_empty() || old.contains(addition) => old.to_string(),
+        Some(old) => format!("{old}；{addition}"),
+        None => addition.to_string(),
+    }
+}
+
 /// 提交任务相关改动：任务分支 worktree 里的改动 + 主工作区的项目状态文件（.project-os）
 #[tauri::command]
 async fn task_commit(
@@ -3923,7 +3972,7 @@ async fn task_commit(
             if !files.is_empty() {
                 cur.changed_files = files.clone();
             }
-            cur.note = Some(note.clone());
+            cur.note = Some(append_note_text(cur.note.as_deref(), &note));
         })?
         .unwrap_or(t);
         Ok(serde_json::json!({
@@ -4137,7 +4186,7 @@ async fn task_merge(
         gitmaint::record_task_changed_files(&mut t, branch_files);
         t.status = "merged".to_string();
         t.worktree = None;
-        t.note = Some(m.message.clone());
+        t.note = Some(append_note_text(t.note.as_deref(), &m.message));
         t.updated_at = chrono::Utc::now().timestamp();
         let _ = task::upsert_task(&root_p, &t);
         let _ = taskmeta::update(&root_p, &t.id, |meta| meta.merge_state = None);
