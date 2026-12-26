@@ -44,3 +44,5 @@ target/
 .project-os/audit/
 .workbuddy/
 .workbuddy/memory/2026-12-24.md
+.project-os/contract.md
+.project-os/contract-verify.json
