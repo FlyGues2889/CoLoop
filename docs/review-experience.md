@@ -82,4 +82,5 @@ diff 合并文本上限 300k 字符，超出截断并附提示；点选左栏某
 
 - core 单测：`compare_url` 覆盖 SSH / HTTPS 与 GitHub / GitLab / 其他 host；`branch_diff_range` 文件列表与 merge-base；`worktree_changes` 暂存 / 未暂存 / 未跟踪分组；`remote_url` 缺失返回 `None`。
 - review 路径校验单测：`..`、绝对路径、跨盘符、符号链接逃逸被拒（Windows 未开开发者模式无法创建符号链接时该断言自动跳过）。
+- PR 集成测试（src-tauri）：无远端仓库时 `task_pr_prepare` 返回 `supported=false`、compareUrl 为空；本地 bare 仓库模拟远端（不联网），任务分支提交后 `task_pr_prepare` 返回 `supported=true`、基准与分支正确，`task_pr_push_open` 推送成功（`pushed=true`、链接与 prepare 一致）且远端出现对应分支。
 - 契约：`rpc_contract` 测试扫描全部命令生成 `src/lib/rpcContract.generated.js`，未设更新环境变量时校验与源码同步。
