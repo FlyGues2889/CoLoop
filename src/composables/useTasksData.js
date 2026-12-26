@@ -14,6 +14,9 @@ import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 
+/* 任务页「显示协作组任务」开关：任务列表与侧边栏任务角标共用同一状态 */
+export const showContractTasks = ref(false);
+
 /* 任务页数据层：状态 / 分类 / 标题等展示规则、列表筛选搜索排序、归档、无人值守筛选、选中项与验收勾选 */
 export function useTasksData({
   proj,
@@ -28,7 +31,6 @@ export function useTasksData({
   setResult,
 }) {
   const contractFilter = ref("");
-  const showContractTasks = ref(false);
   const filter = ref("all");
   const selectedId = ref(null);
   const sectorFilter = ref("");

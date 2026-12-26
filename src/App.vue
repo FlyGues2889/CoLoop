@@ -27,6 +27,7 @@ import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { dismissSnackbar, showError, snackState } from "./composables/useSnackbar.js";
 import { useProjectWork, PROJECT_WORK } from "./composables/useProjectWork.js";
+import { showContractTasks } from "./composables/useTasksData.js";
 import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
 import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
 import { ensureIntegrations, applyIntegrations } from "./composables/useIntegrations.js";
@@ -256,15 +257,17 @@ const bottomTabs = [
   { id: "settings", label: "设置", icon: "settings" },
 ];
 
-/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数） */
+/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数），
+   与任务页「显示协作组任务」开关保持一致 */
+const navTasks = computed(() => {
+  const tasks = entryOf(proj.root)?.tasks || [];
+  return showContractTasks.value ? tasks : tasks.filter((t) => !t.contract_id);
+});
 const unfinishedTasks = computed(() =>
-  (entryOf(proj.root)?.tasks || []).filter(
-    (t) => !t.archived && !["merged", "completed"].includes(t.status)
-  )
+  navTasks.value.filter((t) => !t.archived && !["merged", "completed"].includes(t.status))
 );
 const runningCount = computed(() => {
-  const tasks = entryOf(proj.root)?.tasks || [];
-  return tasks.filter((t) => !t.archived && t.status === "running").length;
+  return navTasks.value.filter((t) => !t.archived && t.status === "running").length;
 });
 /* 分支角标只数「待处理分支」：有任务对应的按任务状态判断（已合并 / 已完成不算，
    待审查、已终止等都算）；没有任务对应的孤立分支，只有 ahead > 0 或 changed > 0 才计数 */
