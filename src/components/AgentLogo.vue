@@ -65,8 +65,9 @@ const AGENT_ALIASES = {
 };
 
 const logo = computed(() => {
-  const id = (props.agent || "").trim().toLowerCase();
-  return LOGOS[AGENT_ALIASES[id] || id] || null;
+  const raw = (props.agent || "").trim().toLowerCase();
+  const id = Object.prototype.hasOwnProperty.call(AGENT_ALIASES, raw) ? AGENT_ALIASES[raw] : raw;
+  return Object.prototype.hasOwnProperty.call(LOGOS, id) ? LOGOS[id] : null;
 });
 </script>
 
@@ -102,13 +103,13 @@ const logo = computed(() => {
   display: none;
 }
 
-:global(html[data-theme="dark"]) .alogo img.only-light {
+:global(html[data-theme="dark"] .alogo img.only-light) {
   display: none;
 }
-:global(html[data-theme="dark"]) .alogo img.only-dark {
+:global(html[data-theme="dark"] .alogo img.only-dark) {
   display: block;
 }
-:global(html[data-theme="dark"]) .alogo img.boost {
+:global(html[data-theme="dark"] .alogo img.boost) {
   filter: brightness(1.55);
 }
 
