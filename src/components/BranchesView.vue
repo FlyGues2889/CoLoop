@@ -7,7 +7,6 @@ import PageHeader from "./PageHeader.vue";
 import SectionLabel from "./SectionLabel.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
-import ItemArrow from "./ItemArrow.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import BranchCommitGraph from "./BranchCommitGraph.vue";
@@ -152,12 +151,12 @@ function taskTitle(t) {
 
 /* ---------- 搜索 / 筛选 / 分组 ---------- */
 const FILTERS = [
-  { id: "all", label: "全部", icon: "apps" },
-  { id: "local", label: "本地", icon: "alt_route" },
-  { id: "task", label: "任务", icon: "call_split" },
-  { id: "remote", label: "远端", icon: "cloud" },
-  { id: "tag", label: "标签", icon: "label" },
-  { id: "history", label: "历史", icon: "history" },
+  { id: "all", label: "全部" },
+  { id: "local", label: "本地" },
+  { id: "task", label: "任务" },
+  { id: "remote", label: "远端" },
+  { id: "tag", label: "标签" },
+  { id: "history", label: "历史" },
 ];
 
 function normFilter(id) {
@@ -2347,7 +2346,6 @@ onDeactivated(() => {
 
     <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
       <m3e-button variant="filled" @click="go('map')">
-        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
         打开地图
       </m3e-button>
     </EmptyState>
@@ -2418,7 +2416,6 @@ onDeactivated(() => {
                     :aria-label="`${f.label} · ${filterCount(f.id)}`"
                     :title="`${f.label} · ${filterCount(f.id)}`"
                   >
-                    <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
                     {{ f.label }}
                     <span class="fcnt">{{ filterCount(f.id) }}</span>
                   </m3e-button>
@@ -2548,9 +2545,9 @@ onDeactivated(() => {
                           : "最近一次错误"
                         : "任务执行已中断"
                     }}</b>
-                    <span class="tiny">{{
-                      sel.task.last_error || "上一次执行被中断或取消，请到任务页继续会话或重新派发。"
-                    }}</span>
+                    <span v-if="sel.task.last_error" class="tiny">
+                      {{ sel.task.last_error }}
+                    </span>
                   </div>
                 </div>
 
@@ -2948,7 +2945,6 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
-                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -2975,7 +2971,6 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
-                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                     </m3e-list>
 
@@ -3110,11 +3105,7 @@ onDeactivated(() => {
                         <span slot="supporting-text">{{ ago(sel.ref.time) }}</span>
                       </m3e-list-item>
                     </m3e-list>
-                    <m3e-callout variant="secondary">
-                      <span slot="label">远端分支</span>
-                      远端引用只读；检出为本地分支后可切换、提交与合并。
-                    </m3e-callout>
-                  </template>
+                    </template>
 
                   <!-- 标签概览 -->
                   <template v-else-if="sel.kind === 'tag'">
@@ -3140,11 +3131,7 @@ onDeactivated(() => {
                         <span slot="supporting-text">{{ ago(sel.ref.time) }}</span>
                       </m3e-list-item>
                     </m3e-list>
-                    <m3e-callout variant="secondary">
-                      <span slot="label">标签</span>
-                      标签为只读引用；可从此新建分支或删除标签。
-                    </m3e-callout>
-                  </template>
+                    </template>
 
                   <!-- 历史任务概览 -->
                   <template v-else-if="sel.kind === 'history'">
@@ -3216,7 +3203,6 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
-                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                       <m3e-list-item v-if="referencedByOf(sel.task).length">
                         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">hub</span>
@@ -3243,7 +3229,6 @@ onDeactivated(() => {
                           <span class="mono" :title="`#${r.id}`">#{{ r.id }}</span>
                           <span v-if="refGoal(r)" class="ref-goal" :title="refGoal(r)">{{ refGoal(r) }}</span>
                         </span>
-                        <ItemArrow slot="trailing" />
                       </m3e-list-item>
                     </m3e-list>
                     <p v-if="sel.task.branch && !findLocalBranch(sel.task.branch)" class="tiny overview-tip">
@@ -3309,13 +3294,13 @@ onDeactivated(() => {
               </m3e-tabs>
             </m3e-card>
 
-            <EmptyState v-else icon="touch_app" title="选择一个分支" />
+            <EmptyState v-else icon="call_split" title="选择一个分支" />
           </div>
         </div>
       </template>
     </template>
 
-    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="请刷新后重试" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" fill />
 
     <PageSkeleton v-else class="br-skeleton" variant="branches" />
 
@@ -3509,7 +3494,7 @@ onDeactivated(() => {
             </m3e-button>
           </div>
           <div v-if="gateForm.mode === 'ai'" class="gate-ai-row">
-            <span class="tiny">AI 根据项目语言、脚本与现有配置生成命令，生成后可修改。</span>
+            <span class="tiny">按项目语言与脚本生成，可修改。</span>
             <m3e-button
               variant="tonal"
               size="small"
@@ -3571,7 +3556,6 @@ onDeactivated(() => {
     >
       <template #header>
         <div class="dlg-title">新建分支</div>
-        <div class="dlg-sub">从指定起点创建本地分支</div>
       </template>
       <div v-if="branchDlg" class="dlg-form">
         <m3e-text-field
@@ -3677,7 +3661,6 @@ onDeactivated(() => {
           @input="tagDlg.name = $event.target.value"
           @keydown.enter.prevent="submitTag"
         ></m3e-text-field>
-        <p class="tiny dlg-hint">标签会指向目标：{{ tagTargetLabel(tagDlg.target) }}</p>
       </div>
       <template #actions>
         <m3e-button variant="text" :disabled="tagDlg?.busy" @click="tagDlg = null">取消</m3e-button>
@@ -4057,11 +4040,9 @@ onDeactivated(() => {
   --m3e-button-hero-icon-size: 18px;
 }
 
-.side-filter-row m3e-button .material-symbols-rounded {
-  font-size: 18px;
-}
 
 .side-groups {
+  --empty-surface: color-mix(in srgb, var(--on-surface) 6%, transparent);
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
@@ -4200,6 +4181,7 @@ onDeactivated(() => {
 
 /* ---------- 详情 ---------- */
 .detail-col {
+  --empty-surface: var(--surface-container);
   min-height: 0;
   min-width: 0;
   height: 100%;

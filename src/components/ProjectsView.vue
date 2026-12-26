@@ -908,7 +908,6 @@ function staleHint() {
     <!-- 无项目 -->
     <EmptyState v-if="!proj.root" icon="folder_open" title="添加项目" brand fill>
       <m3e-button variant="filled" :disabled="adding" @click="addFirst">
-        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
         {{ adding ? "正在打开…" : "选择本机文件夹" }}
       </m3e-button>
     </EmptyState>
@@ -1203,7 +1202,7 @@ function staleHint() {
       </template>
     </template>
 
-    <EmptyState v-else-if="loadError" icon="error" :title="loadError" sub="请刷新后重试" fill />
+    <EmptyState v-else-if="loadError" icon="error" :title="loadError" fill />
     <PageSkeleton v-else variant="map" />
 
     <!-- 板块详情弹窗 -->

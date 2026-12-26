@@ -216,10 +216,8 @@ function size(b) {
                   variant="tonal"
                   size="extra-small"
                   class="task-chip"
-                  :title="`打开任务：${taskTitle(t)}`"
                   @click="$emit('open-task', t.id)"
                 >
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
                   {{ taskTitle(t) }}
                   <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
                 </m3e-button>
@@ -287,36 +285,45 @@ function size(b) {
             职责卡
             <div slot="supporting-text" class="tab-block">
               <div class="charter-grid">
-                <m3e-textarea
-                  class="field"
-                  label="职责（一句话）"
-                  variant="filled"
-                  :rows="2"
-                  autosize
-                  :max-rows="5"
-                  :value="charter.desc"
-                  @input="charter.desc = $event.target.value"
-                ></m3e-textarea>
-                <m3e-textarea
-                  class="field"
-                  label="边界"
-                  variant="filled"
-                  :rows="2"
-                  autosize
-                  :max-rows="5"
-                  :value="charter.boundary"
-                  @input="charter.boundary = $event.target.value"
-                ></m3e-textarea>
-                <m3e-textarea
-                  class="field"
-                  label="禁区"
-                  variant="filled"
-                  :rows="2"
-                  autosize
-                  :max-rows="5"
-                  :value="charter.forbidden"
-                  @input="charter.forbidden = $event.target.value"
-                ></m3e-textarea>
+                <div class="field">
+                  <label class="field-label" for="sector-charter-desc">职责（一句话）</label>
+                  <textarea
+                    id="sector-charter-desc"
+                    class="form-ta"
+                    aria-label="职责（一句话）"
+                    rows="2"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :value="charter.desc"
+                    @input="charter.desc = $event.target.value"
+                  ></textarea>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="sector-charter-boundary">边界</label>
+                  <textarea
+                    id="sector-charter-boundary"
+                    class="form-ta"
+                    aria-label="边界"
+                    rows="2"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :value="charter.boundary"
+                    @input="charter.boundary = $event.target.value"
+                  ></textarea>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="sector-charter-forbidden">禁区</label>
+                  <textarea
+                    id="sector-charter-forbidden"
+                    class="form-ta"
+                    aria-label="禁区"
+                    rows="2"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :value="charter.forbidden"
+                    @input="charter.forbidden = $event.target.value"
+                  ></textarea>
+                </div>
               </div>
               <div class="row">
                 <m3e-button variant="tonal" size="small" @click="saveCharter">

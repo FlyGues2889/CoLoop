@@ -1,7 +1,6 @@
 <script setup>
 import { inject } from "vue";
 import StatusChip from "../StatusChip.vue";
-import ItemArrow from "../ItemArrow.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
 const props = defineProps({
@@ -51,7 +50,6 @@ const {
       >{{ rowBusy(task) ? "progress_activity" : rowActionOf(task).icon }}</span>
       {{ rowBusy(task) ? rowActionOf(task).busy : rowActionOf(task).label }}
     </m3e-button>
-    <ItemArrow />
   </span>
 </m3e-list-action>
 </template>

@@ -25,11 +25,6 @@ const {
   <div v-if="verifyResult" class="task-form">
     <m3e-list variant="segmented" class="form-list">
       <m3e-list-item v-for="cl in verifyResult.clauses" :key="cl.id" class="form-item">
-        <span
-          slot="leading"
-          class="material-symbols-rounded"
-          aria-hidden="true"
-        >{{ cl.passed ? "check_circle" : "error" }}</span>
         <h3 class="fl-title">{{ cl.id }} {{ cl.title }}</h3>
         <div slot="supporting-text" class="fl-body">
           <p class="quiet">断言：{{ cl.assertion }}</p>

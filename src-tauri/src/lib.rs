@@ -1305,17 +1305,23 @@ fn answer_permission(
 }
 
 #[tauri::command]
-fn audit_sessions(
+async fn audit_sessions(
     app: AppHandle,
-    state: State<'_, AppState>,
     limit: Option<usize>,
 ) -> Vec<SessionSummary> {
-    // 刷新活动 / 对话页时顺带检测一次运行中任务的连接，检测事件会被随后的 audit_events 读到
-    let _ = check_running_connections(&app, state.inner(), false);
-    match AuditStore::open_default() {
-        Ok(store) => store.recent_sessions(limit.unwrap_or(30)),
-        Err(_) => vec![],
-    }
+    let connections = app.state::<AppState>().connections.clone();
+    let limit = limit.unwrap_or(30);
+    // 审计库可能很大（命中旧库时还要补覆盖索引），放到阻塞线程池，避免卡住主线程 / 界面
+    tokio::task::spawn_blocking(move || {
+        // 刷新活动 / 对话页时顺带检测一次运行中任务的连接，检测事件会被随后的 audit_events 读到
+        let _ = check_connections(&app, &connections, false);
+        match AuditStore::open_default() {
+            Ok(store) => store.recent_sessions(limit),
+            Err(_) => vec![],
+        }
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// 读取会话最近 limit 条事件（按时间正序返回），保证长会话刷新后也能看到最新的连接 / 重连记录
@@ -1358,8 +1364,15 @@ fn check_running_connections(
     state: &AppState,
     emit_live: bool,
 ) -> Vec<serde_json::Value> {
-    let handles: Vec<(String, session::ConnectionHandle)> = state
-        .connections
+    check_connections(app, &state.connections, emit_live)
+}
+
+fn check_connections(
+    app: &AppHandle,
+    connections: &Arc<Mutex<HashMap<String, session::ConnectionHandle>>>,
+    emit_live: bool,
+) -> Vec<serde_json::Value> {
+    let handles: Vec<(String, session::ConnectionHandle)> = connections
         .lock()
         .unwrap()
         .iter()

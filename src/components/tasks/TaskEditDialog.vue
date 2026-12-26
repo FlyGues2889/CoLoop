@@ -42,6 +42,7 @@ const {
   setTaskStep,
   showCustomCategory,
   taskStep,
+  taskStepEnterable,
   taskSteps,
   thoughtInfo,
   thoughtOptions,
@@ -60,8 +61,9 @@ const {
       {{ editing && editing._mode === "edit" ? "编辑任务" : "新建任务" }}
     </h2>
     <m3e-stepper class="task-stepper" :aria-label="editing && editing._mode === 'edit' ? '编辑任务' : '新建任务'"
-      @change.self="onTaskStepChange">
-      <m3e-step v-for="(s, i) in taskSteps" :key="s.id" :selected="taskStep === i" :completed="i < taskStep">
+      @change="onTaskStepChange">
+      <m3e-step v-for="(s, i) in taskSteps" :key="s.id" :selected="taskStep === i" :completed="i < taskStep"
+        :disabled="i > taskStep && !taskStepEnterable(i)">
         <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
         {{ s.label }}
       </m3e-step>
@@ -131,7 +133,6 @@ const {
             </m3e-button>
           </m3e-button-group>
           <div v-if="editing.acceptanceMode !== 'manual'" class="accept-ai-tools">
-            <span class="fl-hint">派发或评估前由 AI 自动生成</span>
             <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy"
               @click="generateAcceptance()">
               <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
@@ -146,7 +147,6 @@ const {
           <textarea class="form-ta" aria-label="验收标准" autocomplete="off" spellcheck="false"
             :placeholder="editing.acceptanceMode === 'manual' ? '每行一条' : '每行一条；留空由 AI 生成'"
             :value="editing.acceptanceText" @input="editing.acceptanceText = $event.target.value"></textarea>
-          <p class="fl-hint">任务完成后逐条验证并自动勾选。</p>
         </div>
       </m3e-list-item>
 
@@ -169,10 +169,7 @@ const {
               </m3e-option>
             </template>
           </m3e-dropdown>
-          <p v-if="editContract" class="fl-hint">
-            已锁定 v{{ editContract.version }}，派发时自动注入契约正文
-          </p>
-          <p v-else class="fl-hint">绑定后按契约条款执行，派发与合并受版本约束</p>
+          <p class="fl-hint">派发与合并受契约版本约束</p>
         </div>
       </m3e-list-item>
     </m3e-list>

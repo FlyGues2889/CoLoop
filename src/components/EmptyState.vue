@@ -15,9 +15,10 @@ defineProps({
 const rootEl = ref(null);
 const plainParent = ref(false);
 const flexParent = ref(false);
+const soleChild = ref(false);
 
-/* 父容器没有底色卡片（透明）时，让空态占满父容器并在正中心显示图标与提示文字；
-   有底色的卡片（如 m3e-card 详情卡片）保持原有顶部内边距布局。 */
+/* 父容器是透明背景时，空态补上与对应非空列表 / 详情卡一致的底色并占满父容器；
+   无论父容器是否有底色，图标与提示文字都落在父容器的正中心。 */
 function checkParentBackground() {
   const parent = rootEl.value?.parentElement;
   const el = rootEl.value;
@@ -29,11 +30,7 @@ function checkParentBackground() {
   if (!parent) {
     plainParent.value = false;
     flexParent.value = false;
-    return;
-  }
-  if (parent.tagName === "M3E-CARD") {
-    plainParent.value = false;
-    flexParent.value = false;
+    soleChild.value = false;
     return;
   }
   const cs = getComputedStyle(parent);
@@ -44,11 +41,11 @@ function checkParentBackground() {
     /^rgba?\([^)]*,\s*0(?:\.0+)?\)$/.test(bg);
   const hasImage = cs.backgroundImage && cs.backgroundImage !== "none";
   plainParent.value = transparent && !hasImage;
-  flexParent.value = plainParent.value && /flex|grid/.test(cs.display || "");
-  if (!el) return;
-  /* flex/grid 父容器的内边距会压缩内容区：把空态盒扩展到父容器内边距外沿，
-     让图标与提示文字落在父容器（而非去掉内边距后的内容区）的正中心 */
-  if (flexParent.value) {
+  /* 作为 flex/grid 父容器的唯一元素子项时才扩展到父容器内边距外沿，
+     避免多子项的滚动面板（如知识库 MCP/Skill 面板）里空态越过前序内容 */
+  soleChild.value = parent.children.length === 1 && parent.firstElementChild === el;
+  flexParent.value = soleChild.value && /flex|grid/.test(cs.display || "");
+  if (el && flexParent.value) {
     el.style.setProperty("--empty-pad-top", cs.paddingTop);
     el.style.setProperty("--empty-pad-right", cs.paddingRight);
     el.style.setProperty("--empty-pad-bottom", cs.paddingBottom);
@@ -69,7 +66,7 @@ onActivated(scheduleParentCheck);
 
 <template>
   <div ref="rootEl" class="empty"
-    :class="{ 'is-fill': fill, 'is-plain-parent': plainParent, 'is-flex-parent': flexParent }">
+    :class="{ 'is-fill': fill, 'is-plain-parent': plainParent, 'is-flex-parent': flexParent, 'is-sole-child': soleChild }">
     <img v-if="brand" class="empty-brand" src="/appIcon.svg" alt="" aria-hidden="true" />
     <span v-else class="material-symbols-rounded empty-icon" aria-hidden="true">{{ icon }}</span>
     <p v-if="title || $slots.title" class="empty-title">
@@ -88,10 +85,14 @@ onActivated(scheduleParentCheck);
 /* 空占位：不要底色卡片和圆形图标底，只留图标 + 一行说明 + 一行提示，整体退到次要色。 */
 .empty {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   padding: 20px 12px;
   text-align: center;
   color: var(--on-surface-variant);
@@ -101,16 +102,23 @@ onActivated(scheduleParentCheck);
   min-height: calc(100vh - 190px);
 }
 
-/* 透明父容器：占满父容器高度，图标与提示文字整体居中 */
-.empty.is-plain-parent {
+/* 作为父容器唯一内容时占满父容器，确保图标与提示文字落在父容器正中心 */
+.empty.is-sole-child {
+  flex: 1 1 auto;
   align-self: stretch;
-  box-sizing: border-box;
   height: 100%;
+  min-height: 100%;
+}
+
+/* 透明父容器：补上与对应非空列表 / 详情卡一致的底色 */
+.empty.is-plain-parent:not(.is-fill) {
+  border-radius: var(--r-lg);
+  background: var(--empty-surface, var(--surface-container));
 }
 
 /* flex/grid 父容器带内边距时，把空态盒扩展到父容器内边距外沿，确保落在父容器正中心 */
-.empty.is-plain-parent.is-flex-parent {
-  flex: 1 1 auto;
+.empty.is-flex-parent {
+  width: calc(100% + var(--empty-pad-left, 0px) + var(--empty-pad-right, 0px));
   height: calc(100% + var(--empty-pad-top, 0px) + var(--empty-pad-bottom, 0px));
   min-height: calc(100% + var(--empty-pad-top, 0px) + var(--empty-pad-bottom, 0px));
   margin-top: calc(-1 * var(--empty-pad-top, 0px));

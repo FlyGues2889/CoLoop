@@ -18,12 +18,7 @@ const {
 
 <template>
 <div class="list">
-  <EmptyState
-    v-if="!contracts.length"
-    icon="handshake"
-    title="暂无协作契约"
-    sub="先让主 Agent 产出方案与契约，审批锁定后再拆分任务"
-  />
+  <EmptyState v-if="!contracts.length" icon="handshake" title="暂无协作契约" />
   <m3e-selection-list
     v-else
     variant="segmented"
@@ -56,7 +51,6 @@ const {
         <span class="tk-sub">
           <span class="tk-metrics">
             <span class="tk-metric">
-              <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">checklist</span>
               {{ tasks.filter((t) => t.contract_id === c.id).length }} 个子任务
             </span>
           </span>

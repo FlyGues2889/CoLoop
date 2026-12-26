@@ -459,7 +459,7 @@ onMounted(load);
                         >{{ m.label }}</m3e-button>
                       </m3e-button-group>
                     </div>
-                    <div>跟随系统明暗自动切换</div>
+                    <div v-if="themeMode === 'auto'">跟随系统明暗自动切换</div>
                   </div>
                 </m3e-list-item>
               </m3e-list>
@@ -490,7 +490,6 @@ onMounted(load);
                   v-else
                   icon="smart_toy"
                   title="未检测到 Agent"
-                  sub="本机暂未发现可检测的 CLI，可打开配置向导手动指定可执行文件。"
                 >
                   <m3e-button variant="tonal" size="small" @click="guideOpen = true">打开配置向导</m3e-button>
                   <m3e-button variant="text" size="small" @click="go('agents')">去 Agent 页</m3e-button>
@@ -510,7 +509,6 @@ onMounted(load);
                   v-else
                   icon="folder_off"
                   title="暂无存储路径"
-                  sub="接入项目或刷新设置后显示本机存储位置。"
                 >
                   <m3e-button variant="tonal" size="small" @click="load({ force: true })">刷新设置</m3e-button>
                 </EmptyState>
@@ -678,6 +676,7 @@ onMounted(load);
 }
 
 .settings-detail-panel {
+  --empty-surface: var(--surface);
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;

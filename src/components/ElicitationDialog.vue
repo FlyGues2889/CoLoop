@@ -234,7 +234,6 @@ function blurField(field) {
 
             <!-- 未知字段类型：保留原始 schema，仅提示不可填写 -->
             <div v-else class="unknown-box">
-              <span class="material-symbols-rounded" aria-hidden="true">help</span>
               <span>暂不支持的字段类型，无法填写此字段。</span>
             </div>
 
@@ -243,7 +242,7 @@ function blurField(field) {
         </div>
 
         <div v-if="hasUnsupported" class="elicit-warn">
-          包含暂不支持的字段类型，无法提交；可选择「无法回答」或「取消请求」。
+          包含暂不支持的字段类型，无法提交。
         </div>
       </template>
 
@@ -255,14 +254,14 @@ function blurField(field) {
         </div>
         <div v-if="openError" class="elicit-warn">{{ openError }}</div>
         <div v-if="urlOpened" class="elicit-tip">
-          已打开浏览器，网页确认后自动关闭。
+          等待网页确认后自动关闭。
         </div>
       </template>
 
       <!-- 未知模式：保留原始参数，只能拒绝或取消 -->
       <template v-else>
         <div class="elicit-warn">
-          不支持此提问模式（{{ req.mode || "未知" }}），无法填写；可选择「无法回答」或「取消请求」。
+          不支持此提问模式（{{ req.mode || "未知" }}），无法填写。
         </div>
         <pre v-if="req.raw" class="raw-box mono">{{ JSON.stringify(req.raw, null, 2) }}</pre>
       </template>
@@ -279,7 +278,6 @@ function blurField(field) {
           无法回答
         </m3e-button>
         <m3e-button v-if="!urlOpened" variant="filled" :disabled="opening" @click="openExternal">
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">open_in_new</span>
           {{ opening ? "正在打开…" : "打开浏览器" }}
         </m3e-button>
         <m3e-button v-else variant="filled" disabled>

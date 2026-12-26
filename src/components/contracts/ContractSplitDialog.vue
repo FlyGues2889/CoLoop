@@ -27,13 +27,12 @@ const {
   <template #header>
     <h2 class="dlg-title">按契约拆分任务</h2>
     <div class="dlg-sub">
-      {{ splitFor ? `《${splitFor.title}》v${splitFor.version} · 每条条款对应一个独立任务` : "" }}
+      {{ splitFor ? `《${splitFor.title}》v${splitFor.version}` : "" }}
     </div>
   </template>
   <div v-if="splitFor" class="task-form">
     <m3e-list variant="segmented" class="form-list">
       <m3e-list-item v-for="(r, i) in splitRows" :key="i" class="form-item split-row">
-        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">task</span>
         <h3 class="fl-title">{{ r.clause }} {{ r.title }}<span v-if="r.owner"> · {{ r.owner }}</span></h3>
         <div slot="supporting-text" class="fl-body">
           <input

@@ -5,7 +5,6 @@ import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
-import ItemArrow from "./ItemArrow.vue";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
@@ -44,14 +43,14 @@ const KINDS = {
   consensus: { label: "共识", icon: "handshake" },
 };
 const FILTERS = [
-  { id: "all", label: "全部", icon: "apps" },
-  { id: "norm", label: "规范", icon: "rule" },
-  { id: "consensus", label: "共识", icon: "handshake" },
-  { id: "review", label: "待复核", icon: "pending_actions" },
+  { id: "all", label: "全部" },
+  { id: "norm", label: "规范" },
+  { id: "consensus", label: "共识" },
+  { id: "review", label: "待复核" },
 ];
 const SORTS = [
-  { id: "new", label: "最近添加", icon: "schedule" },
-  { id: "old", label: "最早添加", icon: "history" },
+  { id: "new", label: "最近添加" },
+  { id: "old", label: "最早添加" },
 ];
 
 const items = ref([]);
@@ -176,19 +175,13 @@ const shown = computed(() => {
 });
 
 const emptyState = computed(() => {
-  if (search.value.trim()) {
-    return { icon: "search_off", title: "没有匹配的条目", sub: "" };
-  }
-  if (!items.value.length) {
-    return { icon: "library_books", title: "暂无知识条目", sub: "" };
-  }
-  if (filter.value === "review") {
-    return { icon: "task_alt", title: "没有待复核的条目", sub: "" };
-  }
+  if (search.value.trim()) return { icon: "search_off", title: "没有匹配的条目" };
+  if (!items.value.length) return { icon: "library_books", title: "暂无知识条目" };
+  if (filter.value === "review") return { icon: "task_alt", title: "没有待复核的条目" };
   if (filter.value !== "all") {
-    return { icon: "filter_alt_off", title: `暂无${KINDS[filter.value].label}条目`, sub: "" };
+    return { icon: "filter_alt_off", title: `暂无${KINDS[filter.value].label}条目` };
   }
-  return { icon: "library_books", title: "暂无知识条目", sub: "" };
+  return { icon: "library_books", title: "暂无知识条目" };
 });
 
 function cacheItems(r) {
@@ -420,7 +413,6 @@ watch(
       fill
     >
       <m3e-button variant="filled" @click="go('map')">
-        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
         打开地图
       </m3e-button>
     </EmptyState>
@@ -498,7 +490,6 @@ watch(
               :aria-label="`${f.label} · ${counts[f.id]}`"
               :title="`${f.label} · ${counts[f.id]}`"
             >
-              <span class="material-symbols-rounded" aria-hidden="true">{{ f.icon }}</span>
               {{ f.label }}
               <span class="fcnt">{{ counts[f.id] }}</span>
             </m3e-button>
@@ -522,7 +513,6 @@ watch(
               :aria-label="o.label"
               :title="o.label"
             >
-              <span class="material-symbols-rounded" aria-hidden="true">{{ o.icon }}</span>
               {{ o.label }}
             </m3e-button>
           </m3e-button-group>
@@ -538,7 +528,6 @@ watch(
           v-if="!shown.length"
           :icon="emptyState.icon"
           :title="emptyState.title"
-          :sub="emptyState.sub"
         />
         <m3e-selection-list
           v-else
@@ -577,7 +566,6 @@ watch(
                     <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
                   </m3e-menu-trigger>
                 </m3e-icon-button>
-                <ItemArrow />
               </span>
             </span>
             <span slot="supporting-text" class="kb-meta">
@@ -652,7 +640,6 @@ watch(
                     v-else-if="!sharedMcps.length"
                     icon="extension"
                     title="本机尚未发现可共享的 MCP"
-                    sub=""
                   />
                   <m3e-list v-else variant="segmented" class="kb-res-list" aria-label="共享 MCP 列表">
                     <m3e-list-item v-for="m in sharedMcps" :key="m.name" class="kb-res-item">
@@ -682,7 +669,6 @@ watch(
                     v-else-if="!sharedSkills.length"
                     icon="auto_awesome"
                     title="本机尚未发现可共享的 Skill"
-                    sub=""
                   />
                   <m3e-list v-else variant="segmented" class="kb-res-list" aria-label="共享 Skill 列表">
                     <m3e-list-item v-for="s in sharedSkills" :key="s.name" class="kb-res-item">
@@ -800,22 +786,19 @@ watch(
             :data-kind="k"
             :selected="editor.kind === k"
           >
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ KINDS[k].icon }}</span>
             {{ KINDS[k].label }}
           </m3e-button>
         </m3e-button-group>
-        <m3e-textarea
-          class="kb-form-text"
-          label="条目内容"
-          hide-label
-          variant="filled"
+        <textarea
+          class="form-ta kb-form-text"
+          aria-label="条目内容"
           autocomplete="off"
           spellcheck="false"
-          :rows="5"
+          rows="5"
           :value="editor.text"
           placeholder="例如：提交前运行全部测试"
           @input="editor.text = $event.target.value"
-        ></m3e-textarea>
+        ></textarea>
         <m3e-form-field class="kb-sector-field">
           <label slot="label" for="kb-sector-select">所属板块</label>
           <m3e-select
@@ -972,6 +955,7 @@ watch(
 }
 
 .kb-panel {
+  --empty-surface: var(--surface-container-low);
   display: flex;
   flex-direction: column;
   align-self: stretch;
@@ -993,7 +977,10 @@ watch(
 }
 
 .kb-list-wrap {
+  flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* 共享 MCP / Skill 列表：设置页同款分组卡片 + 行项 */
@@ -1301,9 +1288,6 @@ watch(
   --m3e-button-pressed-selected-state-layer-color: var(--on-primary);
 }
 
-.filter-row m3e-button .material-symbols-rounded {
-  font-size: 18px;
-}
 
 /* 知识列表：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
 .kb-list {
@@ -1405,10 +1389,6 @@ watch(
   flex-direction: column;
   gap: 12px;
   min-width: 0;
-}
-
-.kb-form-text {
-  --m3e-form-field-container-color: var(--surface-container-highest);
 }
 
 .kb-form-meta {

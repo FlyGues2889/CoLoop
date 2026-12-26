@@ -133,6 +133,14 @@ const nextStepBlocked = computed(
   () => !!editing.value && taskStep.value < taskSteps.value.length - 1 && !taskStepValid(taskStep.value)
 );
 const nextStepHint = computed(() => taskStepMissing(taskStep.value));
+function taskStepEnterable(idx) {
+  if (!Number.isFinite(idx) || idx < 0) return false;
+  if (idx <= taskStep.value) return true;
+  for (let i = taskStep.value; i < idx; i++) {
+    if (!taskStepValid(i)) return false;
+  }
+  return true;
+}
 function setTaskStep(idx) {
   const max = taskSteps.value.length - 1;
   let target = Math.max(0, Math.min(max, idx));
@@ -147,8 +155,10 @@ function setTaskStep(idx) {
   taskStep.value = Math.max(0, Math.min(max, target));
 }
 function onTaskStepChange(e) {
-  if (e.target?.tagName !== "M3E-STEPPER") return;
-  const idx = Number(e.target.selectedIndex);
+  const tag = e.target?.tagName;
+  let idx = NaN;
+  if (tag === "M3E-STEPPER") idx = Number(e.target.selectedIndex);
+  else if (tag === "M3E-STEP") idx = Number(e.target.index);
   if (Number.isFinite(idx) && idx >= 0) setTaskStep(idx);
 }
 watch(editIsInquiry, (inquiry) => {
@@ -687,6 +697,7 @@ watch(
     taskStepMissing,
     nextStepBlocked,
     nextStepHint,
+    taskStepEnterable,
     setTaskStep,
     onTaskStepChange,
     editPrimaryAction,

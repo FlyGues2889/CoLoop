@@ -51,7 +51,7 @@ function iconOf(p) {
     <div class="detail">
       <div class="warn">
         <span class="material-symbols-rounded-fill" aria-hidden="true">shield</span>
-        <span>AI 申请额外修改以下路径；批准后加入本任务的允许修改范围，后续继续会话同样有效，仍受项目安全策略约束。</span>
+        <span>批准后加入本任务允许修改范围（含后续继续会话），仍受项目安全策略约束。</span>
       </div>
       <div v-if="req.reason" class="line">
         <span class="k">原因</span>

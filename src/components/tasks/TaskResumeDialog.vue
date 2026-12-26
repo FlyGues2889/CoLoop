@@ -56,7 +56,7 @@ const {
             </label>
           </m3e-radio-group>
           <p v-if="resumeForm.agent && resumeForm.agent !== resumeTarget.agent" class="agent-hint">
-            切换平台后会开启新会话，原任务说明与上一次回复会作为上下文带入。
+            切换平台会开启新会话，并带入原任务说明与上一次回复。
           </p>
         </div>
       </m3e-list-item>

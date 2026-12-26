@@ -201,7 +201,6 @@ onUnmounted(() => {
       fill
     >
       <m3e-button variant="filled" @click="go('tasks')">
-        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
         打开任务
       </m3e-button>
     </EmptyState>
@@ -210,7 +209,6 @@ onUnmounted(() => {
       <!-- 会话 -->
       <div class="act-side">
         <div v-if="sectorId" class="act-sector-chip">
-          <span class="material-symbols-rounded" aria-hidden="true">filter_alt</span>
           板块：{{ sectorName }} · {{ filteredSessions.length }} 个会话
         </div>
         <p v-if="sectorId && !filteredSessions.length" class="act-sector-empty">此板块暂无执行记录</p>
@@ -284,7 +282,6 @@ onUnmounted(() => {
               :selected="kindFilter === k[0]"
               :disabled="k[0] !== 'all' && !kindCounts[k[0]]"
             >
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ k[2] }}</span>
               {{ k[1] }}<template v-if="k[0] !== 'all'"> · {{ kindCounts[k[0]] || 0 }}</template>
             </m3e-filter-chip>
           </m3e-filter-chip-set>
@@ -324,6 +321,7 @@ onUnmounted(() => {
 }
 
 .act-embed {
+  --empty-surface: transparent;
   position: relative;
   /* 加载中内部还没有内容，给遮罩留出高度 */
   min-height: 360px;
@@ -338,6 +336,11 @@ onUnmounted(() => {
 }
 
 /* 嵌入任务页固定布局：双栏撑满剩余高度，左侧会话列表与右侧详情各自内部滚动 */
+.act-embed:has(> .empty) {
+  display: flex;
+  flex-direction: column;
+}
+
 .act-embed > .act-split {
   flex: 1 1 0;
   min-height: 0;

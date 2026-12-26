@@ -77,10 +77,6 @@ const SORT_OPTIONS = [
   { value: "files", label: "改动最多", icon: "description" },
   { value: "category", label: "按分类", icon: "category" },
 ];
-function filterIcon(f) {
-  if (f === "archived") return "archive";
-  return f === "all" ? "apps" : statusOf(f).icon;
-}
 function filterLabel(f) {
   if (f === "all") return "全部";
   if (f === "archived") return "已归档";
@@ -362,7 +358,6 @@ function sectorApprovalMeta(t) {
     FINISHED_STATUSES,
     CATEGORY_ICONS,
     SORT_OPTIONS,
-    filterIcon,
     filterLabel,
     goalSummary,
     rawTaskTitle,

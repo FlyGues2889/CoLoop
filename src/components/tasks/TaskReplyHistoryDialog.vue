@@ -21,7 +21,7 @@ const {
   @close="replyHistoryOpen = false">
   <template #header>
     <div class="dlg-title">全部消息</div>
-    <div class="dlg-sub">共 {{ selReplyEntries.length }} 轮 · 从新到旧</div>
+    <div class="dlg-sub">共 {{ selReplyEntries.length }} 轮</div>
   </template>
   <div v-if="replyHistoryEntry" class="reply-history-body">
     <m3e-tabs class="reply-history-tabs density-3" variant="primary" aria-label="回复轮次">

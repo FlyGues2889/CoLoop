@@ -29,6 +29,7 @@ import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { useTaskActions } from "../composables/useTaskActions.js";
 import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
+import { useContractSteps } from "../composables/useContractSteps.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
    协作组不再自己维护副本；选中的契约同样是共享状态 */
@@ -101,7 +102,13 @@ onDeactivated(() => {
 });
 
 const editing = ref(null);
-const editStep = ref(0);
+const {
+  editStep,
+  editSteps,
+  contractStepEnterable,
+  setEditStep,
+  onEditStepChange,
+} = useContractSteps(editing, formToClauses);
 const generating = ref(false);
 const saving = ref(false);
 const splitFor = ref(null);
@@ -165,11 +172,6 @@ watch(root, (r) => {
   if (!pageActive || !r) return;
   void refreshPage();
 });
-
-const editSteps = [
-  { id: "contract", label: "方案与契约", icon: "description" },
-  { id: "split", label: "拆分任务", icon: "view_kanban" },
-];
 
 const selectableAgents = computed(() =>
   (agents.value || []).filter((a) => a.exists && a.ok === true)
@@ -568,7 +570,10 @@ const ctx = {
   selectContract,
   editing,
   editStep,
+  editStepEnterable: contractStepEnterable,
   editSteps,
+  onEditStepChange,
+  setEditStep,
   generating,
   saving,
   selectableAgents,
@@ -626,7 +631,7 @@ provide(CONTRACT_CTX, ctx);
 <template>
   <m3e-content-pane class="page tasks-page contracts-page fixed-layout task-ui">
     <div class="contracts-body">
-      <PageHeader title="协作组" subtitle="先定契约，再分头执行，最后联合验收" />
+      <PageHeader title="协作组" />
 
       <div class="contracts-wrap task-ui">
         <PageFab v-if="root">

@@ -19,11 +19,11 @@ const {
 <AppDialog :open="!!interjectTarget" :dismissible="!sendingInterject" width="760px" max-height="760px"
   @close="closeInterject">
   <template #header>
-    <div class="dlg-title">继续会话</div>
+    <div class="dlg-title">发送补充信息</div>
     <div class="dlg-sub">{{ interjectTarget ? taskTitle(interjectTarget) : "" }}</div>
   </template>
   <div v-if="interjectTarget" class="task-form resume-form">
-    <m3e-list variant="segmented" class="form-list" aria-label="继续会话设置">
+    <m3e-list variant="segmented" class="form-list" aria-label="补充信息">
       <m3e-list-item class="form-item goal-item">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
         <h3 class="fl-title">补充信息</h3>

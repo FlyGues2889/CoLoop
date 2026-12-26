@@ -20,7 +20,7 @@ defineEmits(["cancel-gate", "confirm-gate", "cancel-dirty", "confirm-dirty"]);
       <div class="dlg-sub">{{ gateTitle }}</div>
     </template>
     <p class="dlg-text">
-      当前项目尚未配置检查 / 测试命令，合并前不会自动运行验证。仍要合并到主分支吗？
+      合并前不会运行检查 / 测试，仍要合并到主分支吗？
     </p>
     <template #actions>
       <m3e-button variant="text" @click="$emit('cancel-gate')">

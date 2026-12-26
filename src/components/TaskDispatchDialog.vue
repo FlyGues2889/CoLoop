@@ -110,28 +110,27 @@ const refCount = computed(() => (props.task ? taskRefs(props.task).length : 0));
         </m3e-list-item>
         <m3e-list-item class="form-item">
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
-          <h3 class="fl-title">说明</h3>
+          <h3 class="fl-title">任务说明</h3>
           <div slot="supporting-text" class="fl-body">
             <MarkdownView class="goal-prev" :source="task.goal" />
           </div>
         </m3e-list-item>
         <m3e-list-item v-if="task.acceptance && task.acceptance.length" class="form-item">
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
-          <h3 class="fl-title">验收</h3>
+          <h3 class="fl-title">验收标准</h3>
           <div slot="supporting-text" class="fl-body">
             <span class="disp-val">{{ task.acceptance.length }} 条</span>
           </div>
         </m3e-list-item>
         <m3e-list-item v-if="refCount" class="form-item">
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">link</span>
-          <h3 class="fl-title">引用</h3>
+          <h3 class="fl-title">引用任务</h3>
           <div slot="supporting-text" class="fl-body">
-            <span class="disp-val">{{ refCount }} 个引用任务</span>
+            <span class="disp-val">{{ refCount }} 个</span>
           </div>
         </m3e-list-item>
       </m3e-list>
       <p v-if="blockReason" class="disp-block disp-reason">
-        <span class="material-symbols-rounded" aria-hidden="true">info</span>
         {{ blockReason }}
       </p>
     </div>

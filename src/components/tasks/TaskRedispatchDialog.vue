@@ -1,6 +1,7 @@
 <script setup>
 import { inject } from "vue";
 import AppDialog from "../AppDialog.vue";
+import MarkdownView from "../MarkdownView.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -35,7 +36,7 @@ const {
   </template>
   <div v-if="redispatchTarget" class="task-form resume-form">
     <p class="tiny dlg-hint resume-hint">
-      将开启新会话重新执行，原任务说明与上一次回复会作为上下文带入。
+      将开启新会话，并带入原任务说明与上一次回复。
     </p>
     <div class="redispatch-refs">
       <div class="redispatch-ref">

@@ -16,7 +16,6 @@ const {
   countOf,
   ensureSelectedVisible,
   filter,
-  filterIcon,
   filterLabel,
   finishedCount,
   moreFilterLabel,
@@ -43,13 +42,11 @@ const {
         autocapitalize="off" spellcheck="false" :value="search" @input="setSearch($event.target.value)" />
     </m3e-search-bar>
     <m3e-button v-if="finishedCount" variant="tonal" size="small" :disabled="archiveBusy"
-      :title="`把 ${finishedCount} 个已结束的任务移到「已归档」`" @click="archiveFinished">
-      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">archive</span>
+      @click="archiveFinished">
       归档已结束 · {{ finishedCount }}
     </m3e-button>
     <m3e-button v-if="filter === 'archived' && archivedTasks.length" variant="outlined" size="small"
       :disabled="archiveBusy" @click="confirmPurge = true">
-      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">delete_sweep</span>
       清空已归档
     </m3e-button>
   </div>
@@ -60,7 +57,6 @@ const {
       <m3e-button v-for="f in PRIMARY_FILTERS" :key="f" :variant="filter === f ? 'tonal' : 'text'"
         size="extra-small" toggle :data-filter="f" :selected="filter === f"
         :aria-label="`${filterLabel(f)} · ${countOf(f)}`" :title="`${filterLabel(f)} · ${countOf(f)}`">
-        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ filterIcon(f) }}</span>
         {{ filterLabel(f) }}
         <span class="fcnt">{{ countOf(f) }}</span>
       </m3e-button>
@@ -75,12 +71,10 @@ const {
     </m3e-dropdown>
     <m3e-input-chip v-if="sectorFilter" class="sector-filter-chip" variant="tonal" removable
       remove-label="清除板块筛选" @remove="sectorFilter = ''; ensureSelectedVisible()">
-      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">filter_alt</span>
       板块：{{ sectorName(sectorFilter) }}
     </m3e-input-chip>
     <m3e-input-chip v-if="contractFilter" class="sector-filter-chip" variant="tonal" removable
       remove-label="清除协作组筛选" @remove="contractFilter = ''; ensureSelectedVisible()">
-      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">handshake</span>
       契约：{{ contractOf(contractFilter)?.title || contractFilter }}
     </m3e-input-chip>
     <span class="grow"></span>
@@ -167,11 +161,7 @@ const {
   line-height: 1;
 }
 
-.filter-row m3e-button .material-symbols-rounded {
-  font-size: 18px;
-}
-
-/* 状态 / 排序：5 个排序图标改成文字下拉，状态多余项收进「状态」下拉 */
+/* 状态 / 排序：文字下拉，状态多余项收进「更多状态」 */
 .status-more-select,
 .sort-select {
   flex: none;

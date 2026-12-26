@@ -68,15 +68,12 @@ function confirm() {
         @change="action = $event.target.value"
       >
         <m3e-list-option value="stash" :selected="action === 'stash'">
-          <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">inventory_2</span>
           <span class="md-option-title">暂存这些改动，合并后自动恢复</span>
-          <span slot="supporting-text" class="tiny">合并前暂存，完成后恢复；恢复冲突时保留在最新 stash，需在主工作区手动解决</span>
+          <span slot="supporting-text" class="tiny">恢复冲突时留在最新 stash，需手动解决</span>
         </m3e-list-option>
 
         <m3e-list-option value="commit" :selected="action === 'commit'">
-          <span slot="leading" class="material-symbols-rounded md-option-ic" aria-hidden="true">commit</span>
           <span class="md-option-title">只提交这些文件，再合并</span>
-          <span slot="supporting-text" class="tiny">只提交重叠文件，不提交其他改动</span>
         </m3e-list-option>
 
         <m3e-text-field
@@ -99,11 +96,11 @@ function confirm() {
         @click="confirm"
       >
         <span
-          class="material-symbols-rounded"
+          v-if="busy"
+          class="material-symbols-rounded spin"
           slot="icon"
-          :class="{ spin: busy }"
           aria-hidden="true"
-        >{{ busy ? "progress_activity" : action === "commit" ? "commit" : "inventory_2" }}</span>
+        >progress_activity</span>
         {{ busy ? "处理中…" : action === "commit" ? "提交并合并" : "暂存并合并" }}
       </m3e-button>
     </template>
@@ -172,12 +169,6 @@ function confirm() {
 
 .md-options m3e-list-option[selected] {
   border-color: var(--primary);
-}
-
-.md-option-ic {
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--on-surface-variant);
 }
 
 .md-option-title {

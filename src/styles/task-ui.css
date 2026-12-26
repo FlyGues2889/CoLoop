@@ -374,31 +374,10 @@
   caret-color: var(--primary);
 }
 
-.task-ui .form-ta {
-  display: block;
-  flex: 1 1 auto;
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  padding: 12px 14px;
-  border: none;
-  border-radius: var(--r-xl);
-  outline: none;
-  resize: none;
-  background: var(--surface);
-  color: var(--on-surface);
-  font-family: inherit;
-  font-size: 16px;
-  line-height: 24px;
-  caret-color: var(--primary);
-}
-
-.task-ui .form-ta::placeholder,
 .task-ui .form-input::placeholder {
   color: var(--on-surface-variant);
 }
 
-.task-ui .form-ta:focus-visible,
 .task-ui .form-input:focus-visible {
   box-shadow: inset 0 0 0 2px var(--primary);
 }

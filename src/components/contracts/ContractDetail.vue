@@ -62,7 +62,7 @@ const {
         <m3e-button
           variant="tonal"
           :disabled="splitting || selPending > 0"
-          :title="selPending > 0 ? '组内还有草稿或执行中的任务，先完成再验收' : '按契约条款核对各任务分支改动'"
+          :title="selPending > 0 ? '组内还有草稿或执行中的任务，先完成再验收' : ''"
           @click="runVerify"
         >
           <span
@@ -106,7 +106,7 @@ const {
           <b>联合验收未通过</b>
           <span class="tiny">
             {{ selVerify.clauses.filter((x) => !x.passed).map((x) => `${x.id} ${x.title}`).join("、") }}
-            · 修复后重新验收，未通过前组内任务无法合并
+            · 未通过前组内任务无法合并
           </span>
         </div>
       </div>
@@ -117,10 +117,8 @@ const {
         <div class="grow detail-alert-text">
           <b>合并被冲突阻断：{{ taskTitle(selConflictTask) }}</b>
           <span class="tiny">{{ mergeConflict.message }}</span>
-          <span class="tiny">请到任务页打开该任务，在分支页让 Agent 解决冲突后再重新合并</span>
         </div>
         <m3e-button variant="tonal" size="small" @click="goResolveConflict">
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">open_in_new</span>
           去任务页处理
         </m3e-button>
       </div>
@@ -183,10 +181,6 @@ const {
           </span>
         </m3e-list-item>
     <ContractTaskRow v-for="t in selTasks" :key="t.id" :task="t" />
-        <m3e-list-item v-if="!selTasks.length">
-          组内任务
-          <span slot="supporting-text" class="quiet">暂无子任务，点击「按契约拆分任务」开始分派</span>
-        </m3e-list-item>
       </m3e-list>
     </div>
   </m3e-card>

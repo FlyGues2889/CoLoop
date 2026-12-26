@@ -164,7 +164,7 @@ function isStashBusy(s) {
           variant="text"
           size="small"
           aria-label="刷新更改"
-          title="刷新工作区状态"
+          title="刷新更改"
           :disabled="loading"
           @click="$emit('refresh')"
         >
@@ -179,18 +179,20 @@ function isStashBusy(s) {
 
       <!-- 提交区 -->
       <div class="ch-composer">
-        <m3e-textarea
-          class="ch-msg"
-          label="提交信息"
-          :rows="2"
-          autosize
-          :max-rows="5"
+        <label class="flabel" for="branch-commit-msg">提交信息</label>
+        <textarea
+          id="branch-commit-msg"
+          class="form-ta ch-msg"
+          aria-label="提交信息"
+          rows="2"
+          autocomplete="off"
+          spellcheck="false"
           :value="commitMessage"
           :disabled="!extended || !!busy.commit"
           @input="onMessageInput"
           @keydown.ctrl.enter.prevent="tryCommit"
           @keydown.meta.enter.prevent="tryCommit"
-        ></m3e-textarea>
+        ></textarea>
         <div class="ch-composer-foot">
           <span class="tiny ch-composer-hint">
             <template v-if="!extended">暂不支持提交</template>

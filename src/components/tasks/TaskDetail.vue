@@ -2,7 +2,6 @@
 import { inject } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
-import ItemArrow from "../ItemArrow.vue";
 import MarkdownView from "../MarkdownView.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
@@ -126,10 +125,7 @@ const {
             {{ taskTitle(sel) }}
           </h3>
           <div class="detail-sub">
-            <span v-if="sel.archived" class="tk-arch-tag">
-              <span class="material-symbols-rounded" aria-hidden="true">archive</span>已归档
-              <template v-if="sel.archived_at"> · {{ fullTime(sel.archived_at) }}</template>
-            </span>
+            <span v-if="sel.archived" class="tk-arch-tag">已归档<template v-if="sel.archived_at"> · {{ fullTime(sel.archived_at) }}</template></span>
             <span class="mono tiny">#{{ sel.id }}</span>
           </div>
         </div>
@@ -151,17 +147,14 @@ const {
                 : "最近一次错误"
               : "执行已中断"
           }}</b>
-          <span class="tiny">{{
-            sel.last_error || "上一次执行被中断或取消，可使用「继续会话」或重新派发。"
-          }}</span>
+          <span v-if="sel.last_error" class="tiny">{{ sel.last_error }}</span>
         </div>
       </div>
 
       <div class="row action-row">
         <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
         <template v-if="sel.status === 'draft'">
-          <m3e-button variant="filled" :disabled="!canEditTask(sel)" title="继续编辑草稿"
-            @click="startEdit(sel)">
+          <m3e-button variant="filled" :disabled="!canEditTask(sel)" @click="startEdit(sel)">
             <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit</span>
             继续编辑
           </m3e-button>
@@ -189,7 +182,7 @@ const {
         </m3e-button>
         <m3e-button v-if="canResume(sel) || isResumeBusy(sel.id)" variant="tonal"
           :disabled="!canResumeAgent(sel) || taskBusy(sel.id)"
-          :title="isResumeBusy(sel.id) ? '正在继续上次会话' : canResumeAgent(sel) ? '沿用原会话继续执行' : resumeBlockReason(sel)"
+          :title="isResumeBusy(sel.id) ? '正在继续上次会话' : canResumeAgent(sel) ? '' : resumeBlockReason(sel)"
           @click="askResume(sel)">
           <span class="material-symbols-rounded" slot="icon" :class="{ spin: isResumeBusy(sel.id) }"
             aria-hidden="true">{{ isResumeBusy(sel.id) ? "progress_activity" : "resume" }}</span>
@@ -204,7 +197,6 @@ const {
           {{ isRedispatchBusy(sel.id) ? "重新派发中…" : "重新派发" }}
         </m3e-button>
         <m3e-button v-if="contractOf(sel.contract_id)" variant="tonal" size="small"
-          title="到协作组按契约条款运行联合验收"
           @click="go('contracts'); work.selectContract(sel.contract_id)">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">fact_check</span>
           联合验收
@@ -314,16 +306,12 @@ const {
           <m3e-list-action v-if="selReplyEntries.length" class="reply-more-item nav-item"
             @click="openReplyHistory">
             查看全部消息
-            <span slot="supporting-text" class="tiny">
-              共 {{ selReplyEntries.length }} 轮 · 从新到旧
-            </span>
-            <ItemArrow slot="trailing" />
           </m3e-list-action>
         </m3e-list>
 
         <m3e-list variant="segmented">
           <m3e-list-item>
-            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">change_history</span>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">difference</span>
             改动文件 · {{ sel.changed_files?.length || 0 }}
             <div slot="supporting-text" class="tab-block">
               <div v-if="sel.changed_files?.length" class="file-strip">
@@ -353,20 +341,17 @@ const {
               <div class="row kb-cand-actions">
                 <m3e-button variant="filled" size="extra-small" :disabled="!!confirmingKb[sel.id]"
                   @click="confirmCandidate(sel, 'norm')">
-                  <span class="material-symbols-rounded" slot="icon"
-                    :class="{ spin: !!confirmingKb[sel.id] }" aria-hidden="true">{{ confirmingKb[sel.id] ?
-                      "progress_activity" : "rule" }}</span>
+                  <span v-if="confirmingKb[sel.id]" class="material-symbols-rounded spin" slot="icon"
+                    aria-hidden="true">progress_activity</span>
                   存规范
                 </m3e-button>
                 <m3e-button variant="tonal" size="extra-small" :disabled="!!confirmingKb[sel.id]"
                   @click="confirmCandidate(sel, 'consensus')">
-                  <span class="material-symbols-rounded" slot="icon"
-                    :class="{ spin: !!confirmingKb[sel.id] }" aria-hidden="true">{{ confirmingKb[sel.id] ?
-                      "progress_activity" : "handshake" }}</span>
+                  <span v-if="confirmingKb[sel.id]" class="material-symbols-rounded spin" slot="icon"
+                    aria-hidden="true">progress_activity</span>
                   存为共识
                 </m3e-button>
                 <m3e-button variant="text" size="extra-small" @click="dismissCandidate(sel)">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">close</span>
                   忽略
                 </m3e-button>
               </div>
@@ -392,8 +377,7 @@ const {
             <span slot="supporting-text" class="branch-sub">
               <span class="branch-line mono" :title="sel.branch">{{ sel.branch }}</span>
             </span>
-            <ItemArrow slot="trailing" />
-          </m3e-list-action>
+            </m3e-list-action>
           <m3e-list-item v-if="sel.worktree">
             Worktree
             <span slot="supporting-text" class="branch-line mono" :title="sel.worktree">{{ sel.worktree
@@ -433,7 +417,7 @@ const {
 
         <m3e-list variant="segmented">
           <m3e-list-item>
-            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">subject</span>
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
             提示词
           </m3e-list-item>
           <m3e-list-item>
@@ -477,7 +461,6 @@ const {
               <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent)
               }}</span>
             </span>
-            <ItemArrow slot="trailing" />
           </m3e-list-item>
         </m3e-list>
 
@@ -501,7 +484,6 @@ const {
                 :title="agentName(resolverOf(sel.resolved_by).agent)">{{
                   agentName(resolverOf(sel.resolved_by).agent) }}</span>
             </span>
-            <ItemArrow v-if="resolverOf(sel.resolved_by)" slot="trailing" />
           </m3e-list-action>
           <m3e-list-action v-for="r in selReferencedBy" :key="r.id" class="ref-item nav-item"
             @click="openTask(r)">
@@ -514,8 +496,7 @@ const {
               <span v-if="r.agent" class="ref-agent" :title="agentName(r.agent)">{{ agentName(r.agent)
               }}</span>
             </span>
-            <ItemArrow slot="trailing" />
-          </m3e-list-action>
+            </m3e-list-action>
         </m3e-list>
       </m3e-tab-panel>
 
@@ -592,19 +573,12 @@ const {
               :icon="statusOf(sel.status).icon" :title="statusOf(sel.status).label"
               :aria-label="statusOf(sel.status).label" />
             工作状态
-            <span slot="supporting-text" class="tiny">
-              {{
-                sel.status === "running"
-                  ? "Agent 正在执行"
-                  : sel.updated_at
-                    ? `最后更新 ${ago(sel.updated_at)}`
-                    : ""
-              }}
+            <span v-if="sel.updated_at && sel.status !== 'running'" slot="supporting-text" class="tiny">
+              {{ `最后更新 ${ago(sel.updated_at)}` }}
             </span>
 
             <m3e-button variant="outlined" size="small" slot="trailing" :disabled="sendingInterject"
               @click="askInterject(sel)">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">edit_note</span>
               发送补充信息
             </m3e-button>
           </m3e-list-item>

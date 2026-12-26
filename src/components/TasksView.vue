@@ -68,8 +68,6 @@ const {
 useNow();
 
 const mode = ref("tasks");
-const pageTitle = "任务";
-const pageSubtitle = "";
 /* KeepAlive 失活时清掉快照钩子，交给共享层默认落地；重新激活时补注册并按需补载当前项目 */
 let viewActive = true;
 let loadedRoot = "";
@@ -579,16 +577,14 @@ provide(TASK_PAGE, page);
   <m3e-content-pane class="page tasks-page task-ui"
     :class="{ 'fixed-layout': mode === 'activity' || (mode === 'tasks' && !!proj.root) }">
     <div class="tasks-body">
-      <PageHeader :title="pageTitle" :subtitle="pageSubtitle">
+      <PageHeader title="任务">
         <template #actions>
           <m3e-button-group class="mode-bar" variant="connected" aria-label="任务视图"
             @change="mode = $event.target.dataset.mode || mode">
             <m3e-button variant="tonal" toggle data-mode="tasks" :selected="mode === 'tasks'">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">checklist</span>
               任务
             </m3e-button>
             <m3e-button variant="tonal" toggle data-mode="activity" :selected="mode === 'activity'">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">timeline</span>
               活动
             </m3e-button>
           </m3e-button-group>
@@ -613,7 +609,6 @@ provide(TASK_PAGE, page);
       <template v-else>
         <EmptyState v-if="!proj.root" icon="folder_open" title="暂无项目" brand fill>
           <m3e-button variant="filled" @click="go('map')">
-            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">map</span>
             打开地图
           </m3e-button>
         </EmptyState>

@@ -6,12 +6,15 @@ import { CONTRACT_CTX } from "./contractContext.js";
 const ctx = inject(CONTRACT_CTX);
 const {
   editStep,
+  editStepEnterable,
   editSteps,
   editing,
   generateContract,
   generating,
+  onEditStepChange,
   saveDraft,
   saving,
+  setEditStep,
 } = ctx;
 </script>
 
@@ -26,12 +29,13 @@ const {
 >
   <template #header>
     <h2 class="dlg-title">{{ editing?._mode === "edit" ? "编辑契约" : "新建契约" }}</h2>
-    <m3e-stepper class="task-stepper">
+    <m3e-stepper class="task-stepper" @change="onEditStepChange">
       <m3e-step
         v-for="(s, i) in editSteps"
         :key="s.id"
         :selected="editStep === i"
         :completed="i < editStep"
+        :disabled="i > editStep && !editStepEnterable(i)"
       >
         <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
         {{ s.label }}
@@ -67,7 +71,6 @@ const {
             @input="editing.goal = $event.target.value"
           ></textarea>
           <div class="accept-ai-tools">
-            <span class="fl-hint">先让主 Agent 定接口与职责，再由人工审批</span>
             <m3e-button
               variant="outlined"
               size="small"
@@ -102,7 +105,7 @@ const {
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
         <h3 class="fl-title">可检条款</h3>
         <div slot="supporting-text" class="fl-body">
-          <p class="fl-hint">每行一条：条款标题 | 职责归属 | 可检断言</p>
+          <p class="fl-hint">每行一条：标题 | 归属 | 断言</p>
           <textarea
             class="form-ta contract-body-ta"
             aria-label="可检条款"
@@ -123,7 +126,7 @@ const {
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">info</span>
         <h3 class="fl-title">下一步</h3>
         <div slot="supporting-text" class="fl-body">
-          <p class="quiet">先保存并审批锁定契约，再在契约详情页按条款拆分任务。</p>
+          <p class="quiet">保存并审批锁定后，在契约详情页拆分任务。</p>
         </div>
       </m3e-list-item>
     </m3e-list>
@@ -131,7 +134,7 @@ const {
 
   <template #actions>
     <span class="grow"></span>
-    <m3e-icon-button v-if="editStep > 0" variant="tonal" @click="editStep = 0">
+    <m3e-icon-button v-if="editStep > 0" variant="tonal" @click="setEditStep(0)">
       <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
     </m3e-icon-button>
     <m3e-button variant="outlined" @click="editing = null">取消</m3e-button>
@@ -144,7 +147,7 @@ const {
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
       {{ saving ? "保存中…" : "保存草稿" }}
     </m3e-button>
-    <m3e-button v-else variant="filled" @click="editStep = 0">
+    <m3e-button v-else variant="filled" @click="setEditStep(0)">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
       返回契约
     </m3e-button>

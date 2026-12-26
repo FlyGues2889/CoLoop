@@ -514,7 +514,6 @@ onMounted(() => {
                   v-else-if="!loading && !items.length"
                   icon="smart_toy"
                   title="未检测到 Agent"
-                  sub="本机暂未发现可检测的 CLI，可打开配置向导手动指定可执行文件。"
                 >
                   <m3e-button variant="tonal" size="small" @click="guideOpen = true">打开配置向导</m3e-button>
                   <m3e-button variant="text" size="small" @click="openAcpDialog()">添加 ACP</m3e-button>
@@ -531,7 +530,6 @@ onMounted(() => {
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">rocket_launch</span>
                       <span class="agent-title">三步完成首次配置</span>
                       <m3e-button slot="trailing" variant="filled" size="small" @click="guideOpen = true">
-                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
                         开始配置
                       </m3e-button>
                       <span slot="supporting-text" class="agent-sub">
@@ -1245,12 +1243,17 @@ onMounted(() => {
 }
 
 .agents-pane {
+  --empty-surface: var(--surface-container-low);
   flex: none;
   display: flex;
   flex-direction: column;
   gap: 14px;
   min-width: 0;
   width: 100%;
+}
+
+.agents-pane:has(> .empty) {
+  flex: 1 1 auto;
 }
 
 .agents-stack {

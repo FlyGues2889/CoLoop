@@ -41,6 +41,8 @@ impl AuditStore {
             let _ = std::fs::create_dir_all(dir);
         }
         let conn = Connection::open(path).map_err(|e| format!("打开审计库失败: {e}"))?;
+        // 执行中 Agent 可能正在并发写事件；建索引 / 查询前留一点等锁时间
+        let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
         let store = AuditStore {
             conn: Mutex::new(conn),
             path: path.to_path_buf(),
@@ -198,6 +200,20 @@ impl AuditStore {
     pub fn recent_sessions(&self, limit: usize) -> Vec<SessionSummary> {
         let rows: Vec<(String, String, String, String, i64)> = {
             let conn = self.conn.lock().unwrap();
+            // 覆盖索引让聚合只扫索引、不读 600MB+ 的 events payload；按需创建避免拖慢启动
+            let has_covering: bool = conn
+                .query_row(
+                    "SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_events_session_agent_ts'",
+                    [],
+                    |_| Ok(true),
+                )
+                .unwrap_or(false);
+            if !has_covering {
+                let _ = conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_events_session_agent_ts ON events(session_id, agent, ts)",
+                    [],
+                );
+            }
             let mut st = match conn.prepare(
                 "SELECT session_id, agent, MIN(ts), MAX(ts), COUNT(*) FROM events
                  GROUP BY session_id ORDER BY MAX(ts) DESC LIMIT ?1",
