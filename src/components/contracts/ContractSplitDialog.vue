@@ -61,8 +61,8 @@ function createTasks() {
         </div>
 
         <div class="split-groups">
-          <m3e-list v-for="g in splitGroups" :key="g.id" variant="segmented" class="split-group"
-            :aria-label="`${g.id} ${g.title || '条款'}`">
+          <m3e-list v-for="g in splitGroups" :key="g.id" variant="segmented"
+            class="split-group density-3" :aria-label="`${g.id} ${g.title || '条款'}`">
             <m3e-list-item class="split-clause-item">
               <span slot="leading" class="clause-id">{{ g.id }}</span>
               <span class="clause-title" :title="g.title">{{ g.title || "未命名条款" }}</span>
@@ -247,6 +247,7 @@ function createTasks() {
 
 /* 每个条款独立一个 segmented list：条款标题为首个 item，子任务为后续 item */
 .split-group {
+  --md-sys-density-scale: -3;
   flex: none;
   min-width: 0;
   overflow: visible;
@@ -298,23 +299,23 @@ function createTasks() {
 }
 
 .split-row.active {
-  --m3e-list-item-container-color: var(--tertiary-container);
-  --m3e-list-item-label-text-color: var(--on-tertiary-container);
-  --m3e-list-item-supporting-text-color: var(--on-tertiary-container);
-  --m3e-list-item-leading-color: var(--on-tertiary-container);
-  --m3e-list-item-trailing-color: var(--on-tertiary-container);
+  --m3e-list-item-container-color: var(--secondary-container);
+  --m3e-list-item-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-leading-color: var(--on-secondary-container);
+  --m3e-list-item-trailing-color: var(--on-secondary-container);
 }
 
 .split-row.active .split-row-meta {
-  color: color-mix(in srgb, var(--on-tertiary-container) 76%, transparent);
+  color: color-mix(in srgb, var(--on-secondary-container) 76%, transparent);
 }
 
 .split-row.active m3e-icon-button {
-  --m3e-icon-button-icon-color: var(--on-tertiary-container);
+  --m3e-icon-button-icon-color: var(--on-secondary-container);
 }
 
 .split-row.active .split-row-error {
-  color: var(--on-tertiary-container);
+  color: var(--on-secondary-container);
   font-weight: 500;
 }
 

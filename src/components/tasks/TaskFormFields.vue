@@ -168,7 +168,11 @@ const ctx = reactive(props.ctx);
     </m3e-list-item>
   </m3e-list>
 
-  <m3e-list v-else-if="ctx.taskStep === 1" variant="segmented" class="form-list" aria-label="执行配置">
+  <template v-else-if="ctx.taskStep === 1">
+    <m3e-list v-if="ctx.editIsInquiry" variant="segmented" class="form-list unattended-list" aria-label="无人值守">
+      <TaskUnattendedField :ctx="ctx" />
+    </m3e-list>
+    <m3e-list variant="segmented" class="form-list" aria-label="执行配置">
     <m3e-list-item class="form-item" data-task-field="agent">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
       <h3 class="fl-title">执行 Agent</h3>
@@ -222,10 +226,14 @@ const ctx = reactive(props.ctx);
         </m3e-dropdown>
       </div>
     </m3e-list-item>
-    <TaskUnattendedField v-if="ctx.editIsInquiry" :ctx="ctx" />
-  </m3e-list>
+    </m3e-list>
+  </template>
 
-  <m3e-list v-else-if="!ctx.editIsInquiry" variant="segmented" class="form-list" aria-label="板块">
+  <template v-else-if="!ctx.editIsInquiry">
+    <m3e-list variant="segmented" class="form-list unattended-list" aria-label="无人值守">
+      <TaskUnattendedField :ctx="ctx" />
+    </m3e-list>
+    <m3e-list variant="segmented" class="form-list" aria-label="板块">
     <m3e-list-item class="form-item">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_module</span>
       <h3 class="fl-title">板块</h3>
@@ -272,13 +280,17 @@ const ctx = reactive(props.ctx);
         </div>
       </div>
     </m3e-list-item>
-    <TaskUnattendedField :ctx="ctx" />
-  </m3e-list>
+    </m3e-list>
+  </template>
 
   <TaskRefMenu :ctx="ctx" />
 </template>
 
 <style scoped>
+.unattended-list {
+  margin-bottom: 8px;
+}
+
 /* 弹窗内板块按文件夹分组，组内 chip 正常横向换行 */
 .sector-atlas {
   display: flex;

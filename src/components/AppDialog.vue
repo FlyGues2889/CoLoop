@@ -51,7 +51,9 @@ const style = computed(() => {
        剩余高度交由正文区固定占用 */
     const headerPad = headerEl.value ? 40 : 0;
     const actionsPad = actionsEl.value ? 48 : 0;
-    const chrome = headerH.value + actionsH.value + headerPad + actionsPad;
+    /* m3e-dialog 自带的滚动容器 .content 还有边框/内边距占用，需要一并扣掉，否则固定高度时外层会出现滚动条 */
+    const contentChrome = 10;
+    const chrome = headerH.value + actionsH.value + headerPad + actionsPad + contentChrome;
     s["--app-dialog-content-height"] = `max(120px, calc(min(${props.height}, ${vh}) - ${chrome}px))`;
   }
   return s;
