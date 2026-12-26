@@ -2,7 +2,7 @@
 import { reactive } from "vue";
 import TaskRefPicker from "./TaskRefPicker.vue";
 import TaskRefMenu from "./TaskRefMenu.vue";
-import TaskUnattendedField from "./TaskUnattendedField.vue";
+import TaskPresetField from "./TaskPresetField.vue";
 
 /* 任务内容三步表单：普通任务弹窗与协作组拆分 / 契约任务编辑共用同一套 DOM、校验提示与字段 */
 const props = defineProps({
@@ -169,8 +169,8 @@ const ctx = reactive(props.ctx);
   </m3e-list>
 
   <template v-else-if="ctx.taskStep === 1">
-    <m3e-list v-if="ctx.editIsInquiry" variant="segmented" class="form-list unattended-list" aria-label="无人值守">
-      <TaskUnattendedField :ctx="ctx" />
+    <m3e-list v-if="ctx.editIsInquiry" variant="segmented" class="form-list preset-list" aria-label="权限预设">
+      <TaskPresetField :ctx="ctx" />
     </m3e-list>
     <m3e-list variant="segmented" class="form-list" aria-label="执行配置">
     <m3e-list-item class="form-item" data-task-field="agent">
@@ -230,8 +230,8 @@ const ctx = reactive(props.ctx);
   </template>
 
   <template v-else-if="!ctx.editIsInquiry">
-    <m3e-list variant="segmented" class="form-list unattended-list" aria-label="无人值守">
-      <TaskUnattendedField :ctx="ctx" />
+    <m3e-list variant="segmented" class="form-list preset-list" aria-label="权限预设">
+      <TaskPresetField :ctx="ctx" />
     </m3e-list>
     <m3e-list variant="segmented" class="form-list" aria-label="板块">
     <m3e-list-item class="form-item">
@@ -287,7 +287,7 @@ const ctx = reactive(props.ctx);
 </template>
 
 <style scoped>
-.unattended-list {
+.preset-list {
   margin-bottom: 8px;
 }
 

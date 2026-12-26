@@ -38,9 +38,12 @@ pub struct ProjectMemory {
     /// 板块决定方式：fixed | agent（只记到 chip，不记具体板块）
     #[serde(default)]
     pub sector_mode: Option<String>,
-    /// 新建任务时「无人值守模式」是否打开
+    /// 新建任务时「无人值守模式」是否打开（旧字段；新任务改用 `default_permission_preset`）
     #[serde(default)]
     pub unattended: Option<bool>,
+    /// 项目默认权限预设：`supervised | accept_edits | auto | full`
+    #[serde(default)]
+    pub default_permission_preset: Option<String>,
     /// 分支页上次停留的筛选
     #[serde(default)]
     pub branch_filter: Option<String>,
@@ -68,6 +71,8 @@ pub struct MemoryPatch {
     pub sector_mode: Option<String>,
     #[serde(default)]
     pub unattended: Option<bool>,
+    #[serde(default)]
+    pub default_permission_preset: Option<String>,
     #[serde(default)]
     pub branch_filter: Option<String>,
     #[serde(default)]
@@ -145,6 +150,10 @@ pub fn apply_patch(root: &Path, patch: &MemoryPatch) -> Result<ProjectMemory, St
     }
     if let Some(v) = patch.unattended {
         mem.unattended = Some(v);
+    }
+    if let Some(preset) = &patch.default_permission_preset {
+        mem.default_permission_preset =
+            crate::policy::PermissionPreset::parse(preset).map(|p| p.as_str().to_string());
     }
     if let Some(f) = &patch.branch_filter {
         mem.branch_filter = clean_opt(f);

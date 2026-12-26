@@ -17,6 +17,7 @@ export function emptyMemory() {
     ask_timeout_secs: null,
     sector_mode: null,
     unattended: null,
+    default_permission_preset: null,
     branch_filter: null,
     last_category: null,
     updated_at: 0,

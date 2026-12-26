@@ -13,6 +13,7 @@ import { sectorDisplayName } from "../sectorLayout.js";
 import { relInDir } from "../sectorInsights.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
+import { presetHighlighted, presetLabel } from "../lib/presets.js";
 
 /* 任务页「显示协作组任务」开关：任务列表与侧边栏任务角标共用同一状态 */
 export const showContractTasks = ref(false);
@@ -231,7 +232,7 @@ function taskAcceptanceDone(t) {
 /* 列表第三行只留验收进度和改动数；无人值守、耗时、引用收进 title 与详情 */
 function taskListHiddenTitle(t) {
   const parts = [];
-  if (isUnattended(t.id)) parts.push("无人值守");
+  if (presetHighlighted(t.permission_preset)) parts.push(presetLabel(t.permission_preset));
   if (taskDuration(t) != null) parts.push(`耗时 ${fmtDuration(taskDuration(t))}`);
   const refs = taskRefs(t);
   if (refs.length) parts.push(`引用 ${refs.length} 个任务`);

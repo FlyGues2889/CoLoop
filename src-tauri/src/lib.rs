@@ -165,7 +165,7 @@ impl Drop for RunningGuard {
 }
 
 /// 通知前端任务数据发生变化，用于即时刷新列表（前端做短防抖合并）
-fn emit_task_changed(app: &AppHandle, root: &Path, reason: &str, task_id: Option<&str>) {
+pub(crate) fn emit_task_changed(app: &AppHandle, root: &Path, reason: &str, task_id: Option<&str>) {
     let _ = app.emit(
         "task-changed",
         serde_json::json!({
@@ -234,7 +234,7 @@ fn save_unattended(root: &Path, ids: &[String]) -> Result<(), String> {
     std::fs::write(&p, text).map_err(|e| format!("写入无人值守状态失败：{e}"))
 }
 
-fn clear_unattended(root: &Path, id: &str) {
+pub(crate) fn clear_unattended(root: &Path, id: &str) {
     let _guard = UNATTENDED_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut ids = load_unattended(root);
     if ids.iter().any(|x| x == id) {
@@ -475,6 +475,7 @@ fn make_ask_handler(
                 "timeoutSecs": p.timeout_secs,
                 "dangerous": p.dangerous,
                 "dangerReason": p.danger_reason,
+                "permissionPreset": p.permission_preset,
                 "sectorOutside": sector_outside,
                 "sectorReason": sector_reason,
             });
@@ -603,6 +604,7 @@ async fn dispatch_to_agent(
     gate: Arc<Mutex<PermGate>>,
     key: String,
     unattended: bool,
+    permission_preset: policy::PermissionPreset,
     agent: AgentId,
     workspace: PathBuf,
     policy_root: &Path,
@@ -736,6 +738,7 @@ async fn dispatch_to_agent(
             elicitation_handler: Some(elicitation_handler),
             on_event,
             sector_scopes,
+            permission_preset,
             mcp_servers,
         },
         resume,
@@ -918,12 +921,28 @@ fn handle_scope_request(
     };
 
     // 无人值守 / 本会话无限制：本会话本来就会放行跨范围操作，直接告知 AI 无需申请，不静默写入任务范围
+    let preset_full = taskmeta::resolve_preset(
+        taskmeta::get(&root, &req.task_id).permission_preset.as_deref(),
+        memory::load_memory(&root).default_permission_preset.as_deref(),
+        load_unattended(&root).iter().any(|x| x == &req.task_id),
+    )
+    .0
+        == taskmeta::PRESET_FULL;
     if let Some(reason) = gate.lock().unwrap().unlimited.get(&key).cloned() {
         return scope_control_reply(
             true,
             format!(
                 "{}，本会话内可以直接修改这些路径，无需额外申请（本次不会改动任务的允许修改范围）。{rejected_note}",
                 reason
+            ),
+            &current,
+        );
+    }
+    if preset_full {
+        return scope_control_reply(
+            true,
+            format!(
+                "权限预设为「完全访问」：可以直接修改这些路径，无需额外申请（本次不会改动任务的允许修改范围）。{rejected_note}"
             ),
             &current,
         );
@@ -1070,6 +1089,7 @@ async fn run_task(
         gate,
         key,
         false,
+        policy::PermissionPreset::Supervised,
         id.clone(),
         ws.clone(),
         &ws,
@@ -1290,6 +1310,7 @@ pub fn run() {
             commands::gates::task_run_gates,
             commands::gates::task_unattended_list,
             commands::gates::task_unattended_set,
+            commands::gates::task_set_permission_preset,
             commands::orchestrator::task_dispatch,
             commands::orchestrator::task_commit,
             commands::gates::task_propose,

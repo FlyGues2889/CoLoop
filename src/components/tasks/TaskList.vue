@@ -2,6 +2,7 @@
 import { inject } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
+import { presetHighlighted, presetLabel } from "../../lib/presets.js";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -51,7 +52,12 @@ const {
         <span class="trail">
           <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
             aria-label="已归档">archive</span>
-          <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls"
+          <span v-if="presetHighlighted(t.permission_preset)" class="tk-preset"
+          :title="`权限预设：${presetLabel(t.permission_preset)}`">
+          <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
+          {{ presetLabel(t.permission_preset) }}
+        </span>
+        <StatusChip plain class="status-pill" :tone="statusOf(t.status).cls"
             :icon="statusOf(t.status).icon" :title="statusOf(t.status).label"
             :aria-label="statusOf(t.status).label">{{
               statusOf(t.status).label }}</StatusChip>
@@ -153,6 +159,22 @@ const {
 }
 
 .tk-contract-badge .material-symbols-rounded {
+  font-size: 13px;
+}
+
+.tk-preset {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--tertiary-container, var(--secondary-container));
+  color: var(--on-tertiary-container, var(--on-secondary-container));
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.tk-preset .material-symbols-rounded {
   font-size: 13px;
 }
 

@@ -1,6 +1,7 @@
 import { ref, computed, watch } from "vue";
 import { markdownToPlain } from "../lib/markdown.js";
 import { taskRefs } from "../lib/taskRules.js";
+import { presetLabel } from "../lib/presets.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 
@@ -112,7 +113,9 @@ const selAgentRows = computed(() => {
   if (taskCategory(t)) rows.push({ k: "分类", v: taskCategory(t) });
   rows.push({ k: "Agent", v: agentName(t.agent) });
   if (t.session_id) rows.push({ k: "Session", v: t.session_id, mono: true });
-  if (isUnattended(t.id)) rows.push({ k: "权限", v: "无人值守" });
+  if (t.permission_preset && t.permission_preset !== "supervised") {
+    rows.push({ k: "权限", v: presetLabel(t.permission_preset) });
+  }
   if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
   if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
   if (t.note) rows.push({ k: "备注", v: t.note, md: true });

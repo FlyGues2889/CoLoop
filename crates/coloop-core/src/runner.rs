@@ -16,8 +16,8 @@ use crate::elicitation::{
 use crate::integrations::new_session_with_fallback;
 use crate::knowledge::is_prompt_file;
 use crate::policy::{
-    dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace, PermissionInfo,
-    Policy,
+    dangerous_reason, evaluate, is_tool_file, path_in_scope, rel_to_workspace,
+    PermissionInfo, PermissionPreset, Policy,
 };
 use crate::reply::ReplyTracker;
 use agent_client_protocol::schema::ProtocolVersion;
@@ -106,6 +106,8 @@ pub struct AskPrompt {
     /// 高危操作：批量放行不覆盖，必须逐次确认
     pub dangerous: bool,
     pub danger_reason: Option<String>,
+    /// 当前生效的权限预设（前端弹窗展示用）
+    pub permission_preset: Option<String>,
 }
 /// 人工对权限请求的回答
 #[derive(Debug, Clone, Default)]
@@ -382,6 +384,8 @@ pub struct RunRequest {
     pub on_event: Option<EventHandler>,
     /// 板块沙箱：非空时，工具请求的相对路径必须落在这些板块目录之一内（"." = 根目录直属文件）
     pub sector_scopes: Vec<String>,
+    /// 权限预设（默认 `Supervised`）
+    pub permission_preset: PermissionPreset,
     /// 项目白名单启用的 MCP 服务；自检模式不注入
     pub mcp_servers: Vec<McpServer>,
 }
@@ -875,6 +879,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                                 timeout_secs,
                                 dangerous: danger.is_some(),
                                 danger_reason: danger.clone(),
+                                permission_preset: None,
                             };
                             handler(p).await
                         } else {

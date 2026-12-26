@@ -1,9 +1,11 @@
 <script setup>
-import { computed, inject } from "vue";
+import { computed, inject, ref } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
 import TaskTurnsPanel from "./TaskTurnsPanel.vue";
+import AppDialog from "../AppDialog.vue";
+import { PERMISSION_PRESETS, presetHighlighted, presetHint, presetLabel } from "../../lib/presets.js";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -128,6 +130,27 @@ const acceptanceStatus = computed(() => {
   }
   return { tone: "neutral", icon: "pending_actions", label: "待验收", detail: `${done}/${total} 条通过` };
 });
+
+/* 权限预设：概览行点击弹窗切换 */
+const presetDialogOpen = ref(false);
+const presetBusy = ref(false);
+function openPresetDialog() {
+  presetDialogOpen.value = true;
+}
+async function choosePreset(preset) {
+  if (!sel.value || presetBusy.value) return;
+  presetBusy.value = true;
+  try {
+    const updated = await work.setTaskPermissionPreset(sel.value.id, preset);
+    if (updated) {
+      const idx = work.tasks.value.findIndex((t) => t.id === sel.value.id);
+      if (idx >= 0) work.tasks.value[idx] = { ...work.tasks.value[idx], ...updated };
+    }
+    presetDialogOpen.value = false;
+  } finally {
+    presetBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -405,6 +428,16 @@ const acceptanceStatus = computed(() => {
             Worktree
             <span slot="supporting-text" class="branch-line mono" :title="sel.worktree">{{ sel.worktree
             }}</span>
+          </m3e-list-item>
+
+          <m3e-list-item class="preset-row" @click="openPresetDialog">
+            <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>
+            权限预设
+            <StatusChip plain slot="trailing"
+              :tone="presetHighlighted(sel.permission_preset) ? 'warn' : 'neutral'">
+              {{ presetLabel(sel.permission_preset) }}
+            </StatusChip>
+            <span slot="supporting-text" class="meta-val meta-sub">{{ presetHint(sel.permission_preset) }}</span>
           </m3e-list-item>
 
           <m3e-list-item v-for="m in selWorkRows" :key="m.k">
@@ -714,6 +747,21 @@ const acceptanceStatus = computed(() => {
         <TaskTurnsPanel />
       </m3e-tab-panel>
     </m3e-tabs>
+
+    <AppDialog :open="presetDialogOpen" dismissible width="520px" max-height="560px"
+      aria-label="切换权限预设" @close="presetDialogOpen = false">
+      <h3>权限预设</h3>
+      <m3e-list variant="segmented">
+        <m3e-list-item v-for="p in PERMISSION_PRESETS" :key="p.id" class="preset-option"
+          :selected="sel.permission_preset === p.id" @click="choosePreset(p.id)">
+          <span slot="leading" class="material-symbols-rounded" aria-hidden="true">
+            {{ sel.permission_preset === p.id ? "check_circle" : "radio_button_unchecked" }}
+          </span>
+          <h3>{{ p.label }}</h3>
+          <div slot="supporting-text" class="quiet">{{ p.hint }}</div>
+        </m3e-list-item>
+      </m3e-list>
+    </AppDialog>
   </m3e-card>
 
   <EmptyState v-else icon="checklist" title="暂无任务" />
