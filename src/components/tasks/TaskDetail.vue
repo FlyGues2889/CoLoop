@@ -110,6 +110,9 @@ const {
   work,
 } = ctx;
 
+/* 委派来源：父任务（若仍在列表中可点击跳转） */
+const selParent = computed(() => (sel.value?.parent_id ? resolverOf(sel.value.parent_id) : null));
+
 /* 验收审查状态：按验收标准逐条打勾 / AI 核验结果汇总成徽标 */
 const acceptanceStatus = computed(() => {
   const t = sel.value;
@@ -430,6 +433,13 @@ async function choosePreset(preset) {
             <span slot="supporting-text" class="branch-line mono" :title="sel.worktree">{{ sel.worktree
             }}</span>
           </m3e-list-item>
+          <m3e-list-action v-if="selParent" class="branch-nav-item nav-item" @click="openTask(selParent)">
+            来源任务
+            <span slot="supporting-text" class="branch-sub">
+              <span class="ref-title" :title="taskTitle(selParent)">{{ taskTitle(selParent) }}</span>
+              <span class="branch-line mono" :title="`#${sel.parent_id}`">#{{ sel.parent_id }}</span>
+            </span>
+          </m3e-list-action>
 
           <m3e-list-item class="preset-row" @click="openPresetDialog">
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>

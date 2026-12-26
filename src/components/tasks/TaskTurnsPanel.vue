@@ -71,6 +71,7 @@ const EVENT_LABELS = {
   checkpoint_reverted: "回退到历史回合",
   outbox_done: "收尾步骤完成",
   outbox_failed: "收尾步骤失败",
+  task_delegated: "委派子任务",
 };
 const STATUS_TEXT = {
   review: "待审查",

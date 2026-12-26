@@ -19,6 +19,7 @@ pub const EV_CHECKPOINT_CAPTURED: &str = "checkpoint_captured";
 pub const EV_CHECKPOINT_REVERTED: &str = "checkpoint_reverted";
 pub const EV_OUTBOX_DONE: &str = "outbox_done";
 pub const EV_OUTBOX_FAILED: &str = "outbox_failed";
+pub const EV_TASK_DELEGATED: &str = "task_delegated";
 
 /// 生命周期事件种类（用于「最后状态」判定）
 const LIFECYCLE_KINDS: &[&str] = &[

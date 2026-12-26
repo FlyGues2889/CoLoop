@@ -47,6 +47,11 @@ const {
               "label"
             }}</span>
           </span>
+          <span v-if="t.parent_id" class="tk-delegated" role="img"
+            :title="`由 #${t.parent_id} 委派${t.delegate_reason ? '：' + t.delegate_reason : ''}`"
+            :aria-label="`由 #${t.parent_id} 委派`">
+            <span class="material-symbols-rounded" aria-hidden="true">account_tree</span>
+          </span>
           <span class="tk-ttl-text">{{ taskTitle(t) }}</span>
         </span>
         <span class="trail">
