@@ -26,7 +26,9 @@ const {
   sectorName,
   setFilter,
   setSearch,
+  setShowContractTasks,
   setSort,
+  showContractTasks,
   sortBy,
   toolbarDdReady,
 } = ctx;
@@ -69,6 +71,13 @@ const {
         }}</m3e-option>
       </template>
     </m3e-dropdown>
+    <label class="contract-task-toggle">
+      <m3e-checkbox
+        :checked="showContractTasks"
+        @change="setShowContractTasks($event.target.checked)"
+      ></m3e-checkbox>
+      显示协作组任务
+    </label>
     <m3e-input-chip v-if="sectorFilter" class="sector-filter-chip" variant="tonal" removable
       remove-label="清除板块筛选" @remove="sectorFilter = ''; ensureSelectedVisible()">
       板块：{{ sectorName(sectorFilter) }}
@@ -180,6 +189,19 @@ const {
 .status-more-select {
   width: 112px;
   --m3e-form-field-width: 112px;
+}
+
+.contract-task-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
 }
 
 .filter-row .status-more-select m3e-option,

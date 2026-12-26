@@ -98,6 +98,8 @@ const {
   search,
   sectorFilter,
   contractFilter,
+  showContractTasks,
+  ensureSelectedVisible,
   normalizeTask,
   sel,
   taskTitle,
@@ -354,9 +356,7 @@ async function loadProject(r, { manual = false } = {}) {
     } catch (_) { }
     await work.scan({ force: manual });
     void work.refreshContracts(r);
-    if (!tasks.value.some((t) => t.id === selectedId.value)) {
-      selectedId.value = tasks.value.length ? tasks.value[0].id : null;
-    }
+    ensureSelectedVisible();
   } catch (e) {
     showError(e);
   } finally {
@@ -391,6 +391,7 @@ function applyTaskFocus() {
     search.value = "";
   }
   /* 跨页「去任务」统一落到任务视图：即使当前停在活动页签也切回来 */
+  if (t.contract_id && !showContractTasks.value) showContractTasks.value = true;
   mode.value = "tasks";
   selectedId.value = t.id;
   setResult(t.id, null);

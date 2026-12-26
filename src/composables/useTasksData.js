@@ -28,6 +28,7 @@ export function useTasksData({
   setResult,
 }) {
   const contractFilter = ref("");
+  const showContractTasks = ref(false);
   const filter = ref("all");
   const selectedId = ref(null);
   const sectorFilter = ref("");
@@ -163,8 +164,11 @@ function normalizeTask(t) {
   if (cur.length === refs.length && cur.every((x, i) => x === refs[i])) return t;
   return { ...t, refs };
 }
-const activeTasks = computed(() => tasks.value.filter((t) => !t.archived));
-const archivedTasks = computed(() => tasks.value.filter((t) => t.archived));
+const scopedTasks = computed(() =>
+  showContractTasks.value ? tasks.value : tasks.value.filter((t) => !t.contract_id)
+);
+const activeTasks = computed(() => scopedTasks.value.filter((t) => !t.archived));
+const archivedTasks = computed(() => scopedTasks.value.filter((t) => t.archived));
 const finishedCount = computed(
   () => activeTasks.value.filter((t) => FINISHED_STATUSES.includes(t.status)).length
 );
@@ -194,6 +198,10 @@ function ensureSelectedVisible() {
 }
 function setFilter(f) {
   filter.value = f;
+  ensureSelectedVisible();
+}
+function setShowContractTasks(v) {
+  showContractTasks.value = !!v;
   ensureSelectedVisible();
 }
 function setSearch(v) {
@@ -342,6 +350,8 @@ function sectorApprovalMeta(t) {
 
   return {
     contractFilter,
+    showContractTasks,
+    setShowContractTasks,
     filter,
     selectedId,
     sectorFilter,
