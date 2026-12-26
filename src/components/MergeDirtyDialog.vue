@@ -157,10 +157,10 @@ function confirm() {
   flex-direction: column;
   margin-top: 2px;
   overflow: visible;
-  --m3e-segmented-list-item-container-color: transparent;
-  --m3e-list-item-selected-container-color: var(--surface-container-low);
-  --m3e-list-item-selected-label-text-color: var(--on-surface);
-  --m3e-list-item-selected-supporting-text-color: var(--on-surface-variant);
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
 }
 
 .md-options m3e-list-option {
