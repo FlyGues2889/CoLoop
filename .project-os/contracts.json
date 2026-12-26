@@ -54,10 +54,10 @@
         "assertion": "只读步骤按依赖并行执行，同 Agent 并发有上限，重复任务能够复用结果或上下文且不会重复派发"
       }
     ],
-    "version": 0,
-    "status": "draft",
-    "approved_at": 0,
+    "version": 1,
+    "status": "locked",
+    "approved_at": 1798290257,
     "created_at": 1798290080,
-    "updated_at": 1798290080
+    "updated_at": 1798290257
   }
 ]
