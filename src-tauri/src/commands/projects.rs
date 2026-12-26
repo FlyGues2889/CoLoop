@@ -60,6 +60,7 @@ pub(crate) async fn project_open(
                         "merged" | "completed" | "terminated" | "failed"
                     ) {
                         let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
+                        commands::review::kill_task(&info_root.to_string_lossy().to_string(), &t.id);
                     }
                 }
                 // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录

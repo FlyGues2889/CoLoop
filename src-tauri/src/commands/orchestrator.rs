@@ -1023,6 +1023,8 @@ pub(crate) async fn task_dispatch_impl(
             Some(note) => mark_job("cleanup_worktree", true, &note),
             None => mark_job("cleanup_worktree", true, "已检查终态 worktree"),
         }
+        // worktree 清理：结束其关联的内嵌终端
+        commands::review::kill_task(&root_p.to_string_lossy().to_string(), &saved.id);
     }
     // 兜底：仍未回写结果的 outbox 项标为未执行，避免永远停在 pending
     for j in journal::list_outbox(&root_p, &id)
@@ -1137,6 +1139,7 @@ pub(crate) async fn task_mark_complete(
                 clear_unattended(&root_p, &c.id);
             }
             let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &saved);
+            commands::review::kill_task(&root_p.to_string_lossy().to_string(), &saved.id);
             if !cascaded.is_empty() {
                 notify_cascaded(&app_bg, &root_p, &cascaded);
             }

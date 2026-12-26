@@ -28,6 +28,7 @@ export function useTaskDetail({
   ago,
   fullTime,
   hasTurns,
+  hasReview,
 }) {
   const detailTab = ref("overview");
   const replyHistoryOpen = ref(false);
@@ -38,6 +39,7 @@ const detailTabs = computed(() => {
     { value: "overview", label: "概览" },
     { value: "work", label: "工作" },
   ];
+  if (hasReview?.value) tabs.push({ value: "review", label: "审查" });
   if (hasTurns?.value) tabs.push({ value: "turns", label: "回合" });
   return hasReply.value ? [{ value: "reply", label: "回复" }, ...tabs] : tabs;
 });
@@ -208,6 +210,9 @@ watch(hasReply, (ready) => {
 });
 watch(hasTurns, (ready) => {
   if (!ready && detailTab.value === "turns") detailTab.value = "overview";
+});
+watch(hasReview, (ready) => {
+  if (!ready && detailTab.value === "review") detailTab.value = "overview";
 });
 watch(
   () => selReplyEntries.value.length,

@@ -5,6 +5,7 @@
 ### 新变化
 
 - **权限预设四档**：把任务「无人值守」独立开关替换为「受监督 / 自动接受修改 / 自动 / 完全访问」四档权限预设，映射到底层 policy 裁决，不改写 `policy.json`。core 提供 `PermissionPreset` 纯判定与表驱动单测；任务元数据记录生效档位，旧无人值守数据映射为完全访问；新增命令 `task_set_permission_preset`，权限弹窗、派发确认与任务详情展示当前预设，安全页可设项目默认预设。旧 `task_unattended_set / list` 命令保留兼容。
+- **审查页（评审体验）**：任务详情新增「审查」页签，按「本回合 / 全部改动 / 工作区」三档查看 diff，左栏在变更文件列表与只读文件树之间切换；内嵌终端抽屉在任务 worktree 内开交互式 shell（离开页签保留会话、回来回放缓冲），支持推送分支并打开 PR / MR 创建页，或检测到本机 `gh` 且已登录时直接创建，成功链接留在弹窗内可复制。新增命令 `task_review_diff`、`task_review_tree`、`task_review_file`、`task_terminal_open` / `write` / `resize` / `close` / `attach`、`task_pr_prepare`、`task_pr_push_open`、`task_pr_create_gh`。终端为用户手动开启的本地排障 shell，cwd 限定任务 worktree，不经过 Agent 权限策略与审计；任务删除、worktree 清理与应用退出时统一结束子进程。
 - **回合检查点与安全回退**：每轮 Agent 执行结束自动把任务 worktree 快照到隐藏 git ref（`refs/coloop/checkpoints/<任务>/<回合>`，记录存 `.project-os/checkpoints.json`），不新增任务分支提交。任务详情新增「回合」页签：按回序列出各回合的文件改动与增删行数，可展开单回合 diff，也可把文件回退到某个回合结束时的状态（`read-tree --reset -u`，任务分支 HEAD 不动，回退差异留在工作区；更晚回合的检查点删除）。Agent 对话无法回退，回退后任务标记「会话已失配」，下次「继续会话」自动改开新会话并带入交接说明。新增命令 `task_checkpoints`、`task_checkpoint_diff`、`task_checkpoint_revert`、`task_journal`。
 - **运行事件日志与收尾 outbox**：项目内 `.project-os/journal.db`（SQLite）记录 `turn_started` / `turn_ended` / `checkpoint_captured` / `finalized` / `checkpoint_reverted` / `orphan_recovered` 事件，并在同一事务里为非致命收尾步骤排 outbox（同步主分支、AI 验收、级联引用任务、清理 worktree）。「provider 回合结束」与「收尾完成」拆成两个里程碑：回合结束立刻落日志，收尾各步骤逐个回写 done / failed；崩溃重启回收孤儿任务时区分「回合已结束、收尾未完成」与「执行中被打断」，遗留的 pending 步骤标为 interrupted。前端「回合」页签同时展示运行记录（两个里程碑时间、outbox 状态与最近事件）。
 - **后端模块拆分与 RPC 契约**：`src-tauri/src/lib.rs` 从 5000 余行拆为按领域划分的 `src-tauri/src/commands/*`（agents、audit、projects、tasks、gates、orchestrator、branches、knowledge、settings、turns）与 `rpc_contract`。新增 `rpc_contract` 测试扫描全部 `#[tauri::command]` 生成 `src/lib/rpcContract.generated.js`，`cargo test` 校验生成文件与源码同步；前端 `invokeRpc` 先按白名单校验命令名。
@@ -25,6 +26,7 @@
 
 - 新增 [docs/turn-checkpoints-and-journal.md](docs/turn-checkpoints-and-journal.md)，说明回合检查点与回退、事件日志与 outbox 收尾编排、后端模块拆分 / RPC 契约 / Provider 注册表。`checkpoints.json`、`journal.db` 加入运行态忽略规则。
 - 新增 [docs/acp-elicitation.md](docs/acp-elicitation.md)，说明请求分流、校验上限、等待与取消、前端交互、能力声明与降级流程。
+- 新增 [docs/review-experience.md](docs/review-experience.md)，说明审查页三档 diff、文件树、内嵌终端、PR / MR 创建流程与终端安全边界。
 - `cargo test --manifest-path crates/coloop-core/Cargo.toml`（含本地 mock ACP Agent 的 `elicitation/create` 端到端往返测试）、`cargo test --lib --manifest-path src-tauri/Cargo.toml` 与 `pnpm build` 均通过；真实 OpenCode / WorkBuddy / DSH / 豆包 的结构化提问与桌面界面交互未人工实测。
 - 契约先行与联合验收补充 `contract.rs`、`contract_verify.rs` 与策略放行单测；`cargo test`（core 87 + 集成 1、src-tauri 27）、`cargo check` 与 `pnpm build` 均通过；真实多 Agent 派发与联合验收的端到端桌面流程未人工实测。
 

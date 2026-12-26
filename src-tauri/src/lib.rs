@@ -1172,7 +1172,9 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .manage(AppState::default())
+        .manage(AppState {
+            ..Default::default()
+        })
         .setup(|app| {
             // 启动内置 MCP 控制通道：AI 申请额外修改范围时经由本机回环通道弹出确认框
             let state = app.state::<AppState>();
@@ -1242,6 +1244,8 @@ pub fn run() {
                     .deny_key(&format!("task:{id}"), "应用正在关闭");
                 tok.cancel();
             }
+            // 退出时结束全部内嵌终端会话，避免残留子进程
+            commands::review::kill_all();
             let running_map = state.running.clone();
             let win = window.clone();
             tauri::async_runtime::spawn(async move {
@@ -1291,6 +1295,17 @@ pub fn run() {
             commands::turns::task_checkpoint_diff,
             commands::turns::task_checkpoint_revert,
             commands::turns::task_journal,
+            commands::review::task_review_diff,
+            commands::review::task_review_tree,
+            commands::review::task_review_file,
+            commands::review::task_terminal_open,
+            commands::review::task_terminal_write,
+            commands::review::task_terminal_resize,
+            commands::review::task_terminal_close,
+            commands::review::task_terminal_attach,
+            commands::review::task_pr_prepare,
+            commands::review::task_pr_push_open,
+            commands::review::task_pr_create_gh,
             commands::tasks::task_upsert,
             commands::gates::task_acceptance_generate,
             commands::tasks::task_delete,

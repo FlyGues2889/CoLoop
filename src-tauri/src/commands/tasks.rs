@@ -104,6 +104,8 @@ pub(crate) async fn task_delete(
         let list = task::delete_task(&root_p, &id)?;
         clear_unattended(&root_p, &id);
         let _ = taskmeta::remove(&root_p, &id);
+        // 任务删除：结束其关联的内嵌终端
+        commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
         Ok(taskmeta::enrich_tasks(&root_p, &list))
     })
     .await
@@ -209,6 +211,7 @@ pub(crate) async fn task_delete_many(
                 list = task::delete_task(&root_p, id)?;
                 clear_unattended(&root_p, id);
                 let _ = taskmeta::remove(&root_p, id);
+                commands::review::kill_task(&root_p.to_string_lossy().to_string(), id);
                 removed += 1;
                 removed_ids.push(id.clone());
             }
@@ -282,6 +285,7 @@ pub(crate) fn recover_orphans(
         clear_unattended(root_p, &t.id);
         if let Some(cur) = task::get_task(root_p, &t.id) {
             let _ = gitmaint::cleanup_terminal_task_worktree(root_p, &cur);
+            commands::review::kill_task(root_p.to_string_lossy().as_ref(), &t.id);
         }
         let Some(sid) = t
             .session_id
@@ -375,6 +379,7 @@ pub(crate) fn task_cancel(
     clear_unattended(&root_p, &id);
     if let Some(cur) = task::get_task(&root_p, &id) {
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &cur);
+        commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
     }
     if let Some(tb) = taskbar_center(&app) {
         tb.running_remove(&app, &id);
