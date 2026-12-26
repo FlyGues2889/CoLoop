@@ -2,6 +2,7 @@
 import { reactive } from "vue";
 import TaskRefPicker from "./TaskRefPicker.vue";
 import TaskRefMenu from "./TaskRefMenu.vue";
+import TaskUnattendedField from "./TaskUnattendedField.vue";
 
 /* 任务内容三步表单：普通任务弹窗与协作组拆分 / 契约任务编辑共用同一套 DOM、校验提示与字段 */
 const props = defineProps({
@@ -34,7 +35,7 @@ const ctx = reactive(props.ctx);
       </div>
     </m3e-list-item>
 
-    <m3e-list-item class="form-item">
+    <m3e-list-item class="form-item" data-task-field="category">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">category</span>
       <h3 id="task-cat-label" class="fl-title">分类</h3>
       <div slot="supporting-text" class="fl-body">
@@ -64,7 +65,7 @@ const ctx = reactive(props.ctx);
       </div>
     </m3e-list-item>
 
-    <m3e-list-item class="form-item">
+    <m3e-list-item class="form-item" data-task-field="title">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">title</span>
       <h3 id="task-title-label" class="fl-title">标题</h3>
       <div slot="supporting-text" class="fl-body">
@@ -81,7 +82,7 @@ const ctx = reactive(props.ctx);
       </div>
     </m3e-list-item>
 
-    <m3e-list-item class="form-item goal-item">
+    <m3e-list-item class="form-item goal-item" data-task-field="goal">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
       <h3 id="task-goal-label" class="fl-title">
         {{ ctx.splitGoal ? "任务说明" : "任务说明" }}
@@ -108,7 +109,7 @@ const ctx = reactive(props.ctx);
       </div>
     </m3e-list-item>
 
-    <m3e-list-item class="form-item accept-item">
+    <m3e-list-item class="form-item accept-item" data-task-field="acceptance">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">fact_check</span>
       <h3 id="task-accept-label" class="fl-title">验收标准</h3>
       <div slot="supporting-text" class="fl-body">
@@ -168,7 +169,7 @@ const ctx = reactive(props.ctx);
   </m3e-list>
 
   <m3e-list v-else-if="ctx.taskStep === 1" variant="segmented" class="form-list" aria-label="执行配置">
-    <m3e-list-item class="form-item">
+    <m3e-list-item class="form-item" data-task-field="agent">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
       <h3 class="fl-title">执行 Agent</h3>
       <div slot="supporting-text" class="fl-body">
@@ -221,6 +222,7 @@ const ctx = reactive(props.ctx);
         </m3e-dropdown>
       </div>
     </m3e-list-item>
+    <TaskUnattendedField v-if="ctx.editIsInquiry" :ctx="ctx" />
   </m3e-list>
 
   <m3e-list v-else-if="!ctx.editIsInquiry" variant="segmented" class="form-list" aria-label="板块">
@@ -270,6 +272,7 @@ const ctx = reactive(props.ctx);
         </div>
       </div>
     </m3e-list-item>
+    <TaskUnattendedField :ctx="ctx" />
   </m3e-list>
 
   <TaskRefMenu :ctx="ctx" />

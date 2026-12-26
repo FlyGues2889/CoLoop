@@ -1,5 +1,5 @@
 <script setup>
-import { inject, computed } from "vue";
+import { inject, computed, ref } from "vue";
 import AppDialog from "../AppDialog.vue";
 import TaskFormFields from "../tasks/TaskFormFields.vue";
 import TaskFormFooter from "../tasks/TaskFormFooter.vue";
@@ -29,6 +29,17 @@ const {
 } = ctx;
 
 const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).length);
+const paneRef = ref(null);
+const editorBodyRef = ref(null);
+
+function nextStep() {
+  if (splitCtx.focusMissingStep(splitCtx.taskStep, editorBodyRef.value)) return;
+  splitCtx.setTaskStep(splitCtx.taskStep + 1);
+}
+
+function createTasks() {
+  return submitSplit({ root: editorBodyRef.value, pane: paneRef.value });
+}
 </script>
 
 <template>
@@ -36,19 +47,10 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
     width="960px" height="760px" aria-label="按契约拆分任务" @close="requestCloseSplit">
     <template #header>
       <h2 class="dlg-title">按契约拆分任务</h2>
-      <m3e-stepper v-if="splitActiveRow" class="task-stepper" aria-label="任务内容"
-        @change="splitCtx.onTaskStepChange">
-        <m3e-step v-for="(s, i) in splitCtx.taskSteps" :key="s.id" :selected="splitCtx.taskStep === i"
-          :completed="i < splitCtx.taskStep"
-          :disabled="i > splitCtx.taskStep && !splitCtx.taskStepEnterable(i)">
-          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
-          {{ s.label }}
-        </m3e-step>
-      </m3e-stepper>
     </template>
 
     <div v-if="splitFor" class="split-dialog">
-      <aside class="split-pane" aria-label="子任务列表">
+      <aside ref="paneRef" class="split-pane" aria-label="子任务列表">
         <div class="split-pane-head">
           <div class="split-contract">
             <span class="material-symbols-rounded" aria-hidden="true">handshake</span>
@@ -59,56 +61,73 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
         </div>
 
         <div class="split-groups">
-          <section v-for="g in splitGroups" :key="g.id" class="split-group">
-            <header class="split-group-head">
-              <span class="clause-id">{{ g.id }}</span>
+          <m3e-list v-for="g in splitGroups" :key="g.id" variant="segmented" class="split-group"
+            :aria-label="`${g.id} ${g.title || '条款'}`">
+            <m3e-list-item class="split-clause-item">
+              <span slot="leading" class="clause-id">{{ g.id }}</span>
               <span class="clause-title" :title="g.title">{{ g.title || "未命名条款" }}</span>
-              <span v-if="g.owner" class="tiny clause-owner">{{ g.owner }}</span>
-            </header>
-            <div v-if="g.rows.length" class="split-rows">
-              <div v-for="{ row, index } in g.rows" :key="row.key" class="split-row"
-                :class="{ active: index === splitActiveIdx, off: !row.enabled, invalid: !!rowErrorText(row) }"
-                role="button" tabindex="0" :aria-current="index === splitActiveIdx ? 'true' : undefined"
-                @click="selectSplitRow(index)"
-                @keydown.enter.prevent="selectSplitRow(index)"
-                @keydown.space.prevent="selectSplitRow(index)">
-                <m3e-checkbox :checked="row.enabled" :disabled="splitting"
-                  :aria-label="`创建子任务 ${row.form.title || '未命名'}`"
-                  @click.stop
-                  @change="toggleSplitEnabled(row, $event.target.checked)"></m3e-checkbox>
-                <div class="split-row-main">
-                  <div class="split-row-title" :title="row.form.title">{{
-                    row.form.title || "未命名子任务" }}</div>
-                  <div class="split-row-meta">
-                    <span>{{ splitCtx.agentName(row.form.agent) }}</span>
-                    <span v-if="row.form.category">· {{ row.form.category }}</span>
-                  </div>
-                  <p v-if="rowErrorText(row)" class="split-row-error" role="alert">
-                    {{ rowErrorText(row) }}
-                  </p>
+              <span v-if="g.owner" slot="trailing" class="tiny clause-owner">{{ g.owner }}</span>
+            </m3e-list-item>
+            <m3e-list-item v-for="{ row, index } in g.rows" :key="row.key" class="split-row"
+              :class="{ active: index === splitActiveIdx, off: !row.enabled, invalid: !!rowErrorText(row) }"
+              role="button" tabindex="0" :aria-current="index === splitActiveIdx ? 'true' : undefined"
+              @click="selectSplitRow(index)"
+              @keydown.enter.prevent="selectSplitRow(index)"
+              @keydown.space.prevent="selectSplitRow(index)">
+              <m3e-checkbox slot="leading" class="split-row-check" :checked="row.enabled"
+                :disabled="splitting"
+                :aria-label="`创建子任务 ${row.form.title || '未命名'}`"
+                @click.stop
+                @change="toggleSplitEnabled(row, $event.target.checked)"></m3e-checkbox>
+              <span class="split-row-title" :title="row.form.title">{{
+                row.form.title || "未命名子任务" }}</span>
+              <div slot="supporting-text" class="split-row-main">
+                <div class="split-row-meta">
+                  <span>{{ splitCtx.agentName(row.form.agent) }}</span>
+                  <span v-if="row.form.category">· {{ row.form.category }}</span>
                 </div>
-                <m3e-icon-button size="small" aria-label="删除子任务" title="删除子任务"
-                  :disabled="splitting" @click.stop="removeSplitRow(row)">
-                  <span class="material-symbols-rounded" aria-hidden="true">close</span>
-                </m3e-icon-button></div>
+                <p v-if="rowErrorText(row)" class="split-row-error" role="alert">
+                  {{ rowErrorText(row) }}
+                </p>
               </div>
-            <p v-else class="split-empty tiny">暂无子任务</p>
-            <m3e-button variant="text" size="small" class="split-add" :disabled="splitting"
-              @click="addSplitRow(g.id)">
-              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
+              <m3e-icon-button slot="trailing" size="small" aria-label="删除子任务" title="删除子任务"
+                :disabled="splitting" @click.stop="removeSplitRow(row)">
+                <span class="material-symbols-rounded" aria-hidden="true">close</span>
+              </m3e-icon-button>
+            </m3e-list-item>
+            <m3e-list-item v-if="!g.rows.length" class="split-empty tiny">暂无子任务</m3e-list-item>
+            <m3e-list-action class="split-add" :disabled="splitting" @click="addSplitRow(g.id)">
+              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">add</span>
               添加子任务
-            </m3e-button>
-          </section>
+            </m3e-list-action>
+          </m3e-list>
         </div>
       </aside>
 
       <section class="split-editor" aria-label="子任务编辑">
         <template v-if="splitActiveRow">
-          <div class="split-editor-head">
-            <span class="split-editor-title">{{ splitActiveRow.form.title || "未命名子任务" }}</span>
-            <span v-if="!splitActiveRow.enabled" class="tiny">未勾选，不会创建</span>
+          <header class="split-editor-head">
+            <div class="split-editor-title-row">
+              <div class="split-editor-heading">
+                <h3 class="split-editor-title">分任务详细信息</h3>
+                <span class="split-editor-kicker" :title="splitActiveRow.form.title">{{
+                  splitActiveRow.form.title || "未命名子任务" }}</span>
+              </div>
+              <span v-if="!splitActiveRow.enabled" class="tiny">未勾选，不会创建</span>
+            </div>
+            <m3e-stepper class="task-stepper split-editor-stepper" aria-label="任务内容"
+              @change="splitCtx.onTaskStepChange">
+              <m3e-step v-for="(s, i) in splitCtx.taskSteps" :key="s.id" :selected="splitCtx.taskStep === i"
+                :completed="i < splitCtx.taskStep"
+                :disabled="i > splitCtx.taskStep && !splitCtx.taskStepEnterable(i)">
+                <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ s.icon }}</span>
+                {{ s.label }}
+              </m3e-step>
+            </m3e-stepper>
+          </header>
+          <div ref="editorBodyRef" class="split-editor-body">
+            <TaskFormFields :ctx="splitCtx" />
           </div>
-          <TaskFormFields :ctx="splitCtx" />
         </template>
         <div v-else class="split-editor-empty">
           <span class="material-symbols-rounded" aria-hidden="true">checklist</span>
@@ -126,13 +145,11 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
         </m3e-icon-button>
         <m3e-button variant="outlined" :disabled="splitting" @click="requestCloseSplit">取消</m3e-button>
         <m3e-button v-if="splitActiveRow && splitCtx.taskStep < splitCtx.taskSteps.length - 1"
-          variant="filled" :disabled="splitCtx.nextStepBlocked || splitting"
-          :title="splitCtx.nextStepBlocked ? splitCtx.nextStepHint : ''"
-          @click="splitCtx.setTaskStep(splitCtx.taskStep + 1)">
+          variant="tonal" :disabled="splitting" @click="nextStep">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
           下一步
         </m3e-button>
-        <m3e-button variant="filled" :disabled="splitting" @click="submitSplit">
+        <m3e-button variant="filled" :disabled="splitting" @click="createTasks">
           <span class="material-symbols-rounded" slot="icon" :class="{ spin: splitting }"
             aria-hidden="true">{{ splitting ? "progress_activity" : "playlist_add_check" }}</span>
           {{ splitting ? splitStage || "处理中…" : `创建 ${enabledCount} 个子任务` }}
@@ -168,8 +185,6 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
 .split-editor {
   min-height: 0;
   min-width: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
 
 .split-pane {
@@ -177,7 +192,18 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
   flex-direction: column;
   gap: 10px;
   padding-right: 10px;
-  border-right: 1px solid var(--outline-variant);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.split-pane.split-attention {
+  animation: split-pane-attention 1.5s var(--ease-effects, ease) 1;
+}
+
+@keyframes split-pane-attention {
+  0%, 100% { box-shadow: inset 0 0 0 0 transparent; }
+  20%, 60% { box-shadow: inset 0 0 0 2px var(--error); }
+  40%, 80% { box-shadow: inset 0 0 0 1px var(--error); }
 }
 
 .split-pane-head {
@@ -219,19 +245,22 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
   gap: 12px;
 }
 
+/* 每个条款独立一个 segmented list：条款标题为首个 item，子任务为后续 item */
 .split-group {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex: none;
   min-width: 0;
+  overflow: visible;
+  --m3e-list-block-padding: 0px;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-segmented-list-item-container-shape: 10px;
+  --m3e-segmented-list-segment-gap: 6px;
 }
 
-.split-group-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding: 0 2px;
+.split-clause-item {
+  --m3e-list-item-container-color: transparent;
+  --m3e-list-item-padding-inline: 4px;
+  --m3e-list-item-padding-block: 2px;
+  --m3e-list-item-leading-space: 0px;
 }
 
 .clause-id {
@@ -259,27 +288,34 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
   color: var(--on-surface-variant);
 }
 
-.split-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .split-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 8px 6px 8px 8px;
-  border-radius: 10px;
-  border: 1px solid transparent;
-  background: var(--surface-container-low);
   cursor: pointer;
   min-width: 0;
+  --m3e-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-container-shape: 10px;
+  --m3e-list-item-padding-inline: 8px 4px;
+  --m3e-list-item-padding-block: 8px;
 }
 
 .split-row.active {
-  border-color: var(--primary);
-  background: var(--surface-container-high);
+  --m3e-list-item-container-color: var(--tertiary-container);
+  --m3e-list-item-label-text-color: var(--on-tertiary-container);
+  --m3e-list-item-supporting-text-color: var(--on-tertiary-container);
+  --m3e-list-item-leading-color: var(--on-tertiary-container);
+  --m3e-list-item-trailing-color: var(--on-tertiary-container);
+}
+
+.split-row.active .split-row-meta {
+  color: color-mix(in srgb, var(--on-tertiary-container) 76%, transparent);
+}
+
+.split-row.active m3e-icon-button {
+  --m3e-icon-button-icon-color: var(--on-tertiary-container);
+}
+
+.split-row.active .split-row-error {
+  color: var(--on-tertiary-container);
+  font-weight: 500;
 }
 
 .split-row.off {
@@ -287,7 +323,8 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
 }
 
 .split-row.invalid {
-  border-color: var(--error);
+  box-shadow: 0 0 0 1px var(--error);
+  border-radius: 10px;
 }
 
 .split-row:focus-visible {
@@ -295,15 +332,20 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
   outline-offset: 1px;
 }
 
+.split-row-check {
+  --m3e-checkbox-size: 18px;
+}
+
 .split-row-main {
-  flex: 1;
-  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
 }
 
 .split-row-title {
+  display: block;
+  min-width: 0;
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
@@ -331,35 +373,84 @@ const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).len
 }
 
 .split-empty {
-  margin: 0;
-  padding: 4px 2px;
+  --m3e-list-item-container-color: transparent;
+  --m3e-list-item-padding-inline: 8px;
+  --m3e-list-item-padding-block: 4px;
   color: var(--on-surface-variant);
 }
 
 .split-add {
-  align-self: flex-start;
+  --m3e-list-item-container-color: transparent;
+  --m3e-list-item-label-text-color: var(--primary);
+  --m3e-list-item-leading-color: var(--primary);
+  --m3e-list-item-padding-inline: 8px 6px;
+  --m3e-list-item-padding-block: 4px;
 }
 
+.split-add .material-symbols-rounded {
+  font-size: 18px;
+}
+
+/* 右侧详情：标题固定在滚动区外，内容区独立滚动 */
 .split-editor {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
+  overflow: hidden;
   padding: 0 4px 0 0;
 }
 
 .split-editor-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  flex: none;
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
   gap: 8px;
-  flex-wrap: wrap;
-  padding: 0 2px;
+  padding: 0 2px 10px;
+  background: var(--m3e-dialog-container-color, transparent);
+}
+
+.split-editor-title-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.split-editor-stepper {
+  width: 100%;
+}
+
+.split-editor-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.split-editor-kicker {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
 }
 
 .split-editor-title {
-  font-size: 15px;
+  margin: 0;
   line-height: 22px;
-  font-weight: 600;
+  font-size: 20px;
   overflow-wrap: anywhere;
+  color: var(--on-surface);
+}
+
+.split-editor-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 4px 12px 2px;
 }
 
 .split-editor-empty {

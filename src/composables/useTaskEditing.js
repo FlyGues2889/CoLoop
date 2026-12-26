@@ -18,6 +18,7 @@ import {
   buildDraftTask,
 } from "../lib/taskDraft.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
+import { revealFormField } from "../lib/formReveal.js";
 
 /* 新建 / 编辑任务弹窗：表单状态、三步校验、草稿自动暂存、引用任务选择、板块与验收标准生成 */
 export function useTaskEditing({
@@ -111,6 +112,31 @@ function taskStepValid(idx) {
 }
 function taskStepMissing(idx) {
   return taskStepMissingOf(editing.value, idx);
+}
+/* 定位某一步里第一个缺失的必填项，供底部按钮点击时滚动并强调 */
+function missingFieldOfStep(idx) {
+  const e = editing.value;
+  if (!e) return "";
+  if (idx === 0) {
+    if (!String(e.category || "").trim() && !String(e.title || "").trim()) return "category";
+    if (!String(e.goal || "").trim()) return "goal";
+  } else if (idx === 1 && !String(e.agent || "").trim()) {
+    return "agent";
+  }
+  return "";
+}
+function focusMissingStep(idx, rootEl) {
+  const field = missingFieldOfStep(idx);
+  if (!field) return false;
+  if (taskStep.value !== idx) taskStep.value = idx;
+  nextTick(() => revealFormField(rootEl, field));
+  return true;
+}
+function focusFirstMissing(rootEl) {
+  if (!editing.value) return false;
+  const idx = taskSteps.value.findIndex((_, i) => !taskStepValid(i));
+  if (idx < 0) return false;
+  return focusMissingStep(idx, rootEl);
 }
 const nextStepBlocked = computed(
   () => !!editing.value && taskStep.value < taskSteps.value.length - 1 && !taskStepValid(taskStep.value)
@@ -620,6 +646,8 @@ watch(
     taskStepMissing,
     nextStepBlocked,
     nextStepHint,
+    focusMissingStep,
+    focusFirstMissing,
     taskStepEnterable,
     setTaskStep,
     onTaskStepChange,

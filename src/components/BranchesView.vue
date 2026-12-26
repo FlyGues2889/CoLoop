@@ -2400,28 +2400,21 @@ onDeactivated(() => {
                 />
               </m3e-search-bar>
               <div class="side-filter-row" role="toolbar" aria-label="筛选与排序">
-                <m3e-button-group
-                  class="filter-group"
-                  variant="connected"
+                <m3e-button
+                  v-for="f in FILTERS"
+                  :key="f.id"
+                  :variant="filter === f.id ? 'tonal' : 'text'"
                   size="extra-small"
-                  aria-label="按类别筛选引用"
-                  @change="pickFilter($event.target.dataset.filter || filter)"
+                  toggle
+                  :data-filter="f.id"
+                  :selected="filter === f.id"
+                  :aria-label="`${f.label} · ${filterCount(f.id)}`"
+                  :title="`${f.label} · ${filterCount(f.id)}`"
+                  @click="pickFilter(f.id)"
                 >
-                  <m3e-button
-                    v-for="f in FILTERS"
-                    :key="f.id"
-                    :variant="filter === f.id ? 'tonal' : 'text'"
-                    size="extra-small"
-                    toggle
-                    :data-filter="f.id"
-                    :selected="filter === f.id"
-                    :aria-label="`${f.label} · ${filterCount(f.id)}`"
-                    :title="`${f.label} · ${filterCount(f.id)}`"
-                  >
-                    {{ f.label }}
-                    <span class="fcnt">{{ filterCount(f.id) }}</span>
-                  </m3e-button>
-                </m3e-button-group>
+                  {{ f.label }}
+                  <span class="fcnt">{{ filterCount(f.id) }}</span>
+                </m3e-button>
               </div>
             </div>
 
@@ -4003,26 +3996,11 @@ onDeactivated(() => {
 
 .side-filter-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.side-filter-row::-webkit-scrollbar {
-  display: none;
-}
-
-.side-filter-row m3e-button-group {
-  flex: none;
-  --m3e-button-extra-small-container-height: 32px;
-  --m3e-button-extra-small-leading-space: 8px;
-  --m3e-button-extra-small-trailing-space: 8px;
-  --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-icon-size: 16px;
-  --m3e-button-extra-small-label-text-font-size: 12px;
-  --m3e-button-extra-small-label-text-line-height: 16px;
+  overflow: visible;
 }
 
 .side-filter-row .fcnt {
@@ -4041,9 +4019,12 @@ onDeactivated(() => {
 }
 
 .side-filter-row m3e-button {
-  --m3e-button-height: 32px;
-  --m3e-button-padding-inline-start: 6px;
-  --m3e-button-padding-inline-end: 6px;
+  flex: none;
+  --m3e-button-height: 30px;
+  --m3e-button-padding-inline-start: 8px;
+  --m3e-button-padding-inline-end: 8px;
+  --m3e-button-label-text-font-size: 12px;
+  --m3e-button-label-text-line-height: 16px;
   --m3e-button-hero-icon-size: 18px;
 }
 

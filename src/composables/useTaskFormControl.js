@@ -5,6 +5,7 @@ import { buildSectorBlocks } from "../sectorLayout.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { showSnackbar } from "./useSnackbar.js";
 import { invokeSafe } from "./useTaskActions.js";
+import { revealFormField } from "../lib/formReveal.js";
 import {
   CATEGORY_ICONS,
   splitAcceptanceLines,
@@ -155,6 +156,33 @@ export function createTaskFormControl({ getActive, deps }) {
       if (!taskStepValid(i)) return false;
     }
     return true;
+  }
+  /* 定位某一步里第一个缺失的必填项，供底部按钮点击时滚动并强调 */
+  function missingFieldOfStep(idx) {
+    const e = formOf();
+    if (!e) return "";
+    if (idx === 0) {
+      if (rowOf()?.splitGoal && !String(e.title || "").trim()) return "title";
+      if (!String(e.category || "").trim() && !String(e.title || "").trim()) return "category";
+      if (!String(e.goal || "").trim()) return "goal";
+    } else if (idx === 1 && !String(e.agent || "").trim()) {
+      return "agent";
+    }
+    return "";
+  }
+  function focusMissingStep(idx, rootEl) {
+    const field = missingFieldOfStep(idx);
+    if (!field) return false;
+    const r = rowOf();
+    if (r && (r.step || 0) !== idx) r.step = idx;
+    nextTick(() => revealFormField(rootEl, field));
+    return true;
+  }
+  function focusFirstMissing(rootEl) {
+    if (!formOf()) return false;
+    const idx = taskSteps.value.findIndex((_, i) => !stepValidFor(i));
+    if (idx < 0) return false;
+    return focusMissingStep(idx, rootEl);
   }
   function setTaskStep(idx) {
     const max = taskSteps.value.length - 1;
@@ -316,6 +344,8 @@ export function createTaskFormControl({ getActive, deps }) {
     taskStepMissing,
     nextStepBlocked,
     nextStepHint,
+    focusMissingStep,
+    focusFirstMissing,
     taskStepEnterable,
     setTaskStep,
     onTaskStepChange,

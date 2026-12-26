@@ -1,5 +1,5 @@
 <script setup>
-import { inject } from "vue";
+import { inject, ref } from "vue";
 import AppDialog from "../AppDialog.vue";
 import TaskFormFields from "../tasks/TaskFormFields.vue";
 import TaskFormFooter from "../tasks/TaskFormFooter.vue";
@@ -14,6 +14,17 @@ const {
   cancelEditTask,
   saveEditTask,
 } = ctx;
+
+const formRef = ref(null);
+
+function nextStep() {
+  if (editCtx.focusMissingStep(editCtx.taskStep, formRef.value)) return;
+  editCtx.setTaskStep(editCtx.taskStep + 1);
+}
+
+function save() {
+  return saveEditTask(formRef.value);
+}
 </script>
 
 <template>
@@ -31,7 +42,7 @@ const {
       </m3e-stepper>
     </template>
 
-    <div v-if="editRow" class="task-form">
+    <div v-if="editRow" ref="formRef" class="task-form">
       <TaskFormFields :ctx="editCtx" />
     </div>
 
@@ -43,14 +54,12 @@ const {
         </m3e-icon-button>
         <m3e-button variant="outlined" :disabled="editSaving" @click="cancelEditTask">取消</m3e-button>
         <m3e-button v-if="editCtx.taskStep < editCtx.taskSteps.length - 1" variant="filled"
-          :disabled="editCtx.nextStepBlocked || editSaving"
-          :title="editCtx.nextStepBlocked ? editCtx.nextStepHint : ''"
-          @click="editCtx.setTaskStep(editCtx.taskStep + 1)">
+          :disabled="editSaving" @click="nextStep">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
           下一步
         </m3e-button>
-        <m3e-button v-else variant="filled" :disabled="!editCtx.editingCanSave || editSaving"
-          @click="saveEditTask">
+        <m3e-button v-else variant="filled" :disabled="editSaving"
+          @click="save">
           <span class="material-symbols-rounded" slot="icon"
             :class="{ spin: editSaving }" aria-hidden="true">{{
               editSaving ? "progress_activity" : "save" }}</span>

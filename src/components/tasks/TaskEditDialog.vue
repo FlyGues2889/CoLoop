@@ -1,19 +1,17 @@
 <script setup>
-import { inject } from "vue";
+import { inject, ref } from "vue";
 import AppDialog from "../AppDialog.vue";
 import TaskFormFields from "./TaskFormFields.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
 const {
-  autosaveNote,
   cancelEdit,
   editing,
   editPrimaryAction,
-  editingCanSave,
+  focusFirstMissing,
+  focusMissingStep,
   generateAcceptance,
-  nextStepBlocked,
-  nextStepHint,
   onTaskStepChange,
   saveNew,
   saveOnly,
@@ -21,8 +19,24 @@ const {
   taskStep,
   taskStepEnterable,
   taskSteps,
-  toggleUnattended,
 } = ctx;
+
+const formRef = ref(null);
+
+function nextStep() {
+  if (focusMissingStep(taskStep.value, formRef.value)) return;
+  setTaskStep(taskStep.value + 1);
+}
+
+function submitOnly() {
+  if (focusFirstMissing(formRef.value)) return;
+  void saveOnly();
+}
+
+function submitPrimary() {
+  if (focusFirstMissing(formRef.value)) return;
+  void saveNew();
+}
 </script>
 
 <template>
@@ -44,52 +58,40 @@ const {
     </m3e-stepper>
   </template>
 
-  <div v-if="editing" class="task-form">
+  <div v-if="editing" ref="formRef" class="task-form">
     <TaskFormFields :ctx="ctx" />
   </div>
 
   <template #actions>
-    <div class="dlg-foot-left grow">
-      <div v-if="taskStep === 0 && editing && editing.acceptanceMode !== 'manual'" class="dlg-foot-ai">
-        <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy"
-          @click="generateAcceptance()">
-          <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
-            aria-hidden="true">{{ editing.acceptanceBusy ? "progress_activity" : "auto_awesome" }}</span>
-          {{ editing.acceptanceBusy ? "补全中…" : "AI补全" }}
-        </m3e-button>
-        <p v-if="editing.acceptanceError" class="inline-error" role="alert">
-          <span class="material-symbols-rounded" aria-hidden="true">error</span>
-          <span>{{ editing.acceptanceError }}</span>
-        </p>
-      </div>
-      <label class="unattended-toggle" :class="{ on: !!(editing && editing.unattended) }">
-        <span class="unattended-copy">
-          <span class="unattended-title">无人值守模式</span>
-          <span class="unattended-info material-symbols-rounded" role="img"
-            aria-label="执行中自动允许所有操作，不再逐次询问"
-            title="执行中自动允许所有操作，不再逐次询问">info</span>
-        </span>
-        <m3e-switch :checked="!!(editing && editing.unattended)" aria-label="无人值守模式"
-          @change="toggleUnattended($event.target.checked)"></m3e-switch>
-      </label>
-      <span v-if="autosaveNote" class="tiny">{{ autosaveNote }}</span>
+    <div v-if="taskStep === 0 && editing && editing.acceptanceMode !== 'manual'" class="dlg-foot-left grow">
+      <m3e-button variant="outlined" size="small" :disabled="editing.acceptanceBusy"
+        @click="generateAcceptance()">
+        <span class="material-symbols-rounded" slot="icon" :class="{ spin: editing.acceptanceBusy }"
+          aria-hidden="true">{{ editing.acceptanceBusy ? "progress_activity" : "auto_awesome" }}</span>
+        {{ editing.acceptanceBusy ? "补全中…" : "AI补全" }}
+      </m3e-button>
+      <p v-if="editing.acceptanceError" class="inline-error" role="alert">
+        <span class="material-symbols-rounded" aria-hidden="true">error</span>
+        <span>{{ editing.acceptanceError }}</span>
+      </p>
     </div>
-    <span v-if="nextStepBlocked && nextStepHint" class="tiny step-block-hint">{{ nextStepHint }}</span>
-    <m3e-icon-button v-if="taskStep > 0" variant="tonal" @click="setTaskStep(taskStep - 1)">
+    <span v-else class="grow"></span>
+    <m3e-icon-button v-if="taskStep > 0" variant="tonal" aria-label="上一步"
+      @click="setTaskStep(taskStep - 1)">
       <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
     </m3e-icon-button>
-    <m3e-button variant="outlined" :disabled="!editingCanSave"
-      :title="editingCanSave ? '仅保存，不派发' : '补全任务内容并选择 Agent 后可保存'" @click="saveOnly">
+    <m3e-button variant="outlined" :disabled="!!editing?._submitting"
+      title="仅保存，不派发" @click="submitOnly">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
       保存
     </m3e-button>
-    <m3e-button v-if="taskStep < taskSteps.length - 1" variant="filled" :disabled="nextStepBlocked"
-      :title="nextStepBlocked ? nextStepHint : ''" @click="setTaskStep(taskStep + 1)">
+    <m3e-button v-if="taskStep < taskSteps.length - 1" variant="filled"
+      :disabled="!!editing?._submitting" @click="nextStep">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
       下一步
     </m3e-button>
-    <m3e-button v-else variant="filled" :disabled="!editingCanSave"
-      :title="editingCanSave ? '' : '补全任务内容并选择 Agent 后可继续'" @click="saveNew">
+    <m3e-button v-else variant="filled" :disabled="!!editing?._submitting"
+      @click="submitPrimary">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ editPrimaryAction.icon
       }}</span>
       {{ editPrimaryAction.label }}
@@ -99,7 +101,6 @@ const {
 </template>
 
 <style scoped>
-/* 任务弹窗左下角：AI 补全 + 无人值守模式开关 */
 .dlg-foot-left {
   display: flex;
   align-items: center;
@@ -108,43 +109,8 @@ const {
   min-width: 0;
 }
 
-.dlg-foot-ai {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  min-width: 0;
-  max-width: min(260px, 100%);
-}
-
-.unattended-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  cursor: pointer;
-  user-select: none;
-}
-
-.unattended-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-}
-
-.unattended-title {
-  color: var(--on-surface);
-}
-
-.unattended-info {
-  font-size: 18px;
-  color: var(--on-surface-variant);
-  cursor: help;
-}
-
-.step-block-hint {
-  align-self: center;
-  color: var(--on-surface-variant);
+.dlg-foot-left .inline-error {
+  margin: 0;
+  max-width: 100%;
 }
 </style>

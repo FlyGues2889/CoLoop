@@ -4,6 +4,7 @@ import { buildDraftTask } from "../lib/taskDraft.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 import { createTaskFormControl, generateAcceptanceForRow } from "./useTaskFormControl.js";
+import { fieldStepOf, flashElement, revealFormField } from "../lib/formReveal.js";
 
 /* 协作组的任务表单状态：按契约拆分（多条款 / 同条款多子任务 / 批量完整编辑）与组内任务直接编辑。
    表单字段渲染复用 TaskFormFields，校验 / 落盘字段复用 lib/taskDraft.js。 */
@@ -253,6 +254,7 @@ export function useContractTaskForms(deps) {
   }
 
   function addSplitRow(clauseId) {
+    if (splitting.value) return;
     const c = splitFor.value;
     const clause = splitClauses.value.find((x) => x.id === clauseId);
     if (!c || !clause) return;
@@ -279,9 +281,23 @@ export function useContractTaskForms(deps) {
   }
 
   function toggleSplitEnabled(row, checked) {
-    if (!row) return;
+    if (!row || splitting.value) return;
     row.enabled = !!checked;
+    if (!row.enabled) {
+      row.fieldErrors = {};
+      row.submitError = "";
+      if (row.form) row.form.acceptanceError = "";
+    }
     splitError.value = "";
+  }
+
+  function splitErrorField(row) {
+    if (!row) return "";
+    const errs = row.fieldErrors || {};
+    const key = ["category", "title", "goal", "acceptance", "agent"].find((k) => errs[k]);
+    if (key) return key;
+    if (row.form?.acceptanceError) return "acceptance";
+    return "";
   }
 
   function rowErrorText(row) {
@@ -313,13 +329,13 @@ export function useContractTaskForms(deps) {
     resetSplit();
   }
 
-  async function submitSplit() {
+  async function submitSplit({ root = null, pane = null } = {}) {
     const c = splitFor.value;
     if (!c || splitting.value) return;
     const enabled = splitRows.value.filter((r) => r.enabled);
     splitError.value = "";
     if (!enabled.length) {
-      splitError.value = "请至少勾选一个子任务";
+      flashElement(pane, "split-attention", 1600);
       return;
     }
     for (const r of splitRows.value) {
@@ -329,10 +345,15 @@ export function useContractTaskForms(deps) {
         r.form.acceptanceError = "";
       }
     }
-    const bad = enabled.find((r) => !validateSplitRow(r));
+    let bad = null;
+    for (const r of enabled) {
+      if (!validateSplitRow(r) && !bad) bad = r;
+    }
     if (bad) {
       selectRowByRef(bad);
-      splitError.value = `请先完善：${rowErrorText(bad)}`;
+      const field = splitErrorField(bad) || "title";
+      bad.step = fieldStepOf(field);
+      nextTick(() => revealFormField(root, field));
       return;
     }
     splitting.value = true;
@@ -350,6 +371,8 @@ export function useContractTaskForms(deps) {
         if (!ok) {
           splitError.value = `「${r.form.title || "未命名"}」的验收标准生成失败，可切换到手工填写后重试`;
           selectRowByRef(r);
+          r.step = 0;
+          nextTick(() => revealFormField(root, "acceptance"));
           return;
         }
       }
@@ -462,7 +485,7 @@ export function useContractTaskForms(deps) {
     editError.value = "";
   }
 
-  async function saveEditTask() {
+  async function saveEditTask(rootEl = null) {
     const row = editRow.value;
     if (!row || editSaving.value) return;
     const f = row.form;
@@ -474,7 +497,10 @@ export function useContractTaskForms(deps) {
     if (!String(f.agent || "").trim()) errors.agent = "请选择执行 Agent";
     row.fieldErrors = errors;
     if (Object.keys(errors).length) {
-      editError.value = "请先补全标出的必填项";
+      editError.value = "";
+      const field = ["title", "goal", "agent"].find((k) => errors[k]) || "title";
+      row.step = fieldStepOf(field);
+      nextTick(() => revealFormField(rootEl, field));
       return;
     }
     editSaving.value = true;
