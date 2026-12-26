@@ -2550,6 +2550,307 @@ pub fn git_reset(root: &Path, hash: &str, mode: &str) -> Result<String, String> 
     Ok(format!("已 {mode} 重置到 {}", short_oid(&oid)))
 }
 
+// ---------------- 评审（项 7）：分支 diff / 工作区改动 / 远端解析 / PR 链接 ----------------
+
+/// 评审文件条目：单文件的状态、增删行数与（工作区范围）暂存标记
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ReviewFile {
+    pub path: String,
+    pub status: String,
+    pub added: u64,
+    pub deleted: u64,
+    /// 仅工作区范围使用：是否已暂存；分支 diff 范围为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<bool>,
+}
+
+/// 一次评审 diff 的结果：基准 / 头指针、文件清单与 unified diff（超长截断）
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ReviewDiff {
+    pub base: String,
+    pub head: String,
+    pub files: Vec<ReviewFile>,
+    pub diff: String,
+    pub note: String,
+}
+
+/// 工作区未提交改动，按暂存 / 未暂存分组
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct WorktreeChanges {
+    pub staged: Vec<ReviewFile>,
+    pub unstaged: Vec<ReviewFile>,
+}
+
+/// 单文件 numstat（暂存区 / 工作区 / 未跟踪分别取行数）
+fn review_file_stat(root: &Path, path: &str, staged: bool, untracked: bool) -> (u64, u64) {
+    if untracked {
+        if let Ok(bytes) = std::fs::read(root.join(path)) {
+            if !bytes.contains(&0) {
+                let lines = String::from_utf8_lossy(&bytes)
+                    .lines()
+                    .filter(|l| !l.is_empty())
+                    .count();
+                return (lines as u64, 0);
+            }
+        }
+        return (0, 0);
+    }
+    let mut args = vec!["diff", "--numstat"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(path);
+    let out = git_run(root, &args).unwrap_or_default();
+    let first = out.lines().next().unwrap_or("");
+    let parts: Vec<&str> = first.split('\t').collect();
+    if parts.len() >= 2 {
+        (
+            parts[0].parse::<u64>().unwrap_or(0),
+            parts[1].parse::<u64>().unwrap_or(0),
+        )
+    } else {
+        (0, 0)
+    }
+}
+
+/// 解析 `git diff --name-status` / `--numstat`，合成文件清单（跳过 CoLoop 临时文件）
+fn diff_files(root: &Path, range: &str) -> Vec<ReviewFile> {
+    let mut stats: HashMap<String, (u64, u64)> = HashMap::new();
+    let numstat = git_run(root, &["diff", "--numstat", "-M", range]).unwrap_or_default();
+    for line in numstat.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 3 {
+            let added = parts[0].parse::<u64>().unwrap_or(0);
+            let deleted = parts[1].parse::<u64>().unwrap_or(0);
+            stats.insert(norm_path(parts[2]), (added, deleted));
+        }
+    }
+    let status_out = git_run(root, &["diff", "--name-status", "-M", range]).unwrap_or_default();
+    let mut files = Vec::new();
+    for line in status_out.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let code = parts[0].chars().next().unwrap_or('M').to_string();
+        let path = match parts.len() {
+            2 => norm_path(parts[1]),
+            3 => norm_path(parts[2]), // R/C：旧路径 → 新路径
+            _ => continue,
+        };
+        if path.starts_with(".project-os/") || path.starts_with(".git/") {
+            continue;
+        }
+        let (added, deleted) = stats.get(&path).copied().unwrap_or((0, 0));
+        files.push(ReviewFile {
+            path,
+            status: code,
+            added,
+            deleted,
+            staged: None,
+        });
+    }
+    files
+}
+
+/// 截断 diff 文本到指定字符上限（按行切，避免半句截断）
+fn truncate_diff(diff: String, max_chars: usize) -> String {
+    if diff.chars().count() <= max_chars {
+        return diff;
+    }
+    let mut kept = String::new();
+    for line in diff.lines() {
+        if kept.chars().count() + line.chars().count() + 1 > max_chars {
+            break;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    format!("{kept}…（diff 已截断）")
+}
+
+/// 分支相对主分支 merge-base 的整体改动：文件清单（状态 + 增删行数）+ unified diff。
+/// `branch` 不存在时返回错误；主分支取 `detect_main`（origin/HEAD → main → master）。
+pub fn branch_diff_range(root: &Path, branch: &str, max_chars: usize) -> Result<ReviewDiff, String> {
+    let root = clean_root(root);
+    ensure_git_repo(&root)?;
+    let main = detect_main(&root, &current_branch(&root));
+    if !branch_exists(&root, branch) {
+        return Err(format!("分支不存在：{branch}"));
+    }
+    let head = rev_parse(&root, branch).unwrap_or_default();
+    let base = git_run(&root, &["merge-base", &main, branch])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| main.clone());
+    let range = format!("{main}...{branch}");
+    let files = diff_files(&root, &range);
+    let diff = git_run(
+        &root,
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--unified=2",
+            &range,
+        ],
+    )
+    .unwrap_or_default();
+    Ok(ReviewDiff {
+        base,
+        head,
+        files,
+        diff: truncate_diff(diff, max_chars),
+        note: String::new(),
+    })
+}
+
+/// 工作区未提交改动（暂存 / 未暂存分组，排除 CoLoop 临时文件）
+pub fn worktree_changes(root: &Path) -> WorktreeChanges {
+    let root = clean_root(root);
+    let mut staged = Vec::new();
+    let mut unstaged = Vec::new();
+    for e in dirty_entries(&root) {
+        let x = e.status.chars().next().unwrap_or(' ');
+        let is_staged = x != ' ' && x != '?';
+        let untracked = x == '?';
+        let status = if untracked { "?" } else { e.status.trim() };
+        let (added, deleted) = review_file_stat(&root, &e.path, is_staged, untracked);
+        let f = ReviewFile {
+            path: e.path,
+            status: status.to_string(),
+            added,
+            deleted,
+            staged: Some(is_staged),
+        };
+        if is_staged {
+            staged.push(f);
+        } else {
+            unstaged.push(f);
+        }
+    }
+    WorktreeChanges { staged, unstaged }
+}
+
+/// 远端名称列表（评审 / PR 准备用）
+pub fn git_remotes_pub(root: &Path) -> Vec<String> {
+    git_remotes(&clean_root(root))
+}
+
+/// 主分支探测（评审 / PR 准备用）
+pub fn detect_main_pub(root: &Path, current: &str) -> String {
+    detect_main(&clean_root(root), current)
+}
+
+/// 分支最近 n 条提交的一行日志（PR 正文摘要用）
+pub fn git_log_oneline(root: &Path, branch: &str, limit: usize) -> String {
+    git_run(
+        &clean_root(root),
+        &[
+            "log",
+            &format!("-{}", limit),
+            "--format=%h %s",
+            branch,
+        ],
+    )
+    .unwrap_or_default()
+}
+
+/// 读取指定远端的 URL（未配置返回 None）
+pub fn remote_url(root: &Path, remote: &str) -> Option<String> {
+    git_run(&clean_root(root), &["config", "--get", &format!("remote.{remote}.url")])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 远端 URL → 托管平台标识：`github` / `gitlab` / `other`
+pub fn parse_remote_host(url: &str) -> &'static str {
+    let u = url.trim();
+    let host = if let Some(rest) = u.strip_prefix("git@") {
+        rest.split(':').next().unwrap_or("")
+    } else if let Some(i) = u.find("://") {
+        u[i + 3..].split('/').next().unwrap_or("")
+    } else {
+        ""
+    };
+    match host.to_lowercase().as_str() {
+        h if h.contains("github.com") => "github",
+        h if h.contains("gitlab.com") => "gitlab",
+        _ => "other",
+    }
+}
+
+/// 把远端 URL 解析成仓库网页根地址（`https://host/owner/repo`，去掉 `.git` 后缀）
+pub fn remote_web_base(url: &str) -> String {
+    let u = url.trim().trim_end_matches('/');
+    let (scheme_host, rel) = if let Some(rest) = u.strip_prefix("git@") {
+        let host = rest.split(':').next().unwrap_or("");
+        let rel = rest.split(':').nth(1).unwrap_or("");
+        (format!("https://{host}"), rel.to_string())
+    } else if let Some(i) = u.find("://") {
+        let scheme = u[..i].to_string();
+        let after = &u[i + 3..];
+        let host = after.split('/').next().unwrap_or("");
+        let rel = after.trim_start_matches('/')[host.len()..].trim_start_matches('/');
+        (format!("{scheme}://{host}"), rel.to_string())
+    } else {
+        ("https".to_string(), u.to_string())
+    };
+    let rel = rel.strip_suffix(".git").unwrap_or(&rel);
+    let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).take(2).collect();
+    if parts.is_empty() {
+        scheme_host
+    } else {
+        format!("{scheme_host}/{}", parts.join("/"))
+    }
+}
+
+/// 最小 query 百分号编码：保留未保留字符外的可打印 ASCII
+fn url_query_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(*b as char),
+            b' ' => out.push_str("%20"),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// 生成打开 PR / MR 创建页的链接。
+/// - GitHub：`{web}/compare/{base}...{branch}?expand=1&title=&body=`
+/// - GitLab：`{web}/-/merge_requests/new?merge_request[source_branch]=…&merge_request[target_branch]=…`
+/// - 其它平台：只回远端网页根地址（前端不预填）
+pub fn compare_url(
+    remote: &str,
+    host: &str,
+    base: &str,
+    branch: &str,
+    title: &str,
+    body: &str,
+) -> String {
+    let web = remote_web_base(remote);
+    match host {
+        "github" => format!(
+            "{web}/compare/{base}...{branch}?expand=1&title={}&body={}",
+            url_query_encode(title),
+            url_query_encode(body)
+        ),
+        "gitlab" => format!(
+            "{web}/-/merge_requests/new?merge_request[source_branch]={}&merge_request[target_branch]={}&merge_request[title]={}&merge_request[description]={}",
+            url_query_encode(branch),
+            url_query_encode(base),
+            url_query_encode(title),
+            url_query_encode(body)
+        ),
+        _ => web,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3315,5 +3616,107 @@ mod tests {
         assert_eq!(current_branch(&repo), "main");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn compare_url_and_parse_host_cover_ssh_and_https() {
+        let cases = [
+            ("git@github.com:FlyGues/coloop.git", "github"),
+            ("https://github.com/FlyGues/coloop.git", "github"),
+            ("git@gitlab.com:team/coloop.git", "gitlab"),
+            ("https://gitlab.com/team/coloop", "gitlab"),
+            ("git@codeup.aliyun.com:team/coloop.git", "other"),
+            ("https://example.com/team/coloop", "other"),
+        ];
+        for (url, host) in cases {
+            assert_eq!(parse_remote_host(url), host, "url: {url}");
+        }
+
+        let gh = compare_url(
+            "git@github.com:FlyGues/coloop.git",
+            "github",
+            "main",
+            "task/x-1",
+            "标题 A",
+            "正文 1",
+        );
+        assert_eq!(gh, "https://github.com/FlyGues/coloop/compare/main...task/x-1?expand=1&title=%E6%A0%87%E9%A2%98%20A&body=%E6%AD%A3%E6%96%87%201");
+
+        let gl = compare_url(
+            "https://gitlab.com/team/coloop",
+            "gitlab",
+            "main",
+            "feat/x",
+            "T",
+            "B",
+        );
+        assert!(gl.starts_with("https://gitlab.com/team/coloop/-/merge_requests/new?"));
+        assert!(gl.contains("merge_request[source_branch]=feat%2Fx"));
+        assert!(gl.contains("merge_request[target_branch]=main"));
+
+        let other = compare_url("git@example.com:team/coloop.git", "other", "main", "x", "T", "B");
+        assert_eq!(other, "https://example.com/team/coloop");
+    }
+
+    #[test]
+    fn branch_diff_range_lists_files_uses_merge_base() {
+        let repo = init_repo("gitops-review-range");
+        let wt_root = repo.parent().unwrap().join("wt-review");
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let (branch, wt) = ensure_task_worktree(&repo, Some("docs"), "t-range", &wt_root).unwrap();
+        std::fs::write(wt.join("docs/a.md"), "a1\n a2\n").unwrap();
+        std::fs::write(wt.join("docs/new.md"), "brand new\n").unwrap();
+        commit_task_worktree(&repo, &wt, &branch, "review range").unwrap();
+
+        let diff = branch_diff_range(&repo, &branch, 300_000).unwrap();
+        let paths: Vec<&str> = diff.files.iter().map(|f| f.path.as_str()).collect();
+        assert!(paths.contains(&"docs/a.md"), "{:?}", paths);
+        assert!(paths.contains(&"docs/new.md"), "{:?}", paths);
+        assert!(diff.files.iter().any(|f| f.status == "A"), "{:?}", diff.files);
+        assert!(!diff.files.iter().any(|f| f.path.starts_with(".project-os/")));
+        assert!(!diff.base.is_empty());
+        assert!(!diff.diff.is_empty());
+        assert!(diff.diff.contains("docs/new.md"));
+
+        // 主分支本身相对自己没有改动
+        let main_diff = branch_diff_range(&repo, "main", 300_000).unwrap();
+        assert!(main_diff.files.is_empty());
+
+        let _ = std::fs::remove_dir_all(&wt_root);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn worktree_changes_groups_staged_unstaged_and_untracked() {
+        let repo = init_repo("gitops-review-wt");
+        std::fs::write(repo.join("docs/a.md"), "original\n").unwrap();
+        g(&repo, &["add", "-A"]);
+        g(&repo, &["commit", "-q", "-m", "base"]);
+
+        // 暂存：改 docs/a.md 后 add
+        std::fs::write(repo.join("docs/a.md"), "staged edit\n").unwrap();
+        g(&repo, &["add", "docs/a.md"]);
+        // 未暂存：改 notes.txt
+        std::fs::write(repo.join("notes.txt"), "unstaged edit\n").unwrap();
+        // 未跟踪：新文件
+        std::fs::write(repo.join("docs/untracked.md"), "new file\n").unwrap();
+
+        let changes = worktree_changes(&repo);
+        let staged_paths: Vec<&str> = changes.staged.iter().map(|f| f.path.as_str()).collect();
+        let unstaged_paths: Vec<&str> = changes.unstaged.iter().map(|f| f.path.as_str()).collect();
+        assert!(staged_paths.contains(&"docs/a.md"), "{:?}", staged_paths);
+        assert!(unstaged_paths.contains(&"notes.txt"), "{:?}", unstaged_paths);
+        assert!(unstaged_paths.contains(&"docs/untracked.md"), "{:?}", unstaged_paths);
+        assert!(changes.staged.iter().all(|f| f.staged == Some(true)));
+        assert!(changes.unstaged.iter().all(|f| f.staged == Some(false)));
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn remote_url_missing_returns_none() {
+        let repo = init_repo("gitops-review-noremote");
+        assert!(remote_url(&repo, "origin").is_none());
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

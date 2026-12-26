@@ -36,6 +36,7 @@ import { useTaskLive } from "../composables/useTaskLive.js";
 import { useTaskResolve } from "../composables/useTaskResolve.js";
 import { useTaskDetail } from "../composables/useTaskDetail.js";
 import { useTaskTurns } from "../composables/useTaskTurns.js";
+import { useTaskReview } from "../composables/useTaskReview.js";
 import { useTaskEditing } from "../composables/useTaskEditing.js";
 import { useTaskDialogs } from "../composables/useTaskDialogs.js";
 
@@ -178,6 +179,10 @@ const hasTurns = computed(() => {
   return (Number(t.checkpoint_turns) || 0) > 0 || !!t.session_desynced || Number(t.started_at || 0) > 0;
 });
 
+/* 评审页：diff / 文件树 / 内嵌终端 / PR（项 7） */
+const reviewCtx = useTaskReview({ proj, sel });
+const hasReview = reviewCtx.hasReview;
+
 const detail = useTaskDetail({
   proj,
   tasks,
@@ -200,6 +205,7 @@ const detail = useTaskDetail({
   ago,
   fullTime,
   hasTurns,
+  hasReview,
 });
 
 const editingCtx = useTaskEditing({
@@ -525,10 +531,12 @@ const page = {
   ...live,
   ...detail,
   ...turnsCtx,
+  ...reviewCtx,
   ...editingCtx,
   ...dialogs,
   ...resolve,
   hasTurns,
+  hasReview,
   ...{
     gateWarn,
     mergeDlg,

@@ -8,6 +8,7 @@ pub mod gates;
 pub mod knowledge;
 pub mod orchestrator;
 pub mod projects;
+pub mod review;
 pub mod settings;
 pub mod tasks;
 pub mod turns;

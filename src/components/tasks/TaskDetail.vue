@@ -4,6 +4,7 @@ import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
 import TaskTurnsPanel from "./TaskTurnsPanel.vue";
+import TaskReviewPanel from "./TaskReviewPanel.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -707,6 +708,11 @@ const acceptanceStatus = computed(() => {
             </div>
           </m3e-list-item>
         </m3e-list>
+      </m3e-tab-panel>
+
+      <!-- 审查：diff / 文件树 / 内嵌终端 / PR（项 7），懒加载 -->
+      <m3e-tab-panel v-if="detailTab === 'review'" id="task-tab-review" class="detail-panel scroll-y">
+        <TaskReviewPanel />
       </m3e-tab-panel>
 
       <!-- 回合：按回合检查点（可看差异 / 回退文件）+ 运行记录（事件日志与收尾 outbox） -->
