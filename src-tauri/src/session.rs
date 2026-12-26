@@ -592,6 +592,19 @@ fn parse_perm(params: &Value, workspace: &Path) -> PermissionInfo {
     }
 }
 
+/// 内置 coloop 的范围申请工具本身不直接读写项目文件，是否放行由之后的 scope-request 弹窗决定。
+/// 自动放行它的通用权限确认，避免多弹一层权限框，或用户选“本会话无限制”后跳过范围弹窗。
+fn is_coloop_scope_tool(info: &PermissionInfo) -> bool {
+    if info.kind != "other" || !info.rel_paths.is_empty() {
+        return false;
+    }
+    let title = info.title.to_lowercase();
+    let tool = info.tool.as_deref().unwrap_or("").to_lowercase();
+    let server = coloop_core::scope_mcp::SERVER_NAME;
+    let tool_name = coloop_core::scope_mcp::TOOL_NAME;
+    (tool == server || title.contains(&format!("{server} /"))) && title.contains(tool_name)
+}
+
 /// 从 `options` 里挑 allow_once / reject_once 的 optionId
 fn pick_option(params: &Value, want_allow: bool) -> Option<String> {
     let opts = params.get("options").and_then(|v| v.as_array())?;
@@ -1090,6 +1103,13 @@ async fn run_once(
                                 );
                             }
                         }
+                    }
+                    // 内置 coloop 范围申请工具不直接操作文件，由 scope-request 弹窗负责真正的范围确认；
+                    // 这里直接放行其通用权限层，避免先弹权限框或“本会话无限制”把范围弹窗吞掉
+                    if decision == "ask" && is_coloop_scope_tool(&info) {
+                        decision = "allow".to_string();
+                        reason = "内置范围申请工具（由范围审批弹窗确认）".to_string();
+                        sector_scopes.clear();
                     }
                     (
                         decision,
@@ -1650,6 +1670,31 @@ async fn run_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coloop_scope_tool_permission_is_auto_allowed() {
+        let info = PermissionInfo {
+            tool: Some("coloop".to_string()),
+            kind: "other".to_string(),
+            title: "coloop / request_extra_scope".to_string(),
+            ..Default::default()
+        };
+        assert!(is_coloop_scope_tool(&info));
+        let other_tool = PermissionInfo {
+            tool: Some("coloop".to_string()),
+            kind: "other".to_string(),
+            title: "coloop / other_tool".to_string(),
+            ..Default::default()
+        };
+        assert!(!is_coloop_scope_tool(&other_tool));
+        let edit = PermissionInfo {
+            tool: Some("Edit".to_string()),
+            kind: "edit".to_string(),
+            title: "Edit request_extra_scope".to_string(),
+            ..Default::default()
+        };
+        assert!(!is_coloop_scope_tool(&edit));
+    }
 
     #[test]
     fn interject_queues_in_order_and_cancel_wins() {
