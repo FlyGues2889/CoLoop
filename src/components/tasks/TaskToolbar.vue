@@ -194,11 +194,8 @@ const {
 .contract-task-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
   flex: none;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
+  font-size: 14px;
   white-space: nowrap;
   cursor: pointer;
   user-select: none;

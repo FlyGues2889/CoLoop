@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "ignore": [],
+  "overrides": {
+    "docs": {
+      "name": "docs",
+      "icon": "book",
+      "color": null,
+      "pinned": false,
+      "desc": null,
+      "boundary": null,
+      "forbidden": null
+    },
+    "probe": {
+      "name": "probe",
+      "icon": "list",
+      "color": null,
+      "pinned": false,
+      "desc": null,
+      "boundary": null,
+      "forbidden": null
+    }
+  },
+  "custom": []
+}
