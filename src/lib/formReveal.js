@@ -21,7 +21,9 @@ export function flashElement(el, className = "field-attention", duration = 1800)
 
 export function revealFormField(root, field) {
   if (!root || !field) return false;
-  const item = root.querySelector(`[data-task-field="${field}"]`);
+  const item = [...root.querySelectorAll("[data-task-field]")].find(
+    (el) => el.dataset.taskField === field
+  );
   if (!item) return false;
   const reduce = typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;

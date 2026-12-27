@@ -1,5 +1,5 @@
 <script setup>
-import { inject } from "vue";
+import { inject, ref } from "vue";
 import AppDialog from "../AppDialog.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
@@ -17,6 +17,12 @@ const {
   saving,
   setEditStep,
 } = ctx;
+
+const formRef = ref(null);
+
+function save() {
+  return saveContract(formRef.value);
+}
 </script>
 
 <template>
@@ -44,9 +50,9 @@ const {
     </m3e-stepper>
   </template>
 
-  <div v-if="editing" class="task-form">
+  <div v-if="editing" ref="formRef" class="task-form">
     <m3e-list v-if="editStep === 0" variant="segmented" class="form-list" aria-label="方案与契约">
-      <m3e-list-item class="form-item">
+      <m3e-list-item class="form-item" data-task-field="title">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">title</span>
         <h3 class="fl-title">契约名称</h3>
         <div slot="supporting-text" class="fl-body">
@@ -77,7 +83,7 @@ const {
           ></textarea>
         </div>
       </m3e-list-item>
-      <m3e-list-item class="form-item">
+      <m3e-list-item class="form-item" data-task-field="body">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
         <h3 class="fl-title">方案正文（Markdown）</h3>
         <div slot="supporting-text" class="fl-body">
@@ -88,9 +94,13 @@ const {
             :value="editing.body"
             @input="editing.body = $event.target.value"
           ></textarea>
+          <p v-if="editing.error && editing.errorField === 'body'" class="inline-error" role="alert">
+            <span class="material-symbols-rounded" aria-hidden="true">error</span>
+            <span>{{ editing.error }}</span>
+          </p>
         </div>
       </m3e-list-item>
-      <m3e-list-item class="form-item">
+      <m3e-list-item class="form-item" data-task-field="clauses">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
         <h3 class="fl-title">可检条款</h3>
         <div slot="supporting-text" class="fl-body">
@@ -102,10 +112,6 @@ const {
             :value="editing.clausesText"
             @input="editing.clausesText = $event.target.value"
           ></textarea>
-          <p v-if="editing.error && editing.errorField === 'body'" class="inline-error" role="alert">
-            <span class="material-symbols-rounded" aria-hidden="true">error</span>
-            <span>{{ editing.error }}</span>
-          </p>
         </div>
       </m3e-list-item>
     </m3e-list>
@@ -152,7 +158,7 @@ const {
       variant="filled"
       :disabled="saving || !editDirty"
       :title="editing?.locked && !editDirty ? '未修改契约内容' : ''"
-      @click="saveContract"
+      @click="save"
     >
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
       {{

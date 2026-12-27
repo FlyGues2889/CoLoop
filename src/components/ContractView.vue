@@ -34,6 +34,7 @@ import { useContractSteps } from "../composables/useContractSteps.js";
 import { useAgentModels } from "../composables/useAgentModels.js";
 import { useContractTaskForms } from "../composables/useContractTaskForms.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
+import { revealFormField } from "../lib/formReveal.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
    协作组不再自己维护副本；选中的契约同样是共享状态 */
@@ -484,7 +485,7 @@ async function generateContract() {
   }
 }
 
-async function saveContract() {
+async function saveContract(rootEl = null) {
   const e = editing.value;
   if (!e) return false;
   if (e.locked && !editDirty.value) return false;
@@ -493,12 +494,14 @@ async function saveContract() {
   if (!String(e.title || "").trim()) {
     e.error = "请填写契约名称";
     e.errorField = "title";
+    nextTick(() => revealFormField(rootEl, "title"));
     return false;
   }
   const clauses = formToClauses(e.clausesText);
   if (!String(e.body || "").trim() && !clauses.length) {
     e.error = "请填写方案正文或至少一条可检条款";
     e.errorField = "body";
+    nextTick(() => revealFormField(rootEl, "body"));
     return false;
   }
   const locked = !!e.locked;

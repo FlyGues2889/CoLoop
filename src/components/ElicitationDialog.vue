@@ -3,8 +3,9 @@
    - form：用 MarkdownView 渲染 message，按字段类型渲染文本 / 数字 / 单选 / 多选 / 开关，提交前校验
    - url：展示完整 URL，调用系统浏览器打开，等待后端 elicitation/complete 通知后由 App 移出队列关闭
    - 按钮：提交回答 / 无法回答/ 取消请求；ESC 等同取消请求 */
-import { computed, reactive, ref } from "vue";
+import { computed, nextTick, reactive, ref } from "vue";
 import { openUrl } from "../lib/platform.js";
+import { revealFormField } from "../lib/formReveal.js";
 import AppDialog from "./AppDialog.vue";
 import MarkdownView from "./MarkdownView.vue";
 import {
@@ -36,6 +37,7 @@ const done = ref(false);
 const urlOpened = ref(false);
 const opening = ref(false);
 const openError = ref("");
+const bodyRef = ref(null);
 
 const subText = computed(() => {
   const parts = [isUrl.value ? "打开链接" : isForm.value ? "填写表单" : modeLabel(props.req.mode)];
@@ -86,6 +88,8 @@ function submit() {
   const res = validateModel(form.value, model);
   if (!res.ok) {
     Object.assign(errors, res.errors);
+    const first = fields.value.find((f) => res.errors[f.name])?.name || Object.keys(res.errors)[0];
+    if (first) nextTick(() => revealFormField(bodyRef.value, first));
     return;
   }
   done.value = true;
@@ -143,7 +147,7 @@ function blurField(field) {
       <span class="dlg-sub">{{ subText }}</span>
     </template>
 
-    <div class="elicit-body">
+    <div ref="bodyRef" class="elicit-body">
       <div class="elicit-msg">
         <MarkdownView :source="req.message" />
       </div>
@@ -158,7 +162,7 @@ function blurField(field) {
         <div v-if="!fields.length" class="elicit-tip">此提问无需填写，可直接提交。</div>
 
         <div class="fields">
-          <div v-for="f in fields" :key="f.name" class="field" :class="{ 'has-error': !!errors[f.name] }">
+          <div v-for="f in fields" :key="f.name" class="field" :class="{ 'has-error': !!errors[f.name] }" :data-task-field="f.name">
             <div class="field-head">
               <span class="field-label">
                 {{ f.title || f.name }}

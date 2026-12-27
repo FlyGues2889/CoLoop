@@ -367,7 +367,8 @@ pub(crate) async fn contract_generate(
         clauses,
         ..Default::default()
     };
-    Ok(contract::upsert(&root_p, &out)?.into_iter().next().unwrap_or(out))
+    // 只返回生成草稿，不落盘：用户在契约弹窗确认并点击保存时，才由 contract_save 写入
+    Ok(out)
 }
 
 /// 保存契约草稿，或对已锁定契约修改后升版保存
