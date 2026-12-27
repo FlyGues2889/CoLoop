@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, inject } from "vue";
+import { ref, computed, watch, onUnmounted, inject } from "vue";
 import { invoke } from "../lib/tauri.js";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
@@ -125,6 +125,8 @@ async function refreshAll() {
 
 /* 每个条目的「更多」菜单：点菜单项后先关掉菜单，再执行对应操作 */
 const menuEls = new Map();
+/* 卸载标记：在途请求回来后不再回写已卸载的页面 */
+let disposed = false;
 function setMenu(id, el) {
   if (el) menuEls.set(id, el);
   else menuEls.delete(id);
@@ -208,12 +210,14 @@ async function load(r, { manual = false } = {}) {
   else loading.value = true;
   try {
     const list = await fetchKnowledgeList(r, { force: manual });
-    if (proj.root === r) items.value = list || [];
+    if (!disposed && proj.root === r) items.value = list || [];
   } catch (e) {
-    showError(e);
+    if (!disposed) showError(e);
   } finally {
-    loading.value = false;
-    refreshing.value = false;
+    if (!disposed) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
 }
 
@@ -271,7 +275,9 @@ async function saveEditor() {
     const item = e.base
       ? { ...e.base, text, kind: e.kind, sector_id: sectorId || null }
       : { id: "", text, kind: e.kind, source: "manual", sector_id: sectorId || null, needs_review: false };
-    items.value = await invoke("knowledge_upsert", { root: proj.root, item });
+    const saved = await invoke("knowledge_upsert", { root: proj.root, item });
+    if (disposed) return;
+    items.value = saved;
     cacheItems(proj.root);
     const wasEdit = !!e.base;
     editor.value = null;
@@ -294,10 +300,12 @@ async function toggleKind(it) {
   if (!it) return;
   const next = normKind(it.kind) === "norm" ? "consensus" : "norm";
   try {
-    items.value = await invoke("knowledge_upsert", {
+    const saved = await invoke("knowledge_upsert", {
       root: proj.root,
       item: { ...it, kind: next },
     });
+    if (disposed) return;
+    items.value = saved;
     cacheItems(proj.root);
     if (detail.value?.id === it.id) {
       detail.value = items.value.find((x) => x.id === it.id) || null;
@@ -313,10 +321,12 @@ async function markReviewed(it) {
   hideMenus();
   if (!it || !it.needs_review) return;
   try {
-    items.value = await invoke("knowledge_upsert", {
+    const saved = await invoke("knowledge_upsert", {
       root: proj.root,
       item: { ...it, needs_review: false, review_note: null },
     });
+    if (disposed) return;
+    items.value = saved;
     cacheItems(proj.root);
     if (detail.value?.id === it.id) {
       detail.value = items.value.find((x) => x.id === it.id) || null;
@@ -332,10 +342,12 @@ async function duplicate(it) {
   if (!it) return;
   const kind = normKind(it.kind);
   try {
-    items.value = await invoke("knowledge_upsert", {
+    const saved = await invoke("knowledge_upsert", {
       root: proj.root,
       item: { id: "", text: it.text, kind, source: "manual", sector_id: it.sector_id || null, needs_review: false },
     });
+    if (disposed) return;
+    items.value = saved;
     cacheItems(proj.root);
     revealAfterSave(it.text, kind);
     showSnackbar("已复制为新条目");
@@ -355,7 +367,9 @@ async function doRemove() {
   confirmDel.value = null;
   if (!target) return;
   try {
-    items.value = await invoke("knowledge_delete", { root: proj.root, id: target.id });
+    const saved = await invoke("knowledge_delete", { root: proj.root, id: target.id });
+    if (disposed) return;
+    items.value = saved;
     cacheItems(proj.root);
     if (detail.value?.id === target.id) closeDetail();
     showSnackbar("已删除");
@@ -372,6 +386,11 @@ watch(
   },
   { immediate: true }
 );
+
+onUnmounted(() => {
+  disposed = true;
+  menuEls.clear();
+});
 </script>
 
 <template>

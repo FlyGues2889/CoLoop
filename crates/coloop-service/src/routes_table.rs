@@ -451,8 +451,8 @@ pub static ROUTES: &[Route] = &[
     },
     Route {
         spec: RouteSpec { name: "contract_save", module: "gates", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "item", ts: "unknown" }], result: "unknown", doc: "保存契约草稿，或对已锁定契约修改后升版保存", local_only: false },
-        handler: |_host, params| Box::pin(async move {
-        let out = crate::commands::gates::contract_save(crate::routes::need_str(&params, "root")?, crate::routes::need_deser::<coloop_core::contract::Contract>(&params, "item")?).map_err(crate::routes::internal_err)?;
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::gates::contract_save(host, crate::routes::need_str(&params, "root")?, crate::routes::need_deser::<coloop_core::contract::Contract>(&params, "item")?).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
@@ -467,6 +467,13 @@ pub static ROUTES: &[Route] = &[
         spec: RouteSpec { name: "contract_delete", module: "gates", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "", local_only: false },
         handler: |host, params| Box::pin(async move {
         let out = crate::commands::gates::contract_delete(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "contract_prune_stale_tasks", module: "gates", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown[]", doc: "按契约当前版本清理旧版本遗留的未执行任务（草稿 / 待审批），返回最新任务列表", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::gates::contract_prune_stale_tasks(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
@@ -751,6 +758,13 @@ pub static ROUTES: &[Route] = &[
         }),
     },
     Route {
+        spec: RouteSpec { name: "task_detail", module: "tasks", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "按需拉取单个任务完整详情（含回复历史 / 最近回复 / 知识候选）；列表接口不再返回这些重型字段，详情页与弹窗需要时调用本命令", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let out = crate::commands::tasks::task_detail(crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
         spec: RouteSpec { name: "task_upsert", module: "tasks", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "task", ts: "unknown" }], result: "unknown", doc: "", local_only: false },
         handler: |host, params| Box::pin(async move {
         let out = crate::commands::tasks::task_upsert(host, crate::routes::need_str(&params, "root")?, crate::routes::need_value(&params, "task")?).await.map_err(crate::routes::internal_err)?;
@@ -834,6 +848,8 @@ pub static ROUTES: &[Route] = &[
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
+    // 以下远程接入命令的 Rust 函数名与契约命令名不同（remote_get / remote_set / pair_start / devices / revoke），
+    // 生成脚本按命令名匹配不到签名，这里按旧表手工保留绑定。
     Route {
         spec: RouteSpec { name: "service_remote_get", module: "remote", params: &[], result: "unknown", doc: "读取远程接入偏好与当前监听状态（总开关 / 监听方式 / 网卡 IP / 端口 / 实际监听地址 / 可访问地址）", local_only: true },
         handler: |host, _params| Box::pin(async move {

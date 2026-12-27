@@ -40,6 +40,7 @@ import { useTaskTurns } from "../composables/useTaskTurns.js";
 import { useTaskReview } from "../composables/useTaskReview.js";
 import { useTaskEditing } from "../composables/useTaskEditing.js";
 import { useTaskDialogs } from "../composables/useTaskDialogs.js";
+import { mergeDetailIntoList } from "../composables/useTaskDetailCache.js";
 
 const proj = inject("project");
 const go = inject("go", () => { });
@@ -342,10 +343,11 @@ function applySnap(snap) {
   syncNow();
 }
 
-/* 本地改动任务后同步进缓存，避免下一次静默刷新把新状态盖回去 */
+/* 本地改动任务后同步进缓存，避免下一次静默刷新把新状态盖回去；
+   列表接口已剥离详情字段，落地时把缓存里的详情字段贴回，避免刷新丢掉已加载的回复历史 */
 function setTasks(list) {
-  tasks.value = list;
-  writeTasks(proj.root, list);
+  tasks.value = mergeDetailIntoList(proj.root, list);
+  writeTasks(proj.root, tasks.value);
 }
 
 /* 只重扫仓库（板块 / 分支 / 脏文件），失败不影响已有页面 */

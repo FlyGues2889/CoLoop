@@ -173,7 +173,7 @@ const detailTabs = [
       </m3e-tab>
 
       <m3e-tab-panel id="contract-tab-overview" class="detail-panel scroll-y">
-        <m3e-list variant="segmented">
+        <m3e-list v-if="detailTab === 'overview'" variant="segmented">
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">flag</span>
             目标
@@ -186,7 +186,7 @@ const detailTabs = [
       </m3e-tab-panel>
 
       <m3e-tab-panel id="contract-tab-clauses" class="detail-panel scroll-y">
-        <m3e-list variant="segmented">
+        <m3e-list v-if="detailTab === 'clauses'" variant="segmented">
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">gavel</span>
             条款与职责归属
@@ -218,7 +218,7 @@ const detailTabs = [
       </m3e-tab-panel>
 
       <m3e-tab-panel id="contract-tab-body" class="detail-panel scroll-y">
-        <m3e-list variant="segmented">
+        <m3e-list v-if="detailTab === 'body'" variant="segmented">
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">description</span>
             方案正文
@@ -231,7 +231,7 @@ const detailTabs = [
       </m3e-tab-panel>
 
       <m3e-tab-panel id="contract-tab-tasks" class="detail-panel scroll-y">
-        <m3e-list variant="segmented">
+        <m3e-list v-if="detailTab === 'tasks'" variant="segmented">
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">view_kanban</span>
             组内任务

@@ -339,6 +339,42 @@ const visibleSections = computed(() => {
 
 const menuItems = computed(() => visibleSections.value.flatMap((sec) => sec.items));
 
+/* ---------- 侧栏分组增量渲染 ---------- */
+/* 每组默认只渲染前 SECTION_BATCH 条；visibleSections / menuItems 仍用全量，
+   搜索、选中与菜单逻辑不受影响；选中项落在截断之外时自动扩到包含它 */
+const SECTION_BATCH = 30;
+const secLimits = ref({});
+
+function sectionLimit(sec) {
+  return secLimits.value[sec.id] || SECTION_BATCH;
+}
+function sectionItems(sec) {
+  return sec.items.slice(0, sectionLimit(sec));
+}
+function sectionRemaining(sec) {
+  return Math.max(0, sec.items.length - sectionLimit(sec));
+}
+function loadMoreSection(sec) {
+  secLimits.value = { ...secLimits.value, [sec.id]: sectionLimit(sec) + SECTION_BATCH };
+}
+function resetSectionLimits() {
+  secLimits.value = {};
+}
+
+watch(
+  [selectedKey, visibleSections],
+  () => {
+    if (!selectedKey.value) return;
+    for (const sec of visibleSections.value) {
+      const idx = sec.items.findIndex((it) => it.key === selectedKey.value);
+      if (idx >= 0 && idx >= sectionLimit(sec)) {
+        secLimits.value = { ...secLimits.value, [sec.id]: idx + SECTION_BATCH };
+      }
+    }
+  },
+  { immediate: true }
+);
+
 function filterCount(id) {
   if (id === "all") return sections.value.reduce((n, s) => n + s.items.length, 0);
   return sections.value.filter((s) => s.filterId === id).reduce((n, s) => n + s.items.length, 0);
@@ -2174,6 +2210,7 @@ watch(
 );
 
 watch([filter, () => search.value.trim()], () => {
+  resetSectionLimits();
   const first = visibleSections.value[0]?.items[0];
   selectedKey.value = first ? first.key : "";
 });
@@ -2191,6 +2228,7 @@ watch(
   () => proj.root,
   (r) => {
     selectedKey.value = "";
+    resetSectionLimits();
     pre.value = {};
     gateRunning.value = {};
     gateDlg.value = false;
@@ -2442,7 +2480,7 @@ onDeactivated(() => {
                     @change="selectItem($event.target.value)"
                   >
                     <m3e-list-option
-                      v-for="it in sec.items"
+                      v-for="it in sectionItems(sec)"
                       :key="it.key"
                       :value="it.key"
                       :selected="selectedKey === it.key"
@@ -2495,6 +2533,11 @@ onDeactivated(() => {
                       </span>
                     </m3e-list-option>
                   </m3e-selection-list>
+                  <div v-if="sectionRemaining(sec) > 0" class="sec-more">
+                    <m3e-button variant="outlined" size="small" @click="loadMoreSection(sec)">
+                      加载更多（剩余 {{ sectionRemaining(sec) }} 条）
+                    </m3e-button>
+                  </div>
                 </m3e-expansion-panel>
               </m3e-accordion>
               <EmptyState
@@ -4073,6 +4116,12 @@ onDeactivated(() => {
   font-size: 11px;
   line-height: 15px;
   font-weight: 600;
+}
+
+.sec-more {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 2px;
 }
 
 

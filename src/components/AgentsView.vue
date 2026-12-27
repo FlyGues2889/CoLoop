@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, nextTick, onMounted, inject } from "vue";
+import { ref, computed, watch, nextTick, onMounted, onUnmounted, inject } from "vue";
 import { invoke } from "../lib/tauri.js";
 import SecurityView from "./SecurityView.vue";
 import UsageSummary from "./UsageSummary.vue";
@@ -35,7 +35,8 @@ import {
 
 const proj = inject("project", null);
 
-/* ---------- 分类导航：左侧列表，右侧 v-show 切换三个分类（保留各自状态） ---------- */
+/* ---------- 分类导航：左侧列表，右侧按需挂载三个分类（未访问不挂载，切走即卸载；
+   列表 / 展开行等状态保留在父级，子页数据走缓存，重挂后可正常恢复） ---------- */
 const AGENT_PAGES = [
   { id: "usage", icon: "data_usage", label: "用量" },
   { id: "agents", icon: "smart_toy", label: "Agent 列表" },
@@ -66,6 +67,8 @@ watch(activePage, (page) => {
 });
 
 const items = ref([]);
+/* 卸载标记：在途请求回来后不再回写已卸载的页面 */
+let disposed = false;
 const running = ref({});
 const rowBusy = ref({});
 const restartBusy = ref({});
@@ -154,12 +157,15 @@ async function refresh({ silent = false, force = false } = {}) {
     else refreshing.value = true;
   }
   try {
-    items.value = await fetchCliStatus({ force: true });
+    const list = await fetchCliStatus({ force: true });
+    if (!disposed) items.value = list;
   } catch (e) {
-    if (!silent) showError(e);
+    if (!disposed && !silent) showError(e);
   } finally {
-    loading.value = false;
-    refreshing.value = false;
+    if (!disposed) {
+      loading.value = false;
+      refreshing.value = false;
+    }
   }
 }
 
@@ -335,9 +341,10 @@ function toggle(id) {
 
 async function loadCatalog() {
   try {
-    acpCatalog.value = (await invoke("acp_catalog_list")) || [];
+    const list = await invoke("acp_catalog_list");
+    if (!disposed) acpCatalog.value = list || [];
   } catch (_) {
-    acpCatalog.value = [];
+    if (!disposed) acpCatalog.value = [];
   }
 }
 
@@ -423,6 +430,10 @@ onMounted(() => {
   loadCatalog();
   refresh();
 });
+
+onUnmounted(() => {
+  disposed = true;
+});
 </script>
 
 <template>
@@ -505,12 +516,12 @@ onMounted(() => {
 
             <div ref="detailPanelRef" class="detail-panel agents-panel">
               <!-- 用量 -->
-              <div v-show="activePage === 'usage'" class="agents-pane">
+              <div v-if="activePage === 'usage'" class="agents-pane">
                 <UsageSummary />
               </div>
 
               <!-- Agent 列表 -->
-              <div v-show="activePage === 'agents'" class="agents-pane">
+              <div v-if="activePage === 'agents'" class="agents-pane">
                 <PageSkeleton v-if="loading && !items.length" variant="agents" />
 
                 <EmptyState
@@ -883,7 +894,7 @@ onMounted(() => {
               </div>
 
               <!-- 安全策略 -->
-              <div v-show="activePage === 'security'" class="agents-pane">
+              <div v-if="activePage === 'security'" class="agents-pane">
                 <SecurityView ref="securityRef" embedded />
               </div>
             </div>

@@ -1,5 +1,5 @@
 import { ref, reactive, computed, nextTick, watch } from "vue";
-import { LEGACY_CATEGORY_TITLES, taskCategory, taskRefs, taskSectors } from "../lib/taskRules.js";
+import { LEGACY_CATEGORY_TITLES, isUnexecutedTask, taskCategory, taskRefs, taskSectors } from "../lib/taskRules.js";
 import { buildDraftTask } from "../lib/taskDraft.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
@@ -487,6 +487,7 @@ export function useContractTaskForms(deps) {
       detail: `《${contractTitle}》`,
     });
     let created = 0;
+    let removedOld = 0;
     try {
       /* 先统一生成 AI 验收标准：任一失败则不创建任何任务，避免半途留下缺验收的草稿 */
       for (let i = 0; i < pendingAcceptance.length; i++) {
@@ -513,6 +514,49 @@ export function useContractTaskForms(deps) {
             tone: "bad",
             icon: "error",
             title: "验收标准生成失败",
+            detail: `《${contractTitle}》· ${msg}`,
+            action: { label: "继续配置", run: () => openSplit(c) },
+            dismissible: true,
+          });
+          return;
+        }
+      }
+      /* 重新拆分前清理仍停在旧版本的未执行任务（草稿 / 待审批），避免旧任务残留在新任务旁 */
+      const keepVersion = c.version || 1;
+      const stalePending = (deps.tasks?.value || []).filter(
+        (t) =>
+          t &&
+          t.contract_id === contractId &&
+          isUnexecutedTask(t) &&
+          Number(t.contract_version || 0) !== Number(keepVersion)
+      );
+      if (stalePending.length) {
+        splitStage.value = "正在清理旧版任务…";
+        deps.patchOpStatus?.({
+          contractId,
+          title: "正在清理旧版任务",
+          detail: `《${contractTitle}》· ${stalePending.length} 个旧版本未执行任务`,
+        });
+        try {
+          const list = await invokeSafe(
+            "contract_prune_stale_tasks",
+            { root: targetRoot, id: contractId },
+            TASK_PREP_TIMEOUT_MS,
+            "清理旧版任务超时，请重试"
+          );
+          if (session !== splitSession || deps.root.value !== targetRoot) return;
+          deps.applyTaskList(list, targetRoot);
+          removedOld = stalePending.length;
+        } catch (err) {
+          if (session !== splitSession || deps.root.value !== targetRoot) return;
+          const msg = String(err?.message || err || "清理旧版任务失败");
+          splitError.value = msg;
+          deps.setOpStatus?.({
+            contractId,
+            busy: false,
+            tone: "bad",
+            icon: "error",
+            title: "清理旧版任务失败",
             detail: `《${contractTitle}》· ${msg}`,
             action: { label: "继续配置", run: () => openSplit(c) },
             dismissible: true,
@@ -558,7 +602,7 @@ export function useContractTaskForms(deps) {
           r.submitError = msg;
           r.fieldErrors = { ...(r.fieldErrors || {}), submit: msg };
           selectRowByRef(r);
-          const summary = `已创建 ${created} 个，创建「${f.title || "未命名"}」失败：${msg}`;
+          const summary = `${removedOld ? `已清理 ${removedOld} 个旧版任务；` : ""}已创建 ${created} 个，创建「${f.title || "未命名"}」失败：${msg}`;
           splitError.value = summary;
           deps.setOpStatus?.({
             contractId,
@@ -581,7 +625,9 @@ export function useContractTaskForms(deps) {
           tone: "ok",
           icon: "check_circle",
           title: `已分配 ${created} 个草稿任务`,
-          detail: `《${contractTitle}》`,
+          detail: removedOld
+            ? `《${contractTitle}》· 已清理 ${removedOld} 个旧版未执行任务`
+            : `《${contractTitle}》`,
           dismissible: true,
         });
       }

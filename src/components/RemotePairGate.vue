@@ -169,7 +169,7 @@ async function submit() {
 }
 
 .code-input {
-  font-family: "Maple Mono NF CN", ui-monospace, monospace;
+  font-family: var(--font-mono);
   font-size: 24px;
   letter-spacing: 0.5em;
   text-align: center;

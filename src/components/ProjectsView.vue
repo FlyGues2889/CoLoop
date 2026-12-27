@@ -241,6 +241,8 @@ function openLive(t) {
   openActivity({ sessionId: lives.value[t.id]?.sessionId || t.session_id || "" });
 }
 let unlistenLive = null;
+/* 组件存活标记：异步 listen 返回前若已卸载，拿到取消函数后立即退订，避免残留回调 */
+let alive = true;
 function pushLive(ev) {
   if (!ev || !ev.taskId) return;
   const cur = lives.value[ev.taskId] || {
@@ -834,19 +836,30 @@ watch(showCoupling, (v) => {
 let secTimer = null;
 
 onMounted(async () => {
+  alive = true;
   window.addEventListener("keydown", onKey);
   window.addEventListener("resize", onResize);
   secTimer = setInterval(() => {
     tick.value = Date.now();
   }, 1000);
-  unlistenLive = await listen("task-event", (e) => pushLive(e.payload));
+  const off = await listen("task-event", (e) => pushLive(e.payload));
+  if (!alive) {
+    off();
+    return;
+  }
+  unlistenLive = off;
 });
 
 onUnmounted(() => {
+  alive = false;
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("resize", onResize);
   if (secTimer) clearInterval(secTimer);
-  if (unlistenLive) unlistenLive();
+  secTimer = null;
+  if (unlistenLive) {
+    unlistenLive();
+    unlistenLive = null;
+  }
   if (resizeObs) resizeObs.disconnect();
 });
 

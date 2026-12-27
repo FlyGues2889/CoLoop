@@ -1,4 +1,4 @@
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { markdownToPlain } from "../lib/markdown.js";
 import {
   LEGACY_CATEGORY_TITLES,
@@ -195,6 +195,36 @@ const visible = computed(() => {
   return sorted;
 });
 
+/* ---- 列表增量渲染：首屏只渲染前一批，滚动哨兵 / 兜底按钮按需追加；
+   visible 仍保持全量，计数、选中、筛选与搜索逻辑不受影响 ---- */
+const LIST_BATCH = 40;
+const listLimit = ref(LIST_BATCH);
+
+/* 选中项始终渲染：深链 / 跳转选中的任务落在窗口之外时，自动把窗口扩到包含它 */
+const shownTasks = computed(() => {
+  const list = visible.value;
+  if (!list.length) return list;
+  let limit = listLimit.value;
+  if (selectedId.value) {
+    const selIdx = list.findIndex((t) => t.id === selectedId.value);
+    if (selIdx >= limit) limit = Math.min(list.length, selIdx + LIST_BATCH);
+  }
+  return list.slice(0, limit);
+});
+/* 剩余数按实际已渲染条数算：选中项导致窗口自动扩大时，提示与列表保持一致 */
+const remainingVisible = computed(() => Math.max(0, visible.value.length - shownTasks.value.length));
+const hasMoreVisible = computed(() => remainingVisible.value > 0);
+
+function loadMoreTasks() {
+  listLimit.value = Math.min(visible.value.length, shownTasks.value.length + LIST_BATCH);
+}
+
+/* 筛选 / 搜索 / 排序 / 板块 / 契约 / 协作组开关等变化后重置窗口 */
+function resetListWindow() {
+  listLimit.value = LIST_BATCH;
+}
+watch([filter, search, sectorFilter, contractFilter, showContractTasks, sortBy], resetListWindow);
+
 function ensureSelectedVisible() {
   if (selectedId.value && visible.value.some((t) => t.id === selectedId.value)) return;
   selectedId.value = visible.value.length ? visible.value[0].id : null;
@@ -389,6 +419,10 @@ function sectorApprovalMeta(t) {
     finishedCount,
     countOf,
     visible,
+    shownTasks,
+    hasMoreVisible,
+    remainingVisible,
+    loadMoreTasks,
     ensureSelectedVisible,
     setFilter,
     setSearch,

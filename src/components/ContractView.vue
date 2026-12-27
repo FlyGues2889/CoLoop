@@ -8,6 +8,7 @@ import {
   onMounted,
   onActivated,
   onDeactivated,
+  onUnmounted,
   watch,
 } from "vue";
 import "@m3e/web/stepper";
@@ -64,8 +65,10 @@ const openTask = inject("openTask", (id) => {
 let pageActive = false;
 let refreshPromise = null;
 let refreshRoot = "";
-const loading = ref(true);
-const loadedRoot = ref("");
+const loading = ref(!!root.value && work.contractsLoadedRoot !== root.value);
+const loadedRoot = ref(
+  root.value && work.contractsLoadedRoot === root.value ? root.value : ""
+);
 const loadError = ref("");
 function refreshPage({ manual = false } = {}) {
   const r = root.value;
@@ -77,32 +80,42 @@ function refreshPage({ manual = false } = {}) {
   }
   if (refreshPromise && refreshRoot === r) return refreshPromise;
   refreshRoot = r;
-  const firstLoad = loadedRoot.value !== r;
+  /* 先用扫描缓存里的任务 / 项目信息同步铺一层，缩短首屏空白 */
+  work.applyCached(r);
+  const firstLoad = work.contractsLoadedRoot !== r && loadedRoot.value !== r;
   if (firstLoad) {
     loading.value = true;
     loadError.value = "";
+  } else {
+    loading.value = false;
+    loadedRoot.value = r;
   }
   const p = (async () => {
     try {
+      /* 首屏只等契约列表（单次轻量读取）；任务列表、项目扫描、Agent 自检与无人值守列表都在后台补齐 */
       const contractsP = work.refreshContracts(r);
-      const scanP = work.scan({ force: manual });
-      const auxP = Promise.allSettled([
-        work.loadUnattended(r, { force: manual }),
-        work.loadAgents(),
-      ]);
-      const [contractsRes, scanRes] = await Promise.allSettled([contractsP, scanP, auxP]);
+      void work.refreshTasks(r).catch(() => null);
+      void (async () => {
+        const scanP = work.scan({ force: manual }).catch((e) => {
+          if (root.value === r && !info.value) showError(e);
+          return null;
+        });
+        await Promise.allSettled([
+          scanP,
+          work.loadUnattended(r, { force: manual }),
+          work.loadAgents(),
+        ]);
+      })();
+      const [contractsRes] = await Promise.allSettled([contractsP]);
       if (root.value !== r) return;
       const list = contractsRes.status === "fulfilled" ? contractsRes.value : null;
       if (list === null) {
-        if (loadedRoot.value !== r) {
+        if (firstLoad && !contracts.value.length) {
           loadError.value = "协作组加载失败，请检查本地服务后重试";
         }
       } else {
         loadedRoot.value = r;
         loadError.value = "";
-      }
-      if (scanRes.status === "rejected" && !info.value) {
-        showError(scanRes.reason);
       }
     } finally {
       if (root.value === r) loading.value = false;
@@ -124,6 +137,10 @@ onActivated(() => {
   void refreshPage();
 });
 onDeactivated(() => {
+  pageActive = false;
+});
+/* 脱离 KeepAlive 卸载时同样置失活，在途刷新回调不再回写页面状态 */
+onUnmounted(() => {
   pageActive = false;
 });
 
@@ -672,6 +689,10 @@ async function saveContract(rootEl = null) {
   const nextVersion = locked ? (e.version || 1) + 1 : 0;
   const targetRoot = root.value;
   const beforeId = e.id || "";
+  /* 升版会顺带清理绑定旧版本的未执行任务（草稿 / 待审批），用于状态条反馈清理数量 */
+  const stalePendingCount = locked && beforeId
+    ? tasks.value.filter((t) => t.contract_id === beforeId && isUnexecutedTask(t)).length
+    : 0;
   const item = {
     id: beforeId,
     title: e.title.trim(),
@@ -704,12 +725,16 @@ async function saveContract(rootEl = null) {
     const savedTitle = saved?.title || item.title;
     if (saved) selectContract(saved.id);
     if (locked) {
+      work.setVerify(savedId, null);
       patchOpStatus({
         contractId: savedId,
         title: `契约已升版为 v${saved?.version || nextVersion}`,
-        detail: `《${savedTitle}》· 正在刷新任务与契约状态…`,
+        detail: `《${savedTitle}》· 正在同步任务状态…`,
       });
-      await work.refresh();
+      await Promise.all([
+        work.refreshTasks(targetRoot),
+        work.loadUnattended(targetRoot, { force: true }),
+      ]);
     } else {
       await work.refreshVerify();
     }
@@ -722,7 +747,11 @@ async function saveContract(rootEl = null) {
       title: locked
         ? `契约《${savedTitle}》已升版为 v${saved?.version || nextVersion}`
         : "契约草稿已保存",
-      detail: locked ? "绑定旧版本的任务需重新对齐" : `《${savedTitle}》`,
+      detail: locked
+        ? (stalePendingCount > 0
+          ? `已清理 ${stalePendingCount} 个旧版未执行任务，可重新拆分并派发`
+          : "已按新版本保存，可重新拆分并派发任务")
+        : `《${savedTitle}》`,
       dismissible: true,
     });
     return true;
@@ -751,11 +780,16 @@ async function approveContract(c) {
     startEdit(c);
     return;
   }
+  const r = root.value;
   try {
-    await invoke("contract_approve", { root: root.value, id: c.id, version: 1 });
+    await invoke("contract_approve", { root: r, id: c.id, version: 1 });
     showSnackbar(`契约《${c.title}》已审批并锁定 v1`);
-    /* 契约状态与任务绑定关系都变了：整套刷新，任务页与协作组同时看到新版本 / 版本过期 */
-    await work.refresh();
+    /* 契约状态与任务绑定关系都变了：刷新两份共享数据，任务页与协作组同时看到新版本 / 版本过期 */
+    await Promise.all([
+      work.refreshContracts(r),
+      work.refreshTasks(r),
+      work.loadUnattended(r, { force: true }),
+    ]);
   } catch (err) {
     showError(err);
   }

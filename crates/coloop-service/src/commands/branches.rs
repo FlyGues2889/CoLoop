@@ -40,7 +40,7 @@ pub(crate) fn branch_op_json(root: &Path, res: BranchOpResult) -> serde_json::Va
         "message": res.message,
         "branch": res.branch,
         "task": res.task.as_ref().map(|t| taskmeta::enrich_task(root, t)),
-        "cascaded": taskmeta::enrich_tasks(root, &res.cascaded),
+        "cascaded": taskmeta::enrich_tasks_slim(root, &res.cascaded),
     })
 }
 

@@ -8,8 +8,15 @@ import { listen } from "../lib/events.js";
    - 缓存项一律整体替换成新对象，视图用浅层 watch 就能收到更新 */
 
 const KEY = "coloop.scanCache.v1";
-const MAX_ROOTS = 8;
-const MAX_JSON = 2_000_000;
+/* 内存里同时保留的 root 数上限（LRU，当前写入的 root 受保护）；落盘 root 数同上 */
+const MEM_ROOTS_MAX = 4;
+const PERSIST_ROOTS_MAX = 4;
+/* 落盘每个 root 最多保留的任务数（按更新时间倒序） */
+const PERSIST_TASKS_MAX = 80;
+/* 落盘 JSON 字符预算：超出后先丢旧 root 的 tasks、再丢旧 root、最后只保 info */
+const PERSIST_JSON_BUDGET = 500_000;
+/* 落盘时从任务对象剥离的详情大字段（回复正文 / 历史回复 / 知识候选） */
+const STRIP_FIELDS = ["last_reply", "replies", "knowledge_candidate"];
 
 export const scanStore = reactive({ roots: {} });
 
@@ -39,17 +46,63 @@ function hydrate() {
   } catch (_) {}
 }
 
+/* 落盘前剥离任务详情大字段；对后端新旧两种任务结构都兼容（字段不存在时原样跳过） */
+function slimTask(t) {
+  if (!t || typeof t !== "object") return t;
+  const out = { ...t };
+  for (const f of STRIP_FIELDS) delete out[f];
+  return out;
+}
+
+function taskTime(t) {
+  return Number(t?.updated_at || t?.ended_at || t?.created_at || t?.started_at || 0);
+}
+
+/* 落盘快照：按更新时间倒序截取最近一批任务，再剥离大字段 */
+function slimTasks(tasks) {
+  const arr = Array.isArray(tasks) ? tasks.slice() : [];
+  arr.sort((a, b) => taskTime(b) - taskTime(a));
+  return arr.slice(0, PERSIST_TASKS_MAX).map(slimTask);
+}
+
 function persist() {
   try {
     const keys = Object.keys(scanStore.roots)
       .sort((a, b) => (scanStore.roots[b].at || 0) - (scanStore.roots[a].at || 0))
-      .slice(0, MAX_ROOTS);
+      .slice(0, PERSIST_ROOTS_MAX);
     const out = {};
-    for (const k of keys) out[k] = scanStore.roots[k];
-    const json = JSON.stringify(out);
-    if (json.length > MAX_JSON) return; // 太大就只留内存，不撑爆 localStorage
+    for (const k of keys) {
+      const v = scanStore.roots[k];
+      out[k] = { info: v?.info || null, at: v?.at || 0, tasks: slimTasks(v?.tasks) };
+    }
+    let json = JSON.stringify(out);
+    /* 超预算逐级降级：先清空旧 root 的 tasks 只留 info，再丢最旧的 root */
+    if (json.length > PERSIST_JSON_BUDGET) {
+      for (const k of [...keys].reverse()) {
+        if (json.length <= PERSIST_JSON_BUDGET) break;
+        out[k] = { info: out[k].info, at: out[k].at, tasks: [] };
+        json = JSON.stringify(out);
+      }
+    }
+    if (json.length > PERSIST_JSON_BUDGET) {
+      for (const k of [...keys].reverse()) {
+        if (json.length <= PERSIST_JSON_BUDGET) break;
+        delete out[k];
+        json = JSON.stringify(out);
+      }
+    }
     localStorage.setItem(KEY, json);
-  } catch (_) {}
+  } catch (e) {
+    /* QuotaExceededError 等写盘失败：先降级到只存 info 重试，仍失败就清掉旧缓存，不撑爆本地存储 */
+    try {
+      const keys = Object.keys(scanStore.roots).slice(0, PERSIST_ROOTS_MAX);
+      const out = {};
+      for (const k of keys) out[k] = { info: scanStore.roots[k]?.info || null, at: scanStore.roots[k]?.at || 0, tasks: [] };
+      localStorage.setItem(KEY, JSON.stringify(out));
+    } catch (_) {
+      try { localStorage.removeItem(KEY); } catch (__) {}
+    }
+  }
 }
 
 function put(root, patch, persistNow = true) {
@@ -64,6 +117,14 @@ function put(root, patch, persistNow = true) {
     ...patch,
   };
   scanStore.roots[key] = next;
+  /* 内存 LRU：超出上限淘汰最旧的其他 root；正在写入的当前 root 保留 */
+  const keys = Object.keys(scanStore.roots).sort(
+    (a, b) => (scanStore.roots[b].at || 0) - (scanStore.roots[a].at || 0)
+  );
+  for (const k of keys.slice(MEM_ROOTS_MAX)) {
+    if (k === key) continue;
+    delete scanStore.roots[k];
+  }
   /* 只有整仓扫描才落盘：轮询任务列表很频繁，每次都序列化整份缓存没必要 */
   if (persistNow) persist();
   return next;

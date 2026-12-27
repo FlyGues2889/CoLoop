@@ -1,5 +1,5 @@
 <script setup>
-import { inject } from "vue";
+import { inject, ref, watch, nextTick, onUnmounted } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import { presetHighlighted, presetLabel } from "../../lib/presets.js";
@@ -14,10 +14,14 @@ const {
   filter,
   fullTime,
   goalSummary,
+  hasMoreVisible,
+  loadMoreTasks,
   pickTask,
+  remainingVisible,
   search,
   selectedId,
   showGoalLine,
+  shownTasks,
   statusOf,
   taskAcceptanceDone,
   taskCategory,
@@ -26,17 +30,49 @@ const {
   tasks,
   visible,
 } = ctx;
+
+/* 增量列表：底部哨兵进入可视区自动加载下一批；兜底按钮防止容器不触发交叉观察 */
+const listEl = ref(null);
+const sentinelEl = ref(null);
+let observer = null;
+
+function observeSentinel() {
+  if (observer || !sentinelEl.value) return;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadMoreTasks();
+    },
+    { root: listEl.value, rootMargin: "160px" }
+  );
+  observer.observe(sentinelEl.value);
+}
+
+watch(
+  () => hasMoreVisible.value,
+  (more) => {
+    if (!more) {
+      if (observer) { observer.disconnect(); observer = null; }
+      return;
+    }
+    void nextTick(observeSentinel);
+  },
+  { immediate: true }
+);
+
+onUnmounted(() => {
+  if (observer) { observer.disconnect(); observer = null; }
+});
 </script>
 
 <template>
 <!-- 列表 -->
-<div class="list">
+<div class="list" ref="listEl">
   <EmptyState v-if="!visible.length"
     :icon="search.trim() ? 'search_off' : tasks.length ? 'filter_alt_off' : 'checklist'"
     :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '暂无归档任务' : tasks.length ? '没有该状态的任务' : '暂无任务'" />
   <m3e-selection-list v-else variant="segmented" hide-selection-indicator class="task-list"
     aria-label="任务列表" @change="pickTask($event.target.value)">
-    <m3e-list-option v-for="t in visible" :key="t.id" :value="t.id" :selected="selectedId === t.id"
+    <m3e-list-option v-for="t in shownTasks" :key="t.id" :value="t.id" :selected="selectedId === t.id"
       class="tk-item nav-item">
       <span class="tk-item-top">
         <span class="ttl">
@@ -94,10 +130,27 @@ const {
       </span>
     </m3e-list-option>
   </m3e-selection-list>
+  <div v-if="hasMoreVisible" class="tk-more">
+    <m3e-button variant="outlined" size="small" @click="loadMoreTasks">
+      加载更多（剩余 {{ remainingVisible }} 条）
+    </m3e-button>
+  </div>
+  <div ref="sentinelEl" class="tk-sentinel" aria-hidden="true"></div>
 </div>
 </template>
 
 <style scoped>
+.tk-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.tk-sentinel {
+  height: 1px;
+  width: 100%;
+}
+
 .ttl {
   font-size: 14px;
   line-height: 20px;

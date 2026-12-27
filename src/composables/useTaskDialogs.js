@@ -2,6 +2,7 @@ import { ref, computed, watch, nextTick } from "vue";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
 import { agentSupportsLoadSession } from "./useAgentCapabilities.js";
+import { fetchTaskDetail, mergeDetailIntoTask } from "./useTaskDetailCache.js";
 
 /* 任务页弹窗编排：派发确认、执行中插话、继续会话、带补充说明重新派发 */
 export function useTaskDialogs({
@@ -228,8 +229,27 @@ function redispatchFallbackReason(t) {
   return "";
 }
 const redispatchTarget = computed(() => tasks.value.find((t) => t.id === redispatchFor.value) || null);
+/* 重派发目标不在当前选中项时，详情可能还没拉过：打开弹窗时按需补拉，合并回共享列表 */
+async function ensureRedispatchDetail(id) {
+  if (!id) return;
+  const root = proj.root;
+  try {
+    await fetchTaskDetail(root, id);
+    // 切项目后的过期响应不回写
+    if (proj.root !== root) return;
+    tasks.value = tasks.value.map((x) => mergeDetailIntoTask(root, x));
+  } catch (_) {
+    /* 详情取不到不阻塞弹窗：引用留空，用户仍可填写补充说明 */
+  }
+}
 const redispatchReplyRef = computed(() => {
-  const s = String(redispatchTarget.value?.last_reply || "").trim();
+  const t = redispatchTarget.value;
+  if (!t) return "";
+  let s = String(t.last_reply || "").trim();
+  // 最近回复为空时回退到历史回复的最新一条
+  if (!s && Array.isArray(t.replies) && t.replies.length) {
+    s = String(t.replies[t.replies.length - 1]?.text || "").trim();
+  }
   if (!s) return "";
   const chars = Array.from(s);
   return chars.length > 1200 ? `${chars.slice(0, 1200).join("")}…（引用已截断，完整回复见回复区）` : s;
@@ -249,6 +269,8 @@ function askRedispatch(t) {
   redispatchForm.value = runFormOf(t);
   armRedispatchDd();
   ensureModels(redispatchForm.value.agent);
+  // 详情（最近回复）按需补拉，弹窗先打开，文案等合并回来再展示
+  void ensureRedispatchDetail(t.id);
 }
 function confirmRedispatch() {
   const t = redispatchTarget.value;

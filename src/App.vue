@@ -6,7 +6,6 @@ import {
   computed,
   onMounted,
   onUnmounted,
-  KeepAlive,
 } from "vue";
 import { listen } from "./lib/events.js";
 import { invoke } from "./lib/tauri.js";
@@ -610,13 +609,15 @@ onMounted(async () => {
 
 /* 空闲时预热其它分页的数据缓存：不阻塞首屏，首次切页也能直接出内容 */
 let warmTimer = 0;
+let warmIdle = 0;
 function scheduleWarmCaches() {
   const run = () => {
     warmTimer = 0;
+    warmIdle = 0;
     warmPageCaches(proj.root);
   };
   if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-    window.requestIdleCallback(run, { timeout: 2000 });
+    warmIdle = window.requestIdleCallback(run, { timeout: 2000 });
   } else {
     warmTimer = setTimeout(run, 600);
   }
@@ -625,6 +626,7 @@ function scheduleWarmCaches() {
 onUnmounted(() => {
   document.removeEventListener("pointerdown", onTitlebarPointerDownWhenModal, true);
   if (warmTimer) clearTimeout(warmTimer);
+  if (warmIdle && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(warmIdle);
   window.removeEventListener("coloop:reconnected", onServiceReconnected);
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();
@@ -747,11 +749,10 @@ onUnmounted(() => {
       </aside>
 
       <m3e-content-pane class="stage">
-        <!-- 分页用 KeepAlive 缓存实例：切回已访问过的页面不再重建、重复拉数据；
-             加载中的页面各自展示 m3e-skeleton 骨架屏 -->
-        <KeepAlive v-if="proj.ready">
-          <component :is="VIEWS[tab]" :key="tab" />
-        </KeepAlive>
+        <!-- 分页离开即卸载：释放对应页面的 DOM、定时器与事件订阅；
+           任务 / 契约等共享数据在应用级 useProjectWork 与扫描缓存中，
+           重新挂载时靠缓存快速铺出内容。加载中的页面各自展示骨架屏。 -->
+      <component v-if="proj.ready" :is="VIEWS[tab]" :key="tab" />
       </m3e-content-pane>
     </div>
 

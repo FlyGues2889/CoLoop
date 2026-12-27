@@ -1488,7 +1488,7 @@ pub(crate) async fn task_merge(
     Ok(serde_json::json!({
         "task": taskmeta::enrich_task(&root_out, &res.task),
         "merge": res.merge,
-        "cascaded": taskmeta::enrich_tasks(&root_out, &res.cascaded),
+        "cascaded": taskmeta::enrich_tasks_slim(&root_out, &res.cascaded),
     }))
 }
 

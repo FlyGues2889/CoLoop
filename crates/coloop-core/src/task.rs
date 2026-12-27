@@ -293,6 +293,11 @@ pub fn delete_task(root: &Path, id: &str) -> Result<Vec<Task>, String> {
     Ok(tasks)
 }
 
+fn is_unexecuted_for_contract(t: &Task, contract_id: &str) -> bool {
+    t.contract_id.as_deref().map(str::trim) == Some(contract_id)
+        && matches!(t.status.trim(), "" | "draft" | "awaiting_approval")
+}
+
 /// 删除绑定到某契约且尚未执行的任务（草稿 / 待审批 / 旧数据空状态），返回被删除的任务 id。
 /// 已开始执行或已有结果的任务不在这里处理，删除协作组时仍保留。
 pub fn delete_unexecuted_for_contract(root: &Path, contract_id: &str) -> Result<Vec<String>, String> {
@@ -302,9 +307,31 @@ pub fn delete_unexecuted_for_contract(root: &Path, contract_id: &str) -> Result<
         return Ok(Vec::new());
     }
     let tasks = load_tasks(root);
+    let (removed, kept): (Vec<Task>, Vec<Task>) = tasks
+        .into_iter()
+        .partition(|t| is_unexecuted_for_contract(t, cid));
+    if removed.is_empty() {
+        return Ok(Vec::new());
+    }
+    save_tasks(root, &kept)?;
+    Ok(removed.into_iter().map(|t| t.id).collect())
+}
+
+/// 删除绑定到某契约、尚未执行且仍停留在旧版本的遗留任务（契约升版后无法再派发），
+/// 当前版本与已开始执行的任务保留。
+pub fn delete_stale_unexecuted_for_contract(
+    root: &Path,
+    contract_id: &str,
+    keep_version: u32,
+) -> Result<Vec<String>, String> {
+    let _guard = lock_store();
+    let cid = contract_id.trim();
+    if cid.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tasks = load_tasks(root);
     let (removed, kept): (Vec<Task>, Vec<Task>) = tasks.into_iter().partition(|t| {
-        t.contract_id.as_deref().map(str::trim) == Some(cid)
-            && matches!(t.status.trim(), "" | "draft" | "awaiting_approval")
+        is_unexecuted_for_contract(t, cid) && t.contract_version != keep_version
     });
     if removed.is_empty() {
         return Ok(Vec::new());
@@ -537,6 +564,39 @@ mod tests {
         assert!(left.contains(&other));
         assert!(!left.contains(&draft));
         assert!(!left.contains(&awaiting));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_stale_unexecuted_for_contract_keeps_current_and_started() {
+        let root = std::env::temp_dir().join(format!(
+            "coloop-task-contract-stale-cleanup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mk = |cid: &str, status: &str, version: u32| Task {
+            contract_id: Some(cid.into()),
+            status: status.into(),
+            contract_version: version,
+            ..Default::default()
+        };
+        let old_draft = upsert_task(&root, &mk("c-1", "draft", 1)).unwrap()[0].id.clone();
+        let old_awaiting = upsert_task(&root, &mk("c-1", "awaiting_approval", 1)).unwrap()[0].id.clone();
+        let old_running = upsert_task(&root, &mk("c-1", "running", 1)).unwrap()[0].id.clone();
+        let current_draft = upsert_task(&root, &mk("c-1", "draft", 3)).unwrap()[0].id.clone();
+        let other = upsert_task(&root, &mk("c-2", "draft", 1)).unwrap()[0].id.clone();
+
+        let removed = delete_stale_unexecuted_for_contract(&root, "c-1", 3).unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(removed.contains(&old_draft));
+        assert!(removed.contains(&old_awaiting));
+        let left: Vec<String> = load_tasks(&root).into_iter().map(|t| t.id).collect();
+        assert!(left.contains(&old_running));
+        assert!(left.contains(&current_draft));
+        assert!(left.contains(&other));
+        assert!(!left.contains(&old_draft));
+        assert!(!left.contains(&old_awaiting));
         let _ = std::fs::remove_dir_all(&root);
     }
 

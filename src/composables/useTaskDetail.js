@@ -4,6 +4,12 @@ import { taskRefs } from "../lib/taskRules.js";
 import { presetLabel } from "../lib/presets.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
 import { TASK_PREP_TIMEOUT_MS, invokeSafe } from "./useTaskActions.js";
+import {
+  fetchTaskDetail,
+  seedTaskDetail,
+  getCachedDetail,
+  DETAIL_FIELDS,
+} from "./useTaskDetailCache.js";
 
 /* 任务详情：回复 / 概览 / 工作 / 回合四分区所需的状态、只读信息行、回复历史与知识候选 */
 export function useTaskDetail({
@@ -33,6 +39,69 @@ export function useTaskDetail({
   const detailTab = ref("overview");
   const replyHistoryOpen = ref(false);
   const replyHistoryTab = ref(0);
+  const selDetailLoading = ref(false);
+  /* 详情请求序号：快速切换任务 / 项目时，旧响应不覆盖新选中 */
+  let detailReqSeq = 0;
+
+  function mergeDetailToSelected(id, detail) {
+    if (!detail || !id) return;
+    // 只贴详情专用字段：不用后端返回里的旧 goal / note 等覆盖新列表项
+    const picked = {};
+    for (const f of DETAIL_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(detail, f)) picked[f] = detail[f];
+    }
+    setTasks(tasks.value.map((x) => (x.id === id ? { ...x, ...picked } : x)));
+  }
+
+  async function ensureTaskDetail(id) {
+    if (!id) return;
+    const root = proj.root;
+    const seq = ++detailReqSeq;
+    selDetailLoading.value = true;
+    try {
+      const detail = await fetchTaskDetail(root, id);
+      // 过期响应：序号已变 / 项目已切 / 选中已换，不回写列表
+      if (seq !== detailReqSeq || proj.root !== root || selectedId.value !== id) return;
+      if (detail) mergeDetailToSelected(id, detail);
+    } catch (_) {
+      /* 详情拉取失败不阻断界面：摘要字段照常展示，下次选中再试 */
+    } finally {
+      if (seq === detailReqSeq) selDetailLoading.value = false;
+    }
+  }
+
+  /* 选中任务变化（或切项目）：列表是摘要，按需拉详情；已带详情字段则 seed 缓存不重复请求 */
+  watch(
+    () => [selectedId.value, proj.root],
+    () => {
+      const t = sel.value;
+      if (!t || !t.id) {
+        detailReqSeq += 1;
+        selDetailLoading.value = false;
+        return;
+      }
+      if (t.replies || t.last_reply || t.knowledge_candidate) {
+        seedTaskDetail(proj.root, t);
+        detailReqSeq += 1;
+        selDetailLoading.value = false;
+        return;
+      }
+      void ensureTaskDetail(t.id);
+    },
+    { immediate: true }
+  );
+
+  /* 列表被摘要刷新替换后，选中项可能丢掉详情字段：缓存里有就贴回去，不用重拉 */
+  watch(
+    () => sel.value?.id,
+    (id) => {
+      if (!id) return;
+      const t = sel.value;
+      if (!t || t.replies || t.last_reply || t.knowledge_candidate) return;
+      const cached = getCachedDetail(proj.root, id);
+      if (cached) mergeDetailToSelected(id, cached);
+    }
+  );
 const hasReply = computed(() => selReplyEntries.value.length > 0);
 const detailTabs = computed(() => {
   const tabs = [
@@ -177,6 +246,7 @@ async function confirmCandidate(t, kind) {
   confirmingKb.value = { ...confirmingKb.value, [t.id]: true };
   try {
     const updated = await invokeSafe("task_knowledge_confirm", { root: proj.root, id: t.id, kind }, TASK_PREP_TIMEOUT_MS, "确认知识库改动超时，请重试");
+    seedTaskDetail(proj.root, updated);
     setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
     showSnackbar(`已写入知识库（${kind === "consensus" ? "共识" : "规范"}）`);
   } catch (e) {
@@ -191,6 +261,7 @@ async function dismissCandidate(t) {
   if (!t) return;
   try {
     const updated = await invokeSafe("task_knowledge_dismiss", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "忽略知识库改动超时，请重试");
+    seedTaskDetail(proj.root, updated);
     setTasks(tasks.value.map((x) => (x.id === updated.id ? updated : x)));
   } catch (e) {
     showError(e);
@@ -225,6 +296,7 @@ watch(
     detailTab,
     replyHistoryOpen,
     replyHistoryTab,
+    selDetailLoading,
     hasReply,
     detailTabs,
     selContractClause,

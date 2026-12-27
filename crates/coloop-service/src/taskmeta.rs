@@ -281,19 +281,26 @@ pub fn display_title_with(task: &Task, meta: &TaskMeta) -> String {
     format!("{}#{}", cat, task.id)
 }
 
-/// 给前端的任务 JSON：合并扩展字段并统一展示标题
-pub fn enrich_task_with(
+/// 给前端的任务 JSON：合并扩展字段并统一展示标题。
+///
+/// `slim` 为 true 时是列表专用摘要：剥离详情重型字段
+/// （`last_reply` / `replies` / `knowledge_candidate`），这些字段由前端按需调
+/// `task_detail` 拉取并在本地缓存合并；列表只保留标题 / 摘要 / 状态等渲染字段。
+fn enrich_task_inner(
     task: &Task,
     meta: &TaskMeta,
     mem_default: Option<&str>,
     unattended: bool,
+    slim: bool,
 ) -> Value {
     let category = effective_category(&task.title, &meta.category).unwrap_or_default();
     let title = clean_title(&task.title, &task.goal, &category);
     let display = display_title_with(task, meta);
     let (permission_preset, permission_preset_explicit) =
         resolve_preset(meta.permission_preset.as_deref(), mem_default, unattended);
-    let replies: Vec<ReplyEntry> = if !meta.replies.is_empty() {
+    let replies: Vec<ReplyEntry> = if slim {
+        Vec::new()
+    } else if !meta.replies.is_empty() {
         meta.replies
             .iter()
             .filter(|r| !r.text.trim().is_empty())
@@ -315,6 +322,11 @@ pub fn enrich_task_with(
     };
     let mut v = serde_json::to_value(task).unwrap_or(Value::Null);
     if let Some(o) = v.as_object_mut() {
+        // 列表摘要不带详情重型字段（任务结构里自带的也要剔除）
+        if slim {
+            o.remove("last_reply");
+            o.remove("knowledge_candidate");
+        }
         o.insert("title".into(), json!(title));
         o.insert("display_title".into(), json!(display));
         o.insert("category".into(), json!(category));
@@ -324,7 +336,9 @@ pub fn enrich_task_with(
         o.insert("ended_at".into(), json!(meta.ended_at));
         o.insert("gate_result".into(), json!(meta.gate_result));
         o.insert("merge_state".into(), json!(meta.merge_state));
-        o.insert("replies".into(), json!(replies));
+        if !slim {
+            o.insert("replies".into(), json!(replies));
+        }
         o.insert("session_desynced".into(), json!(meta.session_desynced));
         o.insert("reverted_turn".into(), json!(meta.reverted_turn));
 o.insert("permission_preset".into(), json!(permission_preset));
@@ -337,6 +351,26 @@ o.insert("permission_preset".into(), json!(permission_preset));
         o.insert("delegated".into(), json!(meta.parent_id.is_some()));
     }
     v
+}
+
+/// 完整任务 JSON（单任务返回）：含 `last_reply` / `replies` / `knowledge_candidate` 等详情字段。
+pub fn enrich_task_with(
+    task: &Task,
+    meta: &TaskMeta,
+    mem_default: Option<&str>,
+    unattended: bool,
+) -> Value {
+    enrich_task_inner(task, meta, mem_default, unattended, false)
+}
+
+/// 列表专用摘要 JSON：不含 `last_reply` / `replies` / `knowledge_candidate`，其余字段与完整 enrich 一致。
+pub fn enrich_task_slim_with(
+    task: &Task,
+    meta: &TaskMeta,
+    mem_default: Option<&str>,
+    unattended: bool,
+) -> Value {
+    enrich_task_inner(task, meta, mem_default, unattended, true)
 }
 
 pub fn enrich_task(root: &Path, task: &Task) -> Value {
@@ -357,7 +391,8 @@ let mem_default = coloop_core::memory::load_memory(root).default_permission_pres
     v
 }
 
-pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
+/// 列表批量 enrich：`slim` 为 true 时剥离详情重型字段（见 [`enrich_task_inner`]）。
+fn enrich_tasks_inner(root: &Path, tasks: &[Task], slim: bool) -> Vec<Value> {
     let all = load_all(root);
     let counts = coloop_core::checkpoint::turn_counts(root);
 let mem_default = coloop_core::memory::load_memory(root).default_permission_preset;
@@ -368,7 +403,11 @@ let mem_default = coloop_core::memory::load_memory(root).default_permission_pres
         .map(|t| {
             let meta = all.get(&t.id).cloned().unwrap_or_default();
             let unattended = unattended_ids.contains(&t.id);
-            let mut v = enrich_task_with(t, &meta, mem_default.as_deref(), unattended);
+            let mut v = if slim {
+                enrich_task_slim_with(t, &meta, mem_default.as_deref(), unattended)
+            } else {
+                enrich_task_with(t, &meta, mem_default.as_deref(), unattended)
+            };
             if let Some(o) = v.as_object_mut() {
                 let turns = counts.get(&t.id).copied().unwrap_or(0);
                 o.insert("checkpoint_turns".into(), json!(turns));
@@ -382,6 +421,16 @@ let mem_default = coloop_core::memory::load_memory(root).default_permission_pres
             v
         })
         .collect()
+}
+
+/// 完整列表 enrich：每条都带详情字段（单任务 / 局部返回场景使用）。
+pub fn enrich_tasks(root: &Path, tasks: &[Task]) -> Vec<Value> {
+    enrich_tasks_inner(root, tasks, false)
+}
+
+/// 列表专用摘要 enrich：不含 `last_reply` / `replies` / `knowledge_candidate`。
+pub fn enrich_tasks_slim(root: &Path, tasks: &[Task]) -> Vec<Value> {
+    enrich_tasks_inner(root, tasks, true)
 }
 
 /// 合并前的测试门禁检查：
@@ -453,6 +502,7 @@ pub fn refs_block_reason(tasks: &[Task], task: &Task) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use coloop_core::task::AcceptanceItem;
 
     #[test]
     fn resolve_preset_maps_legacy_defaults_and_explicit() {
@@ -495,6 +545,95 @@ mod tests {
         let v = enrich_task_with(&t, &meta, Some("auto"), true);
         assert_eq!(v["permission_preset"], "full");
         assert_eq!(v["permission_preset_explicit"], false);
+    }
+
+    #[test]
+    fn slim_enrich_strips_detail_fields_keeps_summary() {
+        let t = Task {
+            id: "t-slim".into(),
+            title: "修复".into(),
+            goal: "把按钮改短".into(),
+            acceptance: vec![AcceptanceItem {
+                text: "验收一条".into(),
+                done: false,
+                note: None,
+            }],
+            changed_files: vec!["src/a.js".into()],
+            last_reply: Some("最近一次长回复".into()),
+            knowledge_candidate: Some(coloop_core::task::KnowledgeCandidate {
+                text: "候选知识".into(),
+                kind: "norm".into(),
+                at: 1,
+            }),
+            ..Default::default()
+        };
+        let mut meta = TaskMeta::default();
+        meta.replies = vec![ReplyEntry {
+            text: "历史回复".into(),
+            ts: 2,
+            status: "review".into(),
+        }];
+        let v = enrich_task_slim_with(&t, &meta, None, false);
+        // 详情重型字段一律不进列表响应
+        assert!(v.get("last_reply").is_none());
+        assert!(v.get("replies").is_none());
+        assert!(v.get("knowledge_candidate").is_none());
+        // 列表渲染 / 搜索 / 摘要要用的字段保留
+        assert_eq!(v["id"], "t-slim");
+        assert_eq!(v["goal"], "把按钮改短");
+        assert_eq!(v["acceptance"][0]["text"], "验收一条");
+        assert_eq!(v["changed_files"][0], "src/a.js");
+        assert_eq!(v["category"], "修复");
+    }
+
+    #[test]
+    fn full_enrich_replies_priority_and_last_reply_fallback() {
+        let t = Task {
+            id: "t-replies".into(),
+            title: "x".into(),
+            status: "review".into(),
+            updated_at: 5,
+            last_reply: Some("兜底回复".into()),
+            ..Default::default()
+        };
+        // meta.replies 优先，last_reply 仍作为任务字段原样保留
+        let mut meta = TaskMeta::default();
+        meta.replies = vec![ReplyEntry {
+            text: "历史回复".into(),
+            ts: 2,
+            status: "review".into(),
+        }];
+        let v = enrich_task_with(&t, &meta, None, false);
+        let replies = v["replies"].as_array().expect("完整 enrich 应带 replies");
+        assert_eq!(replies[0]["text"], "历史回复");
+        assert_eq!(v["last_reply"], "兜底回复");
+
+        // meta.replies 为空时回退：last_reply 包成一条历史回复
+        let meta2 = TaskMeta::default();
+        let v2 = enrich_task_with(&t, &meta2, None, false);
+        let replies2 = v2["replies"].as_array().expect("回退也应生成一条 replies");
+        assert_eq!(replies2[0]["text"], "兜底回复");
+    }
+
+    #[test]
+    fn slim_tasks_list_strips_detail_fields() {
+        let root = std::env::temp_dir().join(format!("coloop-slim-list-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let tasks = vec![Task {
+            id: "t-list".into(),
+            title: "y".into(),
+            goal: "目标说明".into(),
+            last_reply: Some("回复".into()),
+            ..Default::default()
+        }];
+        let list = enrich_tasks_slim(&root, &tasks);
+        assert_eq!(list.len(), 1);
+        assert!(list[0].get("last_reply").is_none());
+        assert!(list[0].get("replies").is_none());
+        assert!(list[0].get("knowledge_candidate").is_none());
+        assert_eq!(list[0]["goal"], "目标说明");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

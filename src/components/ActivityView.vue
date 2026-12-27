@@ -37,6 +37,22 @@ const autoFollow = ref(true);
 const detailTab = ref("events");
 let unlisten = null;
 
+/* 事件列表上限：超出从最旧丢弃；实时事件先入缓冲，定时批量 flush 一次写回，避免每条事件整页重算重渲染 */
+const EVENTS_MAX = 1200;
+/* 缓冲 flush 间隔（毫秒） */
+const FLUSH_MS = 100;
+/* 分批渲染：首屏 / 每批条数，滚动到底自动续载 */
+const BATCH_SIZE = 80;
+
+/* 待 flush 的实时事件（仅当前选中会话）；切会话 / 清空 / 卸载时整体丢弃，避免串会话 */
+let buffered = [];
+let flushTimer = null;
+let observer = null;
+let stopped = false;
+/* 已渲染条数（分批渲染） */
+const shownCount = ref(BATCH_SIZE);
+const sentinelRef = ref(null);
+
 const DETAIL_TABS = [
   { value: "events", label: "事件" },
   { value: "verdicts", label: "裁决" },
@@ -47,6 +63,10 @@ const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", d
 const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
 watch(selectedId, () => {
   detailTab.value = "events";
+  resetBatch();
+});
+watch(kindFilter, () => {
+  resetBatch();
 });
 
 /* 按板块过滤：会话 → 任务 → 显式板块 / 改动文件 / 任务分支命中的板块 */
@@ -75,6 +95,7 @@ const filteredSessions = computed(() => {
 watch(filteredSessions, (list) => {
   if (!props.sectorId) return;
   if (!list.length) {
+    discardBuffer();
     selectedId.value = "";
     events.value = [];
     return;
@@ -90,16 +111,55 @@ const visibleEvents = computed(() => {
   return [...list].reverse();
 });
 
+/* 分批渲染：先展示前 BATCH_SIZE 条，滚动到底 / 点按钮续载 */
+const batchEvents = computed(() => visibleEvents.value.slice(0, shownCount.value));
+const hasMore = computed(() => visibleEvents.value.length > shownCount.value);
+
+function loadMore() {
+  shownCount.value = Math.min(visibleEvents.value.length, shownCount.value + BATCH_SIZE);
+}
+
+function resetBatch() {
+  shownCount.value = BATCH_SIZE;
+}
+
 const kindCounts = computed(() => {
   const m = {};
   for (const e of events.value) m[e.kind] = (m[e.kind] || 0) + 1;
   return m;
 });
 
+/* 丢弃待 flush 的实时事件与定时器；切会话 / 清空 / 卸载时调用，避免旧会话事件串进新会话 */
+function discardBuffer() {
+  buffered = [];
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+}
+
+function flushEvents() {
+  flushTimer = null;
+  if (stopped || !buffered.length) return;
+  const add = buffered.splice(0, buffered.length);
+  const next = [...events.value, ...add];
+  if (next.length > EVENTS_MAX) next.splice(0, next.length - EVENTS_MAX);
+  events.value = next;
+  writeCached(cacheKey.auditEvents(selectedId.value, 600), next);
+}
+
+function scheduleFlush() {
+  if (stopped) return;
+  if (flushTimer) return;
+  flushTimer = setTimeout(flushEvents, FLUSH_MS);
+}
+
 async function pick(id, manual = true, { force = false } = {}) {
   if (manual) autoFollow.value = false;
+  discardBuffer();
   selectedId.value = id;
   kindFilter.value = "all";
+  resetBatch();
   if (!id) {
     events.value = [];
     eventsLoading.value = false;
@@ -138,6 +198,7 @@ async function load({ force = false } = {}) {
         await pick(keep, false, { force: forced });
       }
     } else {
+      discardBuffer();
       selectedId.value = null;
       events.value = [];
     }
@@ -148,7 +209,7 @@ async function load({ force = false } = {}) {
   }
 }
 
-/* 派发过程中事件实时到达：自动跟随新会话并增量追加 */
+/* 派发过程中事件实时到达：自动跟随新会话并增量追加（先入缓冲，批量 flush 写回） */
 function onLive(ev) {
   if (!ev || !ev.sessionId) return;
   if (!sessions.value.some((s) => s.session_id === ev.sessionId)) {
@@ -159,9 +220,8 @@ function onLive(ev) {
     if (!autoFollow.value) return;
     pick(ev.sessionId, false);
   }
-  const next = [...events.value, { ts: ev.ts, kind: ev.kind, payload: ev.payload }];
-  events.value = next;
-  writeCached(cacheKey.auditEvents(ev.sessionId, 600), next);
+  buffered.push({ ts: ev.ts, kind: ev.kind, payload: ev.payload });
+  scheduleFlush();
   sessions.value = sessions.value.map((s) =>
     s.session_id === ev.sessionId
       ? { ...s, event_count: (s.event_count || 0) + 1, last_at: ev.ts }
@@ -171,12 +231,39 @@ function onLive(ev) {
 }
 
 onMounted(async () => {
+  stopped = false;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((x) => x.isIntersecting)) loadMore();
+    },
+    { rootMargin: "240px 0px" }
+  );
+  watch(sentinelRef, (el) => {
+    if (el) observer?.observe(el);
+    else observer?.disconnect();
+  });
   await load();
-  unlisten = await listen("task-event", (e) => onLive(e.payload));
+  if (stopped) return;
+  try {
+    unlisten = await listen("task-event", (e) => onLive(e.payload));
+    if (stopped) {
+      try { unlisten(); } catch (_) {}
+      unlisten = null;
+    }
+  } catch (_) {}
 });
 
 onUnmounted(() => {
-  if (unlisten) unlisten();
+  stopped = true;
+  discardBuffer();
+  if (unlisten) {
+    try { unlisten(); } catch (_) {}
+    unlisten = null;
+  }
+  if (observer) {
+    observer.disconnect();
+    observer = null;
+  }
 });
 </script>
 
@@ -296,12 +383,18 @@ onUnmounted(() => {
               </m3e-skeleton>
               <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
               <TransitionGroup v-else name="list" tag="div" class="timeline">
-                <div v-for="(e, i) in visibleEvents" :key="`${e.ts}-${i}`" class="ev">
+                <div v-for="(e, i) in batchEvents" :key="`${e.ts}-${i}`" class="ev">
                   <span class="etime">{{ fmtTime(e.ts) }}</span>
                   <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
                   <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
                 </div>
               </TransitionGroup>
+              <div v-if="hasMore" class="ev-more">
+                <m3e-button variant="outlined" size="small" @click="loadMore">
+                  加载更多（剩余 {{ visibleEvents.length - shownCount }} 条）
+                </m3e-button>
+              </div>
+              <div ref="sentinelRef" class="ev-sentinel" aria-hidden="true"></div>
             </m3e-tab-panel>
 
             <m3e-tab-panel id="act-tab-verdicts" class="act-panel detail-panel scroll-y">
@@ -597,6 +690,17 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 2px;
   padding-right: 4px;
+}
+
+.ev-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.ev-sentinel {
+  height: 1px;
+  width: 100%;
 }
 
 .ev-skeleton {

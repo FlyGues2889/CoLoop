@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from "vue";
+import { ref, computed, watch, nextTick, onUnmounted } from "vue";
 import DiffViewer from "./DiffViewer.vue";
 import { buildGraph, shortHash, laneClass, GRAPH_ROW_H } from "../gitGraph.js";
 import { useNow, ago, fullTime } from "../composables/useClock.js";
@@ -22,8 +22,60 @@ const props = defineProps({
 
 const emit = defineEmits(["select", "pick-file", "scope-change", "refresh", "copy", "action"]);
 
-const graph = computed(() => buildGraph(props.commits));
+/* 提交图分批渲染：首屏只画前一批；buildGraph 对缺失父节点安全（未列出的父提交直接忽略），
+   选中提交始终保留在窗口内；commits 集合切换（切分支 / 切范围 / 刷新）后重置窗口 */
+const COMMIT_BATCH = 30;
+const limit = ref(COMMIT_BATCH);
+
+const shownCommits = computed(() => {
+  const list = props.commits;
+  let cap = limit.value;
+  if (props.selectedHash) {
+    const idx = list.findIndex((c) => c.hash === props.selectedHash);
+    if (idx >= cap) cap = Math.min(list.length, idx + COMMIT_BATCH);
+  }
+  return list.slice(0, cap);
+});
+const remainingCommits = computed(() => Math.max(0, props.commits.length - limit.value));
+const hasMoreCommits = computed(() => remainingCommits.value > 0);
+
+function loadMoreCommits() {
+  limit.value = Math.min(props.commits.length, limit.value + COMMIT_BATCH);
+}
+
+watch(
+  () => props.commits,
+  () => { limit.value = COMMIT_BATCH; }
+);
+
+const graph = computed(() => buildGraph(shownCommits.value));
 const knownHashes = computed(() => new Set(props.commits.map((c) => c.hash)));
+
+/* 底部哨兵进入可视区自动加载下一批，兜底按钮防止容器不触发交叉观察 */
+const paneEl = ref(null);
+const sentinelEl = ref(null);
+let observer = null;
+
+function disconnectObserver() {
+  if (observer) { observer.disconnect(); observer = null; }
+}
+function observeSentinel() {
+  if (observer || !sentinelEl.value) return;
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadMoreCommits();
+    },
+    { root: paneEl.value, rootMargin: "160px" }
+  );
+  observer.observe(sentinelEl.value);
+}
+
+watch(hasMoreCommits, (more) => {
+  if (!more) { disconnectObserver(); return; }
+  void nextTick(observeSentinel);
+}, { immediate: true });
+
+onUnmounted(disconnectObserver);
 
 const detail = computed(() => props.detail || null);
 const detailLoading = computed(() => !!detail.value?.loading);
@@ -116,7 +168,7 @@ function emptyDiffText() {
     </div>
 
     <div class="cg-body">
-      <div class="cg-list-pane">
+      <div class="cg-list-pane" ref="paneEl">
         <div v-if="loading && !commits.length" class="cg-center">
           <span class="material-symbols-rounded spin cg-big-spin" aria-hidden="true">progress_activity</span>
           <span class="tiny">读取提交图…</span>
@@ -151,7 +203,7 @@ function emptyDiffText() {
             />
           </svg>
           <div
-            v-for="c in commits"
+            v-for="c in shownCommits"
             :key="c.hash"
             class="cg-row nav-item"
             :class="{ selected: c.hash === selectedHash }"
@@ -187,6 +239,12 @@ function emptyDiffText() {
               </span>
             </div>
           </div>
+          <div v-if="hasMoreCommits" class="cg-more">
+            <m3e-button variant="outlined" size="small" @click="loadMoreCommits">
+              加载更多提交（剩余 {{ remainingCommits }} 条）
+            </m3e-button>
+          </div>
+          <div ref="sentinelEl" class="cg-sentinel" aria-hidden="true"></div>
         </div>
       </div>
 
@@ -438,6 +496,17 @@ function emptyDiffText() {
 .cg-list {
   position: relative;
   min-width: 0;
+}
+
+.cg-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.cg-sentinel {
+  height: 1px;
+  width: 100%;
 }
 
 .cg-svg {

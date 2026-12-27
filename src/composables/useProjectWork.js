@@ -2,7 +2,7 @@ import { computed, inject, ref, watch } from "vue";
 import { invoke } from "../lib/tauri.js";
 import { showError } from "./useSnackbar.js";
 import { contractOf as findContract, isContractStale } from "../lib/taskRules.js";
-import { scanProject, syncTasks, writeTasks } from "./useProjectScan.js";
+import { scanProject, syncTasks, writeTasks, entryOf } from "./useProjectScan.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -12,6 +12,14 @@ import {
   fetchTaskUnattended,
 } from "./useInvokeCache.js";
 import { TASK_SYNC_TIMEOUT_MS, withTimeout, invokeSafe } from "./useTaskActions.js";
+import {
+  mergeDetailIntoList,
+  mergeDetailIntoTask,
+  seedTaskDetail,
+  clearRootDetails,
+  fetchTaskDetail,
+  detailOf as cachedDetailOf,
+} from "./useTaskDetailCache.js";
 
 /* 项目工作数据的唯一来源：任务、项目信息、契约、联合验收结果、Agent 列表与无人值守任务。
    由 App 创建并持有，任务页与协作组通过 provide/inject 消费同一份 ref，不再各自 invoke / 维护副本。
@@ -49,18 +57,37 @@ export function useProjectWork(options = {}) {
      切换项目时只接受最新一次请求的结果 */
   let contractsSeq = 0;
   let contractsInflight = null;
+  let verifySeq = 0;
+  /* 已成功加载契约列表的项目根：协作组页重新挂载时可据此立即渲染，不再重复显示骨架屏 */
+  const contractsLoadedRoot = ref("");
 
   /* 切换项目：上一个项目的任务、项目信息、契约与联合验收结果先清空，等页面刷新回来再铺 */
   watch(root, () => {
     contractsSeq += 1;
     contractsInflight = null;
+    verifySeq += 1;
+    contractsLoadedRoot.value = "";
     tasks.value = [];
     info.value = null;
     contracts.value = [];
     verifyMap.value = {};
     unattendedIds.value = [];
     selectedContractId.value = null;
+    // 切换项目：清掉上一个项目的详情缓存（缓存本身也按 root 隔离）
+    clearRootDetails(root.value);
   });
+
+  /* 用扫描缓存里的项目信息与任务先铺一层（同步、不等待后端），协作组重进时不必空屏等扫描 */
+  function applyCached(r = rootOf()) {
+    if (!r || rootOf() !== r) return false;
+    const cached = entryOf(r);
+    if (!cached) return false;
+    if (!info.value && cached.info) info.value = cached.info;
+    if (!tasks.value.length && Array.isArray(cached.tasks) && cached.tasks.length) {
+      tasks.value = mergeDetailIntoList(r, cached.tasks);
+    }
+    return true;
+  }
   /* 契约列表变化后保证选中项仍然有效：当前选中被删 / 不存在时回退到第一个 */
   watch(contracts, (list) => {
     const want = selectedContractId.value;
@@ -109,7 +136,7 @@ export function useProjectWork(options = {}) {
       return;
     }
     if (snap.info) info.value = snap.info;
-    if (Array.isArray(snap.tasks)) tasks.value = snap.tasks;
+    if (Array.isArray(snap.tasks)) tasks.value = mergeDetailIntoList(root.value, snap.tasks);
   }
 
   /* ---- 任务 / 项目信息：整仓扫描与轻量同步 ---- */
@@ -145,8 +172,9 @@ export function useProjectWork(options = {}) {
       "同步任务状态超时，请稍后刷新"
     );
     if (rootOf() === r) {
-      tasks.value = Array.isArray(list) ? list : [];
-      writeTasks(r, tasks.value);
+      const merged = mergeDetailIntoList(r, Array.isArray(list) ? list : []);
+      tasks.value = merged;
+      writeTasks(r, merged);
       return tasks.value;
     }
     return list;
@@ -156,8 +184,9 @@ export function useProjectWork(options = {}) {
   function applyTaskList(list, r = rootOf()) {
     const arr = Array.isArray(list) ? list : [];
     if (r && rootOf() === r) {
-      tasks.value = arr;
-      writeTasks(r, arr);
+      const merged = mergeDetailIntoList(r, arr);
+      tasks.value = merged;
+      writeTasks(r, merged);
     }
     return arr;
   }
@@ -179,6 +208,7 @@ export function useProjectWork(options = {}) {
 
   /* 重新拉取全部契约的联合验收结果（单个契约没有记录时跳过，不算失败） */
   async function refreshVerify(r = rootOf()) {
+    const seq = ++verifySeq;
     if (!r) {
       verifyMap.value = {};
       return verifyMap.value;
@@ -194,18 +224,21 @@ export function useProjectWork(options = {}) {
         }
       })
     );
-    if (rootOf() !== r) return verifyMap.value;
+    if (seq !== verifySeq || rootOf() !== r) return verifyMap.value;
     verifyMap.value = Object.fromEntries(pairs.filter(([, v]) => !!v));
     return verifyMap.value;
   }
 
   /* 契约列表 + 联合验收结果一起刷新：任务页与协作组共用这一条加载路径。
+     契约列表返回后先落共享状态立即渲染，联合验收结果在后台补齐，不阻塞首屏与骨架屏；
      失败时保留已有列表，返回 null 供调用方区分「加载失败」与「确实没有契约」；
      并发请求只让最后一次生效，避免较慢的旧请求覆盖新结果。 */
   async function refreshContracts(r = rootOf()) {
     if (!r) {
       contractsSeq += 1;
+      verifySeq += 1;
       contractsInflight = null;
+      contractsLoadedRoot.value = "";
       contracts.value = [];
       verifyMap.value = {};
       return [];
@@ -218,7 +251,8 @@ export function useProjectWork(options = {}) {
         const list = await invoke("contract_list", { root: r });
         if (seq !== contractsSeq || rootOf() !== r) return null;
         setContracts(list);
-        await refreshVerify(r);
+        contractsLoadedRoot.value = r;
+        void refreshVerify(r).catch(() => {});
         return contracts.value;
       } catch (e) {
         if (seq === contractsSeq && rootOf() === r) onError(e);
@@ -296,8 +330,10 @@ export function useProjectWork(options = {}) {
         "保存权限预设超时"
       );
       if (rootOf() === r && updated) {
+        // 后端返回完整任务：顺手写入详情缓存，避免下次切走再切回时重复拉取
+        seedTaskDetail(r, updated);
         const idx = tasks.value.findIndex((t) => t.id === id);
-        if (idx >= 0) tasks.value[idx] = { ...tasks.value[idx], ...updated };
+        if (idx >= 0) tasks.value[idx] = mergeDetailIntoTask(r, { ...tasks.value[idx], ...updated });
       }
       return updated;
     } catch (e) {
@@ -319,6 +355,7 @@ export function useProjectWork(options = {}) {
     verifyMap.value = {};
     unattendedIds.value = [];
     selectedContractId.value = null;
+    clearRootDetails(root.value);
   }
 
   /* 全量刷新当前项目：任务与项目信息、契约与联合验收结果、Agent 列表、无人值守任务 */
@@ -347,6 +384,8 @@ export function useProjectWork(options = {}) {
     agents,
     unattendedIds,
     selectedContractId,
+    contractsLoadedRoot,
+    applyCached,
     taskById,
     contractOf,
     contractStale,
@@ -367,6 +406,8 @@ export function useProjectWork(options = {}) {
     syncUnattended,
     clearTaskUnattended,
     setTaskPermissionPreset,
+    loadTaskDetail: (id, opts) => fetchTaskDetail(rootOf(), id, opts),
+    detailOf: (id) => cachedDetailOf(rootOf(), id),
     reset,
     refresh,
   };

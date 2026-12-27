@@ -1,12 +1,12 @@
 <script setup>
-import { inject } from "vue";
+import { inject, computed } from "vue";
 import StatusChip from "../StatusChip.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
 const props = defineProps({
   task: { type: Object, required: true },
 });
-const task = props.task;
+const task = computed(() => props.task);
 const ctx = inject(CONTRACT_CTX);
 const {
   agentName,

@@ -7,9 +7,26 @@ use crate::commands::audit::check_running_connections;
 
 pub(crate) async fn tasks_list(root: String) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    tokio::task::spawn_blocking(move || taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+    tokio::task::spawn_blocking(move || taskmeta::enrich_tasks_slim(&root_p, &task::load_tasks(&root_p)))
         .await
         .map_err(|e| format!("读取任务失败：{e}"))
+}
+
+/// 按需拉取单个任务的完整详情：列表接口已剥离回复历史 / 最近回复 / 知识候选，
+/// 详情页与弹窗需要时再调本命令；返回含 `last_reply` / `replies` / `knowledge_candidate`
+/// 的完整 enrich 结果（含 checkpoint_turns / parent_title）。
+pub(crate) async fn task_detail(
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let detail = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let task = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+        Ok(taskmeta::enrich_task(&root_p, &task))
+    })
+    .await
+    .map_err(|e| format!("读取任务详情失败：{e}"))??;
+    Ok(detail)
 }
 
 pub(crate) async fn task_upsert(
@@ -64,7 +81,7 @@ pub(crate) async fn task_upsert(
         if let Some(sid) = &saved_id {
             taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
         }
-        Ok((taskmeta::enrich_tasks(&root_p, &list), saved_id))
+        Ok((taskmeta::enrich_tasks_slim(&root_p, &list), saved_id))
     })
     .await
     .map_err(|e| format!("保存任务失败：{e}"))??;
@@ -100,7 +117,7 @@ pub(crate) async fn task_delete(
         let _ = taskmeta::remove(&root_p, &id);
         // 任务删除：结束其关联的内嵌终端
         commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
-        Ok(taskmeta::enrich_tasks(&root_p, &list))
+        Ok(taskmeta::enrich_tasks_slim(&root_p, &list))
     })
     .await
     .map_err(|e| format!("删除任务失败：{e}"))??;
@@ -123,7 +140,7 @@ pub(crate) async fn task_archive(
             m.archived = archived;
             m.archived_at = if archived { now } else { 0 };
         })?;
-        Ok(taskmeta::enrich_tasks(&root_p, &task::load_tasks(&root_p)))
+        Ok(taskmeta::enrich_tasks_slim(&root_p, &task::load_tasks(&root_p)))
     })
     .await
     .map_err(|e| format!("归档任务失败：{e}"))??;
@@ -161,7 +178,7 @@ pub(crate) async fn task_archive_finished(
                     }
                 })?;
             }
-            Ok((taskmeta::enrich_tasks(&root_p, &tasks), changed))
+            Ok((taskmeta::enrich_tasks_slim(&root_p, &tasks), changed))
         })
         .await
         .map_err(|e| format!("归档任务失败：{e}"))??;
@@ -206,7 +223,7 @@ pub(crate) async fn task_delete_many(
             if removed == 0 {
                 return Err("没有可清理的任务：只能删除已归档且不在执行中的任务".to_string());
             }
-            Ok((taskmeta::enrich_tasks(&root_p, &list), removed_ids))
+            Ok((taskmeta::enrich_tasks_slim(&root_p, &list), removed_ids))
         })
         .await
         .map_err(|e| format!("清理任务失败：{e}"))??;
@@ -310,7 +327,7 @@ pub(crate) fn recover_orphans(
             }),
         );
     }
-    taskmeta::enrich_tasks(root_p, &task::load_tasks(root_p))
+    taskmeta::enrich_tasks_slim(root_p, &task::load_tasks(root_p))
 }
 
 /// 启动 / 打开项目时回收孤立任务：上次进程退出后仍停在 running 的任务标为失败；
@@ -389,4 +406,19 @@ pub(crate) fn task_interject(
     };
     tok.interject(text);
     Ok("已发送插话".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    async fn task_detail_missing_id_returns_error() {
+        let dir = std::env::temp_dir().join(format!("coloop-detail-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = super::task_detail(dir.to_string_lossy().into(), "t-none".into())
+            .await
+            .unwrap_err();
+        assert!(err.contains("任务不存在：t-none"), "错误信息不符：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

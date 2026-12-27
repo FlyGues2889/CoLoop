@@ -1153,7 +1153,7 @@
           "ts": "string"
         },
         {
-          "name": "r#ref",
+          "name": "ref",
           "ts": "string | null"
         }
       ],
@@ -1182,7 +1182,7 @@
           "ts": "string"
         },
         {
-          "name": "r#ref",
+          "name": "ref",
           "ts": "string | null"
         }
       ],
@@ -1889,8 +1889,8 @@
     {
       "name": "contract_save",
       "module": "gates",
-      "is_async": false,
-      "takes_host": false,
+      "is_async": true,
+      "takes_host": true,
       "ret": "Result<Vec<Contract>, String>",
       "params": [
         {
@@ -1980,6 +1980,35 @@
       ],
       "returns": "unknown",
       "doc": ""
+    },
+    {
+      "name": "contract_prune_stale_tasks",
+      "module": "gates",
+      "is_async": true,
+      "takes_host": true,
+      "ret": "Result<Vec<serde_json::Value>, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown[]",
+      "doc": "按契约当前版本清理旧版本遗留的未执行任务（草稿 / 待审批），返回最新任务列表"
     },
     {
       "name": "contract_verify_get",
@@ -3242,6 +3271,35 @@
       ],
       "returns": "unknown",
       "doc": ""
+    },
+    {
+      "name": "task_detail",
+      "module": "tasks",
+      "is_async": true,
+      "takes_host": false,
+      "ret": "Result<serde_json::Value, String>",
+      "params": [
+        {
+          "name": "root",
+          "ty": "String"
+        },
+        {
+          "name": "id",
+          "ty": "String"
+        }
+      ],
+      "spec_params": [
+        {
+          "name": "root",
+          "ts": "string"
+        },
+        {
+          "name": "id",
+          "ts": "string"
+        }
+      ],
+      "returns": "unknown",
+      "doc": "按需拉取单个任务完整详情（含回复历史 / 最近回复 / 知识候选）；列表接口不再返回这些重型字段，详情页与弹窗需要时调用本命令"
     },
     {
       "name": "task_upsert",

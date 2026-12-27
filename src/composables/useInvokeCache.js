@@ -1,9 +1,15 @@
 import { invoke } from "../lib/tauri.js";
 
 /* 页面数据缓存：TTL + 并发合并（同一 key 同一时刻只发一次请求）。
-   分页首屏和切页都先读缓存直接渲染，避免每次挂载重复 invoke；手动刷新用 force 绕过缓存。 */
+   分页首屏和切页都先读缓存直接渲染，避免每次挂载重复 invoke；手动刷新用 force 绕过缓存。
+   缓存条目有硬容量上限（LRU）与硬年龄上限：即使调用方不传 TTL（ttl=0 不做 TTL 校验），
+   陈旧条目也不会无限驻留内存。 */
 
-const store = new Map(); // key -> { value, at }
+/* 缓存条目硬容量上限；硬年龄上限（毫秒），超出后一律视为过期 */
+const STORE_MAX = 64;
+const MAX_AGE = 10 * 60 * 1000;
+
+const store = new Map(); // key -> { value, at }（Map 顺序即访问顺序，队首最旧）
 const inflight = new Map(); // key -> Promise
 
 export function rootKey(root) {
@@ -42,15 +48,35 @@ export const CACHE_TTL = {
   tasks: 8000,
 };
 
+/* LRU 命中后把条目移到队尾（最新）；先清过期条目，再按容量淘汰队首最旧条目 */
+function evict() {
+  const now = Date.now();
+  for (const [k, v] of store) {
+    if (now - v.at > MAX_AGE) store.delete(k);
+  }
+  while (store.size > STORE_MAX) {
+    const oldest = store.keys().next().value;
+    store.delete(oldest);
+  }
+}
+
 export function peekCached(key, ttl = 0) {
   const hit = store.get(key);
   if (!hit) return undefined;
+  if (Date.now() - hit.at > MAX_AGE) {
+    store.delete(key);
+    return undefined;
+  }
   if (ttl > 0 && Date.now() - hit.at > ttl) return undefined;
+  /* 命中即更新 LRU 位置：删除后重新写入，落到队尾 */
+  store.delete(key);
+  store.set(key, hit);
   return hit.value;
 }
 
 export function writeCached(key, value) {
   store.set(key, { value, at: Date.now() });
+  evict();
   return value;
 }
 

@@ -371,21 +371,93 @@ pub(crate) async fn contract_generate(
     Ok(out)
 }
 
-/// 保存契约草稿，或对已锁定契约修改后升版保存
-pub(crate) fn contract_save(root: String, item: Contract) -> Result<Vec<Contract>, String> {
+fn cleanup_removed_task_artifacts(root_p: &Path, removed_ids: &[String]) {
+    let root_s = root_p.to_string_lossy().to_string();
+    for tid in removed_ids {
+        clear_unattended(root_p, tid);
+        let _ = taskmeta::remove(root_p, tid);
+        commands::review::kill_task(&root_s, tid);
+    }
+}
+
+/// 保存契约草稿，或对已锁定契约修改后升版保存；升版后顺带清理旧版本遗留的未执行任务
+pub(crate) async fn contract_save(
+    host: &Host,
+    root: String,
+    item: Contract,
+) -> Result<Vec<Contract>, String> {
     let root_p = clean_dir(&root);
-    let old_version = if item.id.trim().is_empty() {
-        None
-    } else {
-        contract::get(&root_p, item.id.trim()).map(|c| c.version)
-    };
-    let list = contract::upsert(&root_p, &item)?;
-    if let Some(old) = old_version {
-        if let Some(saved) = list.iter().find(|c| c.id == item.id.trim()) {
-            if saved.version != old {
-                contract_verify::remove_result(&root_p, &saved.id);
+    let emit_root = root_p.clone();
+    let (list, removed_ids) =
+        tokio::task::spawn_blocking(move || -> Result<(Vec<Contract>, Vec<String>), String> {
+            let item_id = item.id.trim().to_string();
+            let old_version = if item_id.is_empty() {
+                None
+            } else {
+                contract::get(&root_p, &item_id).map(|c| c.version)
+            };
+            let list = contract::upsert(&root_p, &item)?;
+            let mut removed_ids = Vec::new();
+            if let Some(old) = old_version {
+                if let Some(saved) = list.iter().find(|c| c.id == item_id) {
+                    if saved.version != old {
+                        contract_verify::remove_result(&root_p, &saved.id);
+                        if saved.version > old {
+                            // 升版后旧版本草稿 / 待审批任务无法再派发，直接清理，避免重新拆分时残留旧任务
+                            removed_ids = task::delete_stale_unexecuted_for_contract(
+                                &root_p,
+                                &saved.id,
+                                saved.version,
+                            )?;
+                            cleanup_removed_task_artifacts(&root_p, &removed_ids);
+                        }
+                    }
+                }
             }
-        }
+            Ok((list, removed_ids))
+        })
+        .await
+        .map_err(|e| format!("保存契约失败：{e}"))??;
+    for tid in &removed_ids {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(tid), "", "");
+    }
+    if !removed_ids.is_empty() {
+        emit_task_changed(host, &emit_root, "task_deleted_many", None);
+    }
+    Ok(list)
+}
+
+/// 按契约当前版本清理旧版本遗留的未执行任务（草稿 / 待审批），返回最新任务列表
+pub(crate) async fn contract_prune_stale_tasks(
+    host: &Host,
+    root: String,
+    id: String,
+) -> Result<Vec<serde_json::Value>, String> {
+    let root_p = clean_dir(&root);
+    let emit_root = root_p.clone();
+    let cid = id.trim().to_string();
+    if cid.is_empty() {
+        return Err("契约 id 不能为空".to_string());
+    }
+    let (list, removed_ids) = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
+            let c = contract::get(&root_p, &cid)
+                .ok_or_else(|| format!("契约不存在：{cid}"))?;
+            let keep_version = c.version.max(1);
+            let removed_ids =
+                task::delete_stale_unexecuted_for_contract(&root_p, &cid, keep_version)?;
+            cleanup_removed_task_artifacts(&root_p, &removed_ids);
+            let list = taskmeta::enrich_tasks_slim(&root_p, &task::load_tasks(&root_p));
+            Ok((list, removed_ids))
+        },
+    )
+    .await
+    .map_err(|e| format!("清理旧版任务失败：{e}"))??;
+    for tid in &removed_ids {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(tid), "", "");
+    }
+    if !removed_ids.is_empty() {
+        emit_task_changed(host, &emit_root, "task_deleted_many", None);
     }
     Ok(list)
 }
