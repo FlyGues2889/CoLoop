@@ -6,7 +6,7 @@ defineProps({
     type: String,
     required: true,
     validator: (v) =>
-      ["map", "tasks", "branches", "knowledge", "agents", "security", "activity", "settings"].includes(v),
+      ["map", "tasks", "branches", "knowledge", "agents", "security", "activity", "settings", "contracts"].includes(v),
   },
 });
 </script>
@@ -106,6 +106,38 @@ defineProps({
             <div class="sk-bar" style="width: 100%; height: 16px"></div>
             <div class="sk-bar" style="width: 86%; height: 16px"></div>
             <div class="sk-bar" style="width: 64%; height: 16px"></div>
+          </m3e-skeleton>
+        </div>
+      </div>
+    </template>
+
+    <!-- 协作组：左侧契约列表 + 右侧契约详情 -->
+    <template v-else-if="variant === 'contracts'">
+      <div class="sk-split">
+        <div class="sk-card-panel sk-list-panel">
+          <m3e-skeleton animation="wave">
+            <div v-for="n in 5" :key="`c-${n}`" class="sk-contract-row"></div>
+          </m3e-skeleton>
+        </div>
+        <div class="sk-card-panel sk-detail-panel">
+          <m3e-skeleton animation="wave">
+            <div class="sk-bar" style="width: 48%; height: 24px"></div>
+            <div class="sk-bar" style="width: 30%; height: 16px"></div>
+          </m3e-skeleton>
+          <div class="sk-flex">
+            <m3e-skeleton animation="wave">
+              <div class="sk-pill" style="width: 88px; height: 36px"></div>
+              <div class="sk-pill" style="width: 116px; height: 36px"></div>
+              <div class="sk-pill" style="width: 92px; height: 36px"></div>
+            </m3e-skeleton>
+          </div>
+          <m3e-skeleton animation="wave">
+            <div class="sk-pill" style="width: 100%; height: 28px; border-radius: var(--r-md)"></div>
+          </m3e-skeleton>
+          <m3e-skeleton animation="wave">
+            <div class="sk-block" style="height: 176px"></div>
+            <div class="sk-bar" style="width: 100%; height: 16px"></div>
+            <div class="sk-bar" style="width: 84%; height: 16px"></div>
           </m3e-skeleton>
         </div>
       </div>
@@ -354,7 +386,8 @@ defineProps({
 }
 
 .sk-tasks .sk-split,
-.sk-branches .sk-split {
+.sk-branches .sk-split,
+.sk-contracts .sk-split {
   flex: 1 1 auto;
   align-items: stretch;
   min-height: 420px;
@@ -371,7 +404,8 @@ defineProps({
 }
 
 .sk-tasks,
-.sk-branches {
+.sk-branches,
+.sk-contracts {
   flex: 1 1 0;
   min-height: 0;
   height: 100%;
@@ -387,6 +421,11 @@ defineProps({
 
 .sk-list-row {
   height: 58px;
+  border-radius: var(--r-lg);
+}
+
+.sk-contract-row {
+  height: 72px;
   border-radius: var(--r-lg);
 }
 

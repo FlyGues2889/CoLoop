@@ -12,6 +12,7 @@ import PageFab from "./PageFab.vue";
 import BranchCommitGraph from "./BranchCommitGraph.vue";
 import BranchChangesPanel from "./BranchChangesPanel.vue";
 import MarkdownView from "./MarkdownView.vue";
+import DetailNotice from "./DetailNotice.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
@@ -2523,28 +2524,13 @@ onDeactivated(() => {
                   >{{ selBadge.label }}</StatusChip>
                 </div>
 
-                <div
+                <DetailNotice
                   v-if="sel.task && (sel.task.last_error || ['failed', 'terminated'].includes(sel.task.status))"
-                  class="detail-alert"
-                  :class="{ bad: !!sel.task.last_error || sel.task.status === 'failed' }"
-                  role="status"
-                >
-                  <span class="material-symbols-rounded" aria-hidden="true">{{
-                    sel.task.last_error || sel.task.status === "failed" ? "error" : "warning"
-                  }}</span>
-                  <div class="grow detail-alert-text">
-                    <b>{{
-                      sel.task.last_error
-                        ? sel.task.status === "failed"
-                          ? "任务执行失败"
-                          : "最近一次错误"
-                        : "任务执行已中断"
-                    }}</b>
-                    <span v-if="sel.task.last_error" class="tiny">
-                      {{ sel.task.last_error }}
-                    </span>
-                  </div>
-                </div>
+                  :tone="sel.task.last_error || sel.task.status === 'failed' ? 'bad' : 'warn'"
+                  :icon="sel.task.last_error || sel.task.status === 'failed' ? 'error' : 'warning'"
+                  :title="sel.task.last_error ? (sel.task.status === 'failed' ? '任务执行失败' : '最近一次错误') : '任务执行已中断'"
+                  :detail="sel.task.last_error || ''"
+                />
 
                 <div class="row ops">
                   <template v-if="sel.kind === 'branch'">
@@ -4450,47 +4436,6 @@ onDeactivated(() => {
   max-width: min(360px, 100%);
 }
 
-.detail-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  min-width: 0;
-}
-
-.detail-alert > .material-symbols-rounded {
-  flex: none;
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--tertiary, #7a5900);
-}
-
-.detail-alert.bad > .material-symbols-rounded {
-  color: var(--error);
-}
-
-.detail-alert-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.detail-alert-text b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.detail-alert-text .tiny {
-  color: var(--on-surface-variant);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 
 .tab-block {
   display: flex;

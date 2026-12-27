@@ -16,6 +16,7 @@ import AppDialog from "./AppDialog.vue";
 import EmptyState from "./EmptyState.vue";
 import PageFab from "./PageFab.vue";
 import PageHeader from "./PageHeader.vue";
+import PageSkeleton from "./PageSkeleton.vue";
 import TaskDispatchDialog from "./TaskDispatchDialog.vue";
 import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import ContractList from "./contracts/ContractList.vue";
@@ -35,6 +36,7 @@ import { useAgentModels } from "../composables/useAgentModels.js";
 import { useContractTaskForms } from "../composables/useContractTaskForms.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { revealFormField } from "../lib/formReveal.js";
+import { canDispatchTask, dispatchBlockReason } from "../lib/taskRules.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
    协作组不再自己维护副本；选中的契约同样是共享状态 */
@@ -57,34 +59,53 @@ const openTask = inject("openTask", (id) => {
   if (id) go("tasks");
 });
 
-/* 独立页面进入 / 切回时刷新：契约与验收结果必刷；项目工作数据尚未加载时整套加载任务、项目信息与 Agent */
+/* 独立页面进入 / 切回时刷新：骨架屏覆盖首次加载；契约列表与项目任务并行加载，互不阻塞。
+   加载失败时保留已有列表；首次加载失败则展示可重试的错误占位，不再伪装成「暂无契约」。 */
 let pageActive = false;
 let refreshPromise = null;
 let refreshRoot = "";
-function refreshPage() {
+const loading = ref(true);
+const loadedRoot = ref("");
+const loadError = ref("");
+function refreshPage({ manual = false } = {}) {
   const r = root.value;
-  if (!r) return Promise.resolve();
+  if (!r) {
+    loading.value = false;
+    loadedRoot.value = "";
+    loadError.value = "";
+    return Promise.resolve();
+  }
   if (refreshPromise && refreshRoot === r) return refreshPromise;
   refreshRoot = r;
+  const firstLoad = loadedRoot.value !== r;
+  if (firstLoad) {
+    loading.value = true;
+    loadError.value = "";
+  }
   const p = (async () => {
     try {
-      if (!info.value) {
-        try {
-          await work.refresh({ force: false });
-        } catch (e) {
-          showError(e);
+      const contractsP = work.refreshContracts(r);
+      const scanP = work.scan({ force: manual });
+      const auxP = Promise.allSettled([
+        work.loadUnattended(r, { force: manual }),
+        work.loadAgents(),
+      ]);
+      const [contractsRes, scanRes] = await Promise.allSettled([contractsP, scanP, auxP]);
+      if (root.value !== r) return;
+      const list = contractsRes.status === "fulfilled" ? contractsRes.value : null;
+      if (list === null) {
+        if (loadedRoot.value !== r) {
+          loadError.value = "协作组加载失败，请检查本地服务后重试";
         }
-        return;
+      } else {
+        loadedRoot.value = r;
+        loadError.value = "";
       }
-      try {
-        await work.scan({ force: false });
-      } catch (e) {
-        showError(e);
+      if (scanRes.status === "rejected" && !info.value) {
+        showError(scanRes.reason);
       }
-      await work.refreshContracts(r);
-      await work.loadUnattended(r);
-      void work.loadAgents();
     } finally {
+      if (root.value === r) loading.value = false;
       if (refreshPromise === p) {
         refreshPromise = null;
         refreshRoot = "";
@@ -124,6 +145,31 @@ const verifyResult = ref(null);
 const verifying = ref(false);
 const confirmDelete = ref(null);
 const dispatchFor = ref("");
+
+/* 契约详情顶部操作状态条：保存 / 升版 / 拆分分配 / 批量派发都在这里显示进度与结果，
+   弹窗只负责配置并立即关闭 */
+const opStatus = ref(null);
+let opSeq = 0;
+function setOpStatus(patch) {
+  if (!patch) {
+    opStatus.value = null;
+    return;
+  }
+  opSeq += 1;
+  opStatus.value = { id: opSeq, ...patch };
+}
+function patchOpStatus(patch) {
+  if (!opStatus.value || !patch) return;
+  if (patch.contractId && opStatus.value.contractId !== patch.contractId) return;
+  opStatus.value = { ...opStatus.value, ...patch };
+}
+function clearOpStatus() {
+  opStatus.value = null;
+}
+const batchConfirm = ref(false);
+const batchDispatching = ref(false);
+const batchProgress = ref({ done: 0, total: 0, failed: 0 });
+let batchToken = 0;
 
 /* 组内任务可直接派发 / 重新派发 / 合并：后端调用、busy 与错误提示走共享 useTaskActions，
    确认弹窗走共享 TaskDispatchDialog；任务同步通过共享数据层广播，任务页与协作组同时更新 */
@@ -171,9 +217,12 @@ const contractForms = useContractTaskForms({
   isTaskBusy: taskBusy,
   applyTaskList: work.applyTaskList,
   syncUnattended: work.syncUnattended,
+  setOpStatus,
+  patchOpStatus,
 });
 const {
   splitFor,
+  splitOpen,
   splitRows,
   splitGroups,
   splitActiveIdx,
@@ -184,8 +233,12 @@ const {
   splitting,
   splitDirty,
   confirmDiscardSplit,
+  unifiedAgent,
+  unifiedCtx,
+  setUnifiedAgent,
   openSplit,
   requestCloseSplit,
+  resumeSplitEdit,
   closeSplitNow,
   selectSplitRow,
   addSplitRow,
@@ -222,8 +275,15 @@ const {
   merge: runMerge,
 });
 
-/* 切换项目：清掉旧项目的弹窗 / 验收结果 / 合并冲突；当前就在协作组页时按新 root 重新加载，互不串数据 */
+/* 切换项目：清掉旧项目的弹窗 / 验收结果 / 合并冲突 / 操作状态；当前就在协作组页时按新 root 重新加载，互不串数据 */
 watch(root, (r) => {
+  batchToken += 1;
+  batchDispatching.value = false;
+  batchConfirm.value = false;
+  clearOpStatus();
+  loadedRoot.value = "";
+  loadError.value = "";
+  loading.value = !!r;
   editing.value = null;
   editStep.value = 0;
   resetForms();
@@ -269,6 +329,23 @@ const dispatchTask = computed(
 const selConflictTask = computed(() =>
   mergeConflict.value ? selTasks.value.find((t) => t.id === mergeConflict.value.taskId) || null : null
 );
+
+/* 批量派发：目标为当前契约下所有满足派发条件的草稿任务。
+   确认弹窗只做汇总确认，确认后立即关闭，进度与结果统一显示在详情页状态条。 */
+const batchEligible = computed(() => {
+  if (!sel.value) return [];
+  return selTasks.value.filter((t) => {
+    if (t.status !== "draft") return false;
+    if (dispatching.value[t.id] || taskBusy(t.id)) return false;
+    if (!canDispatchTask(t, { agents: agents.value, busy: false })) return false;
+    return !dispatchBlockReason(t, { agents: agents.value, contracts: contracts.value, busy: false });
+  });
+});
+const batchExcludedCount = computed(() => {
+  if (!sel.value) return 0;
+  const ok = new Set(batchEligible.value.map((t) => t.id));
+  return selTasks.value.filter((t) => t.status === "draft" && !ok.has(t.id)).length;
+});
 
 function versionLabel(c) {
   return c?.status === "locked" ? `v${c.version || 1}` : "草稿";
@@ -323,6 +400,82 @@ function rowActionOf(t) {
 /* 协作组没有本地乐观状态：派发期间任务 status 仍是旧值，必须同时看 dispatching 标记 */
 function rowBusy(t) {
   return !!t && (!!dispatching.value[t.id] || taskBusy(t.id));
+}
+function openBatchConfirm() {
+  if (!sel.value || splitting.value || batchDispatching.value || !batchEligible.value.length) return;
+  batchConfirm.value = true;
+}
+async function runBatchDispatch() {
+  const c = sel.value;
+  const targets = batchEligible.value.slice();
+  if (!c || !targets.length || batchDispatching.value) return;
+  batchConfirm.value = false;
+  const targetRoot = root.value;
+  const contractId = c.id;
+  const contractTitle = c.title || "未命名契约";
+  const token = ++batchToken;
+  batchDispatching.value = true;
+  batchProgress.value = { done: 0, total: targets.length, failed: 0 };
+  setOpStatus({
+    contractId,
+    busy: true,
+    tone: "info",
+    icon: "progress_activity",
+    title: `正在批量派发 ${targets.length} 个任务`,
+    detail: `《${contractTitle}》· 已处理 0/${targets.length}`,
+  });
+  const failures = [];
+  await Promise.all(
+    targets.map(async (t) => {
+      try {
+        const ok = await runConfirmDispatch(t);
+        if (ok === false) {
+          failures.push({ title: taskTitle(t), reason: "不满足派发条件" });
+        }
+      } catch (e) {
+        failures.push({ title: taskTitle(t), reason: String(e?.message || e || "派发失败") });
+      } finally {
+        if (token !== batchToken || root.value !== targetRoot) return;
+        batchProgress.value = {
+          ...batchProgress.value,
+          done: batchProgress.value.done + 1,
+          failed: failures.length,
+        };
+        patchOpStatus({
+          contractId,
+          title: `正在批量派发 ${targets.length} 个任务`,
+          detail: `《${contractTitle}》· 已处理 ${batchProgress.value.done}/${targets.length}`,
+        });
+      }
+    })
+  );
+  if (token !== batchToken || root.value !== targetRoot) return;
+  batchDispatching.value = false;
+  const okCount = targets.length - failures.length;
+  if (!failures.length) {
+    setOpStatus({
+      contractId,
+      busy: false,
+      tone: "ok",
+      icon: "check_circle",
+      title: `已派发 ${okCount} 个任务`,
+      detail: `《${contractTitle}》`,
+      dismissible: true,
+    });
+    return;
+  }
+  setOpStatus({
+    contractId,
+    busy: false,
+    tone: "bad",
+    icon: "error",
+    title: okCount ? `已派发 ${okCount} 个，${failures.length} 个失败` : "批量派发失败",
+    detail: `《${contractTitle}》\n${failures
+      .slice(0, 3)
+      .map((f) => `${f.title}：${f.reason}`)
+      .join("\n")}`,
+    dismissible: true,
+  });
 }
 function onRowAction(t) {
   const a = rowActionOf(t);
@@ -417,6 +570,7 @@ const editDirty = computed(() => {
 });
 
 function startNew() {
+  if (!opStatus.value?.busy) clearOpStatus();
   editing.value = {
     _mode: "new",
     _base: null,
@@ -435,6 +589,7 @@ function startNew() {
   editStep.value = 0;
 }
 function startEdit(c) {
+  if (!opStatus.value?.busy) clearOpStatus();
   editing.value = {
     _mode: "edit",
     _base: contractSnapshot(c),
@@ -485,9 +640,18 @@ async function generateContract() {
   }
 }
 
+function reopenEditDraft(draft) {
+  if (!draft) return;
+  clearOpStatus();
+  editing.value = draft;
+  editStep.value = 0;
+  draft.error = "";
+  draft.errorField = "";
+}
+
 async function saveContract(rootEl = null) {
   const e = editing.value;
-  if (!e) return false;
+  if (!e || saving.value) return false;
   if (e.locked && !editDirty.value) return false;
   e.error = "";
   e.errorField = "";
@@ -506,33 +670,76 @@ async function saveContract(rootEl = null) {
   }
   const locked = !!e.locked;
   const nextVersion = locked ? (e.version || 1) + 1 : 0;
+  const targetRoot = root.value;
+  const beforeId = e.id || "";
+  const item = {
+    id: beforeId,
+    title: e.title.trim(),
+    goal: e.goal.trim(),
+    body: e.body.trim(),
+    clauses,
+    version: nextVersion,
+    status: locked ? "locked" : "draft",
+  };
+  /* 弹窗只负责配置：校验通过立即关闭，保存 / 升版进度与结果统一显示在详情页状态条 */
+  editing.value = null;
+  editStep.value = 0;
   saving.value = true;
+  setOpStatus({
+    contractId: beforeId || "__new__",
+    busy: true,
+    tone: "info",
+    icon: "progress_activity",
+    title: locked ? `正在保存并升版 v${nextVersion}` : "正在保存契约草稿",
+    detail: `《${item.title}》`,
+  });
   try {
-    const item = {
-      id: e.id || "",
-      title: e.title.trim(),
-      goal: e.goal.trim(),
-      body: e.body.trim(),
-      clauses,
-      version: nextVersion,
-      status: locked ? "locked" : "draft",
-    };
-    const list = await invoke("contract_save", { root: root.value, item });
+    const list = await invoke("contract_save", { root: targetRoot, item });
+    if (root.value !== targetRoot) return true;
     work.setContracts(list);
-    const saved = item.id
-      ? (list || []).find((c) => c.id === item.id)
+    const saved = beforeId
+      ? (list || []).find((c) => c.id === beforeId)
       : (list || []).find((c) => c.title === item.title);
+    const savedId = saved?.id || beforeId || "__new__";
+    const savedTitle = saved?.title || item.title;
     if (saved) selectContract(saved.id);
-    editing.value = null;
     if (locked) {
-      showSnackbar(`契约《${saved?.title || item.title}》已升版为 v${saved?.version || nextVersion}，绑定旧版本的任务需重新对齐`);
+      patchOpStatus({
+        contractId: savedId,
+        title: `契约已升版为 v${saved?.version || nextVersion}`,
+        detail: `《${savedTitle}》· 正在刷新任务与契约状态…`,
+      });
       await work.refresh();
     } else {
       await work.refreshVerify();
     }
+    if (root.value !== targetRoot) return true;
+    setOpStatus({
+      contractId: savedId,
+      busy: false,
+      tone: "ok",
+      icon: "check_circle",
+      title: locked
+        ? `契约《${savedTitle}》已升版为 v${saved?.version || nextVersion}`
+        : "契约草稿已保存",
+      detail: locked ? "绑定旧版本的任务需重新对齐" : `《${savedTitle}》`,
+      dismissible: true,
+    });
     return true;
   } catch (err) {
-    showError(err);
+    if (root.value === targetRoot) {
+      const msg = String(err?.message || err || "保存失败，请重试");
+      setOpStatus({
+        contractId: beforeId || "__new__",
+        busy: false,
+        tone: "bad",
+        icon: "error",
+        title: locked ? "契约升版失败" : "契约保存失败",
+        detail: `《${item.title}》：${msg}`,
+        action: { label: "重新编辑", run: () => reopenEditDraft(e) },
+        dismissible: true,
+      });
+    }
     return false;
   } finally {
     saving.value = false;
@@ -636,7 +843,17 @@ const ctx = {
   confirmDispatchFromDialog,
   reproposeFromDialog,
   goResolveConflict,
+  opStatus,
+  clearOpStatus,
+  batchEligible,
+  batchExcludedCount,
+  batchConfirm,
+  batchDispatching,
+  batchProgress,
+  openBatchConfirm,
+  runBatchDispatch,
   splitFor,
+  splitOpen,
   splitRows,
   splitGroups,
   splitActiveIdx,
@@ -647,8 +864,12 @@ const ctx = {
   splitting,
   splitDirty,
   confirmDiscardSplit,
+  unifiedAgent,
+  unifiedCtx,
+  setUnifiedAgent,
   openSplit,
   requestCloseSplit,
+  resumeSplitEdit,
   closeSplitNow,
   selectSplitRow,
   addSplitRow,
@@ -694,7 +915,20 @@ provide(CONTRACT_CTX, ctx);
 
         <EmptyState v-if="!root" icon="folder_open" title="暂无项目" brand fill />
         <template v-else>
-          <div class="split">
+          <PageSkeleton v-if="loading" class="contracts-skeleton" variant="contracts" />
+          <EmptyState
+            v-else-if="loadError && !contracts.length"
+            icon="cloud_off"
+            title="协作组加载失败"
+            :sub="loadError"
+            fill
+          >
+            <m3e-button variant="tonal" @click="refreshPage({ manual: true })">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">refresh</span>
+              重试
+            </m3e-button>
+          </EmptyState>
+          <div v-else class="split">
             <ContractList />
             <ContractDetail />
           </div>
@@ -708,6 +942,34 @@ provide(CONTRACT_CTX, ctx);
             <span class="grow"></span>
             <m3e-button variant="outlined" @click="confirmDelete = null">取消</m3e-button>
             <m3e-button variant="filled" @click="removeContract">删除</m3e-button>
+          </template>
+        </AppDialog>
+
+        <!-- 批量派发确认：弹窗只负责确认配置，确认后立刻关闭，进度与结果展示在详情页状态条 -->
+        <AppDialog :open="batchConfirm" dismissible max-width="500px" @close="batchConfirm = false">
+          <template #header><h2 class="dlg-title">批量派发任务</h2></template>
+          <div class="batch-dispatch">
+            <p class="quiet">
+              将派发《{{ sel?.title || "未命名契约" }}》下 {{ batchEligible.length }} 个草稿任务：
+            </p>
+            <m3e-list variant="segmented" class="batch-dispatch-list" aria-label="待派发任务">
+              <m3e-list-item v-for="t in batchEligible" :key="t.id">
+                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">send</span>
+                <span class="batch-task-title" :title="taskTitle(t)">{{ taskTitle(t) }}</span>
+                <span slot="trailing" class="tiny batch-task-agent">{{ agentName(t.agent) }}</span>
+              </m3e-list-item>
+            </m3e-list>
+            <p v-if="batchExcludedCount" class="tiny batch-dispatch-note">
+              另有 {{ batchExcludedCount }} 个草稿任务暂不满足派发条件（缺少可用 Agent 或契约版本已过期），本次会跳过。
+            </p>
+          </div>
+          <template #actions>
+            <span class="grow"></span>
+            <m3e-button variant="outlined" @click="batchConfirm = false">取消</m3e-button>
+            <m3e-button variant="filled" :disabled="!batchEligible.length" @click="runBatchDispatch">
+              <span class="material-symbols-rounded" slot="icon" aria-hidden="true">send</span>
+              派发 {{ batchEligible.length }} 个任务
+            </m3e-button>
           </template>
         </AppDialog>
 

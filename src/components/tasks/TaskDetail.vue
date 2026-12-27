@@ -3,6 +3,7 @@ import { computed, inject, ref } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
+import DetailNotice from "../DetailNotice.vue";
 import TaskTurnsPanel from "./TaskTurnsPanel.vue";
 import AppDialog from "../AppDialog.vue";
 import { PERMISSION_PRESETS, presetHighlighted, presetHint, presetLabel } from "../../lib/presets.js";
@@ -185,21 +186,13 @@ async function choosePreset(preset) {
           }}</StatusChip>
       </div>
 
-      <div v-if="sel.last_error || ['failed', 'terminated'].includes(sel.status)" class="detail-alert"
-        :class="{ bad: !!sel.last_error || sel.status === 'failed' }" role="status">
-        <span class="material-symbols-rounded" aria-hidden="true">{{
-          sel.last_error || sel.status === "failed" ? "error" : "warning" }}</span>
-        <div class="grow detail-alert-text">
-          <b>{{
-            sel.last_error
-              ? sel.status === "failed"
-                ? "执行失败"
-                : "最近一次错误"
-              : "执行已中断"
-          }}</b>
-          <span v-if="sel.last_error" class="tiny">{{ sel.last_error }}</span>
-        </div>
-      </div>
+      <DetailNotice
+        v-if="sel.last_error || ['failed', 'terminated'].includes(sel.status)"
+        :tone="sel.last_error || sel.status === 'failed' ? 'bad' : 'warn'"
+        :icon="sel.last_error || sel.status === 'failed' ? 'error' : 'warning'"
+        :title="sel.last_error ? (sel.status === 'failed' ? '执行失败' : '最近一次错误') : '执行已中断'"
+        :detail="sel.last_error || ''"
+      />
 
       <div class="row action-row">
         <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
@@ -297,29 +290,24 @@ async function choosePreset(preset) {
         </m3e-icon-button>
       </div>
 
-      <div v-if="sel.merge_state" class="resolve-banner">
-        <m3e-loading-indicator v-if="sel.status === 'running'" class="resolve-banner-loader"
-          aria-label="正在解决冲突"></m3e-loading-indicator>
-        <span v-else class="material-symbols-rounded" aria-hidden="true">{{
-          sel.status === "failed" ? "error" : "call_merge" }}</span>
-        <div class="grow resolve-banner-text">
-          <b>解决冲突中</b>
-          <span class="tiny">已解决 {{ Math.max(0, selResolveConflicts.length - selResolveUnresolved.length)
-          }} /
-            {{
-              selResolveConflicts.length }}</span>
-          <div v-if="selResolveUnresolved.length" class="tiny mono resolve-banner-files">
-            未解决：{{ selResolveUnresolved.join("、") }}
-          </div>
-        </div>
-        <m3e-button variant="outlined" size="small" :disabled="!!abortingResolve[sel.id]"
-          @click="abortResolve(sel)">
-          <m3e-loading-indicator v-if="abortingResolve[sel.id]" slot="icon"
-            class="resolve-banner-btn-loader" aria-hidden="true"></m3e-loading-indicator>
-          <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">undo</span>
-          {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
-        </m3e-button>
-      </div>
+      <DetailNotice
+        v-if="sel.merge_state"
+        :tone="sel.status === 'failed' ? 'bad' : 'info'"
+        :icon="sel.status === 'running' ? 'progress_activity' : sel.status === 'failed' ? 'error' : 'call_merge'"
+        :busy="sel.status === 'running'"
+        title="解决冲突中"
+        :detail="`已解决 ${Math.max(0, selResolveConflicts.length - selResolveUnresolved.length)} / ${selResolveConflicts.length}${selResolveUnresolved.length ? `\n未解决：${selResolveUnresolved.join('、')}` : ''}`"
+      >
+        <template #action>
+          <m3e-button variant="outlined" size="extra-small" :disabled="!!abortingResolve[sel.id]"
+            @click="abortResolve(sel)">
+            <m3e-loading-indicator v-if="abortingResolve[sel.id]" slot="icon"
+              class="resolve-banner-btn-loader" aria-hidden="true"></m3e-loading-indicator>
+            <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">undo</span>
+            {{ abortingResolve[sel.id] ? "放弃中…" : "放弃解决" }}
+          </m3e-button>
+        </template>
+      </DetailNotice>
 
     </div>
 
@@ -1162,61 +1150,12 @@ h3 .tk-cat .material-symbols-rounded {
 }
 
 /* 任务详情：解决合并冲突进度与放弃入口 */
-.resolve-banner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  min-width: 0;
-}
-
-.resolve-banner>.material-symbols-rounded,
-.resolve-banner>.resolve-banner-loader {
-  flex: none;
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--secondary);
-}
-
-.resolve-banner>.resolve-banner-loader {
-  --m3e-loading-indicator-container-size: 20px;
-  --m3e-loading-indicator-active-indicator-size: 1.4rem;
-  --m3e-loading-indicator-active-indicator-color: var(--secondary);
-  width: 20px;
-  height: 20px;
-}
-
 .resolve-banner-btn-loader {
   --m3e-loading-indicator-container-size: 18px;
   --m3e-loading-indicator-active-indicator-size: 14.2px;
   width: 18px;
   height: 18px;
   flex: none;
-}
-
-.resolve-banner-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.resolve-banner-text b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.resolve-banner-text .tiny {
-  color: var(--on-surface-variant);
-}
-
-.resolve-banner-files {
-  word-break: break-all;
-  user-select: text;
 }
 
 @container stage (max-width: 680px) {

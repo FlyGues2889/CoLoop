@@ -3,6 +3,7 @@ import { inject } from "vue";
 import MarkdownView from "../MarkdownView.vue";
 import StatusChip from "../StatusChip.vue";
 import EmptyState from "../EmptyState.vue";
+import DetailNotice from "../DetailNotice.vue";
 import ContractTaskRow from "./ContractTaskRow.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
@@ -29,6 +30,11 @@ const {
   taskTitle,
   verifying,
   versionLabel,
+  opStatus,
+  clearOpStatus,
+  batchEligible,
+  batchDispatching,
+  openBatchConfirm,
 } = ctx;
 
 const detailTabs = [
@@ -85,6 +91,15 @@ const detailTabs = [
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add_task</span>
           按契约拆分任务
         </m3e-button>
+        <m3e-button
+          variant="tonal"
+          :disabled="splitting || batchDispatching || !batchEligible.length"
+          :title="batchDispatching ? '批量派发进行中，进度见顶部状态条' : !batchEligible.length ? '当前没有可派发的草稿任务' : ''"
+          @click="openBatchConfirm"
+        >
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">send</span>
+          批量派发{{ batchEligible.length ? `（${batchEligible.length}）` : "" }}
+        </m3e-button>
         <span class="grow"></span>
         <m3e-icon-button
           variant="standard"
@@ -104,32 +119,46 @@ const detailTabs = [
         </m3e-icon-button>
       </div>
 
-      <div
+      <DetailNotice
         v-if="selVerify && !selVerify.passed"
-        class="detail-alert bad"
-        role="status"
-      >
-        <span class="material-symbols-rounded" aria-hidden="true">error</span>
-        <div class="grow detail-alert-text">
-          <b>联合验收未通过</b>
-          <span class="tiny">
-            {{ selVerify.clauses.filter((x) => !x.passed).map((x) => `${x.id} ${x.title}`).join("、") }}
-            · 未通过前组内任务无法合并
-          </span>
-        </div>
-      </div>
+        tone="bad"
+        icon="error"
+        title="联合验收未通过"
+        :detail="`${selVerify.clauses.filter((x) => !x.passed).map((x) => `${x.id} ${x.title}`).join('、')} · 未通过前组内任务无法合并`"
+      />
 
       <!-- 合并被冲突阻断：给出后端原因并指路到任务页处理 -->
-      <div v-if="selConflictTask && mergeConflict" class="detail-alert bad" role="status">
-        <span class="material-symbols-rounded" aria-hidden="true">error</span>
-        <div class="grow detail-alert-text">
-          <b>合并被冲突阻断：{{ taskTitle(selConflictTask) }}</b>
-          <span class="tiny">{{ mergeConflict.message }}</span>
-        </div>
-        <m3e-button variant="tonal" size="small" @click="goResolveConflict">
-          去任务页处理
-        </m3e-button>
-      </div>
+      <DetailNotice
+        v-if="selConflictTask && mergeConflict"
+        tone="bad"
+        icon="error"
+        :title="`合并被冲突阻断：${taskTitle(selConflictTask)}`"
+        :detail="mergeConflict.message"
+      >
+        <template #action>
+          <m3e-button variant="tonal" size="extra-small" @click="goResolveConflict">
+            去任务页处理
+          </m3e-button>
+        </template>
+      </DetailNotice>
+
+      <!-- 契约操作状态条：保存 / 升版 / 拆分分配 / 批量派发的进度与结果统一显示在这里 -->
+      <DetailNotice
+        v-if="opStatus && (opStatus.contractId === '__new__' || !sel || opStatus.contractId === sel.id)"
+        :tone="opStatus.tone"
+        :icon="opStatus.icon || (opStatus.busy ? 'progress_activity' : 'info')"
+        :title="opStatus.title"
+        :detail="opStatus.detail || ''"
+        :busy="!!opStatus.busy"
+        :dismissible="!opStatus.busy && !!opStatus.dismissible"
+        @dismiss="clearOpStatus()"
+      >
+        <template v-if="opStatus.action && !opStatus.busy" #action>
+          <m3e-button variant="tonal" size="extra-small" @click="opStatus.action.run()">
+            {{ opStatus.action.label }}
+          </m3e-button>
+        </template>
+      </DetailNotice>
     </div>
 
     <m3e-tabs class="detail-tabs" variant="primary" aria-label="契约详情分区">

@@ -4,6 +4,7 @@ import { invoke } from "../lib/tauri.js";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import StatusChip from "./StatusChip.vue";
+import DetailNotice from "./DetailNotice.vue";
 import { showError, showSnackbar, showWarning } from "../composables/useSnackbar.js";
 import {
   CACHE_TTL,
@@ -471,10 +472,12 @@ watch(
           <p class="lead">
             验证权限回调、防篡改与绕过防护；通过后方可派发，结果 7 天内有效。
           </p>
-          <div v-if="readyCount > 0" class="ready-banner">
-            <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
-            <span>{{ readyCount }} 个 Agent 已通过自检，可开始派发任务</span>
-          </div>
+          <DetailNotice
+            v-if="readyCount > 0"
+            tone="ok"
+            icon="verified_user"
+            :title="`${readyCount} 个 Agent 已通过自检，可开始派发任务`"
+          />
           <div v-for="s in visibleItems.filter((x) => x.exists)" :key="s.id" class="row-card">
             <div class="row-main">
               <span class="glyph" aria-hidden="true"><AgentLogo :agent="s.id" :size="22" /></span>
@@ -849,18 +852,6 @@ watch(
   gap: 4px 6px;
 }
 
-.ready-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--r-lg);
-  background: var(--ok-container);
-  color: var(--on-ok-container);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-}
 
 .diag-mini {
   display: flex;

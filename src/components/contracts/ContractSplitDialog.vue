@@ -2,23 +2,25 @@
 import { inject, computed, ref } from "vue";
 import AppDialog from "../AppDialog.vue";
 import TaskFormFields from "../tasks/TaskFormFields.vue";
+import TaskAgentFields from "../tasks/TaskAgentFields.vue";
 import TaskFormFooter from "../tasks/TaskFormFooter.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
 const ctx = inject(CONTRACT_CTX);
 const {
   splitFor,
+  splitOpen,
   splitGroups,
   splitRows,
   splitActiveIdx,
   splitActiveRow,
   splitCtx,
   splitError,
-  splitStage,
   splitting,
   splitDirty,
   confirmDiscardSplit,
   requestCloseSplit,
+  resumeSplitEdit,
   closeSplitNow,
   selectSplitRow,
   addSplitRow,
@@ -26,6 +28,9 @@ const {
   toggleSplitEnabled,
   submitSplit,
   rowErrorText,
+  unifiedAgent,
+  unifiedCtx,
+  setUnifiedAgent,
 } = ctx;
 
 const enabledCount = computed(() => splitRows.value.filter((r) => r.enabled).length);
@@ -43,7 +48,7 @@ function createTasks() {
 </script>
 
 <template>
-  <AppDialog :open="!!splitFor" dismissible :disable-close="splitDirty || splitting"
+  <AppDialog :open="splitOpen" dismissible :disable-close="splitDirty || splitting"
     width="960px" height="760px" aria-label="按契约拆分任务" @close="requestCloseSplit">
     <template #header>
       <h2 class="dlg-title">按契约拆分任务</h2>
@@ -105,7 +110,21 @@ function createTasks() {
       </aside>
 
       <section class="split-editor" aria-label="子任务编辑">
-        <template v-if="splitActiveRow">
+        <template v-if="unifiedAgent">
+          <header class="split-editor-head">
+            <div class="split-editor-title-row">
+              <div class="split-editor-heading">
+                <h3 class="split-editor-title">统一执行配置</h3>
+                <span class="split-editor-kicker">应用到全部 {{ enabledCount }} 个已勾选子任务</span>
+              </div>
+            </div>
+          </header>
+          <div ref="editorBodyRef" class="split-editor-body">
+            <p class="split-unified-hint">统一设置执行 Agent、模型与思考强度；取消勾选后可逐项调整每个子任务。</p>
+            <TaskAgentFields :ctx="unifiedCtx" />
+          </div>
+        </template>
+        <template v-else-if="splitActiveRow">
           <header class="split-editor-head">
             <div class="split-editor-title-row">
               <div class="split-editor-heading">
@@ -137,36 +156,43 @@ function createTasks() {
     </div>
 
     <template #actions>
-      <TaskFormFooter :ctx="splitCtx" :error="splitError">
-        <m3e-icon-button v-if="splitActiveRow && splitCtx.taskStep > 0" variant="tonal"
+      <TaskFormFooter :ctx="splitCtx" :error="splitError" :show-ai="!unifiedAgent">
+        <template #ai-extra>
+          <label class="unified-toggle" :class="{ disabled: splitting }">
+            <m3e-checkbox :checked="unifiedAgent" :disabled="splitting"
+              aria-label="统一配置"
+              @change="setUnifiedAgent($event.target.checked)"></m3e-checkbox>
+            统一配置
+          </label>
+        </template>
+        <m3e-icon-button v-if="!unifiedAgent && splitActiveRow && splitCtx.taskStep > 0" variant="tonal"
           aria-label="上一步" title="上一步" :disabled="splitting"
           @click="splitCtx.setTaskStep(splitCtx.taskStep - 1)">
           <span class="material-symbols-rounded" aria-hidden="true">arrow_back</span>
         </m3e-icon-button>
         <m3e-button variant="outlined" :disabled="splitting" @click="requestCloseSplit">取消</m3e-button>
-        <m3e-button v-if="splitActiveRow && splitCtx.taskStep < splitCtx.taskSteps.length - 1"
+        <m3e-button v-if="!unifiedAgent && splitActiveRow && splitCtx.taskStep < splitCtx.taskSteps.length - 1"
           variant="tonal" :disabled="splitting" @click="nextStep">
           <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
           下一步
         </m3e-button>
         <m3e-button variant="filled" :disabled="splitting" @click="createTasks">
-          <span class="material-symbols-rounded" slot="icon" :class="{ spin: splitting }"
-            aria-hidden="true">{{ splitting ? "progress_activity" : "playlist_add_check" }}</span>
-          {{ splitting ? splitStage || "处理中…" : `创建 ${enabledCount} 个子任务` }}
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">playlist_add_check</span>
+          {{ `创建 ${enabledCount} 个子任务` }}
         </m3e-button>
       </TaskFormFooter>
     </template>
   </AppDialog>
 
   <AppDialog :open="confirmDiscardSplit" alert dismissible max-width="420px"
-    @close="confirmDiscardSplit = false">
+    @close="resumeSplitEdit">
     <template #header>
       <h2 class="dlg-title">放弃未创建的子任务？</h2>
     </template>
     <p class="quiet">关闭后，当前填写和拆分的子任务不会保存。</p>
     <template #actions>
       <span class="grow"></span>
-      <m3e-button variant="outlined" @click="confirmDiscardSplit = false">继续编辑</m3e-button>
+      <m3e-button variant="outlined" @click="resumeSplitEdit">继续编辑</m3e-button>
       <m3e-button variant="filled" @click="closeSplitNow">放弃</m3e-button>
     </template>
   </AppDialog>
@@ -452,6 +478,35 @@ function createTasks() {
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 2px 4px 12px 2px;
+}
+
+.split-unified-hint {
+  margin: 0 2px 10px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.unified-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+  white-space: nowrap;
+}
+
+.unified-toggle m3e-checkbox {
+  --m3e-checkbox-size: 18px;
+}
+
+.unified-toggle.disabled {
+  opacity: 0.56;
+  cursor: default;
 }
 
 .split-editor-empty {

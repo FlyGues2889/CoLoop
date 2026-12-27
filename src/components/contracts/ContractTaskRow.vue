@@ -43,8 +43,8 @@ const {
   <span slot="trailing" class="ref-actions" @click.stop @keydown.stop>
     <m3e-icon-button
       v-if="canEditTask(task)"
-      variant="tonal"
-      size="small"
+      variant="text"
+      size="extra-small"
       aria-label="编辑子任务"
       title="编辑子任务"
       :disabled="rowBusy(task)"

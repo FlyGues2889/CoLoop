@@ -183,47 +183,6 @@
   min-width: 0;
 }
 
-.task-ui .detail-alert {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 10px;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  min-width: 0;
-}
-
-.task-ui .detail-alert > .material-symbols-rounded {
-  flex: none;
-  font-size: 20px;
-  line-height: 24px;
-  color: var(--tertiary, #7a5900);
-}
-
-.task-ui .detail-alert.bad > .material-symbols-rounded {
-  color: var(--error);
-}
-
-.task-ui .detail-alert-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.task-ui .detail-alert-text b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 500;
-}
-
-.task-ui .detail-alert-text .tiny {
-  color: var(--on-surface-variant);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
 
 /* ---------- 引用任务行 / 组内任务行 ---------- */
 .task-ui .ref-item {
@@ -591,6 +550,55 @@
 
 .contracts-wrap.task-ui .detail-tabs > m3e-tab {
   --md-sys-density-scale: -3;
+}
+
+/* 首次加载骨架屏：占满页头下方区域，与 .split 同列高 */
+.contracts-wrap.task-ui > .contracts-skeleton {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+
+
+/* 批量派发确认弹窗：待派发任务列表 */
+.contracts-wrap.task-ui .batch-dispatch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.contracts-wrap.task-ui .batch-dispatch .quiet {
+  margin: 0;
+}
+
+.contracts-wrap.task-ui .batch-dispatch-list {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.contracts-wrap.task-ui .batch-task-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contracts-wrap.task-ui .batch-task-agent {
+  flex: none;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--on-surface-variant);
+}
+
+.contracts-wrap.task-ui .batch-dispatch-note {
+  margin: 0;
+  color: var(--on-surface-variant);
 }
 
 /* 详情 Tab 面板：占满卡片剩余高度并内部滚动 */

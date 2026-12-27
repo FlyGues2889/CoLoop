@@ -1,4 +1,4 @@
-import { ref, reactive, computed, nextTick } from "vue";
+import { ref, reactive, computed, nextTick, watch } from "vue";
 import { LEGACY_CATEGORY_TITLES, taskCategory, taskRefs, taskSectors } from "../lib/taskRules.js";
 import { buildDraftTask } from "../lib/taskDraft.js";
 import { showError, showSnackbar } from "./useSnackbar.js";
@@ -62,7 +62,10 @@ function formSignature(form) {
 
 export function useContractTaskForms(deps) {
   let seq = 0;
+  /* 拆分操作会话：切换项目 / 放弃草稿时递增，后台仍在跑的旧拆分流程据此停止写回界面 */
+  let splitSession = 0;
   const splitFor = ref(null);
+  const splitOpen = ref(false);
   const splitRows = ref([]);
   const splitClauses = ref([]);
   const splitActiveIdx = ref(0);
@@ -71,6 +74,9 @@ export function useContractTaskForms(deps) {
   const splitting = ref(false);
   const confirmDiscardSplit = ref(false);
   const splitBaseline = ref({ keys: [], sigs: [] });
+  /* 统一配置：勾选后右侧只显示执行 Agent / 模型 / 思考强度，并同步应用到全部子任务 */
+  const unifiedAgent = ref(false);
+  const unifiedRow = ref(null);
 
   const editRow = ref(null);
   const editError = ref("");
@@ -115,6 +121,67 @@ export function useContractTaskForms(deps) {
   });
   const splitCtx = reactive(splitControl);
 
+  const unifiedControl = createTaskFormControl({
+    getActive: () => unifiedRow.value,
+    deps: controlDeps,
+  });
+  const unifiedCtx = reactive(unifiedControl);
+
+  function syncUnifiedToRows() {
+    const f = unifiedRow.value?.form;
+    if (!f) return;
+    for (const r of splitRows.value) {
+      r.form.agent = f.agent || "";
+      r.form.model = f.model || "";
+      r.form.thoughtLevel = f.thoughtLevel || "";
+      r.form.thoughtConfigId = f.thoughtConfigId || null;
+    }
+  }
+  watch(
+    () => {
+      const f = unifiedRow.value?.form;
+      return f ? [f.agent, f.model, f.thoughtLevel, f.thoughtConfigId] : null;
+    },
+    (vals) => {
+      if (!vals || !unifiedAgent.value) return;
+      syncUnifiedToRows();
+      for (const r of splitRows.value) {
+        if (r.fieldErrors?.agent) r.fieldErrors = { ...r.fieldErrors, agent: "" };
+      }
+      if (unifiedRow.value?.fieldErrors?.agent && String(vals[0] || "").trim()) {
+        unifiedRow.value.fieldErrors = { ...unifiedRow.value.fieldErrors, agent: "" };
+      }
+    }
+  );
+  function setUnifiedAgent(on) {
+    if (splitting.value) return;
+    unifiedAgent.value = !!on;
+    splitError.value = "";
+    if (!on) return;
+    const src = splitRows.value.find((r) => r.enabled) || splitRows.value[0];
+    const agent = src?.form.agent || defaultAgentForIndex(0);
+    const form = {
+      agent,
+      model: src?.form.model || "",
+      thoughtLevel: src?.form.thoughtLevel || "",
+      thoughtConfigId: src?.form.thoughtConfigId || null,
+    };
+    unifiedRow.value = {
+      form,
+      step: 1,
+      customMode: false,
+      splitGoal: false,
+      constraint: "",
+      contractInfo: null,
+      fieldErrors: {},
+    };
+    syncUnifiedToRows();
+    nextTick(() => {
+      unifiedControl.armEditDd();
+      if (agent) deps.models.ensureModels(agent);
+    });
+  }
+
   const editControl = createTaskFormControl({
     getActive: () => editRow.value,
     deps: controlDeps,
@@ -144,7 +211,8 @@ export function useContractTaskForms(deps) {
 
   function makeSplitRow(c, clause, globalIndex, { clauseCount = 0 } = {}) {
     const constraint = buildConstraint(c, clause);
-    const agent = defaultAgentForIndex(globalIndex);
+    const unifiedForm = unifiedAgent.value ? unifiedRow.value?.form : null;
+    const agent = unifiedForm ? unifiedForm.agent || "" : defaultAgentForIndex(globalIndex);
     const pref = prefOfAgent(agent);
     const title =
       clauseCount === 0
@@ -163,9 +231,9 @@ export function useContractTaskForms(deps) {
       acceptanceBusy: false,
       acceptanceError: "",
       agent,
-      model: pref.model || "",
-      thoughtLevel: pref.thought_level || "",
-      thoughtConfigId: null,
+      model: unifiedForm ? unifiedForm.model || "" : pref.model || "",
+      thoughtLevel: unifiedForm ? unifiedForm.thoughtLevel || "" : pref.thought_level || "",
+      thoughtConfigId: unifiedForm ? unifiedForm.thoughtConfigId || null : null,
       sectorMode: deps.memory.value?.sector_mode === "agent" ? "agent" : "fixed",
       sectors: [],
       refs: [],
@@ -198,18 +266,23 @@ export function useContractTaskForms(deps) {
   }
 
   function resetSplit() {
+    splitSession += 1;
     splitFor.value = null;
+    splitOpen.value = false;
     splitRows.value = [];
     splitClauses.value = [];
     splitActiveIdx.value = 0;
     splitError.value = "";
     splitStage.value = "";
+    splitting.value = false;
     confirmDiscardSplit.value = false;
+    unifiedAgent.value = false;
+    unifiedRow.value = null;
     splitBaseline.value = { keys: [], sigs: [] };
   }
 
   function openSplit(c) {
-    if (!c) return;
+    if (!c || splitting.value) return;
     if (c.status !== "locked") {
       showError("请先审批锁定契约，再拆分任务");
       return;
@@ -217,10 +290,19 @@ export function useContractTaskForms(deps) {
     editRow.value = null;
     editError.value = "";
     void deps.loadMemory?.(deps.root.value);
+    const same = splitFor.value?.id === c.id && splitRows.value.length > 0;
     splitFor.value = c;
+    confirmDiscardSplit.value = false;
+    if (same) {
+      /* 上次后台拆分失败后保留了剩余子任务：直接回到原配置继续，不覆盖已填内容与错误提示 */
+      splitOpen.value = true;
+      nextTick(() => splitControl.armEditDd());
+      return;
+    }
     splitError.value = "";
     splitStage.value = "";
-    confirmDiscardSplit.value = false;
+    unifiedAgent.value = false;
+    unifiedRow.value = null;
     const clauses = (c.clauses || []).length
       ? c.clauses.map((cl, i) => ({
           id: cl.id || `C${i + 1}`,
@@ -234,6 +316,7 @@ export function useContractTaskForms(deps) {
     clauses.forEach((cl, i) => rows.push(makeSplitRow(c, cl, i, { clauseCount: 0 })));
     splitRows.value = rows;
     splitActiveIdx.value = 0;
+    splitOpen.value = true;
     snapshotBaseline();
     nextTick(() => {
       splitControl.armEditDd();
@@ -321,9 +404,17 @@ export function useContractTaskForms(deps) {
   }
 
   function requestCloseSplit() {
-    if (splitting.value) return;
+    /* 弹窗已由提交逻辑程序化关闭时忽略 close 事件；后台拆分期间也不允许用户关闭 */
+    if (!splitOpen.value || splitting.value) return;
+    splitOpen.value = false;
     if (splitDirty.value) confirmDiscardSplit.value = true;
     else resetSplit();
+  }
+  function resumeSplitEdit() {
+    confirmDiscardSplit.value = false;
+    if (!splitFor.value || splitting.value) return;
+    splitOpen.value = true;
+    nextTick(() => splitControl.armEditDd());
   }
   function closeSplitNow() {
     resetSplit();
@@ -332,6 +423,21 @@ export function useContractTaskForms(deps) {
   async function submitSplit({ root = null, pane = null } = {}) {
     const c = splitFor.value;
     if (!c || splitting.value) return;
+    if (unifiedAgent.value) {
+      syncUnifiedToRows();
+      const uf = unifiedRow.value?.form;
+      if (!uf || !String(uf.agent || "").trim()) {
+        if (unifiedRow.value) {
+          unifiedRow.value.fieldErrors = {
+            ...(unifiedRow.value.fieldErrors || {}),
+            agent: "请选择执行 Agent",
+          };
+        }
+        splitError.value = "请选择统一配置的执行 Agent";
+        nextTick(() => revealFormField(root, "agent"));
+        return;
+      }
+    }
     const enabled = splitRows.value.filter((r) => r.enabled);
     splitError.value = "";
     if (!enabled.length) {
@@ -353,66 +459,137 @@ export function useContractTaskForms(deps) {
       selectRowByRef(bad);
       const field = splitErrorField(bad) || "title";
       bad.step = fieldStepOf(field);
+      if (unifiedAgent.value) {
+        /* 统一配置下右侧只显示 Agent 配置，非 Agent 字段的错误在左侧行和底部提示里说明 */
+        splitError.value = `「${bad.form.title || "未命名子任务"}」${rowErrorText(bad)}；取消勾选“统一配置”后可逐项补全`;
+        return;
+      }
       nextTick(() => revealFormField(root, field));
       return;
     }
+    const targetRoot = deps.root.value;
+    const total = enabled.length;
+    const contractId = c.id;
+    const contractTitle = c.title || "未命名契约";
+    const pendingAcceptance = enabled.filter(
+      (r) => r.form.acceptanceMode !== "manual" && !String(r.form.acceptanceText || "").trim()
+    );
+    const session = ++splitSession;
+    /* 弹窗只负责配置：校验通过立即关闭，后续进度与结果统一显示在契约详情页状态条 */
     splitting.value = true;
+    splitOpen.value = false;
+    deps.setOpStatus?.({
+      contractId,
+      busy: true,
+      tone: "info",
+      icon: "progress_activity",
+      title: `正在分配 ${total} 个任务`,
+      detail: `《${contractTitle}》`,
+    });
     let created = 0;
     try {
       /* 先统一生成 AI 验收标准：任一失败则不创建任何任务，避免半途留下缺验收的草稿 */
-      const pendingAcceptance = enabled.filter(
-        (r) => r.form.acceptanceMode !== "manual" && !String(r.form.acceptanceText || "").trim()
-      );
       for (let i = 0; i < pendingAcceptance.length; i++) {
+        if (session !== splitSession || deps.root.value !== targetRoot) return;
         const r = pendingAcceptance[i];
-        splitStage.value = `正在生成验收标准（${i + 1}/${pendingAcceptance.length}）…`;
-        selectRowByRef(r);
+        const stage = `正在生成验收标准（${i + 1}/${pendingAcceptance.length}）`;
+        splitStage.value = stage;
+        deps.patchOpStatus?.({
+          contractId,
+          title: stage,
+          detail: `《${contractTitle}》· ${r.form.title || "未命名子任务"}`,
+        });
         const ok = await generateAcceptanceForRow(r, controlDeps, { silent: true });
+        if (session !== splitSession || deps.root.value !== targetRoot) return;
         if (!ok) {
-          splitError.value = `「${r.form.title || "未命名"}」的验收标准生成失败，可切换到手工填写后重试`;
+          const reason = String(r.form.acceptanceError || "").trim();
+          const msg = `「${r.form.title || "未命名"}」的验收标准生成失败，重新打开后可切换到手工填写再试${reason ? `：${reason}` : ""}`;
+          splitError.value = msg;
           selectRowByRef(r);
           r.step = 0;
-          nextTick(() => revealFormField(root, "acceptance"));
+          deps.setOpStatus?.({
+            contractId,
+            busy: false,
+            tone: "bad",
+            icon: "error",
+            title: "验收标准生成失败",
+            detail: `《${contractTitle}》· ${msg}`,
+            action: { label: "继续配置", run: () => openSplit(c) },
+            dismissible: true,
+          });
           return;
         }
       }
       splitStage.value = "正在创建子任务…";
-      for (const r of enabled) {
+      for (let i = 0; i < enabled.length; i++) {
+        if (session !== splitSession || deps.root.value !== targetRoot) return;
+        const r = enabled[i];
         const f = r.form;
+        const stage = `正在创建子任务（${i + 1}/${total}）`;
+        splitStage.value = stage;
+        deps.patchOpStatus?.({
+          contractId,
+          title: stage,
+          detail: `《${contractTitle}》· ${f.title || "未命名子任务"}`,
+        });
         try {
           const task = buildDraftTask(f, { thoughtInfo: deps.models.thoughtInfo });
           const list = await invokeSafe(
             "task_upsert",
-            { root: deps.root.value, task },
+            { root: targetRoot, task },
             TASK_PREP_TIMEOUT_MS,
             "保存子任务超时，请重试"
           );
-          deps.applyTaskList(list, deps.root.value);
+          if (session !== splitSession || deps.root.value !== targetRoot) return;
+          deps.applyTaskList(list, targetRoot);
           const newId = list[0]?.id;
           if (newId && f.unattended) {
-            await deps.syncUnattended(deps.root.value, newId, true);
+            await deps.syncUnattended(targetRoot, newId, true);
           }
+          if (session !== splitSession || deps.root.value !== targetRoot) return;
           created += 1;
           splitRows.value = splitRows.value.filter((x) => x.key !== r.key);
           if (splitActiveIdx.value >= splitRows.value.length) {
             splitActiveIdx.value = Math.max(0, splitRows.value.length - 1);
           }
         } catch (err) {
+          if (session !== splitSession || deps.root.value !== targetRoot) return;
           const msg = String(err?.message || err || "创建失败");
           r.submitError = msg;
           r.fieldErrors = { ...(r.fieldErrors || {}), submit: msg };
           selectRowByRef(r);
-          splitError.value = `已创建 ${created} 个，创建「${f.title || "未命名"}」失败：${msg}`;
+          const summary = `已创建 ${created} 个，创建「${f.title || "未命名"}」失败：${msg}`;
+          splitError.value = summary;
+          deps.setOpStatus?.({
+            contractId,
+            busy: false,
+            tone: "bad",
+            icon: "error",
+            title: created ? `已分配 ${created} 个，剩余任务未完成` : "分配任务失败",
+            detail: `《${contractTitle}》· ${summary}`,
+            action: { label: "继续配置", run: () => openSplit(c) },
+            dismissible: true,
+          });
           return;
         }
       }
-      if (created === enabled.length) {
+      if (session === splitSession && deps.root.value === targetRoot && created === total) {
         resetSplit();
-        showSnackbar(`已按契约创建 ${created} 个草稿任务`);
+        deps.setOpStatus?.({
+          contractId,
+          busy: false,
+          tone: "ok",
+          icon: "check_circle",
+          title: `已分配 ${created} 个草稿任务`,
+          detail: `《${contractTitle}》`,
+          dismissible: true,
+        });
       }
     } finally {
-      splitting.value = false;
-      splitStage.value = "";
+      if (session === splitSession) {
+        splitting.value = false;
+        splitStage.value = "";
+      }
     }
   }
 
@@ -532,6 +709,7 @@ export function useContractTaskForms(deps) {
 
   return {
     splitFor,
+    splitOpen,
     splitRows,
     splitClauses,
     splitGroups,
@@ -543,8 +721,13 @@ export function useContractTaskForms(deps) {
     splitting,
     splitDirty,
     confirmDiscardSplit,
+    unifiedAgent,
+    unifiedRow,
+    unifiedCtx,
+    setUnifiedAgent,
     openSplit,
     requestCloseSplit,
+    resumeSplitEdit,
     closeSplitNow,
     selectSplitRow,
     addSplitRow,

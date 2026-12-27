@@ -45,8 +45,15 @@ export function useProjectWork(options = {}) {
   /* 协作组当前选中的契约：任务详情「联合验收」跳转与协作组内部选择共用同一个 id */
   const selectedContractId = ref(null);
 
+  /* 契约列表请求序号与同项目在途请求：并发刷新共享同一个 Promise，
+     切换项目时只接受最新一次请求的结果 */
+  let contractsSeq = 0;
+  let contractsInflight = null;
+
   /* 切换项目：上一个项目的任务、项目信息、契约与联合验收结果先清空，等页面刷新回来再铺 */
   watch(root, () => {
+    contractsSeq += 1;
+    contractsInflight = null;
     tasks.value = [];
     info.value = null;
     contracts.value = [];
@@ -192,28 +199,36 @@ export function useProjectWork(options = {}) {
     return verifyMap.value;
   }
 
-  /* 契约列表 + 联合验收结果一起刷新：任务页与协作组共用这一条加载路径 */
+  /* 契约列表 + 联合验收结果一起刷新：任务页与协作组共用这一条加载路径。
+     失败时保留已有列表，返回 null 供调用方区分「加载失败」与「确实没有契约」；
+     并发请求只让最后一次生效，避免较慢的旧请求覆盖新结果。 */
   async function refreshContracts(r = rootOf()) {
     if (!r) {
+      contractsSeq += 1;
+      contractsInflight = null;
       contracts.value = [];
       verifyMap.value = {};
       return [];
     }
-    let list;
-    try {
-      list = await invoke("contract_list", { root: r });
-    } catch (e) {
-      if (rootOf() === r) {
-        contracts.value = [];
-        verifyMap.value = {};
-        onError(e);
+    if (contractsInflight && contractsInflight.root === r) return contractsInflight.promise;
+    const seq = ++contractsSeq;
+    let promise;
+    promise = (async () => {
+      try {
+        const list = await invoke("contract_list", { root: r });
+        if (seq !== contractsSeq || rootOf() !== r) return null;
+        setContracts(list);
+        await refreshVerify(r);
+        return contracts.value;
+      } catch (e) {
+        if (seq === contractsSeq && rootOf() === r) onError(e);
+        return null;
+      } finally {
+        if (contractsInflight?.promise === promise) contractsInflight = null;
       }
-      return [];
-    }
-    if (rootOf() !== r) return [];
-    setContracts(list);
-    await refreshVerify(r);
-    return contracts.value;
+    })();
+    contractsInflight = { root: r, promise };
+    return promise;
   }
 
   /* ---- Agent 列表（list_agents，带缓存） ---- */

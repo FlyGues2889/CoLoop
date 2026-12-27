@@ -217,7 +217,7 @@ export function useTaskActions(options = {}) {
 
   /* ---- 评估 / 批准 / 派发 ---- */
   async function propose(t) {
-    if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
+    if (!t || isDispatching(t.id) || taskBusy(t.id)) return false;
     const root = rootOf();
     setResult(t.id, null);
     setDispatching(t.id, "propose");
@@ -225,8 +225,10 @@ export function useTaskActions(options = {}) {
     try {
       await invokeSafe("task_propose", { root, id: t.id }, TASK_PROPOSE_TIMEOUT_MS, "Agent 评估超时，请重试");
       showSnackbar("已生成板块建议");
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     } finally {
       clearDispatching(t.id);
       await syncQuiet(root);
@@ -234,7 +236,7 @@ export function useTaskActions(options = {}) {
   }
 
   async function approveAndStart(t) {
-    if (!t || isDispatching(t.id) || taskBusy(t.id)) return;
+    if (!t || isDispatching(t.id) || taskBusy(t.id)) return false;
     const root = rootOf();
     setResult(t.id, null);
     onStart(t, "approve");
@@ -245,34 +247,33 @@ export function useTaskActions(options = {}) {
       clearDispatching(t.id);
       showError(e);
       await syncQuiet(root);
-      return;
+      return false;
     }
     await syncQuiet(root);
     if (rootOf() !== root) {
       clearDispatching(t.id);
-      return;
+      return false;
     }
     onStart(t, "approve");
     const fresh = taskOf(t.id);
     if (!fresh) {
       clearDispatching(t.id);
       showError("任务不存在或已被删除");
-      return;
+      return false;
     }
-    await dispatch({ ...fresh, sector_approved: true }, true);
+    return await dispatch({ ...fresh, sector_approved: true }, true);
   }
 
   async function dispatch(t, approved = false) {
-    if (!t) return;
-    if (!approved && (isDispatching(t.id) || taskBusy(t.id))) return;
+    if (!t) return false;
+    if (!approved && (isDispatching(t.id) || taskBusy(t.id))) return false;
     if (
       !approved &&
       !isInquiryCategory(taskCategory(t)) &&
       (t.sector_mode || "fixed") === "agent" &&
       !t.sector_approved
     ) {
-      await propose(t);
-      return;
+      return await propose(t);
     }
     const root = rootOf();
     setResult(t.id, null);
@@ -285,8 +286,10 @@ export function useTaskActions(options = {}) {
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     } finally {
       clearDispatching(t.id);
       clearCancelling(t.id);
@@ -303,10 +306,9 @@ export function useTaskActions(options = {}) {
       return false;
     }
     const kind = dispatchActionOf(t).kind;
-    if (kind === "propose") await propose(t);
-    else if (kind === "approve") await approveAndStart(t);
-    else await dispatch(t);
-    return true;
+    if (kind === "propose") return await propose(t);
+    if (kind === "approve") return await approveAndStart(t);
+    return await dispatch(t);
   }
 
   /* 把已有的板块建议作废，重新让 Agent 评估 */
@@ -317,8 +319,7 @@ export function useTaskActions(options = {}) {
       showError(blocked || "任务正在处理中");
       return false;
     }
-    await propose(t);
-    return true;
+    return await propose(t);
   }
 
   /* ---- 取消执行：轮询同步直到状态落定 ---- */

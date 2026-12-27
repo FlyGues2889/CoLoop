@@ -8,6 +8,7 @@ import PageFab from "./PageFab.vue";
 import AppDialog from "./AppDialog.vue";
 import AgentLogo from "./AgentLogo.vue";
 import MarkdownView from "./MarkdownView.vue";
+import DetailNotice from "./DetailNotice.vue";
 import { showError, showSnackbar, showWarning } from "../composables/useSnackbar.js";
 import { entryOf, scanProject } from "../composables/useProjectScan.js";
 import {
@@ -620,20 +621,29 @@ watch(
                   </m3e-button>
                 </div>
 
-          <div v-if="sharedError" class="err kb-shared-err" role="alert">
-            <span class="material-symbols-rounded" aria-hidden="true">error</span>
-            <span class="kb-shared-err-text">探测本机 Agent 平台失败：{{ sharedError }}</span>
-            <button type="button" class="kb-link-btn" :disabled="sharedLoading" @click="refreshShared">重试</button>
-          </div>
-          <div v-if="sharedWarnings.length" class="kb-shared-warn" role="status">
-            <div class="kb-shared-warn-title">
-              <span class="material-symbols-rounded" aria-hidden="true">warning</span>
-              部分配置读取失败（其余平台不受影响）
-            </div>
-            <ul class="kb-shared-warn-list">
-              <li v-for="(w, i) in sharedWarnings" :key="i">{{ w }}</li>
-            </ul>
-          </div>
+          <DetailNotice
+            v-if="sharedError"
+            tone="bad"
+            icon="error"
+            title="探测本机 Agent 平台失败"
+            :detail="sharedError"
+          >
+            <template #action>
+              <m3e-button
+                variant="tonal"
+                size="extra-small"
+                :disabled="sharedLoading"
+                @click="refreshShared"
+              >重试</m3e-button>
+            </template>
+          </DetailNotice>
+          <DetailNotice
+            v-if="sharedWarnings.length"
+            tone="warn"
+            icon="warning"
+            title="部分配置读取失败（其余平台不受影响）"
+            :detail="sharedWarnings.join('\n')"
+          />
 
           <template v-if="kbPage === 'mcp'">
                   <p v-if="sharedLoading && !sharedData" class="kb-shared-empty">正在探测本机 MCP 配置…</p>
@@ -1127,63 +1137,6 @@ watch(
 .kb-platform-count {
   color: var(--on-surface-variant);
   font-variant-numeric: tabular-nums;
-}
-
-.kb-shared-err {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  padding: 8px 10px;
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.kb-shared-err .material-symbols-rounded {
-  font-size: 16px;
-}
-
-.kb-shared-err-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.kb-link-btn {
-  flex: none;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--primary);
-  font-size: 12px;
-  line-height: 18px;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.kb-shared-warn {
-  padding: 8px 10px;
-  border-radius: var(--r-md);
-  background: var(--warn-container);
-  color: var(--on-warn-container);
-  font-size: 12px;
-  line-height: 18px;
-}
-
-.kb-shared-warn-title {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-weight: 600;
-}
-
-.kb-shared-warn-title .material-symbols-rounded {
-  font-size: 16px;
-}
-
-.kb-shared-warn-list {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  word-break: break-word;
 }
 
 .kb-shared-empty {

@@ -156,16 +156,12 @@ function save() {
     <m3e-button
       v-if="editStep === 0"
       variant="filled"
-      :disabled="saving || !editDirty"
+      :disabled="!editDirty"
       :title="editing?.locked && !editDirty ? '未修改契约内容' : ''"
       @click="save"
     >
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
-      {{
-        saving
-          ? editing?.locked ? "升版中…" : "保存中…"
-          : editing?.locked ? `保存并升版 v${(editing.version || 1) + 1}` : "保存草稿"
-      }}
+      {{ editing?.locked ? `保存并升版 v${(editing.version || 1) + 1}` : "保存草稿" }}
     </m3e-button>
     <m3e-button v-else variant="filled" @click="setEditStep(0)">
       <span class="material-symbols-rounded" slot="icon" aria-hidden="true">arrow_forward</span>
