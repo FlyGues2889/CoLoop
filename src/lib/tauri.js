@@ -13,6 +13,10 @@ export const SHELL_COMMANDS = new Set([
   "pick_cli_file",
   "pick_project_folder",
   "app_ready",
+  "check_update",
+  "download_update",
+  "cancel_update_download",
+  "replace_and_restart",
 ]);
 
 /* 浏览器环境下不可用的壳命令及其提示；app_ready 为空操作。 */
@@ -20,6 +24,10 @@ const BROWSER_SHELL_ERRORS = {
   pick_cli_file: "当前环境不支持选择 CLI 文件",
   pick_project_folder: "当前环境不支持选择文件夹",
   service_info: "当前环境无法读取本地服务信息",
+  check_update: "当前环境不支持检查更新",
+  download_update: "当前环境不支持下载更新",
+  cancel_update_download: "当前环境不支持取消更新",
+  replace_and_restart: "当前环境不支持更新替换",
 };
 
 export function invoke(method, args = {}) {

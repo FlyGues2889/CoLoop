@@ -764,3 +764,272 @@
   flex: 1;
   min-width: 0;
 }
+
+
+/* ================= 任务多选 / 批量操作共用样式（全局，弹窗内的列表同样生效） ================= */
+
+/* ---- 操作按钮组：只放按钮（多选 / 已选 N 项 / 全选 / 批量操作 ▾ / 退出） ---- */
+.task-sel-ctl {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.task-sel-ctl.compact {
+  gap: 4px;
+}
+.task-sel-ctl .sel-enter-btn {
+  flex: none;
+}
+.task-sel-ctl .sel-count {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--primary);
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.task-sel-ctl.compact .sel-count {
+  font-size: 12.5px;
+  line-height: 18px;
+  padding: 0 2px;
+}
+
+/* 任务行 / 子任务行左侧复选框（m3e slot 为 display: contents，::slotted 直接参与 flex 对齐） */
+.task-sel-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-width: 26px;
+  flex: none;
+  pointer-events: none;
+  color: var(--on-surface-variant);
+}
+.task-sel-check.align-top {
+  align-self: flex-start;
+  margin-top: 9px;
+}
+.task-sel-check m3e-checkbox {
+  pointer-events: none;
+  --m3e-checkbox-container-size: 18px;
+}
+
+/* ---- 小区域 list 的操作按钮组 item + 独立状态 item ---- */
+m3e-list-item.task-ops-item,
+m3e-list-item.task-ops-status-item {
+  height: auto;
+  --m3e-list-item-one-line-top-space: 4px;
+  --m3e-list-item-one-line-bottom-space: 4px;
+  --m3e-list-item-leading-space: 12px;
+  --m3e-list-item-trailing-space: 12px;
+}
+m3e-list-item.task-ops-item {
+  min-height: 44px;
+}
+.task-ops-row {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+}
+.task-ops-status {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0 0 6px;
+}
+
+/* ---- 批量状态条：进度 / 结果摘要 + 可折叠明细（任务页筛选行下与小区域 list 共用） ---- */
+.task-batch-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  min-width: 0;
+}
+.task-batch-strip.running {
+  border-color: color-mix(in srgb, var(--primary) 32%, var(--outline-variant));
+}
+.task-batch-strip.warn {
+  border-color: color-mix(in srgb, var(--tertiary) 45%, var(--outline-variant));
+}
+.task-batch-strip.bad {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--outline-variant));
+}
+.task-batch-strip.flush {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.task-batch-strip .strip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 30px;
+}
+.task-batch-strip .strip-ic {
+  font-size: 18px;
+  line-height: 18px;
+  color: var(--primary);
+  flex: none;
+}
+.task-batch-strip.warn .strip-ic,
+.task-batch-strip.warn .strip-title {
+  color: var(--tertiary);
+}
+.task-batch-strip.bad .strip-ic,
+.task-batch-strip.bad .strip-title {
+  color: var(--error);
+}
+.task-batch-strip .strip-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--on-surface);
+}
+.task-batch-strip .strip-bar {
+  display: inline-block;
+  flex: 1 1 72px;
+  max-width: 160px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-container-highest);
+  overflow: hidden;
+}
+.task-batch-strip .strip-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--primary);
+  transition: width 0.2s ease;
+}
+.task-batch-strip .strip-fail-note {
+  flex: none;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--error);
+  white-space: nowrap;
+}
+.task-batch-strip .strip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.task-batch-strip .strip-detail {
+  display: flex;
+  flex-direction: column;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-top: 6px;
+  border-top: 1px solid var(--outline-variant);
+}
+/* 小区域 list 内：状态条与明细都不要分隔线 / 描边，和同级 list-item 一样逐个平铺 */
+.task-batch-strip.flush .strip-detail {
+  max-height: 240px;
+  border-top: 0;
+  padding-top: 2px;
+}
+.task-batch-strip .strip-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.task-batch-strip .strip-item.expandable {
+  cursor: pointer;
+}
+.task-batch-strip .strip-item.expandable:hover {
+  background: color-mix(in srgb, var(--on-surface) 5%, transparent);
+}
+.task-batch-strip .strip-item-ic {
+  font-size: 16px;
+  line-height: 16px;
+  flex: none;
+  color: var(--primary);
+}
+.task-batch-strip .strip-item.skipped .strip-item-ic {
+  color: var(--on-surface-variant);
+}
+.task-batch-strip .strip-item.failed .strip-item-ic {
+  color: var(--error);
+}
+.task-batch-strip .strip-item-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--on-surface);
+}
+.task-batch-strip .strip-item-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 60%;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+.task-batch-strip .strip-item.failed .strip-item-reason {
+  color: var(--error);
+}
+/* 展开态：标题占首行，原因另起一行完整换行（与标题左缘对齐） */
+.task-batch-strip .strip-item.expand {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding: 4px 4px 6px;
+}
+.task-batch-strip .strip-item.expand .strip-item-ic {
+  margin-top: 1px;
+}
+.task-batch-strip .strip-item.expand .strip-item-title {
+  flex: 1 1 auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.task-batch-strip .strip-item.expand .strip-item-reason {
+  flex: 1 1 100%;
+  max-width: none;
+  margin-left: 0;
+  padding-left: 24px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.task-sel-ctl .spin,
+.task-batch-strip .spin {
+  animation: task-sel-spin 0.9s linear infinite;
+}
+@keyframes task-sel-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-sel-ctl .spin,
+  .task-batch-strip .spin { animation: none; }
+  .task-batch-strip .strip-bar i { transition: none; }
+}

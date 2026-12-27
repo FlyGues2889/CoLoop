@@ -1,0 +1,103 @@
+name: Release CoLoop
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  # 仓库 .cargo/config.toml 把 target-dir 指到本机 E:/demo/tauri/Coloop.target；
+  # CI 的 Windows runner 没有 E: 盘，用环境变量覆盖到工作区，产物路径随之固定。
+  CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
+
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.8.0
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.96.0
+
+      - name: Verify toolchain
+        shell: bash
+        run: |
+          node -v
+          pnpm -v
+          rustc -V
+          cargo -V
+          pnpm exec tauri --version
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Tauri app
+        run: pnpm tauri build --target x86_64-pc-windows-msvc
+
+      - name: Set EXE path
+        shell: pwsh
+        run: |
+          $version = "${{ github.ref_name }}".Replace('v', '')
+          $exePath = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/release/CoLoop.exe"
+          $destName = "CoLoop-$version-windows-x64.exe"
+          Copy-Item -Path $exePath -Destination $destName
+          "EXE_PATH=$destName" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      # 正文由 build.mjs 生成：首行 sha256 + 对应版本段落，供应用内更新校验与展示
+      - name: Generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="$GITHUB_REF_NAME" EXE_PATH="$EXE_PATH" node .github/release-notes/build.mjs
+
+      - name: Delete existing release for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ github.ref_name }}")
+          echo "delete release status: $code"
+
+      - name: Upload green version
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: ${{ env.EXE_PATH }}
+          name: "CoLoop ${{ github.ref_name }}"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # action 的 body/body_path 在 Windows runner 上未生效，改用 gh 直接写入
+      - name: Set release body
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$GITHUB_REF_NAME" --notes-file release-notes.md

@@ -4,6 +4,8 @@ import AgentLogo from "./AgentLogo.vue";
 import AppDialog from "./AppDialog.vue";
 import MarkdownView from "./MarkdownView.vue";
 import StatusChip from "./StatusChip.vue";
+import TaskBatchItem from "./tasks/TaskBatchItem.vue";
+import TaskSelectCheckbox from "./tasks/TaskSelectCheckbox.vue";
 import { ago, fullTime } from "../composables/useClock.js";
 import { sectorDirs, sectorTimeline } from "../sectorInsights.js";
 
@@ -17,6 +19,9 @@ const props = defineProps({
   langRank: { type: Array, default: () => [] },
   statusLabel: { type: Function, default: (s) => s || "" },
   related: { type: Array, default: () => [] },
+  /* 选择状态与命令中枢由项目地图页传入；缺省时降级为纯展示，不绑定选择与右键菜单 */
+  selection: { type: Object, default: null },
+  hub: { type: Object, default: null },
 });
 
 const emit = defineEmits([
@@ -39,6 +44,46 @@ function taskTitle(t) {
   const title = String(t?.title || "").trim();
   if (title && title !== "未命名任务") return title;
   return `${t?.category || "任务"}#${t?.id ?? ""}`;
+}
+
+/* ---- 任务行：选择语义 / 右键菜单（复用页面传入的 selection 与 hub） ---- */
+function rowTasks() {
+  return props.tasks || [];
+}
+function selectedTasks() {
+  const ids = props.selection?.orderedSelectedIds || [];
+  return ids.map((id) => rowTasks().find((x) => x.id === id)).filter(Boolean);
+}
+function onTaskClick(t, ev) {
+  if (props.selection && props.hub && props.selection.handleClick(t.id, ev)) {
+    ev.preventDefault?.();
+    ev.stopPropagation?.();
+    return;
+  }
+  emit("open-task", t.id);
+}
+function onTaskContext(t, ev) {
+  if (!props.selection || !props.hub) return;
+  if (props.selection.contextTarget(t.id) === "batch") props.hub.batchMenu(ev, selectedTasks());
+  else props.hub.singleMenu(ev, t);
+}
+function onTaskKeydown(t, ev) {
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onTaskContext(t, ev);
+  }
+}
+function onHistoryContext(task, ev) {
+  if (!props.hub) return;
+  props.hub.compactMenu(ev, "running", task);
+}
+function onHistoryKeydown(task, ev) {
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onHistoryContext(task, ev);
+  }
 }
 
 const tab = ref("overview");
@@ -205,24 +250,30 @@ function size(b) {
             </div>
           </m3e-list-item>
 
-          <m3e-list-item v-if="tasks.length">
+          <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">checklist</span>
             任务
-            <div slot="supporting-text" class="tab-block">
-              <div class="agents-row">
-                <m3e-button
-                  v-for="t in tasks"
-                  :key="t.id"
-                  variant="tonal"
-                  size="extra-small"
-                  class="task-chip"
-                  @click="$emit('open-task', t.id)"
-                >
-                  {{ taskTitle(t) }}
-                  <span class="muted task-chip-status">{{ statusLabel(t.status) }}</span>
-                </m3e-button>
-              </div>
-            </div>
+            <span v-if="tasks.length" slot="trailing" class="tiny">{{ tasks.length }}</span>
+          </m3e-list-item>
+          <TaskBatchItem v-if="selection && hub" :selection="selection" :hub="hub" />
+          <m3e-list-action
+            v-for="t in tasks"
+            :key="t.id"
+            class="sect-task-row"
+            :class="{ 'is-selected': selection?.active && selection.isSelected(t.id) }"
+            @click="onTaskClick(t, $event)"
+            @contextmenu.prevent="onTaskContext(t, $event)"
+            @keydown="onTaskKeydown(t, $event)"
+          >
+            <TaskSelectCheckbox v-if="selection?.active" slot="leading" :checked="selection.isSelected(t.id)" />
+            <span class="sect-task-title">{{ taskTitle(t) }}</span>
+            <span slot="supporting-text" class="sect-task-meta">
+              <StatusChip plain>{{ statusLabel(t.status) }}</StatusChip>
+              <span class="sect-task-agent" :title="agentName(t.agent)">{{ agentName(t.agent) }}</span>
+            </span>
+          </m3e-list-action>
+          <m3e-list-item v-if="!tasks.length">
+            <p class="quiet">暂无任务</p>
           </m3e-list-item>
 
           <m3e-list-item v-if="(sector.langs || []).length">
@@ -425,7 +476,14 @@ function size(b) {
           <m3e-list-item v-if="!timeline.length">
             <p class="quiet">暂无历史记录</p>
           </m3e-list-item>
-          <m3e-list-item v-for="(it, i) in timeline" :key="i" class="tl-item" :class="it.kind">
+          <m3e-list-item
+            v-for="(it, i) in timeline"
+            :key="i"
+            class="tl-item"
+            :class="it.kind"
+            @contextmenu.prevent="it.kind === 'task' ? onHistoryContext(it.task, $event) : null"
+            @keydown="it.kind === 'task' ? onHistoryKeydown(it.task, $event) : null"
+          >
             <span slot="leading" class="tl-dot material-symbols-rounded" aria-hidden="true">
               {{ it.kind === "task" ? "checklist" : it.kind === "commit" ? "commit" : "menu_book" }}
             </span>
@@ -520,6 +578,43 @@ function size(b) {
   gap: 8px;
   width: 100%;
   min-width: 0;
+}
+
+.sect-task-row {
+  min-width: 0;
+  border-radius: var(--r-sm);
+}
+
+.sect-task-row.is-selected {
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+}
+
+.sect-task-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+}
+
+.sect-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.sect-task-agent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .charter-line {

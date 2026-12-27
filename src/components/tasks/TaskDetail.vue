@@ -49,6 +49,7 @@ const {
   go,
   hasReply,
   hasTurns,
+  hub,
   isCommitting,
   isCompleting,
   isDispatching,
@@ -113,6 +114,40 @@ const {
 
 /* 委派来源：父任务（若仍在列表中可点击跳转） */
 const selParent = computed(() => (sel.value?.parent_id ? resolverOf(sel.value.parent_id) : null));
+
+/* 引用 / 关联任务精简右键：优先用共享列表里的最新任务，找不到时用条目兜底对象；kind: ref（引用）/ branch（关联） */
+function refTarget(r) {
+  return hub.taskOf(r?.id) || r;
+}
+function onRefContext(ev, r, kind) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (!r?.id) return;
+  hub.compactMenu(ev, kind, refTarget(r));
+}
+function onRefKeydown(ev, r, kind) {
+  if (ev.defaultPrevented) return;
+  if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onRefContext(ev, r, kind);
+  }
+}
+function onResolverContext(ev) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const id = sel.value?.resolved_by;
+  if (!id) return;
+  hub.compactMenu(ev, "branch", resolverOf(id) || { id, title: "" });
+}
+function onResolverKeydown(ev) {
+  if (ev.defaultPrevented) return;
+  if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onResolverContext(ev);
+  }
+}
 
 /* 验收审查状态：按验收标准逐条打勾 / AI 核验结果汇总成徽标 */
 const acceptanceStatus = computed(() => {
@@ -512,7 +547,9 @@ async function choosePreset(preset) {
             引用任务
             <span slot="trailing" class="tiny">{{ selRefs.length }}</span>
           </m3e-list-item>
-          <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item nav-item" @click="openTask(r)">
+          <m3e-list-item v-for="r in selRefs" :key="r.id" class="ref-item nav-item" @click="openTask(r)"
+            @contextmenu.prevent.stop="onRefContext($event, r, 'ref')"
+            @keydown="onRefKeydown($event, r, 'ref')">
             <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
             <span slot="supporting-text" class="ref-meta">
               <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
@@ -532,7 +569,9 @@ async function choosePreset(preset) {
             <span slot="trailing">{{ selReferencedBy.length }}</span>
           </m3e-list-item>
           <m3e-list-action v-if="sel.resolved_by" class="ref-item nav-item"
-            @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))">
+            @click="resolverOf(sel.resolved_by) && openTask(resolverOf(sel.resolved_by))"
+            @contextmenu.prevent.stop="onResolverContext($event)"
+            @keydown="onResolverKeydown($event)">
             <span class="ref-title" :title="resolverLine(sel)">{{ resolverLine(sel) }}</span>
             <span slot="supporting-text" class="ref-meta">
               <StatusChip v-if="resolverOf(sel.resolved_by)" plain class="status-pill"
@@ -547,7 +586,9 @@ async function choosePreset(preset) {
             </span>
           </m3e-list-action>
           <m3e-list-action v-for="r in selReferencedBy" :key="r.id" class="ref-item nav-item"
-            @click="openTask(r)">
+            @click="openTask(r)"
+            @contextmenu.prevent.stop="onRefContext($event, r, 'branch')"
+            @keydown="onRefKeydown($event, r, 'branch')">
             <span class="ref-title" :title="refContent(r)">{{ refContent(r) }}</span>
             <span slot="supporting-text" class="ref-meta">
               <StatusChip plain class="status-pill" :tone="statusOf(r.status).cls"
@@ -635,7 +676,7 @@ async function choosePreset(preset) {
               :aria-label="statusOf(sel.status).label" />
             工作状态
             <span v-if="sel.updated_at && sel.status !== 'running'" slot="supporting-text" class="tiny">
-              {{ `最后更新 ${ago(sel.updated_at)}` }}
+              {{ `更新时间 ${ago(sel.updated_at)}` }}
             </span>
 
             <m3e-button variant="outlined" size="small" slot="trailing" :disabled="sendingInterject"

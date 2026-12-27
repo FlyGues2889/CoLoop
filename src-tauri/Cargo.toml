@@ -28,6 +28,13 @@ coloop-core = { path = "../crates/coloop-core" }
 coloop-service = { path = "../crates/coloop-service" }
 tokio = { version = "1", features = ["full"] }
 rfd = { version = "0.16", default-features = false }
+# 自更新：查 GitHub Release、流式下载、校验哈希、解析资产名与发布时间
+# 默认特性带系统 TLS（Windows 走 SChannel），不引入需要额外 C 工具链的 rustls provider
+reqwest = { version = "0.13", features = ["json"] }
+sha2 = "0.10"
+hex = "0.4"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 
 [target.'cfg(windows)'.dependencies]
 tauri-winrt-notification = "0.8"

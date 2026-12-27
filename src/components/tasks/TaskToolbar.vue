@@ -1,6 +1,8 @@
 <script setup>
 import { inject } from "vue";
 import { TASK_PAGE } from "./taskContext.js";
+import TaskSelectionControls from "./TaskSelectionControls.vue";
+import TaskBatchStatusStrip from "./TaskBatchStatusStrip.vue";
 
 const ctx = inject(TASK_PAGE);
 const {
@@ -31,6 +33,8 @@ const {
   showContractTasks,
   sortBy,
   toolbarDdReady,
+  selection,
+  hub,
 } = ctx;
 </script>
 
@@ -71,6 +75,12 @@ const {
         }}</m3e-option>
       </template>
     </m3e-dropdown>
+    <m3e-dropdown class="sort-select" label="排序" hide-label hide-subscript="always" :value="sortBy"
+      @change="setSort($event.target.value || sortBy)">
+      <template v-if="toolbarDdReady">
+        <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
+      </template>
+    </m3e-dropdown>
     <label class="contract-task-toggle">
       <m3e-checkbox
         :checked="showContractTasks"
@@ -87,13 +97,10 @@ const {
       契约：{{ contractOf(contractFilter)?.title || contractFilter }}
     </m3e-input-chip>
     <span class="grow"></span>
-    <m3e-dropdown class="sort-select" label="排序" hide-label hide-subscript="always" :value="sortBy"
-      @change="setSort($event.target.value || sortBy)">
-      <template v-if="toolbarDdReady">
-        <m3e-option v-for="o in SORT_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</m3e-option>
-      </template>
-    </m3e-dropdown>
+    <TaskSelectionControls :selection="selection" :hub="hub" />
   </div>
+
+  <TaskBatchStatusStrip :hub="hub" />
 </div>
 </template>
 

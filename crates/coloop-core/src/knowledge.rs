@@ -21,6 +21,9 @@ pub struct KnowledgeItem {
     pub status: String,
     #[serde(default)]
     pub created_at: i64,
+    /// 最近更新时间；创建时与 created_at 相同
+    #[serde(default)]
+    pub updated_at: i64,
     /// 来源，如任务 id 或 "manual"
     #[serde(default)]
     pub source: Option<String>,
@@ -59,6 +62,13 @@ pub fn load_knowledge(root: &Path) -> Vec<KnowledgeItem> {
     for it in &mut items {
         it.kind = normalize_kind(&it.kind);
         it.status = "confirmed".to_string();
+        /* 创建时间就是第一次更新时间：旧数据缺任一项时用另一项补齐 */
+        if it.created_at == 0 {
+            it.created_at = it.updated_at;
+        }
+        if it.updated_at == 0 {
+            it.updated_at = it.created_at;
+        }
     }
     items
 }
@@ -98,6 +108,7 @@ pub fn upsert_item(root: &Path, item: &KnowledgeItem) -> Result<Vec<KnowledgeIte
     if it.id.trim().is_empty() {
         it.id = new_item_id();
         it.created_at = now;
+        it.updated_at = now;
         items.insert(0, it);
     } else if let Some(slot) = items.iter_mut().find(|x| x.id == it.id) {
         // 内容改过就视为已人工复核
@@ -105,8 +116,23 @@ pub fn upsert_item(root: &Path, item: &KnowledgeItem) -> Result<Vec<KnowledgeIte
             it.needs_review = false;
             it.review_note = None;
         }
+        /* 创建时间只认第一次落库的时间；更新时间每次保存都刷新 */
+        it.created_at = if slot.created_at > 0 {
+            slot.created_at
+        } else if slot.updated_at > 0 {
+            slot.updated_at
+        } else {
+            now
+        };
+        it.updated_at = now;
         *slot = it;
     } else {
+        if it.created_at == 0 {
+            it.created_at = now;
+        }
+        if it.updated_at == 0 {
+            it.updated_at = now;
+        }
         items.insert(0, it);
     }
     save_knowledge(root, &items)?;
@@ -139,6 +165,7 @@ pub fn confirm_from_task_sector(
         kind: normalize_kind(kind),
         status: "confirmed".to_string(),
         created_at: 0,
+        updated_at: 0,
         source: Some(source.to_string()),
         sector_id,
         needs_review: false,
@@ -151,11 +178,13 @@ pub fn confirm_from_task_sector(
 pub fn mark_sector_for_review(root: &Path, sector_ids: &[String], note: &str) -> Result<Vec<KnowledgeItem>, String> {
     let mut items = load_knowledge(root);
     let mut changed = false;
+    let now = chrono::Utc::now().timestamp();
     for it in &mut items {
         let Some(sid) = it.sector_id.as_deref() else { continue };
         if sector_ids.iter().any(|x| x == sid) && !it.needs_review {
             it.needs_review = true;
             it.review_note = Some(note.chars().take(160).collect());
+            it.updated_at = now;
             changed = true;
         }
     }

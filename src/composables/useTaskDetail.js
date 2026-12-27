@@ -42,6 +42,12 @@ export function useTaskDetail({
   const selDetailLoading = ref(false);
   /* 详情请求序号：快速切换任务 / 项目时，旧响应不覆盖新选中 */
   let detailReqSeq = 0;
+  /* 正在拉详情的任务 id：列表轮询反复换对象时不重复发请求、不顶掉在途响应 */
+  let detailReqId = "";
+
+  function hasDetailFields(t) {
+    return !!(t && (t.replies || t.last_reply || t.knowledge_candidate));
+  }
 
   function mergeDetailToSelected(id, detail) {
     if (!detail || !id) return;
@@ -55,8 +61,10 @@ export function useTaskDetail({
 
   async function ensureTaskDetail(id) {
     if (!id) return;
+    if (selDetailLoading.value && detailReqId === id) return;
     const root = proj.root;
     const seq = ++detailReqSeq;
+    detailReqId = id;
     selDetailLoading.value = true;
     try {
       const detail = await fetchTaskDetail(root, id);
@@ -66,41 +74,43 @@ export function useTaskDetail({
     } catch (_) {
       /* 详情拉取失败不阻断界面：摘要字段照常展示，下次选中再试 */
     } finally {
-      if (seq === detailReqSeq) selDetailLoading.value = false;
+      if (seq === detailReqSeq) {
+        selDetailLoading.value = false;
+        detailReqId = "";
+      }
     }
   }
 
-  /* 选中任务变化（或切项目）：列表是摘要，按需拉详情；已带详情字段则 seed 缓存不重复请求 */
+  /* 选中任务变化、切项目，或列表轮询刷新替换了选中项对象时都会触发：
+     列表接口是摘要（不含回复历史 / 最近回复 / 知识候选），详情字段缺失时
+     先贴本地详情缓存，缓存没有（或已被 LRU 淘汰）再按需重拉，保证回复页签不会在轮询后消失 */
   watch(
-    () => [selectedId.value, proj.root],
+    () => [selectedId.value, proj.root, sel.value],
     () => {
       const t = sel.value;
       if (!t || !t.id) {
         detailReqSeq += 1;
+        detailReqId = "";
         selDetailLoading.value = false;
         return;
       }
-      if (t.replies || t.last_reply || t.knowledge_candidate) {
+      if (hasDetailFields(t)) {
         seedTaskDetail(proj.root, t);
-        detailReqSeq += 1;
-        selDetailLoading.value = false;
+        if (detailReqId === t.id) {
+          detailReqSeq += 1;
+          detailReqId = "";
+          selDetailLoading.value = false;
+        }
+        return;
+      }
+      const cached = getCachedDetail(proj.root, t.id);
+      if (cached) {
+        mergeDetailToSelected(t.id, cached);
         return;
       }
       void ensureTaskDetail(t.id);
     },
     { immediate: true }
-  );
-
-  /* 列表被摘要刷新替换后，选中项可能丢掉详情字段：缓存里有就贴回去，不用重拉 */
-  watch(
-    () => sel.value?.id,
-    (id) => {
-      if (!id) return;
-      const t = sel.value;
-      if (!t || t.replies || t.last_reply || t.knowledge_candidate) return;
-      const cached = getCachedDetail(proj.root, id);
-      if (cached) mergeDetailToSelected(id, cached);
-    }
   );
 const hasReply = computed(() => selReplyEntries.value.length > 0);
 const detailTabs = computed(() => {
@@ -190,7 +200,7 @@ const selAgentRows = computed(() => {
   if (taskDuration(t) != null) rows.push({ k: "耗时", v: fmtDuration(taskDuration(t)) });
   if (t.archived) rows.push({ k: "归档", v: t.archived_at ? ago(t.archived_at) : "已归档", title: t.archived_at ? fullTime(t.archived_at) : "" });
   if (t.note) rows.push({ k: "备注", v: t.note, md: true });
-  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  rows.push({ k: "更新时间", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 
@@ -206,8 +216,7 @@ const selWorkRows = computed(() => {
       title: t.gate_result.head ? `HEAD ${t.gate_result.head.slice(0, 10)}` : "",
     });
   }
-  if (t.created_at) rows.push({ k: "创建", v: ago(t.created_at), title: fullTime(t.created_at) });
-  rows.push({ k: "更新", v: ago(t.updated_at), title: fullTime(t.updated_at) });
+  rows.push({ k: "更新时间", v: ago(t.updated_at), title: fullTime(t.updated_at) });
   return rows;
 });
 function resolverOf(id) {

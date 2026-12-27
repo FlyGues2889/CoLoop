@@ -324,15 +324,17 @@ export function useTaskActions(options = {}) {
 
   /* ---- 取消执行：轮询同步直到状态落定 ---- */
   async function cancel(t) {
-    if (!t || cancelling.value[t.id]) return;
+    if (!t || cancelling.value[t.id]) return false;
     cancelling.value = { ...cancelling.value, [t.id]: true };
     try {
       await invokeSafe("task_cancel", { root: rootOf(), id: t.id }, TASK_PREP_TIMEOUT_MS, "取消请求超时，请重试");
       showSnackbar("已请求取消，正在等待 Agent 停止…");
       if (!isDispatching(t.id)) pollUntilSettled(t.id);
+      return true;
     } catch (e) {
       showError(e);
       clearCancelling(t.id);
+      return false;
     }
   }
 
@@ -385,8 +387,10 @@ export function useTaskActions(options = {}) {
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
       showSnackbar(overrides?.agent && overrides.agent !== t.agent ? "已切换平台并重新派发" : "已重新派发");
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     } finally {
       clearDispatching(t.id);
       clearCancelling(t.id);
@@ -479,15 +483,17 @@ export function useTaskActions(options = {}) {
 
   /* ---- 提交：把 Agent 改动落到任务分支，并提交 .project-os 状态文件 ---- */
   async function commit(t) {
-    if (!t || isCommitting(t.id) || taskBusy(t.id)) return;
+    if (!t || isCommitting(t.id) || taskBusy(t.id)) return false;
     setFlag(committing, t.id, true);
     const root = rootOf();
     try {
       const res = await invokeSafe("task_commit", { root, id: t.id }, TASK_RUN_TIMEOUT_MS, "提交请求等待超时，请刷新确认结果");
       showSnackbar(res.note || "已提交");
       await syncQuiet(root);
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     } finally {
       setFlag(committing, t.id, false);
       await syncQuiet(root);
@@ -496,8 +502,8 @@ export function useTaskActions(options = {}) {
 
   /* ---- 标记完成：系统未识别到完成时的手动兜底（引用的旧任务由后端一并完成） ---- */
   async function markComplete(t) {
-    if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return;
-    if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return;
+    if (!t || !canMarkComplete(t.status) || isCompleting(t.id)) return false;
+    if (isDispatching(t.id) || isMerging(t.id) || isCommitting(t.id)) return false;
     setFlag(completing, t.id, true);
     const root = rootOf();
     try {
@@ -505,8 +511,10 @@ export function useTaskActions(options = {}) {
       showSnackbar(`「${res.title || titleOf(t)}」已标记完成`);
       await syncQuiet(root);
       await rescanQuiet();
+      return true;
     } catch (e) {
       showError(e);
+      return false;
     } finally {
       setFlag(completing, t.id, false);
     }

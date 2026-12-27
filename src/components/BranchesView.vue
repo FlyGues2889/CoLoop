@@ -14,6 +14,13 @@ import BranchChangesPanel from "./BranchChangesPanel.vue";
 import MarkdownView from "./MarkdownView.vue";
 import DetailNotice from "./DetailNotice.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import { openContextMenu } from "../composables/useContextMenu.js";
+import { useTaskActions } from "../composables/useTaskActions.js";
+import { useMergeFlow } from "../composables/useMergeFlow.js";
+import { useTaskCommandHub } from "../composables/useTaskCommandHub.js";
+import { PROJECT_WORK } from "../composables/useProjectWork.js";
+import TaskDispatchDialog from "./TaskDispatchDialog.vue";
+import TaskMergeDialogs from "./TaskMergeDialogs.vue";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
 import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
@@ -55,6 +62,8 @@ import {
 const proj = inject("project");
 const go = inject("go", () => {});
 const openTask = inject("openTask", (id) => go("tasks"));
+const openActivity = inject("openActivity", () => {});
+const work = inject(PROJECT_WORK, null);
 
 const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
 
@@ -338,6 +347,8 @@ const visibleSections = computed(() => {
 });
 
 const menuItems = computed(() => visibleSections.value.flatMap((sec) => sec.items));
+/* 历史任务的 more_vert 已走 taskHub 菜单，这里不再为其渲染空的 m3e-menu */
+const sideMenuItems = computed(() => menuItems.value.filter((it) => it.kind !== "history"));
 
 /* ---------- 侧栏分组增量渲染 ---------- */
 /* 每组默认只渲染前 SECTION_BATCH 条；visibleSections / menuItems 仍用全量，
@@ -628,6 +639,115 @@ function setTaskLocal(updated) {
   if (!updated?.id) return;
   tasks.value = tasks.value.map((x) => (x.id === updated.id ? updated : x));
   if (proj.root) writeTasks(proj.root, tasks.value);
+}
+
+/* ---------- 任务命令中枢（历史任务条目右键 / more_vert 共用同一份定义） ---------- */
+const taskActions = useTaskActions({
+  root: () => proj.root,
+  tasks: () => tasks.value,
+  agents: () => agents.value,
+  contracts: () => [],
+  askTimeout: () => memory.value?.ask_timeout_secs || null,
+  sync: async () => {
+    await refresh({ recheck: true });
+    return tasks.value;
+  },
+  rescan: async () => {
+    await refresh({ recheck: true });
+  },
+  titleOf: (t) => taskTitle(t),
+});
+
+const mergeFlow = useMergeFlow({
+  tasks: () => tasks.value,
+  titleOf: (t) => taskTitle(t),
+  merge: taskActions.merge,
+});
+/* 与本页原有分支合并弹窗状态区分开，避免两套合并弹窗互相覆盖 */
+const mfGateWarn = mergeFlow.gateWarn;
+const mfGateWarnTitle = mergeFlow.gateWarnTitle;
+const mfMergeDlg = mergeFlow.mergeDlg;
+
+const dispatchFor = ref(null);
+
+function confirmDispatchFromDialog() {
+  const t = dispatchFor.value;
+  dispatchFor.value = null;
+  if (!t) return;
+  taskActions.confirmDispatch(t);
+}
+function reproposeFromDialog() {
+  const t = dispatchFor.value;
+  dispatchFor.value = null;
+  if (!t) return;
+  taskActions.repropose(t);
+}
+
+const taskHub = useTaskCommandHub({
+  variant: "task",
+  root: () => proj.root,
+  tasks: () => tasks.value,
+  agents: () => agents.value,
+  contracts: () => [],
+  titleOf: (t) => taskTitle(t),
+  statusOf: (t) => statusOf(t.status),
+  actions: taskActions,
+  mergeFlow,
+  isBusy: (id) => taskActions.taskBusy(id),
+  applyTaskList: (list) => {
+    if (Array.isArray(list)) {
+      tasks.value = list;
+      if (proj.root) writeTasks(proj.root, list);
+    }
+  },
+  applyTaskPatch: (id, updated) => setTaskLocal(updated),
+  setPreset: work ? work.setTaskPermissionPreset : null,
+  openTask: (t) => openTask(t.id),
+  openActivity: (t) => {
+    if (t?.session_id) openActivity({ sessionId: t.session_id });
+    else openTask(t.id);
+  },
+  askDispatch: (t) => {
+    dispatchFor.value = t;
+  },
+  copyText: (text, label) => copyText(text, label),
+});
+
+/* 历史条目菜单：顶部保留本页「查看详情」（在右侧详情面板展开），其余项全部走 hub 精简菜单 */
+function historyMenuItems(t) {
+  const detail = {
+    key: "detail",
+    icon: "visibility",
+    label: "查看详情",
+    onSelect: () => {
+      const it = menuItems.value.find((x) => x.task?.id === t.id);
+      if (it) selectItem(it.key);
+    },
+  };
+  return [detail, ...taskHub.compactItems("branch", t)];
+}
+function openHistoryMenu(anchor, t) {
+  openContextMenu(anchor, historyMenuItems(t));
+}
+function onItemContextMenu(ev, it) {
+  if (it.kind !== "history") return;
+  ev.preventDefault();
+  openHistoryMenu(ev, it.task);
+}
+function onItemKeydown(ev, it) {
+  if (it.kind !== "history") return;
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openHistoryMenu(ev.currentTarget, it.task);
+  }
+}
+function onMoreKeydown(ev, t) {
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openHistoryMenu(ev.currentTarget, t);
+  }
 }
 
 async function runGates(t) {
@@ -2258,6 +2378,9 @@ watch(
     stashDropDlg.value = null;
     confirmGit.value = null;
     resetDlg.value = null;
+    dispatchFor.value = null;
+    taskActions.reset();
+    taskHub.invalidate();
     loadAgents();
     loadGateCfg(r);
     const cached = entryOf(r);
@@ -2485,6 +2608,8 @@ onDeactivated(() => {
                       :value="it.key"
                       :selected="selectedKey === it.key"
                       class="br-item nav-item"
+                      @contextmenu="onItemContextMenu($event, it)"
+                      @keydown="onItemKeydown($event, it)"
                     >
                     <span class="br-item-icon material-symbols-rounded" slot="leading" aria-hidden="true">{{ it.icon }}</span>
                       <span class="br-item-top">
@@ -2499,6 +2624,19 @@ onDeactivated(() => {
                             :aria-label="it.pill.text"
                           >{{ it.pill.text }}</StatusChip>
                           <m3e-icon-button
+                            v-if="it.kind === 'history'"
+                            variant="text"
+                            size="extra-small"
+                            width="narrow"
+                            aria-label="更多操作"
+                            title="更多操作"
+                            @click.stop="openHistoryMenu($event, it.task)"
+                            @keydown.stop="onMoreKeydown($event, it.task)"
+                          >
+                            <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
+                          </m3e-icon-button>
+                          <m3e-icon-button
+                            v-else
                             variant="text"
                             size="extra-small"
                             width="narrow"
@@ -3330,7 +3468,7 @@ onDeactivated(() => {
 
     <!-- 侧栏每项的更多操作菜单 -->
     <m3e-menu
-      v-for="it in menuItems"
+      v-for="it in sideMenuItems"
       :id="menuId(it)"
       :key="`m-${it.key}`"
       position-x="after"
@@ -3426,25 +3564,6 @@ onDeactivated(() => {
         >
           <span slot="icon" class="material-symbols-rounded" aria-hidden="true">delete</span>
           删除标签…
-        </m3e-menu-item>
-      </template>
-
-      <template v-else-if="it.kind === 'history'">
-        <m3e-menu-item @click="selectItem(it.key)">
-          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">visibility</span>
-          查看详情
-        </m3e-menu-item>
-        <m3e-menu-item @click="openTask(it.task.id)">
-          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">checklist</span>
-          打开任务
-        </m3e-menu-item>
-        <m3e-menu-item
-          v-if="canMarkComplete(it.task.status)"
-          :disabled="isCompleting(it.task.id)"
-          @click="markCompleteTask(it.task)"
-        >
-          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">task_alt</span>
-          标记完成
         </m3e-menu-item>
       </template>
     </m3e-menu>
@@ -3862,6 +3981,30 @@ onDeactivated(() => {
       :other-dirty="mergeDlg?.other_dirty || []"
       @cancel="mergeDlg = null"
       @confirm="confirmMergeDirty"
+    />
+
+    <!-- hub 派发确认弹窗（历史任务条目主派发动作） -->
+    <TaskDispatchDialog
+      :task="dispatchFor"
+      :title="dispatchFor ? taskTitle(dispatchFor) : ''"
+      :agents="agents"
+      :info="info"
+      :contracts="[]"
+      :busy="dispatchFor ? taskActions.taskBusy(dispatchFor.id) : false"
+      @close="dispatchFor = null"
+      @confirm="confirmDispatchFromDialog"
+      @repropose="reproposeFromDialog"
+    />
+
+    <!-- hub 合并流程弹窗（未配置门禁警告 + 主工作区脏改动三选一） -->
+    <TaskMergeDialogs
+      :gate-warn="mfGateWarn"
+      :gate-title="mfGateWarnTitle"
+      :merge-dlg="mfMergeDlg"
+      @cancel-gate="mergeFlow.cancelGateWarn"
+      @confirm-gate="mergeFlow.confirmGateWarn"
+      @cancel-dirty="mergeFlow.cancelMergeDirty"
+      @confirm-dirty="mergeFlow.confirmMergeDirty"
     />
     </div>
   </m3e-content-pane>

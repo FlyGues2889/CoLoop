@@ -5,9 +5,12 @@ import StatusChip from "../StatusChip.vue";
 import EmptyState from "../EmptyState.vue";
 import DetailNotice from "../DetailNotice.vue";
 import ContractTaskRow from "./ContractTaskRow.vue";
+import TaskBatchItem from "../tasks/TaskBatchItem.vue";
 import { CONTRACT_CTX } from "./contractContext.js";
 
 const ctx = inject(CONTRACT_CTX);
+const selection = ctx?.selection;
+const hub = ctx?.hub;
 const {
   approveContract,
   confirmDelete,
@@ -242,6 +245,7 @@ const detailTabs = [
               <p class="quiet">暂无组内任务</p>
             </div>
           </m3e-list-item>
+          <TaskBatchItem v-if="selection && hub" :selection="selection" :hub="hub" />
           <ContractTaskRow v-for="t in selTasks" :key="t.id" :task="t" />
         </m3e-list>
       </m3e-tab-panel>

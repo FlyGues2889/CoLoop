@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, watch, onMounted, nextTick, inject } from "vue";
+import { ref, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick, inject } from "vue";
 import { invoke } from "../lib/tauri.js";
 import PageHeader from "./PageHeader.vue";
 import StatusChip from "./StatusChip.vue";
@@ -7,10 +7,20 @@ import MetaList from "./MetaList.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import EmptyState from "./EmptyState.vue";
+import DetailNotice from "./DetailNotice.vue";
 import SetupGuideDialog from "./SetupGuideDialog.vue";
 import RemoteAccessCard from "./RemoteAccessCard.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
+import {
+  appUpdate,
+  available as updateAvailable,
+  checkUpdate,
+  downloadUpdate,
+  cancelDownload,
+  replaceAndRestart,
+  onUpdateProgress,
+} from "../lib/updater.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 import { getThemeMode, setThemeMode } from "../theme.js";
 import { getAiHelperAgent, setAiHelperAgent } from "../lib/aiHelper.js";
@@ -303,11 +313,133 @@ watch(
   { immediate: true }
 );
 
+/* ---------- 检查更新 ---------- */
+const isDesktop = updateAvailable();
+const updateStage = ref("idle"); // idle | checking | latest | available | downloading | preparing | error
+const updateInfo = ref(appUpdate.info);
+const updateError = ref("");
+const updatePercent = ref(null);
+let downloadToken = 0;
+let stopProgress = null;
+
+function stopUpdateProgress() {
+  if (stopProgress) {
+    stopProgress();
+    stopProgress = null;
+  }
+}
+
+const updateStatusText = computed(() => {
+  switch (updateStage.value) {
+    case "checking":
+      return "正在检查…";
+    case "latest":
+      return `已是最新（v${updateInfo.value?.currentVersion ?? ""}）`;
+    case "available":
+      return `发现新版本 v${updateInfo.value?.latestVersion ?? ""}`;
+    case "downloading":
+      return updatePercent.value != null ? `正在下载 ${updatePercent.value}%` : "正在下载…";
+    case "preparing":
+      return "已下载，即将重启安装…";
+    case "error":
+      return updateError.value || "检查更新失败";
+    default:
+      return updateInfo.value?.hasUpdate
+        ? `发现新版本 v${updateInfo.value?.latestVersion ?? ""}`
+        : `当前版本 v${updateInfo.value?.currentVersion ?? ""}`;
+  }
+});
+
+const canInstallUpdate = computed(
+  () => updateStage.value === "available" && !!updateInfo.value?.hasUpdate
+);
+
+async function checkUpdateNow() {
+  updateStage.value = "checking";
+  updateError.value = "";
+  try {
+    const info = await checkUpdate();
+    updateInfo.value = info;
+    appUpdate.info = info;
+    updateStage.value = info.hasUpdate ? "available" : "latest";
+    if (!info.hasUpdate) showSnackbar(`已是最新版本 v${info.currentVersion}`);
+  } catch (e) {
+    updateError.value = errorText(e);
+    updateStage.value = "error";
+    showError(e);
+  }
+}
+
+async function startUpdate() {
+  const info = updateInfo.value;
+  if (!info) return;
+  updateStage.value = "downloading";
+  updatePercent.value = null;
+  updateError.value = "";
+  const token = ++downloadToken;
+  stopUpdateProgress();
+  try {
+    stopProgress = await onUpdateProgress((p) => {
+      if (token !== downloadToken) return;
+      const percent = Math.min(100, Math.max(0, Math.round(p)));
+      if (updatePercent.value != null && percent < updatePercent.value) return;
+      updatePercent.value = percent;
+    });
+    await downloadUpdate(info.downloadUrl, info.expectedSha256);
+    if (token !== downloadToken) return;
+    stopUpdateProgress();
+    updateStage.value = "preparing";
+    await replaceAndRestart();
+  } catch (e) {
+    stopUpdateProgress();
+    if (token !== downloadToken) return;
+    const msg = errorText(e);
+    updateError.value = msg;
+    updateStage.value = msg === "已取消下载" ? "available" : "error";
+    if (msg !== "已取消下载") showError(e);
+  }
+}
+
+async function cancelUpdateDownload() {
+  try {
+    await cancelDownload();
+  } catch (_) {
+    /* 取消失败就让下载继续跑完 */
+  }
+}
+
+function onUpdateButtonClick() {
+  if (canInstallUpdate.value) {
+    startUpdate();
+  } else {
+    checkUpdateNow();
+  }
+}
+
+/* 设置页先于启动检查打开时，结果回来再补显示（用户没在手动检查/下载中才接管） */
+watch(
+  () => appUpdate.info,
+  (info) => {
+    if (!info || updateStage.value !== "idle") return;
+    updateInfo.value = info;
+    if (info.hasUpdate) updateStage.value = "available";
+  }
+);
+
 onMounted(async () => {
   await load();
   await nextTick();
   settingsDdReady.value = true;
 });
+
+/* 离开设置页时摘掉进度监听（下载本身在后端继续，回到页面时按状态续显示）；
+   脱离 KeepAlive 卸载时同样执行，避免进度监听回调残留在已卸载页面上 */
+function detachUpdateProgress() {
+  stopUpdateProgress();
+  downloadToken++; // 让在途回调失效
+}
+onDeactivated(detachUpdateProgress);
+onUnmounted(detachUpdateProgress);
 </script>
 
 <template>
@@ -359,14 +491,18 @@ onMounted(async () => {
         <div class="detail-col">
           <m3e-card class="detail">
             <div v-if="activePage === 'setup' || (loadError && !loading)" class="detail-fixed">
-              <div v-if="loadError && !loading" class="detail-alert bad" role="alert">
-                <span class="material-symbols-rounded" aria-hidden="true">error</span>
-                <div class="grow detail-alert-text">
-                  <b>部分设置数据加载失败</b>
-                  <span class="tiny">{{ loadError }}</span>
-                </div>
-                <m3e-button variant="tonal" size="small" @click="load({ force: true })">重试</m3e-button>
-              </div>
+              <DetailNotice
+                v-if="loadError && !loading"
+                class="settings-load-error"
+                tone="bad"
+                icon="error"
+                title="部分设置数据加载失败"
+                :detail="loadError"
+              >
+                <template #action>
+                  <m3e-button variant="tonal" size="extra-small" @click="load({ force: true })">重试</m3e-button>
+                </template>
+              </DetailNotice>
 
               <div v-if="activePage === 'setup'" class="row action-row">
                 <m3e-button variant="tonal" size="small" @click="guideOpen = true">
@@ -570,6 +706,41 @@ onMounted(async () => {
                   <span slot="trailing">v0.3.0</span>
                   <span slot="supporting-text">本地优先的个人多 Agent 协作桌面端</span>
                 </m3e-list-item>
+                <m3e-list-item v-if="isDesktop">
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">system_update_alt</span>
+                  检查更新
+                  <span slot="supporting-text">
+                    <div>{{ updateStatusText }}</div>
+                    <m3e-linear-progress-indicator
+                      v-if="updateStage === 'downloading' && updatePercent != null"
+                      :value="updatePercent"
+                      :max="100"
+                      aria-label="下载进度"
+                    ></m3e-linear-progress-indicator>
+                  </span>
+                  <m3e-button
+                    v-if="updateStage === 'downloading'"
+                    slot="trailing"
+                    variant="outlined"
+                    size="small"
+                    @click="cancelUpdateDownload"
+                  >
+                    取消
+                  </m3e-button>
+                  <m3e-button
+                    v-else
+                    slot="trailing"
+                    :variant="canInstallUpdate ? 'filled' : 'outlined'"
+                    size="small"
+                    :disabled="updateStage === 'checking' || updateStage === 'preparing'"
+                    @click="onUpdateButtonClick"
+                  >
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
+                      canInstallUpdate ? "system_update_alt" : "refresh"
+                    }}</span>
+                    {{ canInstallUpdate ? "立即更新" : "检查更新" }}
+                  </m3e-button>
+                </m3e-list-item>
               </m3e-list>
             </div>
           </m3e-card>
@@ -673,41 +844,8 @@ onMounted(async () => {
   margin: 0.5rem 0;
 }
 
-.detail-alert {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+.settings-load-error {
   margin: 0.75rem 0;
-  border-radius: var(--r-md);
-  background: var(--surface-container-high);
-}
-
-.detail-alert.bad {
-  background: color-mix(in srgb, var(--error-container) 70%, var(--surface));
-}
-
-.detail-alert > .material-symbols-rounded {
-  flex: none;
-  font-size: 22px;
-  color: var(--error);
-}
-
-.detail-alert-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.detail-alert-text b {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
-
-.detail-alert-text .tiny {
-  overflow-wrap: anywhere;
 }
 
 .detail-panel {

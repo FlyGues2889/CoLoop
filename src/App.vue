@@ -24,10 +24,12 @@ import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import ElicitationDialog from "./components/ElicitationDialog.vue";
 import AppDialog, { hasOpenModalDialog } from "./components/AppDialog.vue";
+import AppContextMenu from "./components/AppContextMenu.vue";
 import AppSnackbar from "./components/AppSnackbar.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
 import { dismissSnackbar, showError, snackState } from "./composables/useSnackbar.js";
+import { checkUpdateOnStartup } from "./lib/updater.js";
 import { useProjectWork, PROJECT_WORK } from "./composables/useProjectWork.js";
 import { showContractTasks } from "./composables/useTasksData.js";
 import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
@@ -215,11 +217,12 @@ function go(id) {
 }
 provide("go", go);
 
-/* 跨页打开指定任务：其他页面点「去任务」时直接选中对应任务 */
-const taskFocus = ref({ id: "", ts: 0 });
-function openTask(id) {
+/* 跨页打开指定任务：其他页面点「去任务」时直接选中对应任务。
+   action 可选：edit / resume / redispatch —— 选中后由任务页打开对应弹窗（板块详情右键用） */
+const taskFocus = ref({ id: "", ts: 0, action: "" });
+function openTask(id, action = "") {
   if (!id) return;
-  taskFocus.value = { id, ts: Date.now() };
+  taskFocus.value = { id, ts: Date.now(), action: typeof action === "string" ? action : "" };
   tab.value = "tasks";
 }
 provide("openTask", openTask);
@@ -593,6 +596,8 @@ onMounted(async () => {
     /* 后台轮询：任务 / 分支 / 地图共用，窗口不可见时暂停 */
     startProjectPoller(() => proj.root);
     scheduleWarmCaches();
+    /* 启动时后台静默检查一次更新（不阻塞首屏；结果供设置页「关于」接手） */
+    checkUpdateOnStartup();
   }
   /* 首次启动引导：本地没有配置完成的记录，且当前没有任何可控 Agent 时打开向导 */
   try {
@@ -783,6 +788,8 @@ onUnmounted(() => {
         <m3e-button variant="filled" @click="removeCurrent">移除</m3e-button>
       </template>
     </AppDialog>
+
+    <AppContextMenu />
 
     <AppSnackbar
       v-if="snackState.current"

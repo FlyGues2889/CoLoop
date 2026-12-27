@@ -2,6 +2,8 @@
 import { inject } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
+import { openContextMenu } from "../../composables/useContextMenu.js";
+import { showSnackbar } from "../../composables/useSnackbar.js";
 import { CONTRACT_CTX } from "./contractContext.js";
 
 const ctx = inject(CONTRACT_CTX);
@@ -13,7 +15,48 @@ const {
   statusTone,
   tasks,
   versionLabel,
+  startEdit,
+  approveContract,
+  confirmDelete,
 } = ctx;
+
+async function copyName(c) {
+  const val = String(c?.title || "");
+  if (!val) return;
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(val);
+    else throw new Error("clipboard unavailable");
+    showSnackbar("已复制契约名称");
+  } catch (_) {
+    showSnackbar("复制失败，请手动复制");
+  }
+}
+
+function openMenu(ev, c) {
+  const locked = c.status === "locked";
+  const items = [
+    { key: "edit", icon: "edit", label: "编辑", onSelect: () => startEdit(c) },
+    locked
+      ? {
+          key: "upgrade",
+          icon: "upgrade",
+          label: `升版 v${(c.version || 1) + 1}`,
+          onSelect: () => approveContract(c),
+        }
+      : { key: "approve", icon: "lock", label: "审批锁定 v1", onSelect: () => approveContract(c) },
+    { key: "copy", icon: "content_copy", label: "复制名称", onSelect: () => copyName(c) },
+    { key: "delete", icon: "delete", label: "删除", danger: true, onSelect: () => { confirmDelete.value = c; } },
+  ];
+  openContextMenu(ev, items);
+}
+
+function onKeyMenu(ev, c) {
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    openMenu(ev, c);
+  }
+}
 </script>
 
 <template>
@@ -33,6 +76,8 @@ const {
       :value="c.id"
       :selected="selectedId === c.id"
       class="tk-item nav-item"
+      @contextmenu.prevent.stop="openMenu($event, c)"
+      @keydown="onKeyMenu($event, c)"
     >
       <span class="tk-item-top">
         <span class="ttl">{{ c.title }}</span>

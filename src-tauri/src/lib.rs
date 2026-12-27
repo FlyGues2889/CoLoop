@@ -4,8 +4,10 @@
 //! 本壳只保留：窗口显隐居中、关闭拦截、任务栏 / 系统通知、文件选择、本地服务生命周期。
 //! 前端经 WebSocket 接入服务（`service_info` 取地址与令牌 → `ws://127.0.0.1:{port}/v1/rpc`）。
 
+mod download;
 mod sysnotify;
 mod taskbar;
+mod updater;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -156,6 +158,31 @@ fn handle_notice(
     }
 }
 
+/// 更新替换前的清理：取消运行任务、停本地服务（与关闭拦截一致，但不等窗口关闭）。
+/// 自更新走 `std::process::exit`，不会触发 CloseRequested，由更新器显式调用。
+pub(crate) fn cleanup_for_update(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<ShellState>() else {
+        return;
+    };
+    let running: Vec<(String, CancelToken)> = state
+        .host
+        .running()
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (id, token) in &running {
+        state
+            .host
+            .deny_key(&format!("task:{id}"), "应用正在更新");
+        token.cancel();
+    }
+    if let Some(handle) = state.handle.lock().unwrap().as_ref() {
+        handle.shutdown();
+    }
+}
+
 /// 应用关闭中标记：避免重复拦截窗口关闭事件。
 static CLOSING: AtomicBool = AtomicBool::new(false);
 
@@ -294,7 +321,11 @@ pub fn run() {
             app_ready,
             service_info,
             pick_cli_file,
-            pick_project_folder
+            pick_project_folder,
+            updater::check_update,
+            updater::download_update,
+            updater::cancel_update_download,
+            updater::replace_and_restart
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

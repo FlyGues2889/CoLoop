@@ -50,8 +50,8 @@ const FILTERS = [
   { id: "review", label: "待复核" },
 ];
 const SORTS = [
-  { id: "new", label: "最近添加" },
-  { id: "old", label: "最早添加" },
+  { id: "new", label: "最近更新" },
+  { id: "old", label: "最早更新" },
 ];
 
 const items = ref([]);
@@ -173,7 +173,7 @@ const shown = computed(() => {
     return `${it.text}\n${KINDS[k].label}\n${sourceLabel(it)}\n${it.sector_id ? sectorName(it.sector_id) : ""}`.toLowerCase().includes(q);
   });
   return list.slice().sort((a, b) => {
-    const d = (a.created_at || 0) - (b.created_at || 0);
+    const d = (a.updated_at || a.created_at || 0) - (b.updated_at || b.created_at || 0);
     return sortBy.value === "old" ? d : -d;
   });
 });
@@ -595,7 +595,7 @@ onUnmounted(() => {
               <span v-else>· 全项目通用</span>
               <span v-if="it.needs_review" class="kb-review-badge">待复核</span>
               <span>· {{ sourceLabel(it) }}</span>
-              <span v-if="it.created_at">· {{ when(it.created_at) }}</span>
+              <span v-if="it.updated_at || it.created_at">· {{ when(it.updated_at || it.created_at) }}</span>
             </span>
           </m3e-list-option>
         </m3e-selection-list>
@@ -768,7 +768,7 @@ onUnmounted(() => {
       <template #header>
         <div class="dlg-title">{{ detail ? KINDS[normKind(detail.kind)].label : "知识条目" }}</div>
         <div v-if="detail" class="dlg-sub">
-          {{ sourceLabel(detail) }}<template v-if="detail.created_at"> · {{ when(detail.created_at) }}</template>
+          {{ sourceLabel(detail) }}<template v-if="detail.updated_at || detail.created_at"> · {{ when(detail.updated_at || detail.created_at) }}</template>
         </div>
       </template>
       <div v-if="detail" class="kb-detail-meta">
@@ -846,7 +846,7 @@ onUnmounted(() => {
           </m3e-select>
         </m3e-form-field>
         <p v-if="editor.base" class="tiny kb-form-meta">
-          来源：{{ sourceLabel(editor.base) }}<template v-if="editor.base.created_at"> · 添加于 {{ when(editor.base.created_at) }}</template>
+          来源：{{ sourceLabel(editor.base) }}<template v-if="editor.base.updated_at || editor.base.created_at"> · 更新于 {{ when(editor.base.updated_at || editor.base.created_at) }}</template>
         </p>
       </div>
       <template #actions>

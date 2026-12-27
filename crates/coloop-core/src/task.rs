@@ -225,6 +225,13 @@ pub fn load_tasks(root: &Path) -> Vec<Task> {
         .unwrap_or_default();
     for t in &mut list {
         t.refs = normalize_refs(&t.refs, Some(&t.id));
+        /* 旧数据兼容：创建时间就是第一次更新时间；缺任一项时用另一项补齐 */
+        if t.created_at == 0 {
+            t.created_at = t.updated_at;
+        }
+        if t.updated_at == 0 {
+            t.updated_at = t.created_at;
+        }
     }
     list
 }
@@ -272,12 +279,22 @@ pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
     } else {
         t.updated_at = now;
         t.refs = normalize_refs(&t.refs, Some(&t.id));
-        if t.created_at == 0 {
-            t.created_at = now;
-        }
         if let Some(slot) = tasks.iter_mut().find(|x| x.id == t.id) {
+            /* 创建时间只认第一次落库的时间：调用方没带时沿用旧记录，绝不用本次更新时间覆盖 */
+            if t.created_at == 0 {
+                t.created_at = if slot.created_at > 0 {
+                    slot.created_at
+                } else if slot.updated_at > 0 {
+                    slot.updated_at
+                } else {
+                    t.updated_at
+                };
+            }
             *slot = t;
         } else {
+            if t.created_at == 0 {
+                t.created_at = t.updated_at;
+            }
             tasks.insert(0, t);
         }
     }

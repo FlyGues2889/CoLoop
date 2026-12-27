@@ -294,14 +294,16 @@ function isUnattended(id) {
 }
 async function archiveTasks(ids, archived) {
   const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
-  if (!list.length || archiveBusy.value) return;
+  if (!list.length || archiveBusy.value) return false;
   archiveBusy.value = true;
   try {
     setTasks(await invokeSafe("task_archive", { root: proj.root, ids: list, archived }, TASK_PREP_TIMEOUT_MS, "归档请求超时，请重试"));
     ensureSelectedVisible();
-    showSnackbar(archived ? `已归档 ${list.length} 个任务` : "已取消归档");
+    showSnackbar(archived ? `已归档 ${list.length} 个任务` : `已取消归档 ${list.length} 个任务`);
+    return true;
   } catch (e) {
     showError(e);
+    return false;
   } finally {
     archiveBusy.value = false;
   }
@@ -372,6 +374,43 @@ async function confirmRemoveTask() {
     showError(e);
   }
 }
+/* 无确认弹窗的批量删除：已归档走 task_delete_many，未归档逐条 task_delete。
+   返回失败清单 [{ task, reason }]，由调用方（批量执行结果）统一展示。 */
+async function deleteTasksRaw(targets) {
+  const list = (Array.isArray(targets) ? targets : [targets]).filter(Boolean);
+  if (!list.length) return [];
+  const failures = [];
+  const archivedList = list.filter((t) => t.archived);
+  const activeList = list.filter((t) => !t.archived);
+  if (archivedList.length) {
+    try {
+      setTasks(await invokeSafe("task_delete_many", { root: proj.root, ids: archivedList.map((t) => t.id) }, TASK_PREP_TIMEOUT_MS, "删除请求超时，请重试"));
+      archivedList.forEach((t) => {
+        if (typeof clearUnattended === "function") clearUnattended(t.id);
+        setResult(t.id, null);
+      });
+    } catch (e) {
+      archivedList.forEach((t) => failures.push({ task: t, reason: String(e?.message || e || "删除失败") }));
+    }
+  }
+  for (const t of activeList) {
+    try {
+      setTasks(await invokeSafe("task_delete", { root: proj.root, id: t.id }, TASK_PREP_TIMEOUT_MS, "删除请求超时，请重试"));
+      if (typeof clearUnattended === "function") clearUnattended(t.id);
+      setResult(t.id, null);
+    } catch (e) {
+      failures.push({ task: t, reason: String(e?.message || e || "删除失败") });
+    }
+  }
+  const failIds = new Set(failures.map((f) => f.task.id));
+  const removedCount = list.filter((t) => !failIds.has(t.id)).length;
+  if (selectedId.value && list.some((t) => t.id === selectedId.value && !failIds.has(t.id))) {
+    selectedId.value = tasks.value.length ? tasks.value[0].id : null;
+  }
+  if (removedCount) showSnackbar(`已删除 ${removedCount} 个任务`);
+  return failures;
+}
+
 function quickPatchTask(id, patch) {
   setTasks(tasks.value.map((t) => (t.id === id ? { ...t, ...patch } : t)));
 }
@@ -445,6 +484,7 @@ function sectorApprovalMeta(t) {
     toggleAcceptance,
     removeTask,
     confirmRemoveTask,
+    deleteTasksRaw,
     quickPatchTask,
     sectorApprovalMeta,
   };

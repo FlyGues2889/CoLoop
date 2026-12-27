@@ -40,7 +40,10 @@ import { useTaskTurns } from "../composables/useTaskTurns.js";
 import { useTaskReview } from "../composables/useTaskReview.js";
 import { useTaskEditing } from "../composables/useTaskEditing.js";
 import { useTaskDialogs } from "../composables/useTaskDialogs.js";
+import { useTaskSelection } from "../composables/useTaskSelection.js";
+import { useTaskCommandHub } from "../composables/useTaskCommandHub.js";
 import { mergeDetailIntoList } from "../composables/useTaskDetailCache.js";
+import BatchConfirmDialog from "./BatchConfirmDialog.vue";
 
 const proj = inject("project");
 const go = inject("go", () => { });
@@ -238,7 +241,7 @@ const editingCtx = useTaskEditing({
   actualValue: models.actualValue,
   thoughtInfo: models.thoughtInfo,
 });
-const { rememberTask, editing, startNew } = editingCtx;
+const { rememberTask, editing, startNew, startEdit } = editingCtx;
 
 const dialogs = useTaskDialogs({
   proj,
@@ -265,6 +268,11 @@ const { dispatchFor, dispatchTask, confirmDispatch, reproposeFromDialog } = dial
 
 /* 合并确认流程（未配置测试门禁警告 + 主工作区脏改动重叠三选一）+ 冲突阻断提示：
    与协作组共用 useMergeFlow / TaskMergeDialogs，合并命令仍走 useTaskActions().merge 的 gateUnconfigured / dirtyOverlap 钩子 */
+const mergeFlow = useMergeFlow({
+  tasks: () => tasks.value,
+  titleOf: (t) => taskTitle(t),
+  merge: mergeTaskAction,
+});
 const {
   gateWarn,
   mergeDlg,
@@ -275,10 +283,57 @@ const {
   confirmMergeDirty,
   cancelMergeDirty,
   merge: mergeTask,
-} = useMergeFlow({
+} = mergeFlow;
+
+/* 多选 / 批量操作：选择集合（visible 为筛选后全集，不受 40 条增量渲染截断）+ 命令中枢。
+   scope 覆盖项目与所有筛选/搜索/排序维度，任一变化自动退出选择模式；数据轮询刷新只裁剪不退出。 */
+const selection = useTaskSelection({
+  visible: () => data.visible.value,
+  scope: () =>
+    [
+      proj.root,
+      filter.value,
+      search.value.trim(),
+      data.sortBy.value,
+      sectorFilter.value,
+      data.sectorFilterSector.value?.id || "",
+      contractFilter.value,
+      showContractTasks.value,
+    ].join("|"),
+});
+
+const hub = useTaskCommandHub({
+  variant: "task",
+  root: () => proj.root,
   tasks: () => tasks.value,
+  agents: () => agents.value,
+  contracts: () => contracts.value,
   titleOf: (t) => taskTitle(t),
-  merge: mergeTaskAction,
+  statusOf: (t) => data.statusOf(t.status),
+  actions,
+  mergeFlow,
+  isBusy: (id) => taskBusy(id),
+  applyTaskList: (list) => setTasks(list),
+  applyTaskPatch: (id, patch) => quickPatchTask(id, patch),
+  setPreset: (id, preset) => work.setTaskPermissionPreset(id, preset),
+  openTask: (t) => { openTask(t); selection.exit(); },
+  openActivity: (t) => { openActivity(t); selection.exit(); },
+  editTask: (t) => { startEdit(taskById(t?.id) || t); selection.exit(); },
+  askDispatch: (t) => { dialogs.askDispatch(t); selection.exit(); },
+  askResume: (t) => { dialogs.askResume(t); selection.exit(); },
+  askRedispatch: (t) => { dialogs.askRedispatch(t); selection.exit(); },
+  enterSelection: (t) => selection.enterAndSelect(t?.id),
+  deleteSingle: (t) => data.removeTask(t),
+  resumeApplicable: (t) =>
+    dialogs.canResume(t) || actions.isResumeBusy(t.id) || ["completed", "merged"].includes(t.status),
+  canResume: (t) => dialogs.canResume(t),
+  canResumeAgent: (t) => dialogs.canResumeAgent(t),
+  resumeBlockReason: (t) => dialogs.resumeBlockReason(t),
+  canRedispatch: (t) => dialogs.canRedispatch(t),
+  useRedispatchFallback: (t) => dialogs.useRedispatchFallback(t),
+  canEdit: (t) => data.canEditTask(t),
+  archiveTasks: (ids, archived) => data.archiveTasks(ids, archived),
+  deleteTasksRaw: (targets) => data.deleteTasksRaw(targets),
 });
 
 /* 运行前的乐观 UI：切到执行中、选中任务、重置实时状态、记项目记忆（纯 UI 状态留在任务页） */
@@ -314,7 +369,9 @@ function applySnap(snap) {
   if (snap.info) info.value = snap.info;
   if (snap.tasks) {
     const running = ["dispatch", "resume", "redispatch"];
-    const list = snap.tasks.map(normalizeTask);
+    /* 列表接口是摘要（不含回复历史 / 最近回复 / 知识候选）：落地前把详情缓存贴回，
+       否则每 15 秒轮询 / 整仓扫描都会把已加载的回复页签冲掉 */
+    const list = mergeDetailIntoList(proj.root, snap.tasks.map(normalizeTask));
     /* 派发启动阶段本地已先切到执行中：后端还没把 running 落盘前，别让旧快照把状态盖回去；
        若新快照的权威状态已离开 running（如 review），不再乐观盖回，避免按钮被残留 loading 锁死 */
     const active = Object.keys(dispatching.value).filter((id) => {
@@ -390,6 +447,7 @@ function openTask(t) {
   if (!real) return;
   selectedId.value = real.id;
   setResult(real.id, null);
+  selection.exit();
 }
 
 /* 选择列表（m3e-selection-list）的 change 事件只给 value，按 id 找任务打开 */
@@ -415,8 +473,12 @@ function applyTaskFocus() {
   mode.value = "tasks";
   selectedId.value = t.id;
   setResult(t.id, null);
+  /* 带动作跳转：选中后按 action 打开对应弹窗（edit / resume / redispatch），资格不满足时弹窗自身拦截 */
+  if (f.action === "edit") startEdit(t);
+  else if (f.action === "resume") dialogs.askResume(t);
+  else if (f.action === "redispatch") dialogs.askRedispatch(t);
   /* 消费掉这次跳转请求，避免之后重新进入任务页时又跳回旧任务 */
-  taskFocus.value = { id: "", ts: 0 };
+  taskFocus.value = { id: "", ts: 0, action: "" };
 }
 watch([() => taskFocus?.value?.ts, tasks], applyTaskFocus, { immediate: true });
 
@@ -456,6 +518,7 @@ watch(
     const f = newTaskFocus?.value;
     if (!f?.sectorId || !ts || ts === old) return;
     mode.value = "tasks";
+    selection.exit();
     if (!editing.value) await startNew();
     if (editing.value) {
       const sid = f.sectorId;
@@ -474,6 +537,7 @@ watch(
     lives.value = {};
     resetTaskActions();
     turnsCtx.resetTurns();
+    hub.invalidate();
     const cached = entryOf(r);
     if (cached) applySnap(cached);
     else {
@@ -533,6 +597,7 @@ onDeactivated(() => {
 onUnmounted(() => {
   unmounted = true;
   work.setOnSnap(null);
+  hub.invalidate();
   if (unlistenDelegate) {
     unlistenDelegate();
     unlistenDelegate = null;
@@ -542,6 +607,13 @@ onUnmounted(() => {
 function openActivity(t) {
   activitySession.value = (t && t.session_id) || "";
   mode.value = "activity";
+  selection.exit();
+}
+
+/* 新建任务：退出选择模式后再打开弹窗 */
+function startNewFromFab() {
+  selection.exit();
+  void startNew();
 }
 
 /* 子组件统一通过 TASK_PAGE inject 取状态与操作，保证同一份 ref / 函数，不复制逻辑 */
@@ -607,6 +679,8 @@ const page = {
   rescan,
   loadProject,
   onTaskActionStart,
+  selection,
+  hub,
   openTask,
   pickTask,
   openActivity,
@@ -636,7 +710,7 @@ provide(TASK_PAGE, page);
 
       <!-- 右下角 FAB：主动作（新建任务，medium）在上，辅助动作（刷新，small）其次 -->
       <PageFab v-if="mode === 'tasks' && proj.root">
-        <m3e-fab variant="primary" :disabled="!proj.root || !!editing" aria-label="新建任务" title="新建任务" @click="startNew">
+        <m3e-fab variant="primary" :disabled="!proj.root || !!editing" aria-label="新建任务" title="新建任务" @click="startNewFromFab">
           <span class="material-symbols-rounded" aria-hidden="true">add</span>
         </m3e-fab>
         <m3e-fab variant="secondary-container" size="small" :disabled="refreshing || !proj.root"
@@ -692,6 +766,13 @@ provide(TASK_PAGE, page);
           <TaskResumeDialog />
           <TaskInterjectDialog />
           <TaskRedispatchDialog />
+          <!-- 批量操作确认弹窗：资格重算后的将执行/跳过清单，删除为危险态 -->
+          <BatchConfirmDialog
+            :open="!!hub.runner.confirm"
+            :plan="hub.runner.confirm"
+            @confirm="hub.runner.confirmRun()"
+            @cancel="hub.runner.cancelAsk()"
+          />
           <!-- 清空已归档确认 -->
           <AppDialog :open="confirmPurge" alert dismissible max-width="440px" @close="confirmPurge = false">
             <template #header>

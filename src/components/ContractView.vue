@@ -20,6 +20,7 @@ import PageHeader from "./PageHeader.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import TaskDispatchDialog from "./TaskDispatchDialog.vue";
 import TaskMergeDialogs from "./TaskMergeDialogs.vue";
+import BatchConfirmDialog from "./BatchConfirmDialog.vue";
 import ContractList from "./contracts/ContractList.vue";
 import ContractDetail from "./contracts/ContractDetail.vue";
 import ContractEditDialog from "./contracts/ContractEditDialog.vue";
@@ -32,6 +33,8 @@ import { useProjectMemory } from "../composables/useProjectMemory.js";
 import { useTaskActions } from "../composables/useTaskActions.js";
 import { injectProjectWork } from "../composables/useProjectWork.js";
 import { useMergeFlow } from "../composables/useMergeFlow.js";
+import { useTaskSelection } from "../composables/useTaskSelection.js";
+import { useTaskCommandHub } from "../composables/useTaskCommandHub.js";
 import { useContractSteps } from "../composables/useContractSteps.js";
 import { useAgentModels } from "../composables/useAgentModels.js";
 import { useContractTaskForms } from "../composables/useContractTaskForms.js";
@@ -142,6 +145,7 @@ onDeactivated(() => {
 /* 脱离 KeepAlive 卸载时同样置失活，在途刷新回调不再回写页面状态 */
 onUnmounted(() => {
   pageActive = false;
+  hub.invalidate();
 });
 
 const editing = ref(null);
@@ -196,14 +200,7 @@ const taskModels = useAgentModels({
   proj: { get root() { return root.value; } },
   agents,
 });
-const {
-  dispatching,
-  taskBusy,
-  confirmDispatch: runConfirmDispatch,
-  repropose: runRepropose,
-  merge: runMerge,
-  startRedispatch: runStartRedispatch,
-} = useTaskActions({
+const taskActions = useTaskActions({
   root: () => root.value,
   tasks: () => tasks.value,
   agents: () => agents.value,
@@ -213,6 +210,14 @@ const {
   rescan: () => work.rescan(),
   titleOf: (t) => taskTitle(t),
 });
+const {
+  dispatching,
+  taskBusy,
+  confirmDispatch: runConfirmDispatch,
+  repropose: runRepropose,
+  merge: runMerge,
+  startRedispatch: runStartRedispatch,
+} = taskActions;
 
 /* 协作组拆分 / 组内任务编辑：与普通任务共用 TaskFormFields 与同一套字段规则 */
 const contractForms = useContractTaskForms({
@@ -268,7 +273,7 @@ const {
   editError,
   editSaving,
   canEditTask,
-  startEditTask,
+  startEditTask: startContractTask,
   cancelEditTask,
   saveEditTask,
   resetForms,
@@ -324,6 +329,56 @@ const selTasks = computed(() =>
     ? tasks.value.filter((t) => t.contract_id === sel.value.id)
     : []
 );
+
+/* 子任务多选集合 + 命令中枢：作用域为当前项目 / 选中契约 / 详情页签；
+   切换项目、契约、页签时选择模式自动退出，批量执行器一并失效。 */
+const selection = useTaskSelection({
+  visible: () => selTasks.value,
+  scope: () => [root.value, selectedId.value, detailTab.value],
+});
+
+function applyTaskPatch(id, patch) {
+  if (!id || !patch) return;
+  const idx = tasks.value.findIndex((t) => t.id === id);
+  if (idx >= 0) tasks.value[idx] = { ...tasks.value[idx], ...patch };
+}
+
+function onTaskDeleted(t) {
+  if (!t) return;
+  if (selection.isSelected(t.id)) selection.exit();
+  if (editRow.value?.id === t.id) cancelEditTask();
+}
+
+function openEditTask(t) {
+  selection.exit();
+  startContractTask(t);
+}
+
+const hub = useTaskCommandHub({
+  variant: "contract",
+  root: () => root.value,
+  tasks: () => tasks.value,
+  agents: () => agents.value,
+  contracts: () => contracts.value,
+  actions: taskActions,
+  mergeFlow: { merge: (t, opt) => mergeWithFlow(t, opt) },
+  isBusy: (id) => rowBusy(tasks.value.find((x) => x.id === id)),
+  canEdit: (t) => canEditTask(t),
+  setPreset: (id, preset) => work.setTaskPermissionPreset(id, preset),
+  applyTaskList: (list) => work.applyTaskList(list),
+  applyTaskPatch,
+  openTask: (t) => { selection.exit(); openTask(t.id); },
+  editTask: openEditTask,
+  askDispatch: (t) => { selection.exit(); dispatchFor.value = t.id; },
+  redispatchDirect: redispatchRow,
+  enterSelection: (t) => selection.enterAndSelect(t.id),
+  onDeleted: onTaskDeleted,
+  titleOf: (t) => taskTitle(t),
+  statusOf: (t) => statusOf(t.status),
+});
+
+/* 切项目 / 切契约 / 切页签：旧批量执行的回调不再回写页面 */
+watch([root, selectedId, detailTab], () => hub.invalidate());
 const selVerify = computed(() => currentVerify(sel.value));
 function currentVerify(c) {
   if (!c) return null;
@@ -505,14 +560,16 @@ function onRowAction(t) {
     void redispatchRow(t);
     return;
   }
+  selection.exit();
   dispatchFor.value = t.id;
 }
 /* 失败 / 已终止任务走 task_redispatch（开新会话并引用上一次回复），与任务页语义一致；
    不带补充说明与切换平台，完整弹窗仍在任务页 */
 async function redispatchRow(t) {
-  if (!t || rowBusy(t)) return;
+  if (!t || rowBusy(t)) return false;
   const overrides = { agent: t.agent || "" };
-  await runStartRedispatch(t, "", overrides);
+  const ok = await runStartRedispatch(t, "", overrides);
+  return ok !== false;
 }
 /* 合并：后端依次校验前置任务、契约版本、联合验收与门禁，拒绝原因原样提示；
    未配置测试门禁警告与主工作区脏改动三选一由 useMergeFlow 统一处理 */
@@ -843,6 +900,8 @@ const ctx = {
   contracts,
   selectedId,
   selectContract,
+  selection,
+  hub,
   editing,
   editStep,
   editStepEnterable: contractStepEnterable,
@@ -922,7 +981,7 @@ const ctx = {
   editError,
   editSaving,
   canEditTask,
-  startEditTask,
+  startEditTask: openEditTask,
   cancelEditTask,
   saveEditTask,
   verifyResult,
@@ -1027,6 +1086,14 @@ provide(CONTRACT_CTX, ctx);
           @confirm-gate="confirmGateWarn"
           @cancel-dirty="cancelMergeDirty"
           @confirm-dirty="confirmMergeDirty"
+        />
+
+        <!-- 批量操作确认弹窗：派发 / 重新派发 / 合并 / 提交 / 标记完成 / 权限预设 / 归档 / 删除统一走这里 -->
+        <BatchConfirmDialog
+          :open="!!hub.runner.confirm"
+          :plan="hub.runner.confirm"
+          @confirm="hub.runner.confirmRun()"
+          @cancel="hub.runner.cancelAsk()"
         />
 
         <!-- 派发确认弹窗：与任务页共用同一组件，草稿派发 / 失败任务重新派发都先经过这里 -->

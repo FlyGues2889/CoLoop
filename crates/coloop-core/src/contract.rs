@@ -78,10 +78,20 @@ pub fn new_id() -> String {
 }
 
 pub fn load(root: &Path) -> Vec<Contract> {
-    std::fs::read_to_string(store_path(root))
+    let mut items: Vec<Contract> = std::fs::read_to_string(store_path(root))
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<Contract>>(&t).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    /* 创建时间就是第一次更新时间：旧数据缺任一项时用另一项补齐 */
+    for c in &mut items {
+        if c.created_at == 0 {
+            c.created_at = c.updated_at;
+        }
+        if c.updated_at == 0 {
+            c.updated_at = c.created_at;
+        }
+    }
+    items
 }
 
 pub fn save(root: &Path, items: &[Contract]) -> Result<(), String> {
@@ -153,7 +163,13 @@ pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
                 c.version = 0;
             }
         }
-        c.created_at = slot.created_at;
+        c.created_at = if slot.created_at > 0 {
+            slot.created_at
+        } else if slot.updated_at > 0 {
+            slot.updated_at
+        } else {
+            now
+        };
         c.updated_at = now;
         *slot = c;
     } else {

@@ -11,9 +11,18 @@ import PageFab from "./PageFab.vue";
 import SectorCard from "./SectorCard.vue";
 import SectorDetailDialog from "./SectorDetailDialog.vue";
 import MapSnapshotDialog from "./MapSnapshotDialog.vue";
+import TaskDispatchDialog from "./TaskDispatchDialog.vue";
+import TaskMergeDialogs from "./TaskMergeDialogs.vue";
+import BatchConfirmDialog from "./BatchConfirmDialog.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
 import { useNow, ago, fullTime, syncNow } from "../composables/useClock.js";
-import { entryOf, scanProject } from "../composables/useProjectScan.js";
+import { entryOf, scanProject, writeTasks } from "../composables/useProjectScan.js";
+import { injectProjectWork } from "../composables/useProjectWork.js";
+import { useTaskActions, invokeSafe, TASK_PREP_TIMEOUT_MS } from "../composables/useTaskActions.js";
+import { useMergeFlow } from "../composables/useMergeFlow.js";
+import { useTaskSelection } from "../composables/useTaskSelection.js";
+import { useTaskCommandHub } from "../composables/useTaskCommandHub.js";
+import { agentSupportsLoadSession } from "../composables/useAgentCapabilities.js";
 import {
   CACHE_TTL,
   cacheKey,
@@ -47,6 +56,16 @@ const openTask = inject("openTask", () => go("tasks"));
 const openNewTask = inject("openNewTask", (sid) => go("tasks"));
 const openTasksForSector = inject("openTasksForSector", () => go("tasks"));
 const openActivity = inject("openActivity", () => go("tasks"));
+
+/* 项目共享工作数据（任务 / 契约 / Agent / 无人值守 / 权限预设）：与任务页、协作组同一份 */
+const work = injectProjectWork();
+const {
+  tasks: workTasks,
+  info: workInfo,
+  agents: workAgents,
+  contracts: workContracts,
+  unattendedIds: workUnattendedIds,
+} = work;
 
 useNow();
 const tick = ref(Date.now());
@@ -89,6 +108,7 @@ const STATUS_LABELS = {
   failed: "失败",
 };
 const statusLabel = (s) => STATUS_LABELS[s] || s || "未知";
+const agentNameOf = (id) => AGENTS[id]?.name || AGENTS[id] || id || "未知";
 
 const sectors = computed(() => info.value?.sectors || []);
 const rootSector = computed(() => sectors.value.find((s) => s.dir === ".") || null);
@@ -146,6 +166,190 @@ const sectorTasks = computed(() => {
   }
   return m;
 });
+
+/* ---- 命令中枢：操作层 / 选择状态 / 右键菜单 ---- */
+let actions;
+actions = useTaskActions({
+  root: () => proj.root,
+  tasks: () => tasks.value,
+  agents: () => workAgents.value,
+  contracts: () => workContracts.value,
+  sync: syncTasks,
+  rescan: rescanLocal,
+  titleOf: (t) => taskTitle(t),
+  onStart: () => {},
+});
+
+const mergeFlow = useMergeFlow({
+  tasks: () => tasks.value,
+  titleOf: (t) => taskTitle(t),
+  merge: actions.merge,
+});
+/* useMergeFlow 返回的是普通对象（内部是 ref），模板里必须用解构后的顶层 ref 才能自动解包 */
+const {
+  gateWarn: mfGateWarn,
+  gateWarnTitle: mfGateWarnTitle,
+  mergeDlg: mfMergeDlg,
+} = mergeFlow;
+
+const detailTasks = computed(() => (detail.value ? sectorTasks.value[detail.value.id] || [] : []));
+
+const selection = useTaskSelection({
+  visible: () => detailTasks.value,
+  scope: () => `${proj.root || ""}|${detail.value?.id || ""}`,
+});
+
+const hub = useTaskCommandHub({
+  variant: "task",
+  root: () => proj.root,
+  tasks: () => tasks.value,
+  agents: () => workAgents.value,
+  contracts: () => workContracts.value,
+  actions,
+  mergeFlow,
+  applyTaskList,
+  applyTaskPatch,
+  setPreset: (id, preset) => work.setTaskPermissionPreset(id, preset),
+  openTask: (t) => { detailId.value = null; openTask(t.id); },
+  openActivity: (t) => { detailId.value = null; openActivity({ sessionId: t?.session_id || "" }); },
+  editTask: (t) => { detailId.value = null; openTask(t.id, "edit"); },
+  askDispatch: (t) => { dispatchTask.value = t; },
+  askResume: (t) => { detailId.value = null; openTask(t.id, "resume"); },
+  askRedispatch: (t) => { detailId.value = null; openTask(t.id, "redispatch"); },
+  enterSelection: (t) => selection.enterAndSelect(t.id),
+  onDeleted: (t) => { if (selection.isSelected(t.id)) selection.prune(); },
+  resumeApplicable: canResume,
+  canEdit: canEditTask,
+  canResume,
+  canResumeAgent,
+  resumeBlockReason,
+  canRedispatch,
+  useRedispatchFallback,
+  statusOf: (t) => ({ label: statusLabel(t.status) }),
+  titleOf: (t) => taskTitle(t),
+  archiveTasks,
+  deleteTasksRaw,
+});
+
+/* 派发确认弹窗（与任务页同一组件；确认 / 重新评估后交回操作层） */
+const dispatchTask = ref(null);
+function confirmDispatchFromDialog() {
+  const t = dispatchTask.value;
+  dispatchTask.value = null;
+  if (t) void actions.confirmDispatch(t);
+}
+function reproposeFromDialog() {
+  const t = dispatchTask.value;
+  dispatchTask.value = null;
+  if (t) void actions.repropose(t);
+}
+
+/* ---- 任务规则（页面不持有任务页弹窗，会话能力按现有规则如实判定） ---- */
+function hasSessionId(t) {
+  return !!String(t?.session_id || "").trim();
+}
+function canEditTask(t) {
+  return !!t && !actions.taskBusy(t.id) && t.status !== "running" && !["merged", "completed"].includes(t.status);
+}
+function canResume(t) {
+  return (
+    !!t &&
+    hasSessionId(t) &&
+    ["failed", "terminated", "review", "completed", "merged"].includes(t.status) &&
+    !actions.taskBusy(t.id)
+  );
+}
+function canResumeAgent(t) {
+  return !!t && agentSupportsLoadSession(t.agent);
+}
+function resumeBlockReason(t) {
+  if (!t) return "";
+  if (!hasSessionId(t)) return "该任务没有可续聊的会话（缺少 session_id）";
+  if (!canResumeAgent(t)) return `${agentNameOf(t.agent)} 不支持恢复历史会话${canRedispatch(t) ? "，请改用重新派发" : ""}`;
+  return "";
+}
+function canRedispatch(t) {
+  return !!t && ["failed", "terminated", "review"].includes(t.status) && !actions.taskBusy(t.id);
+}
+function useRedispatchFallback(t) {
+  return canRedispatch(t) && (!hasSessionId(t) || !canResumeAgent(t));
+}
+
+/* ---- 数据回写：本地任务 + 扫描缓存 + 共享层保持一致 ---- */
+function applyTaskList(list) {
+  const arr = Array.isArray(list) ? list : [];
+  work.applyTaskList(arr);
+  tasks.value = workTasks.value;
+  if (proj.root) writeTasks(proj.root, tasks.value);
+}
+function applyTaskPatch(id, patch) {
+  if (!id || !patch) return;
+  const idx = tasks.value.findIndex((x) => x.id === id);
+  if (idx >= 0) tasks.value[idx] = { ...tasks.value[idx], ...patch };
+}
+async function syncTasks(root) {
+  const list = await work.refreshTasks(root);
+  if (root === proj.root) tasks.value = workTasks.value;
+  return list;
+}
+async function rescanLocal() {
+  await work.rescan();
+  if (proj.root) {
+    info.value = workInfo.value;
+    tasks.value = workTasks.value;
+  }
+}
+async function archiveTasks(ids, archived) {
+  const list = (Array.isArray(ids) ? ids : [ids]).filter(Boolean);
+  if (!list.length) return false;
+  try {
+    const res = await invokeSafe(
+      "task_archive",
+      { root: proj.root, ids: list, archived },
+      TASK_PREP_TIMEOUT_MS,
+      "归档请求超时，请重试"
+    );
+    applyTaskList(res);
+    return true;
+  } catch (e) {
+    showError(e);
+    return false;
+  }
+}
+async function deleteTasksRaw(targets) {
+  const list = (Array.isArray(targets) ? targets : [targets]).filter(Boolean);
+  if (!list.length) return [];
+  const failures = [];
+  const archivedList = list.filter((t) => t.archived);
+  const activeList = list.filter((t) => !t.archived);
+  if (archivedList.length) {
+    try {
+      const res = await invokeSafe(
+        "task_delete_many",
+        { root: proj.root, ids: archivedList.map((t) => t.id) },
+        TASK_PREP_TIMEOUT_MS,
+        "删除请求超时，请重试"
+      );
+      applyTaskList(res);
+    } catch (e) {
+      archivedList.forEach((t) => failures.push({ task: t, reason: String(e?.message || e || "删除失败") }));
+    }
+  }
+  for (const t of activeList) {
+    try {
+      const res = await invokeSafe(
+        "task_delete",
+        { root: proj.root, id: t.id },
+        TASK_PREP_TIMEOUT_MS,
+        "删除请求超时，请重试"
+      );
+      applyTaskList(res);
+    } catch (e) {
+      failures.push({ task: t, reason: String(e?.message || e || "删除失败") });
+    }
+  }
+  return failures;
+}
 
 const AGENT_RECENT_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -239,6 +443,17 @@ function liveStartedAt(t) {
 function openLive(t) {
   if (!t) return;
   openActivity({ sessionId: lives.value[t.id]?.sessionId || t.session_id || "" });
+}
+function onLiveContext(t, ev) {
+  if (!t) return;
+  hub.compactMenu(ev, "running", t);
+}
+function onLiveKeydown(t, ev) {
+  if (ev.key === "ContextMenu" || (ev.key === "F10" && ev.shiftKey)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onLiveContext(t, ev);
+  }
 }
 let unlistenLive = null;
 /* 组件存活标记：异步 listen 返回前若已卸载，拿到取消函数后立即退订，避免残留回调 */
@@ -799,6 +1014,9 @@ function onResize() {
 watch(
   () => proj.root,
   (r) => {
+    hub.invalidate();
+    actions.reset();
+    dispatchTask.value = null;
     detailId.value = null;
     zoom.value = [];
     hoverId.value = "";
@@ -812,6 +1030,8 @@ watch(
     }
     if (r) {
       /* 知识库与板块配置由 scan() 并行加载，不再在 watch 里重复请求 */
+      void work.loadUnattended(r);
+      void work.refreshContracts(r);
       scan();
     } else knowledge.value = [];
   },
@@ -842,6 +1062,11 @@ onMounted(async () => {
   secTimer = setInterval(() => {
     tick.value = Date.now();
   }, 1000);
+  void work.loadAgents();
+  if (proj.root) {
+    void work.loadUnattended(proj.root);
+    void work.refreshContracts(proj.root);
+  }
   const off = await listen("task-event", (e) => pushLive(e.payload));
   if (!alive) {
     off();
@@ -852,6 +1077,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   alive = false;
+  hub.invalidate();
   window.removeEventListener("keydown", onKey);
   window.removeEventListener("resize", onResize);
   if (secTimer) clearInterval(secTimer);
@@ -886,6 +1112,8 @@ function staleHint() {
             class="live-head-btn"
             :title="`查看 ${taskTitle(liveFirst)} 的实时事件`"
             @click="openLive(liveFirst)"
+            @contextmenu.prevent="onLiveContext(liveFirst, $event)"
+            @keydown="onLiveKeydown(liveFirst, $event)"
           >
             <span class="material-symbols-rounded spin" slot="icon" aria-hidden="true">progress_activity</span>
             <span class="lj-title">{{ taskTitle(liveFirst) }}</span>
@@ -902,7 +1130,13 @@ function staleHint() {
               <m3e-menu-trigger for="live-more-menu">+{{ liveRest.length }}</m3e-menu-trigger>
             </m3e-button>
             <m3e-menu id="live-more-menu" class="live-more-menu" position-x="before" position-y="below">
-              <m3e-menu-item v-for="t in liveRest" :key="t.id" @click="openLive(t)">
+              <m3e-menu-item
+                v-for="t in liveRest"
+                :key="t.id"
+                @click="openLive(t)"
+                @contextmenu.prevent="onLiveContext(t, $event)"
+                @keydown="onLiveKeydown(t, $event)"
+              >
                 <span slot="icon" class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
                 <span class="live-more-item">{{ taskTitle(t) }}</span>
                 <span class="live-more-time">{{ fmtElapsed(nowMs - liveStartedAt(t)) }}</span>
@@ -1022,7 +1256,12 @@ function staleHint() {
       </div>
 
       <!-- 实时施工：Agent 可写范围 -->
-      <div v-if="runningTasks.length" class="writable-bar">
+      <div
+        v-if="runningTasks.length"
+        class="writable-bar"
+        @contextmenu.prevent="liveFirst ? onLiveContext(liveFirst, $event) : null"
+        @keydown="liveFirst ? onLiveKeydown(liveFirst, $event) : null"
+      >
         <span class="material-symbols-rounded" aria-hidden="true">shield</span>
         <b>Agent 可写范围</b>
         <template v-if="wholeProjectWritable">
@@ -1242,6 +1481,8 @@ function staleHint() {
       :lang-rank="langRank"
       :status-label="statusLabel"
       :related="detailRelated"
+      :selection="selection"
+      :hub="hub"
       @close="detailId = null"
       @new-task="openNewTaskIn(detail ? detail.id : '')"
       @open-task="openTaskFrom"
@@ -1252,6 +1493,39 @@ function staleHint() {
       @save-meta="saveMeta"
       @ignore="ignoreSector"
       @restore="restoreSector"
+    />
+
+    <!-- 派发确认弹窗（共享组件） -->
+    <TaskDispatchDialog
+      :task="dispatchTask"
+      :title="dispatchTask ? taskTitle(dispatchTask) : ''"
+      :agents="workAgents"
+      :info="info"
+      :contracts="workContracts"
+      :unattended-ids="workUnattendedIds"
+      :busy="dispatchTask ? actions.taskBusy(dispatchTask.id) : false"
+      @close="dispatchTask = null"
+      @confirm="confirmDispatchFromDialog"
+      @repropose="reproposeFromDialog"
+    />
+
+    <!-- 合并门禁 / 脏改动重叠确认弹窗 -->
+    <TaskMergeDialogs
+      :gate-warn="mfGateWarn"
+      :gate-title="mfGateWarnTitle"
+      :merge-dlg="mfMergeDlg"
+      @cancel-gate="mergeFlow.cancelGateWarn()"
+      @confirm-gate="mergeFlow.confirmGateWarn()"
+      @cancel-dirty="mergeFlow.cancelMergeDirty()"
+      @confirm-dirty="mergeFlow.confirmMergeDirty($event)"
+    />
+
+    <!-- 批量操作确认弹窗 -->
+    <BatchConfirmDialog
+      :open="!!hub.runner.confirm"
+      :plan="hub.runner.confirm"
+      @confirm="hub.runner.confirmRun()"
+      @cancel="hub.runner.cancelAsk()"
     />
 
     <!-- 快照对比弹窗 -->

@@ -4,6 +4,7 @@ import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import { presetHighlighted, presetLabel } from "../../lib/presets.js";
 import { TASK_PAGE } from "./taskContext.js";
+import TaskSelectCheckbox from "./TaskSelectCheckbox.vue";
 
 const ctx = inject(TASK_PAGE);
 const {
@@ -15,11 +16,13 @@ const {
   fullTime,
   goalSummary,
   hasMoreVisible,
+  hub,
   loadMoreTasks,
   pickTask,
   remainingVisible,
   search,
   selectedId,
+  selection,
   showGoalLine,
   shownTasks,
   statusOf,
@@ -30,6 +33,39 @@ const {
   tasks,
   visible,
 } = ctx;
+
+/* 行点击：选择语义（Ctrl/Meta 进入或切换、Shift 范围选、选择模式下普通点击切换）由 selection 处理；
+   返回 false 才走常态打开任务。 */
+function onRowClick(ev, t) {
+  if (selection.handleClick(t.id, ev)) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    return;
+  }
+  pickTask(t.id);
+}
+
+/* 右键：选择模式下右键已选行（选中数 > 1）弹批量菜单，否则弹单条菜单 */
+function onRowContext(ev, t) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (selection.contextTarget(t.id) === "batch") {
+    const targets = selection.orderedSelectedIds.map((id) => hub.taskOf(id)).filter(Boolean);
+    hub.batchMenu(ev, targets);
+  } else {
+    hub.singleMenu(ev, t);
+  }
+}
+
+/* 键盘菜单键 / Shift+F10 锚定到该行，走同一右键菜单 */
+function onRowKeydown(ev, t) {
+  if (ev.defaultPrevented) return;
+  if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    onRowContext(ev, t);
+  }
+}
 
 /* 增量列表：底部哨兵进入可视区自动加载下一批；兜底按钮防止容器不触发交叉观察 */
 const listEl = ref(null);
@@ -71,9 +107,17 @@ onUnmounted(() => {
     :icon="search.trim() ? 'search_off' : tasks.length ? 'filter_alt_off' : 'checklist'"
     :title="search.trim() ? '没有匹配的任务' : filter === 'archived' ? '暂无归档任务' : tasks.length ? '没有该状态的任务' : '暂无任务'" />
   <m3e-selection-list v-else variant="segmented" hide-selection-indicator class="task-list"
-    aria-label="任务列表" @change="pickTask($event.target.value)">
-    <m3e-list-option v-for="t in shownTasks" :key="t.id" :value="t.id" :selected="selectedId === t.id"
-      class="tk-item nav-item">
+    :multi="selection.active" aria-label="任务列表">
+    <m3e-list-option v-for="t in shownTasks" :key="t.id" :value="t.id"
+      :selected="selection.active ? selection.isSelected(t.id) : selectedId === t.id"
+      class="tk-item nav-item"
+      @beforeinput.prevent
+      @click="onRowClick($event, t)"
+      @contextmenu.prevent.stop="onRowContext($event, t)"
+      @keydown="onRowKeydown($event, t)">
+      <span slot="leading" v-if="selection.active">
+        <TaskSelectCheckbox :checked="selection.isSelected(t.id)" align-top />
+      </span>
       <span class="tk-item-top">
         <span class="ttl">
           <span v-if="taskCategory(t)" class="tk-cat" role="img" :title="`分类：${taskCategory(t)}`"
