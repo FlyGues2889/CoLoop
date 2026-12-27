@@ -498,16 +498,20 @@ watch(
 );
 
 let unlistenDelegate = null;
+let unmounted = false;
 
 onMounted(() => {
   work.setOnSnap(applySnap);
   nextTick(() => { toolbarDdReady.value = true; });
   void work.loadAgents();
-  unlistenDelegate = listen("task-changed", ({ payload }) => {
+  listen("task-changed", ({ payload }) => {
     if (payload?.reason !== "task_delegated") return;
     const t = taskById(payload.taskId);
     const title = t ? taskTitle(t) : `#${payload.taskId}`;
     showSnackbar(`Agent 委派了新任务：${title}`);
+  }).then((off) => {
+    if (unmounted) off();
+    else unlistenDelegate = off;
   });
 });
 
@@ -525,8 +529,12 @@ onDeactivated(() => {
 });
 
 onUnmounted(() => {
+  unmounted = true;
   work.setOnSnap(null);
-  unlistenDelegate?.();
+  if (unlistenDelegate) {
+    unlistenDelegate();
+    unlistenDelegate = null;
+  }
 });
 
 function openActivity(t) {
