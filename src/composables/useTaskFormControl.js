@@ -15,7 +15,8 @@ import {
   taskStepMissingOf,
 } from "../lib/taskDraft.js";
 
-const TASK_ACCEPTANCE_TIMEOUT_MS = 100 * 1000;
+/* 后端 AI 验收生成最多等待 90s 后回退本地模板；前端多留余量，且低于 RPC 层 150s 上限 */
+const TASK_ACCEPTANCE_TIMEOUT_MS = 120 * 1000;
 
 /* 为任意表单行生成验收标准：普通 / 契约编辑 / 拆分批量共用。
    出错写回该行的 acceptanceError，由表单字段附近就地展示。 */

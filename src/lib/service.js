@@ -18,10 +18,30 @@ const TOKEN_KEY = "coloopDeviceToken";
 const DEVICE_NAME_KEY = "coloop.deviceName";
 
 const WELCOME_TIMEOUT_MS = 5000;
-const REQUEST_TIMEOUT_MS = 30_000;
-/* 长任务（如 gh pr create，后端 60 秒超时）放宽前端等待到 90 秒 */
-const LONG_REQUEST_TIMEOUT_MS = 90_000;
-const LONG_TIMEOUT_METHODS = new Set(["task_pr_create_gh"]);
+/* 默认略高于前端 invokeSafe 的 60 秒兜底，让调用方能先给出自己的中文提示 */
+const REQUEST_TIMEOUT_MS = 65_000;
+/* 耗时明显更长的 RPC 必须不低于后端命令自身超时，否则应用先报「请求超时」而后端仍在运行：
+   - task_acceptance_generate：后端 helper prompt 90s，前端兜底 120s
+   - gate_config_generate：后端 helper prompt 60s
+   - contract_generate：后端 helper prompt 120s
+   - contract_verify：后端 helper prompt 180s
+   - task_propose：后端模型评估 150s，前端兜底 200s
+   - task_run_gates：lint / test 两条命令各最长 5 分钟
+   - 执行、合并、提交类命令：前端 invokeSafe 给 30 分钟 */
+const METHOD_TIMEOUT_MS = new Map([
+  ["task_pr_create_gh", 90_000],
+  ["task_acceptance_generate", 150_000],
+  ["gate_config_generate", 120_000],
+  ["contract_generate", 180_000],
+  ["contract_verify", 240_000],
+  ["task_propose", 210_000],
+  ["task_run_gates", 12 * 60_000],
+  ["task_dispatch", 31 * 60_000],
+  ["task_resume", 31 * 60_000],
+  ["task_redispatch", 31 * 60_000],
+  ["task_merge", 31 * 60_000],
+  ["task_commit", 31 * 60_000],
+]);
 
 const RECONNECT_BASE_MS = 500;
 const RECONNECT_MAX_MS = 8_000;
@@ -275,9 +295,7 @@ export function call(method, params = {}) {
     return Promise.reject(new Error("本地服务未连接"));
   }
   const id = ++requestId;
-  const timeout = LONG_TIMEOUT_METHODS.has(method)
-    ? LONG_REQUEST_TIMEOUT_MS
-    : REQUEST_TIMEOUT_MS;
+  const timeout = METHOD_TIMEOUT_MS.get(method) || REQUEST_TIMEOUT_MS;
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       pending.delete(id);

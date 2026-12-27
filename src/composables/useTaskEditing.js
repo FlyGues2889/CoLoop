@@ -53,7 +53,8 @@ export function useTaskEditing({
   /* 弹窗里的下拉：等宿主挂上再把选项塞进去，m3e-dropdown 才会回填选中项 */
   const editDdReady = ref(false);
   const autosaveNote = ref("");
-  const TASK_ACCEPTANCE_TIMEOUT_MS = 100 * 1000;
+  /* 后端 AI 验收生成最多等待 90s 后回退本地模板；前端多留余量，且低于 RPC 层 150s 上限 */
+  const TASK_ACCEPTANCE_TIMEOUT_MS = 120 * 1000;
   const customMode = ref(false);
 
 function armEditDd() {
