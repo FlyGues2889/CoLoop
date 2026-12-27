@@ -293,6 +293,26 @@ pub fn delete_task(root: &Path, id: &str) -> Result<Vec<Task>, String> {
     Ok(tasks)
 }
 
+/// 删除绑定到某契约且尚未执行的任务（草稿 / 待审批 / 旧数据空状态），返回被删除的任务 id。
+/// 已开始执行或已有结果的任务不在这里处理，删除协作组时仍保留。
+pub fn delete_unexecuted_for_contract(root: &Path, contract_id: &str) -> Result<Vec<String>, String> {
+    let _guard = lock_store();
+    let cid = contract_id.trim();
+    if cid.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tasks = load_tasks(root);
+    let (removed, kept): (Vec<Task>, Vec<Task>) = tasks.into_iter().partition(|t| {
+        t.contract_id.as_deref().map(str::trim) == Some(cid)
+            && matches!(t.status.trim(), "" | "draft" | "awaiting_approval")
+    });
+    if removed.is_empty() {
+        return Ok(Vec::new());
+    }
+    save_tasks(root, &kept)?;
+    Ok(removed.into_iter().map(|t| t.id).collect())
+}
+
 pub fn get_task(root: &Path, id: &str) -> Option<Task> {
     load_tasks(root).into_iter().find(|t| t.id == id)
 }
@@ -483,6 +503,40 @@ mod tests {
 
         let list = delete_task(&root, &id).unwrap();
         assert!(list.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn delete_unexecuted_for_contract_only_removes_unstarted() {
+        let root = std::env::temp_dir().join(format!(
+            "coloop-task-contract-cleanup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mk = |cid: &str, status: &str| Task {
+            contract_id: Some(cid.into()),
+            status: status.into(),
+            ..Default::default()
+        };
+        let draft = upsert_task(&root, &mk("c-1", "draft")).unwrap()[0].id.clone();
+        let awaiting = upsert_task(&root, &mk("c-1", "awaiting_approval")).unwrap()[0].id.clone();
+        let legacy = upsert_task(&root, &mk("c-1", "")).unwrap()[0].id.clone();
+        let running = upsert_task(&root, &mk("c-1", "running")).unwrap()[0].id.clone();
+        let completed = upsert_task(&root, &mk("c-1", "completed")).unwrap()[0].id.clone();
+        let other = upsert_task(&root, &mk("c-2", "draft")).unwrap()[0].id.clone();
+
+        let removed = delete_unexecuted_for_contract(&root, "c-1").unwrap();
+        assert_eq!(removed.len(), 3);
+        assert!(removed.contains(&draft));
+        assert!(removed.contains(&awaiting));
+        assert!(removed.contains(&legacy));
+        let left: Vec<String> = load_tasks(&root).into_iter().map(|t| t.id).collect();
+        assert!(left.contains(&running));
+        assert!(left.contains(&completed));
+        assert!(left.contains(&other));
+        assert!(!left.contains(&draft));
+        assert!(!left.contains(&awaiting));
         let _ = std::fs::remove_dir_all(&root);
     }
 

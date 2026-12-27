@@ -41,6 +41,12 @@ function taskSectors(t) {
   return t?.sector ? [t.sector] : [];
 }
 
+/* 未执行任务：还没开始派发执行（草稿 / 待审批 / 旧数据空状态），删除协作组时会一并清理 */
+function isUnexecutedTask(t) {
+  const status = String(t?.status ?? "").trim();
+  return status === "" || status === "draft" || status === "awaiting_approval";
+}
+
 /* 草稿还没派发过，没有「完成」可言；执行中 / 已合并 / 已完成也不需要手动兜底 */
 function canMarkComplete(status) {
   return !["draft", "merged", "completed", "running"].includes(status);
@@ -133,6 +139,7 @@ export {
   normRefs,
   taskRefs,
   taskSectors,
+  isUnexecutedTask,
   canMarkComplete,
   agentDisplayName,
   isAgentReady,

@@ -1955,8 +1955,8 @@
     {
       "name": "contract_delete",
       "module": "gates",
-      "is_async": false,
-      "takes_host": false,
+      "is_async": true,
+      "takes_host": true,
       "ret": "Result<Vec<Contract>, String>",
       "params": [
         {

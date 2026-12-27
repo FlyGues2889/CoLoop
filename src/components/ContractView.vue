@@ -36,7 +36,7 @@ import { useAgentModels } from "../composables/useAgentModels.js";
 import { useContractTaskForms } from "../composables/useContractTaskForms.js";
 import { getAiHelperAgent } from "../lib/aiHelper.js";
 import { revealFormField } from "../lib/formReveal.js";
-import { canDispatchTask, dispatchBlockReason } from "../lib/taskRules.js";
+import { canDispatchTask, dispatchBlockReason, isUnexecutedTask } from "../lib/taskRules.js";
 
 /* 项目工作数据（任务 / 契约 / 联合验收结果 / Agent / 项目信息 / 无人值守）来自 App provide 的 useProjectWork，
    协作组不再自己维护副本；选中的契约同样是共享状态 */
@@ -764,13 +764,19 @@ async function approveContract(c) {
 async function removeContract() {
   const c = confirmDelete.value;
   if (!c) return;
+  const r = root.value;
+  const pendingCount = tasks.value.filter(
+    (t) => t.contract_id === c.id && isUnexecutedTask(t)
+  ).length;
   try {
-    const list = await invoke("contract_delete", { root: root.value, id: c.id });
+    const list = await invoke("contract_delete", { root: r, id: c.id });
     confirmDelete.value = null;
-    showSnackbar("已删除契约（已拆出的任务保留，可单独编辑）");
+    showSnackbar(
+      pendingCount > 0 ? `已删除契约，并清理 ${pendingCount} 个未执行任务` : "已删除契约"
+    );
     work.setContracts(list);
     selectContract(null);
-    await work.refreshVerify();
+    await Promise.all([work.refreshTasks(r), work.refreshVerify()]);
   } catch (err) {
     showError(err);
   }
@@ -937,7 +943,7 @@ provide(CONTRACT_CTX, ctx);
         <!-- 删除确认 -->
         <AppDialog :open="!!confirmDelete" alert dismissible max-width="440px" @close="confirmDelete = null">
           <template #header><h2 class="dlg-title">删除契约</h2></template>
-          <p class="quiet">确定删除《{{ confirmDelete?.title }}》吗？已拆出的任务会保留，但不再受契约版本约束。</p>
+          <p class="quiet">确定删除《{{ confirmDelete?.title }}》吗？未执行的任务（草稿、待审批）会一并删除；已开始执行的任务会保留，但不再受契约版本约束。</p>
           <template #actions>
             <span class="grow"></span>
             <m3e-button variant="outlined" @click="confirmDelete = null">取消</m3e-button>

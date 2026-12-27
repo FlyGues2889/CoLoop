@@ -398,8 +398,43 @@ pub(crate) fn contract_approve(root: String, id: String, version: Option<u32>) -
     Ok(out)
 }
 
-pub(crate) fn contract_delete(root: String, id: String) -> Result<Vec<Contract>, String> {
-    contract::delete(&clean_dir(&root), &id.trim())
+pub(crate) async fn contract_delete(
+    host: &Host,
+    root: String,
+    id: String,
+) -> Result<Vec<Contract>, String> {
+    let root_p = clean_dir(&root);
+    let emit_root = root_p.clone();
+    let cid = id.trim().to_string();
+    if cid.is_empty() {
+        return Err("契约 id 不能为空".to_string());
+    }
+    let (list, removed_ids) =
+        tokio::task::spawn_blocking(move || -> Result<(Vec<Contract>, Vec<String>), String> {
+            if contract::get(&root_p, &cid).is_none() {
+                return Err(format!("契约不存在：{cid}"));
+            }
+            // 删除协作组时一并清理它下面尚未执行的任务（草稿 / 待审批），已开始执行的任务保留
+            let removed_ids = task::delete_unexecuted_for_contract(&root_p, &cid)?;
+            let root_s = root_p.to_string_lossy().to_string();
+            for tid in &removed_ids {
+                clear_unattended(&root_p, tid);
+                let _ = taskmeta::remove(&root_p, tid);
+                commands::review::kill_task(&root_s, tid);
+            }
+            let list = contract::delete(&root_p, &cid)?;
+            contract_verify::remove_result(&root_p, &cid);
+            Ok((list, removed_ids))
+        })
+        .await
+        .map_err(|e| format!("删除契约失败：{e}"))??;
+    for tid in &removed_ids {
+        host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(tid), "", "");
+    }
+    if !removed_ids.is_empty() {
+        emit_task_changed(host, &emit_root, "task_deleted_many", None);
+    }
+    Ok(list)
 }
 
 /// 读取契约最近一次联合验收结果（未验收返回 null）

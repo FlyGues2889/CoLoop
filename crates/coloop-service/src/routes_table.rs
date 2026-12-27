@@ -465,8 +465,8 @@ pub static ROUTES: &[Route] = &[
     },
     Route {
         spec: RouteSpec { name: "contract_delete", module: "gates", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "", local_only: false },
-        handler: |_host, params| Box::pin(async move {
-        let out = crate::commands::gates::contract_delete(crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).map_err(crate::routes::internal_err)?;
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::gates::contract_delete(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
