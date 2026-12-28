@@ -388,6 +388,8 @@ pub(crate) async fn task_resolve_conflict(
         false,
         true,
         None,
+        None,
+        false,
     )
     .await;
     // 派发在插入新取消令牌前就失败时，清掉占位令牌

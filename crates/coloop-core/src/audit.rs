@@ -92,7 +92,7 @@ impl AuditStore {
             params![ts, session_id, agent, kind, payload],
         );
         if let Err(e) = r {
-            eprintln!("[audit] 写入事件失败: {e}");
+            crate::log_error!("[audit] 写入事件失败: {e}");
         }
     }
 
@@ -112,7 +112,7 @@ impl AuditStore {
             ],
         );
         if let Err(e) = r {
-            eprintln!("[audit] 写入裁决失败: {e}");
+            crate::log_error!("[audit] 写入裁决失败: {e}");
         }
     }
 

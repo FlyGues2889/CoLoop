@@ -1,0 +1,413 @@
+.detail-col {
+  --empty-surface: var(--surface-container);
+  min-height: 0;
+  min-width: 0;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 未选分支时的空指示器占满详情列，与已选分支的详情卡底边距一致（由 .detail-col 承担） */
+.detail-col > .empty.is-sole-child {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+
+.detail {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: hidden;
+  animation: detail-in 260ms var(--ease-spatial) both;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px 0;
+}
+
+.detail-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.detail-kind {
+  flex: none;
+  margin-top: 3px;
+  font-size: 22px;
+  color: var(--primary);
+}
+
+.detail-title-box {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.detail-head h3 {
+  margin: 0;
+  line-height: 28px;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.detail-sub {
+  color: var(--on-surface-variant);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+}
+
+.ops {
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding-top: 2px;
+}
+
+.op-hint {
+  margin: 0;
+}
+
+.overview-tip {
+  margin: 0;
+  color: var(--on-surface-variant);
+}
+
+.detail-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.detail-tabs > m3e-tab {
+  --md-sys-density-scale: -3;
+}
+
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  padding: 14px 18px var(--fab-safe, 104px);
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+
+.detail-panel > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
+.graph-panel {
+  overflow: hidden;
+  padding: 12px 14px 14px;
+}
+
+.path-wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.pseg {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.goal {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
+}
+
+.task-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  min-width: 0;
+}
+
+.task-line b {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gk {
+  width: 72px;
+  flex: none;
+  color: var(--on-surface-variant);
+}
+
+.gate-val {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gtext {
+  min-width: 0;
+  color: var(--on-surface);
+  word-break: break-word;
+}
+
+.gate-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gate-time {
+  margin-left: 4px;
+  color: var(--on-surface-variant);
+}
+
+.gate-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.gate-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.gate-run-head .gk {
+  width: auto;
+}
+
+.gate-cmd {
+  font-size: 12px;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.gate-out {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-high);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+
+.tab-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.ref-item {
+  cursor: pointer;
+  min-width: 0;
+}
+
+.ref-title {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.ref-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.ref-meta .mono {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ref-meta .mono:only-child {
+  max-width: 100%;
+}
+
+.ref-goal {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 合并冲突面板 */
+.resolve-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.resolve-line {
+  margin: 0;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+}
+
+.resolve-path {
+  user-select: text;
+}
+
+.conflict-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 140px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 16px;
+  user-select: text;
+}
+
+.conflict-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  word-break: break-all;
+}
+
+.conflict-list .material-symbols-rounded {
+  flex: none;
+  font-size: 16px;
+  line-height: 18px;
+}
+
+.conflict-list .cf-open {
+  color: var(--error);
+}
+
+.conflict-list .cf-done {
+  color: var(--primary);
+}
+
+.resolve-ops {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.resolve-ops .tiny {
+  color: var(--on-surface-variant);
+}
+
+.spin {
+  animation: dp-spin 0.9s linear infinite;
+}
+
+@keyframes dp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+
+@container stage (max-width: 620px) {
+  .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .detail {
+    flex: none;
+    height: auto;
+    max-height: none;
+  }
+
+  /* 窄屏下详情卡片高度随内容撑开：若不取消 flex-basis:0，tabs 会被压成 0 高、内容被 overflow:hidden 裁掉 */
+  .detail-tabs {
+    flex: none;
+  }
+
+  .detail-panel {
+    overflow: visible;
+  }
+
+  .graph-panel {
+    min-height: 640px;
+    overflow: visible;
+  }
+}

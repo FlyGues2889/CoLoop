@@ -1,8 +1,5 @@
 <script setup>
 import { inject, ref, watch, onBeforeUnmount, nextTick, onMounted } from "vue";
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import "@xterm/xterm/css/xterm.css";
 import AppDialog from "../AppDialog.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
@@ -26,6 +23,8 @@ const {
 const termEl = ref(null);
 let term = null;
 let fit = null;
+let termMod = null;
+let fitMod = null;
 let unregisterSink = null;
 let resizeObserver = null;
 
@@ -36,13 +35,23 @@ function syncSize() {
 
 async function ensureTerminal() {
   if (!term && termEl.value) {
-    term = new Terminal({
+    /* xterm 体积较大：打开终端抽屉时才动态拉取终端与适配插件及其样式 */
+    const [termModule, fitModule, cssModule] = await Promise.all([
+      import("@xterm/xterm"),
+      import("@xterm/addon-fit"),
+      import("@xterm/xterm/css/xterm.css"),
+    ]);
+    termMod = termModule;
+    fitMod = fitModule;
+    /* 动态导入期间抽屉可能已被关闭：宿主元素卸载就不再创建终端 */
+    if (!termEl.value) return;
+    term = new termMod.Terminal({
       fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
       fontSize: 12,
       convertEol: true,
       scrollback: 5000,
     });
-    fit = new FitAddon();
+    fit = new fitMod.FitAddon();
     term.loadAddon(fit);
     term.open(termEl.value);
     term.onData((data) => writeTerminal(data));

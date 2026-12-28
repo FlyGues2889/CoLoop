@@ -11,6 +11,8 @@ const props = defineProps({
   icon: { type: String, default: "" },
   /* 无底色：不渲染 chip 背景，只显示着色图标 */
   plain: { type: Boolean, default: false },
+  /* 紧凑徽标（配 plain 用）：按语义色给底色的小圆角标签，用在列表 meta 行等次要信息位 */
+  badge: { type: Boolean, default: false },
 });
 
 const TONES = {
@@ -43,16 +45,21 @@ const vars = computed(() => {
   };
 });
 
-const plainVars = computed(() => ({
-  "--status-icon-color": ICON_COLORS[props.tone] || ICON_COLORS.neutral,
-}));
+const plainVars = computed(() => {
+  const [container, label] = TONES[props.tone] || TONES.neutral;
+  return {
+    "--status-icon-color": ICON_COLORS[props.tone] || ICON_COLORS.neutral,
+    "--status-badge-bg": container,
+    "--status-badge-fg": label,
+  };
+});
 </script>
 
 <template>
   <span
     v-if="plain"
     class="status-plain"
-    :class="{ mono, 'has-label': !!$slots.default }"
+    :class="{ mono, 'has-label': !!$slots.default, badge }"
     :style="plainVars"
   >
     <span v-if="icon" class="material-symbols-rounded status-plain-icon" aria-hidden="true">{{ icon }}</span>
@@ -118,5 +125,22 @@ const plainVars = computed(() => ({
 
 .status-plain.mono {
   font-family: var(--mono);
+}
+
+/* 紧凑徽标：语义色底 + 同容器上的文字/图标色，尺寸与列表里的合同徽标对齐（18px 高、6px 圆角内边距） */
+.status-plain.badge {
+  gap: 2px;
+  min-width: 0;
+  min-height: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--status-badge-bg, var(--surface-container-highest));
+  color: var(--status-badge-fg, var(--on-surface-variant));
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.status-plain.badge .status-plain-icon {
+  font-size: 13px;
 }
 </style>

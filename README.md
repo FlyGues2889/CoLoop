@@ -1,5 +1,6 @@
 # CoLoop
 
+[![CI](https://github.com/FlyGues2889/CoLoop/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/FlyGues2889/CoLoop/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 本地优先的个人多 Agent 协作平台，提供桌面端与 CLI 两个入口，共用同一套本地核心。

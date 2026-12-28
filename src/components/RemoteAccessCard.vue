@@ -64,7 +64,7 @@ async function confirmRevoke() {
         </label>
         <span slot="supporting-text">
           <p class="remote-note">
-            远程接入默认关闭；开启后其他设备可用浏览器访问本机 CoLoop。只支持局域网或指定网卡 IP，不做公网中继；远程设备看不到终端等本机敏感操作，仅限本机的命令会被拒绝。
+            开启后，其他设备可通过局域网或指定网卡 IP 的浏览器访问本机 CoLoop；不做公网中继，终端等本机敏感操作远程不可见。
           </p>
         </span>
       </m3e-list-item>
@@ -113,13 +113,17 @@ async function confirmRevoke() {
               label="端口"
               hide-label
               variant="filled"
+              hide-subscript="never"
               autocomplete="off"
+              hint-text="端口 1–65535，默认 45871"
               :value="formPort"
               :min="1"
               :max="65535"
               @input="formPort = $event.target.value"
             ></m3e-number-field>
-            <span class="tiny">端口 1–65535，默认 45871</span>
+          </div>
+
+          <div class="control-row save-row">
             <m3e-button variant="filled" size="small" :disabled="saving" @click="save">
               <span class="material-symbols-rounded" slot="icon" aria-hidden="true">save</span>
               {{ saving ? "保存中…" : "保存并应用" }}
@@ -294,6 +298,18 @@ async function confirmRevoke() {
 .switch-line {
   display: inline-flex;
   align-items: center;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.save-row {
+  margin-top: 4px;
 }
 
 .remote-radios {

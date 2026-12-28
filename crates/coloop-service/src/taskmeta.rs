@@ -35,11 +35,12 @@ impl From<PrecheckResult> for PrecheckInfo {
         }
     }
 }
+use coloop_core::task_db;
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[allow(dead_code)]
 pub const CATEGORIES: &[&str] = &["修复", "新增", "删除", "优化", "重构", "文档", "询问"];
@@ -87,8 +88,6 @@ const LEGACY_CATEGORIES: &[&str] = &[
 pub fn is_inquiry_category(category: &str) -> bool {
     category.trim() == INQUIRY_CATEGORY
 }
-
-static META_LOCK: Mutex<()> = Mutex::new(());
 
 /// 任务分支正在解决与主分支的合并冲突
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -154,29 +153,134 @@ pub struct TaskMeta {
     pub delegate_reason: String,
 }
 
+/// 旧版 JSON 路径（仅用于首次自动迁移与兜底读取，新数据不落 JSON）。
 pub fn meta_path(root: &Path) -> PathBuf {
     root.join(".project-os").join("task-meta.json")
 }
 
-pub fn load_all(root: &Path) -> HashMap<String, TaskMeta> {
+/// 归档保留天数：归档状态保持超过该天数的任务，在启动回收时自动清除（连同任务行）。
+pub const ARCHIVE_RETENTION_DAYS: i64 = 30;
+
+fn open_conn(root: &Path) -> Result<Connection, String> {
+    let mut conn = task_db::open(root)?;
+    migrate_meta_json(&mut conn, root)?;
+    Ok(conn)
+}
+
+/// 首次打开：旧 task-meta.json 单事务导入 SQLite；已迁移或无旧文件时只落标记，幂等。
+fn migrate_meta_json(conn: &mut Connection, root: &Path) -> Result<(), String> {
+    if task_db::kv_get(conn, task_db::KV_META_MIGRATED).is_some() {
+        return Ok(());
+    }
+    let legacy: HashMap<String, TaskMeta> = std::fs::read_to_string(meta_path(root))
+        .ok()
+        .and_then(|t| serde_json::from_str::<HashMap<String, TaskMeta>>(&t).ok())
+        .unwrap_or_default();
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for (id, meta) in &legacy {
+        let data = serde_json::to_string(meta).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT OR REPLACE INTO task_meta (id, archived, archived_at, category, data)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, meta.archived as i64, meta.archived_at, meta.category, data],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    task_db::kv_set_tx(&tx, task_db::KV_META_MIGRATED, "1")?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+fn legacy_json(root: &Path) -> HashMap<String, TaskMeta> {
     std::fs::read_to_string(meta_path(root))
         .ok()
         .and_then(|t| serde_json::from_str::<HashMap<String, TaskMeta>>(&t).ok())
         .unwrap_or_default()
 }
 
+fn row_to_meta(row: &rusqlite::Row) -> rusqlite::Result<(String, TaskMeta)> {
+    let id: String = row.get("id")?;
+    let data: String = row.get("data")?;
+    let meta: TaskMeta = serde_json::from_str(&data).map_err(|e| {
+        rusqlite::Error::FromSqlConversionFailure(
+            0,
+            rusqlite::types::Type::Text,
+            Box::new(e),
+        )
+    })?;
+    Ok((id, meta))
+}
+
+pub fn load_all(root: &Path) -> HashMap<String, TaskMeta> {
+    let conn = match open_conn(root) {
+        Ok(c) => c,
+        Err(_) => return legacy_json(root),
+    };
+    let mut stmt = match conn.prepare("SELECT id, data FROM task_meta") {
+        Ok(s) => s,
+        Err(_) => return legacy_json(root),
+    };
+    let rows = stmt.query_map([], row_to_meta);
+    let rows = match rows {
+        Ok(r) => r,
+        Err(_) => return legacy_json(root),
+    };
+    rows.filter_map(|r| r.ok()).collect()
+}
+
+/// 全量写回（保留旧签名；内部走 SQLite 事务整表替换）。
 pub fn save_all(root: &Path, map: &HashMap<String, TaskMeta>) -> Result<(), String> {
-    let p = meta_path(root);
-    if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
+    let mut conn = open_conn(root)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute("DELETE FROM task_meta", []).map_err(|e| e.to_string())?;
+    for (id, meta) in map {
+        let data = serde_json::to_string(meta).map_err(|e| e.to_string())?;
+        tx.execute(
+            "INSERT INTO task_meta (id, archived, archived_at, category, data)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            rusqlite::params![id, meta.archived as i64, meta.archived_at, meta.category, data],
+        )
+        .map_err(|e| e.to_string())?;
     }
-    let text =
-        serde_json::to_string_pretty(map).map_err(|e| format!("序列化任务元数据失败：{e}"))?;
-    std::fs::write(&p, text).map_err(|e| format!("写入任务元数据失败：{e}"))
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn get(root: &Path, id: &str) -> TaskMeta {
-    load_all(root).remove(id).unwrap_or_default()
+    let Ok(conn) = open_conn(root) else {
+        return legacy_json(root).remove(id).unwrap_or_default();
+    };
+    conn.query_row("SELECT data FROM task_meta WHERE id = ?1", rusqlite::params![id], |r| {
+        let data: String = r.get(0)?;
+        serde_json::from_str(&data).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            )
+        })
+    })
+    .unwrap_or_default()
+}
+
+fn upsert_meta_tx(
+    tx: &rusqlite::Transaction<'_>,
+    id: &str,
+    meta: &TaskMeta,
+) -> Result<(), String> {
+    let data = serde_json::to_string(meta).map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT INTO task_meta (id, archived, archived_at, category, data)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(id) DO UPDATE SET
+            archived = excluded.archived,
+            archived_at = excluded.archived_at,
+            category = excluded.category,
+            data = excluded.data",
+        rusqlite::params![id, meta.archived as i64, meta.archived_at, meta.category, data],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn update(
@@ -184,12 +288,18 @@ pub fn update(
     id: &str,
     patch: impl FnOnce(&mut TaskMeta),
 ) -> Result<TaskMeta, String> {
-    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load_all(root);
-    let entry = all.entry(id.to_string()).or_default();
-    patch(entry);
-    let out = entry.clone();
-    save_all(root, &all)?;
+    let mut conn = open_conn(root)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let existing: String = tx
+        .query_row("SELECT data FROM task_meta WHERE id = ?1", rusqlite::params![id], |r| {
+            r.get::<_, String>(0)
+        })
+        .unwrap_or_else(|_| "{}".to_string());
+    let mut meta: TaskMeta = serde_json::from_str(&existing).unwrap_or_default();
+    patch(&mut meta);
+    let out = meta.clone();
+    upsert_meta_tx(&tx, id, &meta)?;
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(out)
 }
 
@@ -198,22 +308,61 @@ pub fn update_many(
     ids: &[String],
     mut patch: impl FnMut(&mut TaskMeta),
 ) -> Result<(), String> {
-    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load_all(root);
+    let mut conn = open_conn(root)?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
     for id in ids {
-        let entry = all.entry(id.clone()).or_default();
-        patch(entry);
+        let existing: String = tx
+            .query_row("SELECT data FROM task_meta WHERE id = ?1", rusqlite::params![id], |r| {
+                r.get::<_, String>(0)
+            })
+            .unwrap_or_else(|_| "{}".to_string());
+        let mut meta: TaskMeta = serde_json::from_str(&existing).unwrap_or_default();
+        patch(&mut meta);
+        upsert_meta_tx(&tx, id, &meta)?;
     }
-    save_all(root, &all)
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn remove(root: &Path, id: &str) -> Result<(), String> {
-    let _guard = META_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut all = load_all(root);
-    if all.remove(id).is_some() {
-        save_all(root, &all)?;
-    }
+    let conn = open_conn(root)?;
+    conn.execute("DELETE FROM task_meta WHERE id = ?1", rusqlite::params![id])
+        .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// 清除归档超过保留期的任务（连同任务行）。返回清除的任务 id 列表。
+/// 未归档任务、归档时间缺失（archived_at = 0）的任务不参与清理。
+pub fn purge_expired_archived(root: &Path) -> Result<Vec<String>, String> {
+    purge_expired_archived_before(root, chrono::Utc::now().timestamp() - ARCHIVE_RETENTION_DAYS * 24 * 3600)
+}
+
+/// 可指定截止时间的清理入口（测试用）：删除 `archived_at < cutoff` 的归档任务。
+pub fn purge_expired_archived_before(root: &Path, cutoff: i64) -> Result<Vec<String>, String> {
+    let mut conn = open_conn(root)?;
+    let ids: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id FROM task_meta WHERE archived = 1 AND archived_at > 0 AND archived_at < ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params![cutoff], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?;
+        rows.filter_map(|r| r.ok()).collect()
+    };
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    for id in &ids {
+        tx.execute("DELETE FROM task_meta WHERE id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM tasks WHERE id = ?1", rusqlite::params![id])
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(ids)
 }
 
 /// 单行摘要：压缩空白后截取前 `max_chars` 个字符
@@ -387,6 +536,10 @@ let mem_default = coloop_core::memory::load_memory(root).default_permission_pres
             .and_then(|pid| task::get_task(root, pid))
             .map(|p| display_title(&p));
         o.insert("parent_title".into(), json!(parent_title));
+        let settlement = crate::settlement::derive(root, task)
+            .map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
+            .unwrap_or(Value::Null);
+        o.insert("settlement".into(), settlement);
     }
     v
 }
@@ -417,6 +570,8 @@ let mem_default = coloop_core::memory::load_memory(root).default_permission_pres
                     .and_then(|pid| by_id.get(pid))
                     .map(|p| display_title(p));
                 o.insert("parent_title".into(), json!(parent_title));
+                let settlement = crate::settlement::settle_slim(root, t).unwrap_or(Value::Null);
+                o.insert("settlement".into(), settlement);
             }
             v
         })
@@ -792,5 +947,79 @@ mod tests {
         task.refs = vec!["t-missing".into()];
         let reason = refs_block_reason(&tasks, &task).expect("缺失的前置任务应拒绝");
         assert!(reason.contains("不存在"), "{reason}");
+    }
+
+    #[test]
+    fn legacy_meta_json_is_migrated_into_sqlite() {
+        let root = std::env::temp_dir().join(format!("coloop-meta-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".project-os")).unwrap();
+        std::fs::write(
+            meta_path(&root),
+            r#"{"t-1":{"category":"修复","archived":true,"archived_at":1700000000},"t-2":{"category":"优化"}}"#,
+        )
+        .unwrap();
+
+        let all = load_all(&root);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all["t-1"].category, "修复");
+        assert!(all["t-1"].archived);
+        assert_eq!(all["t-2"].category, "优化");
+
+        // 迁移幂等：再读一次不重复、不报错
+        assert_eq!(load_all(&root).len(), 2);
+        // 旧 JSON 文件保留不删
+        assert!(meta_path(&root).exists());
+
+        // 迁移后新增 / 更新走 SQLite
+        update(&root, "t-1", |m| m.category = "新增".into()).unwrap();
+        assert_eq!(get(&root, "t-1").category, "新增");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn meta_row_update_does_not_touch_other_rows() {
+        let root = std::env::temp_dir().join(format!("coloop-meta-isolate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        update(&root, "t-1", |m| m.category = "修复".into()).unwrap();
+        update(&root, "t-2", |m| m.category = "优化".into()).unwrap();
+        update(&root, "t-1", |m| m.category = "重构".into()).unwrap();
+        assert_eq!(get(&root, "t-1").category, "重构");
+        assert_eq!(get(&root, "t-2").category, "优化");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn purge_expired_archived_removes_only_old_archived() {
+        let root = std::env::temp_dir().join(format!("coloop-meta-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        // 旧归档：超过保留期
+        update(&root, "t-old", |m| {
+            m.archived = true;
+            m.archived_at = now - 100 * 24 * 3600;
+        })
+        .unwrap();
+        // 新归档：仍在保留期内
+        update(&root, "t-new", |m| {
+            m.archived = true;
+            m.archived_at = now;
+        })
+        .unwrap();
+        // 未归档：不参与清理
+        update(&root, "t-active", |m| m.category = "修复".into()).unwrap();
+
+        let cutoff = now - ARCHIVE_RETENTION_DAYS * 24 * 3600;
+        let removed = purge_expired_archived_before(&root, cutoff).unwrap();
+        assert_eq!(removed, vec!["t-old".to_string()]);
+        assert!(get(&root, "t-new").archived);
+        assert_eq!(get(&root, "t-active").category, "修复");
+        assert_eq!(get(&root, "t-old"), TaskMeta::default());
+
+        // 任务行也一并删除
+        assert!(coloop_core::task::get_task(&root, "t-old").is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

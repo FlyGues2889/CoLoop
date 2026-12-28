@@ -735,8 +735,9 @@ pub async fn run_session_ext(
                 next,
                 Some(&short),
             );
+            crate::commands::diagnostics::record_ws_event("reconnect", &agent_id);
             if !quiet {
-                eprintln!("[conn] 连接中断：{short}；{next}/{max_attempts} 后重连");
+                coloop_core::log_debug!("[conn] 连接中断：{short}；{next}/{max_attempts} 后重连");
             }
             // 退避等待：用户取消则停止；刷新检测要求立即重连则提前结束等待
             if !wait_retry(reconnect_delay(attempt), cancel.as_ref(), &conn).await {

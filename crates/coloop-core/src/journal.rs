@@ -20,6 +20,45 @@ pub const EV_CHECKPOINT_REVERTED: &str = "checkpoint_reverted";
 pub const EV_OUTBOX_DONE: &str = "outbox_done";
 pub const EV_OUTBOX_FAILED: &str = "outbox_failed";
 pub const EV_TASK_DELEGATED: &str = "task_delegated";
+/// 人工确认外部副作用结果已生效（覆盖结算状态为 complete）
+pub const EV_RESULT_CONFIRMED: &str = "result_confirmed";
+/// 派发上下文清单（任务书 / 契约 / 知识记忆 / 引用回复 / 上轮回复 / MCP·Skill 注入来源）
+pub const EV_DISPATCH_CONTEXT: &str = "dispatch_context";
+
+/// 外部副作用类收尾步骤：结果不明时标 uncertain，不自动重试。
+/// 这类步骤一旦中断，无法确认外部操作（主分支推送 / worktree 删除）是否已经生效。
+pub const EXTERNAL_SIDE_EFFECT_KINDS: &[&str] = &["sync_main", "cleanup_worktree"];
+
+/// 安全可重试集合：仅这些 kind 的 failed 步骤允许人工触发重放（幂等 / 可重复执行）。
+pub const RETRYABLE_KINDS: &[&str] = &[
+    "sync_main",
+    "verify_acceptance",
+    "cascade_refs",
+    "cleanup_worktree",
+];
+
+pub fn is_external_side_effect(kind: &str) -> bool {
+    EXTERNAL_SIDE_EFFECT_KINDS.contains(&kind)
+}
+
+/// 结果不明的失败：外部副作用步骤遇到超时 / 连接中断 / 网络错误时，无法确认外部操作是否已生效，
+/// 标 uncertain（不标 failed、绝不自动重试）。
+pub fn is_unclear_failure(kind: &str, msg: &str) -> bool {
+    if !is_external_side_effect(kind) {
+        return false;
+    }
+    let low = msg.to_lowercase();
+    [
+        "超时", "timeout", "连接", "中断", "断开", "disconnect", "connection", "network",
+        "reset", "eof", "pipe", "broken pipe",
+    ]
+    .iter()
+    .any(|k| low.contains(k))
+}
+
+pub fn is_retryable_kind(kind: &str) -> bool {
+    RETRYABLE_KINDS.contains(&kind)
+}
 
 /// 生命周期事件种类（用于「最后状态」判定）
 const LIFECYCLE_KINDS: &[&str] = &[
@@ -67,7 +106,7 @@ pub struct OutboxItem {
     pub task_id: String,
     pub kind: String,
     pub payload: serde_json::Value,
-    /// pending | done | failed | interrupted
+    /// pending | done | failed | interrupted | uncertain
     pub status: String,
     pub attempts: i64,
     pub created_at: i64,
@@ -253,15 +292,44 @@ pub fn finish_outbox(root: &Path, id: i64, ok: bool, result: &str) -> Result<(),
     Ok(())
 }
 
-/// 应用启动时调用：上一进程遗留的 pending outbox 标为 interrupted（不自动重放副作用）
+/// 把结果不明的外部副作用步骤标为 uncertain：绝不自动重试，需人工确认或重试。
+pub fn mark_outbox_uncertain(root: &Path, id: i64, result: &str) -> Result<(), String> {
+    let conn = open(root)?;
+    let text: String = result.chars().take(2000).collect();
+    conn.execute(
+        "UPDATE outbox SET status = 'uncertain', done_at = ?1, result = ?2 WHERE id = ?3",
+        params![now_ts(), text, id],
+    )
+    .map_err(|e| format!("标记 uncertain 失败：{e}"))?;
+    Ok(())
+}
+
+/// 应用启动时调用：上一进程遗留的 pending outbox 收尾。
+/// 外部副作用类步骤（sync_main / cleanup_worktree）中断时无法确认外部操作是否已生效，
+/// 标 uncertain；其余内部步骤（验收 / 级联）可重复执行，标 interrupted。不自动重放副作用。
 pub fn interrupt_pending_outbox(root: &Path, note: &str) -> Result<usize, String> {
     let conn = open(root)?;
-    let n = conn
-        .execute(
-            "UPDATE outbox SET status = 'interrupted', done_at = ?1, result = ?2 WHERE status = 'pending'",
-            params![now_ts(), note],
+    let mut stmt = conn
+        .prepare("SELECT id, kind FROM outbox WHERE status = 'pending'")
+        .map_err(|e| format!("查询遗留 outbox 失败：{e}"))?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(|e| format!("查询遗留 outbox 失败：{e}"))?
+        .filter_map(|r| r.ok())
+        .collect();
+    let n = rows.len();
+    for (id, kind) in rows {
+        let status = if is_external_side_effect(&kind) {
+            "uncertain"
+        } else {
+            "interrupted"
+        };
+        conn.execute(
+            "UPDATE outbox SET status = ?1, done_at = ?2, result = ?3 WHERE id = ?4",
+            params![status, now_ts(), note, id],
         )
         .map_err(|e| format!("清理遗留 outbox 失败：{e}"))?;
+    }
     Ok(n)
 }
 
@@ -358,21 +426,25 @@ mod tests {
         assert_eq!(ob[1].status, "failed");
         assert_eq!(ob[1].result, "AI 超时");
 
-        // 另一任务有 pending：启动清理标为 interrupted
+        // 另一任务有 pending：外部副作用步骤启动清理标 uncertain，内部步骤标 interrupted
         append(
             &root,
             &NewEvent {
                 task_id: "t-2".into(),
                 kind: EV_FINALIZED.into(),
                 payload: serde_json::json!({}),
-                outbox: vec![NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) }],
+                outbox: vec![
+                    NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
+                    NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                ],
             },
         )
         .unwrap();
-        assert_eq!(interrupt_pending_outbox(&root, "应用退出，未执行").unwrap(), 1);
+        assert_eq!(interrupt_pending_outbox(&root, "应用退出，未执行").unwrap(), 2);
         assert!(pending_outbox(&root).unwrap().is_empty());
         let ob2 = list_outbox(&root, "t-2").unwrap();
-        assert_eq!(ob2[0].status, "interrupted");
+        assert_eq!(ob2[0].status, "uncertain");
+        assert_eq!(ob2[1].status, "interrupted");
 
         let evs = list_events(&root, Some("t-1"), Some(2)).unwrap();
         assert_eq!(evs.len(), 2);
@@ -380,6 +452,43 @@ mod tests {
         assert_eq!(evs[1].kind, EV_FINALIZED);
         assert_eq!(evs[1].payload["status"], "review");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn uncertain_items_are_neither_pending_nor_retried_as_failed() {
+        let root = temp_root("uncertain");
+        append(
+            &root,
+            &NewEvent {
+                task_id: "t-u".into(),
+                kind: EV_FINALIZED.into(),
+                payload: serde_json::json!({}),
+                outbox: vec![
+                    NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
+                    NewOutbox { kind: "cascade_refs".into(), payload: serde_json::json!({}) },
+                ],
+            },
+        )
+        .unwrap();
+        let pending = pending_outbox(&root).unwrap();
+        assert_eq!(pending.len(), 2);
+        mark_outbox_uncertain(&root, pending[0].id, "超时，无法确认是否已推送").unwrap();
+        // uncertain 不再出现在待执行队列；不被当作 failed 自动重试
+        let still_pending = pending_outbox(&root).unwrap();
+        assert_eq!(still_pending.len(), 1);
+        let ob = list_outbox(&root, "t-u").unwrap();
+        assert_eq!(ob[0].status, "uncertain");
+        assert!(!is_retryable_kind("uncertain"));
+        assert!(is_retryable_kind("verify_acceptance"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unclear_failure_only_flags_external_side_effects() {
+        assert!(is_unclear_failure("sync_main", "超时，推送未能确认是否生效"));
+        assert!(is_unclear_failure("cleanup_worktree", "connection reset by peer"));
+        assert!(!is_unclear_failure("sync_main", "本地有未解决冲突"));
+        assert!(!is_unclear_failure("verify_acceptance", "超时未返回结果"));
     }
 
     #[test]

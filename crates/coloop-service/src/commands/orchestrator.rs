@@ -16,6 +16,10 @@ pub(crate) struct TaskRunOverrides {
     thought_config_id: Option<String>,
     #[serde(alias = "thought_level")]
     thought_level: Option<String>,
+    /// 显式重设接力计划：传入非空成员列表即清空旧接力计划并从第 0 回合重新开始；
+    /// 未传时保留任务原计划。
+    #[serde(default)]
+    relay_agents: Option<Vec<crate::collab::CollabMember>>,
 }
 
 /// 契约版本校验：任务绑定了契约时，契约必须已审批锁定且版本一致，否则拒绝派发 / 合并
@@ -60,6 +64,8 @@ pub(crate) async fn task_dispatch_impl(
     redispatch: bool,
     pre_reserved: bool,
     overrides: Option<TaskRunOverrides>,
+    reuse: Option<String>,
+    relay_step: bool,
 ) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     if !root_p.is_dir() {
@@ -68,6 +74,11 @@ pub(crate) async fn task_dispatch_impl(
     if CLOSING.load(Ordering::SeqCst) {
         return Err("应用正在关闭，无法派发任务".to_string());
     }
+    let reuse_fresh = match reuse.as_deref() {
+        None | Some("previous") => false,
+        Some("fresh") => true,
+        Some(other) => return Err(format!("非法复用范围：{other}（仅 previous / fresh）")),
+    };
     let resume_requested = resume_note.is_some();
     let mut resume_note = resume_note;
     let mut note = note;
@@ -75,7 +86,12 @@ pub(crate) async fn task_dispatch_impl(
     let mut t = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
     let origin_status = t.status.clone();
     let origin_note = t.note.clone();
-    if !pre_reserved && host.running().lock().unwrap().contains_key(&id) {
+    // 接力计划与当前回合：中间回合只落回合检查点与上下文，不跑最终收尾。
+    let mut relay_plan = t.relay_plan.clone();
+    let relay_cursor = t.relay_index.unwrap_or(0);
+    let mut relay_total = relay_plan.as_ref().map(|p| p.len()).unwrap_or(0);
+    let mut relay_intermediate = is_relay_intermediate(relay_total, relay_cursor);
+    if !pre_reserved && !relay_step && host.running().lock().unwrap().contains_key(&id) {
         return Err("任务正在执行中".to_string());
     }
     let original_agent = t.agent.clone();
@@ -116,6 +132,16 @@ pub(crate) async fn task_dispatch_impl(
                 t.thought_config_id = Some(cfg.to_string());
             }
         }
+        if let Some(members) = ov.relay_agents {
+            if !members.is_empty() {
+                let plan = crate::collab::validate_relay_plan(&members)?;
+                t.relay_plan = Some(plan);
+                t.relay_index = Some(0);
+                relay_plan = t.relay_plan.clone();
+                relay_total = relay_plan.as_ref().map(|p| p.len()).unwrap_or(0);
+                relay_intermediate = false;
+            }
+        }
     }
     let agent_changed = t.agent.trim() != original_agent.trim();
     if resume_requested && agent_changed {
@@ -132,28 +158,46 @@ pub(crate) async fn task_dispatch_impl(
     if resume_mode && checkpoint::is_session_desynced(&root_p, &id) {
         let ck = checkpoint::list(&root_p, &id);
         let extra = resume_note.take().flatten().unwrap_or_default().trim().to_string();
-        let mut handoff = format!(
-            "注意：此前已把任务文件回退到第 {} 回合结束时的状态。旧会话中包含被撤销回合的内容，不再沿用；请以当前工作区里的文件为准重新确认现状。",
-            ck.reverted_turn
-        );
-        if !extra.is_empty() {
-            handoff.push_str(&format!("\n用户补充说明：{extra}"));
+        if reuse_fresh {
+            // 全新开始：不带交接说明，只保留用户补充
+            note = match note.take().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                Some(n) if !extra.is_empty() => Some(format!("{extra}\n{n}")),
+                Some(n) => Some(n),
+                None if !extra.is_empty() => Some(extra),
+                None => None,
+            };
+        } else {
+            let mut handoff = format!(
+                "注意：此前已把任务文件回退到第 {} 回合结束时的状态。旧会话中包含被撤销回合的内容，不再沿用；请以当前工作区里的文件为准重新确认现状。",
+                ck.reverted_turn
+            );
+            if !extra.is_empty() {
+                handoff.push_str(&format!("\n用户补充说明：{extra}"));
+            }
+            note = Some(match note.take().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
+                Some(n) => format!("{handoff}\n{n}"),
+                None => handoff,
+            });
         }
-        note = Some(match note.take().map(|n| n.trim().to_string()).filter(|n| !n.is_empty()) {
-            Some(n) => format!("{handoff}\n{n}"),
-            None => handoff,
-        });
         resume_mode = false;
+        redispatch = true;
+    }
+    // fresh：全新开始，不续用旧会话、不带旧上下文
+    if reuse_fresh && resume_mode {
+        resume_mode = false;
+        resume_note = None;
         redispatch = true;
     }
     if !resume_mode && taskmeta::get(&root_p, &id).merge_state.is_some() {
         return Err("任务正在解决合并冲突，请先放弃解决冲突或使用「继续会话」让 Agent 继续".to_string());
     }
     if resume_requested {
-        if !matches!(
-            t.status.as_str(),
-            "failed" | "terminated" | "review" | "completed" | "merged"
-        ) {
+        if !relay_step
+            && !matches!(
+                t.status.as_str(),
+                "failed" | "terminated" | "review" | "completed" | "merged"
+            )
+        {
             return Err("只有失败、已终止、待审查、已完成或已合并的任务可以继续会话".to_string());
         }
         if resume_mode && !pre_reserved {
@@ -173,10 +217,11 @@ pub(crate) async fn task_dispatch_impl(
                 ));
             }
         }
-    } else if t.status == "running" {
+    } else if t.status == "running" && !relay_step {
         return Err("任务正在执行中".to_string());
     }
     if redispatch
+        && !relay_step
         && !matches!(
             t.status.as_str(),
             "failed" | "terminated" | "review" | "completed" | "merged"
@@ -362,25 +407,55 @@ pub(crate) async fn task_dispatch_impl(
     host.notify(NoticeOp::RunningAdd, NoticeKind::Info, Some(&id), "", "");
     emit_task_changed(host, &root_p, "task_running", Some(&id));
 
-    // 组装任务书
-    let mut prompt = t.goal.trim().to_string();
+    // 组装任务书（同时产出上下文清单 manifest，与 prompt 同函数记录每段注入来源）；接力任务标记 mode=relay
+    let manifest_mode = if t.relay_plan.is_some() { "relay" } else { "dispatch" };
+    let mut manifest = crate::manifest::ManifestBuilder::new(manifest_mode);
+    let brief_text = t.goal.trim().to_string();
+    manifest.add(
+        crate::manifest::TYPE_TASK_BRIEF,
+        "任务书",
+        "goal",
+        &brief_text,
+    );
+    let mut prompt = brief_text.clone();
     if inquiry {
         prompt = format!(
             "这是一次只读的询问任务：只回答问题或给出建议，不要修改任何文件，也不要执行会改动文件的命令。\n\n{prompt}"
         );
     }
     if kb_file.is_some() || (inquiry && root_p.join(knowledge::PROMPT_FILE).exists()) {
+        let instr = knowledge::prompt_instruction();
         prompt.push_str("\n\n");
-        prompt.push_str(&knowledge::prompt_instruction());
+        prompt.push_str(&instr);
+        manifest.add(
+            crate::manifest::TYPE_KNOWLEDGE_HIT,
+            "知识库",
+            knowledge::PROMPT_FILE,
+            &instr,
+        );
     }
     if contract_file.is_some() || (inquiry && root_p.join(contract::PROMPT_FILE).exists()) {
+        let instr = contract::prompt_instruction();
         prompt.push_str("\n\n");
-        prompt.push_str(&contract::prompt_instruction());
+        prompt.push_str(&instr);
+        manifest.add(
+            crate::manifest::TYPE_CONTRACT_CLAUSE,
+            "协作契约",
+            contract::PROMPT_FILE,
+            &instr,
+        );
     }
     if let Some(clause) = t.contract_clause.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        prompt.push_str(&format!(
-            "\n本任务负责的契约条款：{clause}；其他条款由协作组内的其他任务负责，不要越权实现。"
-        ));
+        let line = format!(
+            "本任务负责的契约条款：{clause}；其他条款由协作组内的其他任务负责，不要越权实现。"
+        );
+        prompt.push_str(&format!("\n{line}"));
+        manifest.add(
+            crate::manifest::TYPE_CONTRACT_CLAUSE,
+            "契约条款",
+            clause,
+            &line,
+        );
     }
     if !t.acceptance.is_empty() {
         prompt.push_str("\n\n验收标准：\n");
@@ -432,6 +507,8 @@ pub(crate) async fn task_dispatch_impl(
             }
         }
         if !ctx.is_empty() {
+            let source = t.refs.join(",");
+            manifest.add(crate::manifest::TYPE_REF_REPLY, "引用任务", &source, &ctx);
             if inquiry {
                 prompt.push_str(&format!("\n关联任务背景（仅供参考）：\n{ctx}"));
             } else {
@@ -469,20 +546,19 @@ pub(crate) async fn task_dispatch_impl(
     } else {
         prompt
     };
-    if !resume_mode {
+    if !resume_mode && !reuse_fresh {
         let note_txt = note.clone().unwrap_or_default().trim().to_string();
         if redispatch || !note_txt.is_empty() {
             let prev_reply = t.last_reply.as_deref().unwrap_or("").trim().to_string();
-            if !prev_reply.is_empty() {
-                let excerpt: String = prev_reply.chars().take(4000).collect();
-                prompt.push_str(
-                    "\n\n此前已有一轮执行。上一次的回复如下（仅作背景引用，请在此基础上继续处理，不要简单重复）：\n",
+            let block = prev_reply_block(&prev_reply, reuse_fresh);
+            if !block.is_empty() {
+                manifest.add(
+                    crate::manifest::TYPE_PREV_REPLY,
+                    "上轮回复",
+                    &id,
+                    &prev_reply,
                 );
-                prompt.push_str(&excerpt);
-                if prev_reply.chars().count() > 4000 {
-                    prompt.push_str("\n…（以上引用已截断）");
-                }
-                prompt.push('\n');
+                prompt.push_str(&block);
             }
             if !note_txt.is_empty() {
                 prompt.push_str("\n用户补充说明：\n");
@@ -497,8 +573,15 @@ pub(crate) async fn task_dispatch_impl(
     }
     if !inquiry && !scope_dirs.is_empty() {
         // 首次派发与继续会话都带上当前允许范围与申请入口，AI 可随时调用工具申请额外修改范围
+        let scope_note = scope_mcp::prompt_note(&scope_dirs);
         prompt.push_str("\n\n");
-        prompt.push_str(&scope_mcp::prompt_note(&scope_dirs));
+        prompt.push_str(&scope_note);
+        manifest.add(
+            crate::manifest::TYPE_MCP,
+            "修改范围工具",
+            &scope_dirs.join(","),
+            &scope_note,
+        );
     }
 
     let gate = host.gate();
@@ -532,6 +615,7 @@ pub(crate) async fn task_dispatch_impl(
     } else {
         "dispatch"
     };
+    manifest.set_mode(run_kind);
     let agent_id_s = agent.id().to_string();
     let run_model_log = run_model.clone().unwrap_or_default();
     let run_label = if resume_mode {
@@ -556,6 +640,18 @@ pub(crate) async fn task_dispatch_impl(
             payload: serde_json::json!({
                 "kind": run_kind, "agent": agent_id_s, "model": run_model_log, "label": run_label
             }),
+            outbox: vec![],
+        },
+    );
+    // 上下文清单：与 prompt 同函数产出，落 dispatch_context 事件供详情页回溯
+    let manifest_value = serde_json::to_value(manifest.build(&id))
+        .unwrap_or(serde_json::Value::Null);
+    let _ = journal::append(
+        &root_p,
+        &journal::NewEvent {
+            task_id: id.clone(),
+            kind: journal::EV_DISPATCH_CONTEXT.into(),
+            payload: manifest_value,
             outbox: vec![],
         },
     );
@@ -799,6 +895,24 @@ pub(crate) async fn task_dispatch_impl(
     let saved_for_notify = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
     notify_status(host, &root_p, &saved_for_notify);
 
+    // 接力中间回合：只落回合检查点、回复与会话上下文，不执行最终收尾 outbox /
+    // finalized 事件 / 主分支同步 / AI 验收 / 引用级联 / worktree 清理与结算汇总；
+    // 任务保持 running，由后台接力驱动进入下一回合。只有最后一个回合结束才走完整收尾。
+    if relay_intermediate && next_status == "review" && !inquiry {
+        let _ = task::update_task(&root_p, &id, |cur| {
+            cur.status = "running".to_string();
+        });
+        let mid = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
+        let _ = taskmeta::update(&root_p, &id, |m| m.ended_at = 0);
+        host.notify(NoticeOp::RunningAdd, NoticeKind::Info, Some(&id), "", "");
+        emit_task_changed(host, &root_p, "task_running", Some(&id));
+        return Ok(serde_json::json!({
+            "task": taskmeta::enrich_task(&root_p, &mid),
+            "outcome": outcome,
+            "relay": { "intermediate": true, "cursor": relay_cursor, "steps": relay_total }
+        }));
+    }
+
     // 里程碑 2：状态已落盘、通知已发出；后续副作用以 outbox 形式与 finalized 事件同事务入队
     let latest_after = task::get_task(&root_p, &id).unwrap_or_else(|| saved.clone());
     let verify_job = next_status == "review" && !inquiry && !latest_after.acceptance.is_empty();
@@ -849,7 +963,12 @@ pub(crate) async fn task_dispatch_impl(
         .collect();
     let mark_job = |kind: &str, ok: bool, msg: &str| {
         if let Some(j) = pending_jobs.iter().find(|o| o.kind == kind) {
-            let _ = journal::finish_outbox(&root_p, j.id, ok, msg);
+            if !ok && journal::is_unclear_failure(kind, msg) {
+                // 外部副作用结果不明：标 uncertain，绝不自动重试
+                let _ = journal::mark_outbox_uncertain(&root_p, j.id, msg);
+            } else {
+                let _ = journal::finish_outbox(&root_p, j.id, ok, msg);
+            }
         }
     };
     // ---- 以下为耗时的收尾增强：不再影响任务状态与通知的及时性 ----
@@ -1038,19 +1157,159 @@ pub(crate) async fn task_dispatch_impl(
     }))
 }
 
-/// 派发任务（新会话），可带可选补充说明 `note`
+/// 接力计划：当前步是否应续用既有会话（同 Agent 且有可续用会话、未失切）。
+/// 跨 Agent 或会话不属于当前 Agent 时返回 false（开新会话 + 交接 prompt）。
+pub(crate) fn relay_should_reuse_session(
+    current_agent: &str,
+    step_agent: &str,
+    session_id: Option<&str>,
+    supports_resume: bool,
+    desynced: bool,
+) -> bool {
+    current_agent == step_agent
+        && session_id.map(|s| !s.trim().is_empty()).unwrap_or(false)
+        && supports_resume
+        && !desynced
+}
+
+/// 接力游标推进：返回下一回合下标；已到最后一步返回 `None`。
+pub(crate) fn relay_next_cursor(plan_len: usize, cursor: u32) -> Option<u32> {
+    let next = cursor as usize + 1;
+    if next < plan_len {
+        Some(next as u32)
+    } else {
+        None
+    }
+}
+
+/// 接力中间回合判定：计划 ≥2 步且当前游标不是最后一步。
+/// 中间回合只落回合检查点与上下文，不执行最终收尾 outbox / finalized / 结算。
+pub(crate) fn is_relay_intermediate(total: usize, cursor: u32) -> bool {
+    total > 1 && (cursor as usize) + 1 < total
+}
+
+/// 派发任务（新会话），可带可选补充说明 `note`；`relay_agents` 非空时为接力模式。
 pub(crate) async fn task_dispatch(
     host: &Host,
     root: String,
     id: String,
     ask_timeout: Option<u64>,
     note: Option<String>,
+    relay_agents: Option<Vec<crate::collab::CollabMember>>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(host, root, id, ask_timeout, None, note, false, false, None).await
+    let root_p = clean_dir(&root);
+    if let Some(members) = relay_agents {
+        if !members.is_empty() {
+            let plan = crate::collab::validate_relay_plan(&members)?;
+            task::update_task(&root_p, &id, |cur| {
+                cur.relay_plan = Some(plan);
+                cur.relay_index = Some(0);
+            })?;
+        }
+    }
+    let out = task_dispatch_impl(host, root, id.clone(), ask_timeout, None, note, false, false, None, None, false).await?;
+    maybe_start_relay_continuation(host, &root_p, &id, ask_timeout);
+    Ok(out)
+}
+
+/// 首回合结束后，若接力计划还有剩余回合且本回合正常完成，后台顺序驱动后续回合。
+fn maybe_start_relay_continuation(
+    host: &Host,
+    root_p: &Path,
+    id: &str,
+    ask_timeout: Option<u64>,
+) {
+    let Some(task) = task::get_task(root_p, id) else {
+        return;
+    };
+    let Some(plan) = task.relay_plan.clone() else {
+        return;
+    };
+    let cursor = task.relay_index.unwrap_or(0);
+    // 中间回合结束后任务保持 running；最后一回合结束为 review。两种状态都允许续跑接力。
+    if !matches!(task.status.as_str(), "running" | "review") {
+        return;
+    }
+    if relay_next_cursor(plan.len(), cursor).is_none() {
+        return;
+    }
+    let host_c = host.clone();
+    let root_s = root_p.to_string_lossy().to_string();
+    let id_s = id.to_string();
+    tokio::spawn(async move {
+        let _ = relay_continue(&host_c, &root_s, &id_s, ask_timeout).await;
+    });
+}
+
+/// 接力后台驱动：从 `relay_index` 顺序跑剩余回合；任一回合失败 / 取消即停止。
+async fn relay_continue(
+    host: &Host,
+    root: &str,
+    id: &str,
+    ask_timeout: Option<u64>,
+) -> Result<(), String> {
+    loop {
+        let Some(cur) = task::get_task(Path::new(root), id) else {
+            return Ok(());
+        };
+        let Some(plan) = cur.relay_plan.clone() else {
+            return Ok(());
+        };
+        let cursor = cur.relay_index.unwrap_or(0);
+        // 中间回合结束后为 running；最后一回合结束为 review；其余终态停止接力。
+        if !matches!(cur.status.as_str(), "running" | "review") {
+            return Ok(());
+        }
+        if relay_next_cursor(plan.len(), cursor).is_none() {
+            return Ok(());
+        }
+        let next = &plan[(cursor + 1) as usize];
+        let agent = AgentId::parse(&next.agent).ok_or_else(|| format!("未知 Agent：{}", next.agent))?;
+        let reuse = relay_should_reuse_session(
+            &cur.agent,
+            &next.agent,
+            cur.session_id.as_deref(),
+            agent.supports_session_resume(),
+            taskmeta::get(Path::new(root), id).session_desynced,
+        );
+        // 落下一步执行配置：先把游标推进到下一回合，impl 据此判定本回合是中间还是最后一回合。
+        task::update_task(Path::new(root), id, |t| {
+            t.agent = next.agent.clone();
+            t.model = next.model.clone();
+            t.thought_level = next.thought_level.clone();
+            t.thought_config_id = next.thought_config_id.clone();
+            t.relay_index = Some(cursor + 1);
+        })?;
+        let resume_note = if reuse { Some(None) } else { None };
+        let redispatch = !reuse;
+        let outcome = task_dispatch_impl(
+            host,
+            root.to_string(),
+            id.to_string(),
+            ask_timeout,
+            resume_note,
+            None,
+            redispatch,
+            false,
+            None,
+            None,
+            true,
+        )
+        .await;
+        if outcome.is_err() {
+            return Ok(());
+        }
+        // 回合结束后推进游标（impl 失败会把任务落 failed/terminated，下一轮循环自动退出）
+        let next_cursor = cursor + 1;
+        let _ = task::update_task(Path::new(root), id, |t| {
+            t.relay_index = Some(next_cursor);
+        });
+    }
 }
 
 /// 继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明）
 /// 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。
+/// `reuse`：`previous`（默认，复用上轮上下文）| `fresh`（全新开始，不带旧回复 / 交接 / 旧分支上下文）。
 pub(crate) async fn task_resume(
     host: &Host,
     root: String,
@@ -1058,24 +1317,31 @@ pub(crate) async fn task_resume(
     ask_timeout: Option<u64>,
     note: Option<String>,
     overrides: Option<TaskRunOverrides>,
+    reuse: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(
+    let root_p = clean_dir(&root);
+    let out = task_dispatch_impl(
         host,
         root,
-        id,
+        id.clone(),
         ask_timeout,
         Some(note),
         None,
         false,
         false,
         overrides,
+        reuse,
+        false,
     )
-    .await
+    .await?;
+    maybe_start_relay_continuation(host, &root_p, &id, ask_timeout);
+    Ok(out)
 }
 
 /// 带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。
 /// 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。
 /// 同样支持覆盖 Agent 平台、模型与思考强度。
+/// `reuse`：`previous`（默认）| `fresh`（全新开始，不带旧回复 / 交接 / 旧分支上下文）。
 pub(crate) async fn task_redispatch(
     host: &Host,
     root: String,
@@ -1083,19 +1349,25 @@ pub(crate) async fn task_redispatch(
     ask_timeout: Option<u64>,
     note: Option<String>,
     overrides: Option<TaskRunOverrides>,
+    reuse: Option<String>,
 ) -> Result<serde_json::Value, String> {
-    task_dispatch_impl(
+    let root_p = clean_dir(&root);
+    let out = task_dispatch_impl(
         host,
         root,
-        id,
+        id.clone(),
         ask_timeout,
         None,
         Some(note.unwrap_or_default()),
         true,
         false,
         overrides,
+        reuse,
+        false,
     )
-    .await
+    .await?;
+    maybe_start_relay_continuation(host, &root_p, &id, ask_timeout);
+    Ok(out)
 }
 
 /// 手动标记任务完成：系统未识别到 Agent 完成时由人工兜底收尾，并级联完成引用的旧任务
@@ -1138,6 +1410,147 @@ pub(crate) async fn task_mark_complete(
     host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&tid), "", "");
     emit_task_changed(host, &emit_root, "task_completed", Some(&tid));
     Ok(enriched)
+}
+
+/// 重放单个收尾 outbox 步骤（仅安全可重试集合内的 failed 步骤）。
+async fn replay_outbox(root: &Path, task: &Task, job: &journal::OutboxItem) -> Result<String, String> {
+    match job.kind.as_str() {
+        "sync_main" => {
+            let branch = task
+                .branch
+                .as_deref()
+                .ok_or_else(|| "缺少任务分支，无法同步主分支".to_string())?;
+            let wt = task
+                .worktree
+                .as_deref()
+                .map(PathBuf::from)
+                .ok_or_else(|| "缺少任务 worktree，无法同步主分支".to_string())?;
+            let sync = gitmaint::sync_task_branch_with_main(root, task, branch, &wt);
+            Ok(sync.note)
+        }
+        "verify_acceptance" => {
+            let agent = AgentId::parse(&task.agent)
+                .ok_or_else(|| format!("任务未指定有效 Agent：{}", task.agent))?;
+            let ws = task
+                .worktree
+                .as_deref()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.to_path_buf());
+            let items = verify_acceptance_with_ai(
+                root,
+                agent,
+                &ws,
+                task.sectors.clone(),
+                task.model.clone(),
+                task,
+                &task.changed_files,
+                task.last_reply.as_deref().unwrap_or(""),
+            )
+            .await?;
+            let total = items.len();
+            let passed = items.iter().filter(|a| a.done).count();
+            task::update_task(root, &task.id, |cur| cur.acceptance = items.clone())?;
+            Ok(format!("AI 已逐条验证验收标准：{passed}/{total} 条通过并打勾"))
+        }
+        "cascade_refs" => {
+            let cascaded = task::cascade_referenced(root, &task.id)?;
+            Ok(format!("级联 {} 个引用任务", cascaded.len()))
+        }
+        "cleanup_worktree" => Ok(gitmaint::cleanup_terminal_task_worktree(root, task)
+            .unwrap_or_else(|| "已检查终态 worktree".to_string())),
+        other => Err(format!("步骤 {other} 不在安全可重试集合内")),
+    }
+}
+
+/// 重试安全集合内的 failed 收尾步骤；uncertain / interrupted 步骤绝不自动重试。
+pub(crate) async fn task_outbox_retry(
+    _host: &Host,
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let Some(task) = task::get_task(&root_p, &id) else {
+        return Err(format!("任务不存在：{id}"));
+    };
+    if task.status == "running" {
+        return Err("任务正在执行中".to_string());
+    }
+    let jobs: Vec<journal::OutboxItem> = journal::list_outbox(&root_p, &id)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|o| o.status == "failed" && journal::is_retryable_kind(&o.kind))
+        .collect();
+    let mut retried: Vec<String> = Vec::new();
+    for job in jobs {
+        let outcome = replay_outbox(&root_p, &task, &job).await;
+        let ok = outcome.is_ok();
+        let msg = outcome.unwrap_or_else(|e| e);
+        let _ = journal::finish_outbox(&root_p, job.id, ok, &msg);
+        retried.push(job.kind.clone());
+    }
+    let saved = task::get_task(&root_p, &id).unwrap_or(task);
+    let settlement = crate::settlement::derive(&root_p, &saved)
+        .map(|s| serde_json::to_value(s).unwrap_or(serde_json::Value::Null))
+        .unwrap_or(serde_json::Value::Null);
+    Ok(serde_json::json!({ "retried": retried, "settlement": settlement }))
+}
+
+/// 人工确认外部副作用结果已生效：写 result_confirmed 事件，结算状态覆盖为 complete。
+pub(crate) async fn task_result_confirm(
+    _host: &Host,
+    root: String,
+    id: String,
+    note: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let _ = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    let note = note.unwrap_or_default().trim().to_string();
+    journal::append(
+        &root_p,
+        &journal::NewEvent {
+            task_id: id.clone(),
+            kind: journal::EV_RESULT_CONFIRMED.into(),
+            payload: serde_json::json!({ "note": note }),
+            outbox: vec![],
+        },
+    )?;
+    let saved = task::get_task(&root_p, &id).unwrap();
+    let settlement = crate::settlement::derive(&root_p, &saved)
+        .map(|s| serde_json::to_value(s).unwrap_or(serde_json::Value::Null))
+        .unwrap_or(serde_json::Value::Null);
+    Ok(serde_json::json!({ "settlement": settlement }))
+}
+
+/// 读取任务最近一条上下文清单（manifest）；没有则返回 null。
+pub(crate) async fn task_context_manifest(
+    root: String,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    let _ = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
+    Ok(crate::manifest::last_manifest(&root_p, &id).unwrap_or(serde_json::Value::Null))
+}
+
+/// 组装「上轮回复引用」prompt 片段。`reuse_fresh` 为 true 时不带上轮回复（返回空串）；
+/// 旧回复仍保留在任务历史与 journal 中，只是不进入本次 prompt。
+pub(crate) fn prev_reply_block(prev_reply: &str, reuse_fresh: bool) -> String {
+    if reuse_fresh {
+        return String::new();
+    }
+    let prev_reply = prev_reply.trim();
+    if prev_reply.is_empty() {
+        return String::new();
+    }
+    let excerpt: String = prev_reply.chars().take(4000).collect();
+    let mut block = String::from(
+        "\n\n此前已有一轮执行。上一次的回复如下（仅作背景引用，请在此基础上继续处理，不要简单重复）：\n",
+    );
+    block.push_str(&excerpt);
+    if prev_reply.chars().count() > 4000 {
+        block.push_str("\n…（以上引用已截断）");
+    }
+    block.push('\n');
+    block
 }
 
 /// 合并备注：保留已有备注，追加新说明（已包含时不重复追加）
@@ -1490,5 +1903,100 @@ pub(crate) async fn task_merge(
         "merge": res.merge,
         "cascaded": taskmeta::enrich_tasks_slim(&root_out, &res.cascaded),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prev_reply_block_previous_includes_excerpt_fresh_omits() {
+        let reply = "已完成登录页改造，修复了按钮禁用状态。";
+        let previous = prev_reply_block(reply, false);
+        assert!(previous.contains(reply));
+        assert!(previous.contains("上一次的回复"));
+        let fresh = prev_reply_block(reply, true);
+        assert!(fresh.is_empty());
+        // fresh 只是不把旧回复带进本次 prompt，旧回复仍留在任务历史里
+        assert_eq!(reply, "已完成登录页改造，修复了按钮禁用状态。");
+    }
+
+    #[test]
+    fn reuse_mode_rejects_illegal_value() {
+        // 复刻 task_dispatch_impl 的复用范围解析口径
+        let parse = |reuse: Option<String>| -> Result<bool, String> {
+            match reuse.as_deref() {
+                None | Some("previous") => Ok(false),
+                Some("fresh") => Ok(true),
+                Some(other) => Err(format!("非法复用范围：{other}（仅 previous / fresh）")),
+            }
+        };
+        assert!(!parse(None).unwrap());
+        assert!(!parse(Some("previous".to_string())).unwrap());
+        assert!(parse(Some("fresh".to_string())).unwrap());
+        assert!(parse(Some("later".to_string())).is_err());
+    }
+
+    #[test]
+    fn relay_cursor_advances_until_last_step() {
+        assert_eq!(relay_next_cursor(3, 0), Some(1));
+        assert_eq!(relay_next_cursor(3, 1), Some(2));
+        assert_eq!(relay_next_cursor(3, 2), None);
+        assert_eq!(relay_next_cursor(2, 0), Some(1));
+        assert_eq!(relay_next_cursor(2, 1), None);
+    }
+
+    #[test]
+    fn relay_intermediate_only_before_last_step() {
+        assert!(is_relay_intermediate(3, 0));
+        assert!(is_relay_intermediate(3, 1));
+        assert!(!is_relay_intermediate(3, 2));
+        assert!(is_relay_intermediate(2, 0));
+        assert!(!is_relay_intermediate(2, 1));
+        assert!(!is_relay_intermediate(1, 0));
+    }
+
+    #[test]
+    fn relay_session_reuse_matches_only_same_agent_resumable() {
+        // 同 Agent、有会话、支持续用、未失切 → 续用
+        assert!(relay_should_reuse_session(
+            "opencode",
+            "opencode",
+            Some("s-1"),
+            true,
+            false
+        ));
+        // 跨 Agent → 新会话
+        assert!(!relay_should_reuse_session(
+            "opencode",
+            "workbuddy",
+            Some("s-1"),
+            true,
+            false
+        ));
+        // 无会话 → 新会话
+        assert!(!relay_should_reuse_session(
+            "opencode",
+            "opencode",
+            None,
+            true,
+            false
+        ));
+        // 不支持续用 / 已失切 → 新会话
+        assert!(!relay_should_reuse_session(
+            "opencode",
+            "opencode",
+            Some("s-1"),
+            false,
+            false
+        ));
+        assert!(!relay_should_reuse_session(
+            "opencode",
+            "opencode",
+            Some("s-1"),
+            true,
+            true
+        ));
+    }
 }
 

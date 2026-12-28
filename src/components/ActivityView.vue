@@ -2,9 +2,11 @@
 import { ref, computed, onMounted, onUnmounted, inject, watch } from "vue";
 import { listen } from "../lib/events.js";
 import { KINDS, kindLabel, kindCls, fmtTime, fmtDay, summarize } from "../eventFormat.js";
+import { useVirtualList } from "../composables/useVirtualList.js";
 import PageHeader from "./PageHeader.vue";
 import EmptyState from "./EmptyState.vue";
 import StatusChip from "./StatusChip.vue";
+import SettlementChip from "./tasks/SettlementChip.vue";
 import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import { showError } from "../composables/useSnackbar.js";
@@ -61,11 +63,11 @@ const DETAIL_TABS = [
 const NAMES = { opencode: "OpenCode", workbuddy: "WorkBuddy Code", dsh: "DSH", doubao: "豆包" };
 
 const sel = computed(() => sessions.value.find((s) => s.session_id === selectedId.value) || null);
-watch(selectedId, () => {
+/* 会话 → 任务：审计记录不带 settlement，按 session_id 回填缓存任务 */
+const taskBySession = computed(() => new Map((entryOf(proj?.root)?.tasks || []).filter((t) => t.session_id).map((t) => [t.session_id, t])));
+const selTask = computed(() => (sel.value ? taskBySession.value.get(sel.value.session_id) : null));
+watch([selectedId, kindFilter], () => {
   detailTab.value = "events";
-  resetBatch();
-});
-watch(kindFilter, () => {
   resetBatch();
 });
 
@@ -105,14 +107,24 @@ watch(filteredSessions, (list) => {
   }
 });
 
-/* 最新事件始终在最上方：从新到旧展示 */
+/* 最新事件始终在最上方：从新到旧展示；附带稳定 id 供虚拟列表行定位 */
 const visibleEvents = computed(() => {
   const list = kindFilter.value === "all" ? events.value : events.value.filter((e) => e.kind === kindFilter.value);
-  return [...list].reverse();
+  return [...list].reverse().map((e, i) => ({ id: `${e.ts}-${i}`, ...e }));
 });
 
 /* 分批渲染：先展示前 BATCH_SIZE 条，滚动到底 / 点按钮续载 */
 const batchEvents = computed(() => visibleEvents.value.slice(0, shownCount.value));
+
+/* 虚拟列表：源为分批后的 batchEvents，按实测行高裁剪渲染窗口；加载更多 / 哨兵续载仍走批次 */
+const {
+  containerEl: eventPanelEl,
+  visibleItems: visibleRows,
+  topPad: evTopPad,
+  bottomPad: evBottomPad,
+  onScroll: onEventScroll,
+  bindRow: bindEventRow,
+} = useVirtualList({ source: batchEvents, estimate: 28, overscan: 12 });
 const hasMore = computed(() => visibleEvents.value.length > shownCount.value);
 
 function loadMore() {
@@ -230,17 +242,30 @@ function onLive(ev) {
   writeCached(cacheKey.auditSessions(40), sessions.value);
 }
 
-onMounted(async () => {
-  stopped = false;
+/* 哨兵进入面板可视区自动续载一批；面板随会话切换重建，每次挂载都以当前面板为根重建观察者 */
+function observeSentinel() {
+  if (!sentinelRef.value) return;
+  if (observer) {
+    observer.disconnect();
+    observer = null;
+  }
   observer = new IntersectionObserver(
     (entries) => {
       if (entries.some((x) => x.isIntersecting)) loadMore();
     },
-    { rootMargin: "240px 0px" }
+    { root: eventPanelEl.value, rootMargin: "240px 0px" }
   );
+  observer.observe(sentinelRef.value);
+}
+
+onMounted(async () => {
+  stopped = false;
   watch(sentinelRef, (el) => {
-    if (el) observer?.observe(el);
-    else observer?.disconnect();
+    if (el) observeSentinel();
+    else {
+      observer?.disconnect();
+      observer = null;
+    }
   });
   await load();
   if (stopped) return;
@@ -343,6 +368,7 @@ onUnmounted(() => {
               <StatusChip :tone="sel.verdict_count ? 'accent' : 'neutral'">
                 {{ sel.verdict_count }} 裁决
               </StatusChip>
+              <SettlementChip v-if="selTask" :task="selTask" />
             </div>
             <div class="tiny sid">{{ sel.session_id }}</div>
             <div class="tiny">
@@ -361,7 +387,8 @@ onUnmounted(() => {
               {{ t.label }}
             </m3e-tab>
 
-            <m3e-tab-panel id="act-tab-events" class="act-panel detail-panel scroll-y">
+            <m3e-tab-panel id="act-tab-events" class="act-panel detail-panel scroll-y"
+              :ref="eventPanelEl" @scroll="onEventScroll">
               <m3e-filter-chip-set
                 class="kind-filter"
                 aria-label="按事件类型筛选"
@@ -382,19 +409,23 @@ onUnmounted(() => {
                 <div v-for="n in 6" :key="`ev-sk-${n}`" class="ev-sk-row"></div>
               </m3e-skeleton>
               <p v-else-if="!visibleEvents.length" class="quiet">暂无事件</p>
-              <TransitionGroup v-else name="list" tag="div" class="timeline">
-                <div v-for="(e, i) in batchEvents" :key="`${e.ts}-${i}`" class="ev">
-                  <span class="etime">{{ fmtTime(e.ts) }}</span>
-                  <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
-                  <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
+              <template v-else>
+                <div v-if="evTopPad > 0" class="virt-spacer" :style="{ height: evTopPad + 'px' }" aria-hidden="true"></div>
+                <div class="timeline task-list">
+                  <div v-for="e in visibleRows" :key="e.id" class="ev" :ref="(el) => bindEventRow(el, e.id)">
+                    <span class="etime">{{ fmtTime(e.ts) }}</span>
+                    <StatusChip :tone="kindCls(e.kind)">{{ kindLabel(e.kind) }}</StatusChip>
+                    <span class="etext" :title="summarize(e.kind, e.payload)">{{ summarize(e.kind, e.payload) }}</span>
+                  </div>
                 </div>
-              </TransitionGroup>
-              <div v-if="hasMore" class="ev-more">
-                <m3e-button variant="outlined" size="small" @click="loadMore">
-                  加载更多（剩余 {{ visibleEvents.length - shownCount }} 条）
-                </m3e-button>
-              </div>
-              <div ref="sentinelRef" class="ev-sentinel" aria-hidden="true"></div>
+                <div v-if="evBottomPad > 0" class="virt-spacer" :style="{ height: evBottomPad + 'px' }" aria-hidden="true"></div>
+                <div v-if="hasMore" class="ev-more">
+                  <m3e-button variant="outlined" size="small" @click="loadMore">
+                    加载更多（剩余 {{ visibleEvents.length - shownCount }} 条）
+                  </m3e-button>
+                </div>
+                <div ref="sentinelRef" class="ev-sentinel" aria-hidden="true"></div>
+              </template>
             </m3e-tab-panel>
 
             <m3e-tab-panel id="act-tab-verdicts" class="act-panel detail-panel scroll-y">
@@ -418,380 +449,4 @@ onUnmounted(() => {
     </div>
   </component>
 </template>
-
-<style scoped>
-/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
-.quiet {
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.act-trail {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.act-page {
-  padding-bottom: 96px;
-}
-
-.act-embed {
-  --empty-surface: transparent;
-  position: relative;
-  /* 加载中内部还没有内容，给遮罩留出高度 */
-  min-height: 360px;
-}
-
-.act-side {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* 嵌入任务页固定布局：双栏撑满剩余高度，左侧会话列表与右侧详情各自内部滚动 */
-.act-embed:has(> .empty) {
-  display: flex;
-  flex-direction: column;
-}
-
-.act-embed > .act-split {
-  flex: 1 1 0;
-  min-height: 0;
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  overflow: hidden;
-}
-
-.act-embed > .act-split > .act-side,
-.act-embed > .act-split > .act-detail {
-  min-height: 0;
-  height: 100%;
-}
-
-.act-embed > .act-split > .act-side > .act-list {
-  flex: 1 1 0;
-  min-height: 0;
-  max-height: none;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.act-embed > .act-split > .act-detail {
-  overflow: hidden;
-}
-
-.act-sector-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 4px 10px;
-  border-radius: var(--r-full);
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-  font-size: 12px;
-  line-height: 16px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.act-sector-chip .material-symbols-rounded {
-  font-size: 14px;
-}
-
-.act-sector-empty {
-  margin: 0;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
-}
-
-.act-detail {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  animation: act-detail-in var(--spring-spatial) both;
-}
-
-.act-embed .act-detail {
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.act-card {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.act-embed .act-card {
-  flex: 1 1 0;
-}
-
-.act-fixed {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 18px 20px 0;
-}
-
-.act-tabs {
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.act-tabs > m3e-tab {
-  --md-sys-density-scale: -3;
-}
-
-.act-panel {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  gap: 14px;
-  min-height: 0;
-  padding: 16px 20px 96px;
-  overscroll-behavior: contain;
-}
-
-.act-page .act-tabs {
-  flex: none;
-}
-
-.act-page .act-panel {
-  max-height: 560px;
-  overflow-y: auto;
-}
-
-.act-embed .act-panel {
-  flex: 1 1 0;
-  overflow-y: auto;
-}
-
-@keyframes act-detail-in {
-  from {
-    opacity: 0;
-    transform: translateX(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-.act-split {
-  grid-template-columns: 260px minmax(0, 1fr);
-}
-
-/* 窄屏会话列表与详情上下堆叠：.act-split 的列定义优先级高于全局 .split，需同级覆盖 */
-@media (max-width: 820px) {
-  .act-split {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.act-list {
-  --m3e-list-item-selected-container-color: var(--secondary-container);
-  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-container-shape: var(--r-md);
-  --m3e-list-item-selected-container-shape: var(--r-lg);
-  max-height: 620px;
-  overflow-y: auto;
-  padding-right: 2px;
-}
-
-.panel {
-  display: block;
-  padding: 18px 20px;
-}
-
-.aname {
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
-
-.aname.big {
-  font-size: 16px;
-  line-height: 24px;
-}
-
-.sid {
-  margin-top: 6px;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.verdicts {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.verdict {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 8px 12px;
-  border-radius: var(--r-md);
-  background: var(--well);
-  font-size: 12px;
-  line-height: 16px;
-}
-
-.vmain {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.vtool {
-  font-weight: 600;
-  flex: none;
-}
-
-.vtarget {
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
-.vreason {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.kind-filter {
-  margin-bottom: 0;
-}
-
-.timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-right: 4px;
-}
-
-.ev-more {
-  display: flex;
-  justify-content: center;
-  padding: 8px 0 4px;
-}
-
-.ev-sentinel {
-  height: 1px;
-  width: 100%;
-}
-
-.ev-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.ev-sk-row {
-  height: 28px;
-  border-radius: var(--r-sm);
-}
-
-.ev {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  line-height: 16px;
-  min-width: 0;
-  transition: background var(--spring-effects);
-}
-
-.ev:hover {
-  background: var(--surface-container-high);
-}
-
-.etime {
-  flex: none;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.etext {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
-.spin {
-  animation: act-spin 0.9s linear infinite;
-}
-
-@keyframes act-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@media (max-width: 820px) {
-  .act-embed > .act-split {
-    flex: none;
-    grid-template-rows: none;
-    overflow: visible;
-  }
-
-  .act-embed > .act-split > .act-side,
-  .act-embed > .act-split > .act-detail {
-    height: auto;
-    overflow: visible;
-  }
-
-  .act-embed > .act-split > .act-side > .act-list {
-    flex: none;
-    max-height: 620px;
-  }
-
-  .act-embed .act-card {
-    flex: none;
-  }
-
-  .act-embed .act-tabs {
-    flex: none;
-    min-height: auto;
-  }
-
-  .act-embed .act-panel {
-    flex: none;
-    overflow: visible;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
-}
-</style>
+<style scoped src="./ActivityView.css"></style>

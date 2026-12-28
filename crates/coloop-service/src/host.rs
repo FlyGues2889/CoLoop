@@ -380,18 +380,41 @@ fn status_notice(status: &str, title: &str, last_error: Option<&str>) -> Option<
     Some((format!("CoLoop · {label}"), body))
 }
 
-/// 发系统通知（失败静默，不阻断主流程）
+fn settlement_label(state: &str) -> &'static str {
+    match state {
+        "partial" => "部分完成：有步骤失败",
+        "interrupted" => "被中断：有未完成步骤",
+        "uncertain" => "结果不明：外部操作可能已生效，需人工确认",
+        _ => "已完成收尾",
+    }
+}
+
+/// 发系统通知（失败静默，不阻断主流程）；正文带结算状态。
 pub fn notify_status(host: &Host, root: &Path, t: &Task) {
     let display = taskmeta::display_title_with(t, &taskmeta::get(root, &t.id));
-    if let Some((title, body)) = status_notice(&t.status, &display, t.last_error.as_deref()) {
-        let kind = match t.status.as_str() {
-            "awaiting_approval" => NoticeKind::Confirm,
-            "failed" => NoticeKind::Failed,
-            _ => NoticeKind::Done,
-        };
-        let short: String = body.chars().take(180).collect();
-        taskbar_notify(host, kind, Some(&t.id), &title, &short);
+    let settlement = crate::settlement::derive(root, t);
+    let settlement_body = settlement.as_ref().and_then(|s| {
+        if s.state == "complete" {
+            None
+        } else {
+            Some(settlement_label(&s.state).to_string())
+        }
+    });
+    let base = status_notice(&t.status, &display, t.last_error.as_deref());
+    let Some((title, mut body)) = base else {
+        return;
+    };
+    if let Some(st) = settlement_body {
+        // 取消只停调度、不撤销已发生动作；结果不明的步骤需人工确认后再决定是否重试
+        body = format!("{body}（{st}）");
     }
+    let kind = match t.status.as_str() {
+        "awaiting_approval" => NoticeKind::Confirm,
+        "failed" => NoticeKind::Failed,
+        _ => NoticeKind::Done,
+    };
+    let short: String = body.chars().take(180).collect();
+    taskbar_notify(host, kind, Some(&t.id), &title, &short);
 }
 
 /// 被引用并随本任务一并完成的任务：发系统通知

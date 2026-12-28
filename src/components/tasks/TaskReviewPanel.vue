@@ -1,6 +1,7 @@
 <script setup>
 import { inject, ref, computed, watch } from "vue";
 import DiffViewer from "../DiffViewer.vue";
+import EmptyState from "../EmptyState.vue";
 import TaskReviewFiles from "./TaskReviewFiles.vue";
 import TaskTerminalDrawer from "./TaskTerminalDrawer.vue";
 import TaskPrDialog from "./TaskPrDialog.vue";
@@ -87,6 +88,39 @@ function openTerminalDrawer() {
 }
 
 const showingPlainFile = computed(() => !!treeFile.value);
+
+/* 无改动、无差异且不在预览单个文件时，整体展示空态，避免两栏只剩弱对比占位文字 */
+const emptyReview = computed(
+  () =>
+    !loading.value &&
+    !error.value &&
+    !showingPlainFile.value &&
+    !files.value.length &&
+    !String(diff.value || "").trim()
+);
+
+/* 后端错误带 "Error: " 前缀。合并后的任务分支已清理、没有回合检查点都属于正常的空数据状态，
+   用空态说明去向；其余错误保留原文，只去掉前缀。 */
+const errText = computed(() => String(error.value || "").replace(/^Error:\s*/i, ""));
+const errEmpty = computed(() => {
+  const s = errText.value;
+  if (!s) return { icon: "difference", title: "", sub: "" };
+  if (/还没有回合检查点/.test(s)) {
+    return {
+      icon: "difference",
+      title: "还没有审查记录",
+      sub: "本回合没有检查点，切到「全部改动」或「工作区」查看。",
+    };
+  }
+  if (/分支不存在/.test(s)) {
+    return {
+      icon: "difference",
+      title: "还没有审查记录",
+      sub: "任务分支已被合并或清理，切到「工作区」查看当前改动。",
+    };
+  }
+  return { icon: "error", title: "审查记录加载失败", sub: s };
+});
 </script>
 
 <template>
@@ -126,9 +160,11 @@ const showingPlainFile = computed(() => !!treeFile.value);
       </m3e-button>
     </div>
 
-    <p v-if="error" class="review-error tiny">{{ error }}</p>
+    <EmptyState v-if="error" :icon="errEmpty.icon" :title="errEmpty.title" :sub="errEmpty.sub" />
 
-    <div class="review-body">
+    <EmptyState v-else-if="emptyReview" icon="difference" title="还没有审查记录" />
+
+    <div v-else class="review-body">
       <TaskReviewFiles
         :mode="leftMode"
         :files="files"
@@ -222,10 +258,6 @@ const showingPlainFile = computed(() => !!treeFile.value);
   font-size: 12px;
   line-height: 16px;
   cursor: pointer;
-}
-
-.review-error {
-  color: var(--error);
 }
 
 .review-body {

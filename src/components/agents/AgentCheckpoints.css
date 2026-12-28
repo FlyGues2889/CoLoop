@@ -1,0 +1,42 @@
+.agent-checkpoint-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+}
+
+.cp-ic {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.cp-ic.ok {
+  color: var(--ok);
+}
+
+.cp-ic.bad {
+  color: var(--error);
+}
+
+.cp-ic.neutral {
+  color: var(--on-surface-variant);
+}
+
+.cp-support {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.cp-detail {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
+.cp-fix {
+  flex: none;
+}

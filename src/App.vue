@@ -13,13 +13,6 @@ import { initService, retryConnect } from "./lib/service.js";
 import { isTauri } from "./lib/platform.js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import RemotePairGate from "./components/RemotePairGate.vue";
-import ProjectsView from "./components/ProjectsView.vue";
-import TasksView from "./components/TasksView.vue";
-import ContractView from "./components/ContractView.vue";
-import AgentsView from "./components/AgentsView.vue";
-import BranchesView from "./components/BranchesView.vue";
-import KnowledgeView from "./components/KnowledgeView.vue";
-import SettingsView from "./components/SettingsView.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import ElicitationDialog from "./components/ElicitationDialog.vue";
@@ -28,6 +21,8 @@ import AppContextMenu from "./components/AppContextMenu.vue";
 import AppSnackbar from "./components/AppSnackbar.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
 import SetupGuideDialog from "./components/SetupGuideDialog.vue";
+import CommandPalette from "./components/CommandPalette.vue";
+import DiagnosticsGateButton from "./components/DiagnosticsGateButton.vue";
 import { dismissSnackbar, showError, snackState } from "./composables/useSnackbar.js";
 import { checkUpdateOnStartup } from "./lib/updater.js";
 import { useProjectWork, PROJECT_WORK } from "./composables/useProjectWork.js";
@@ -42,6 +37,9 @@ import {
   startProjectPoller,
   stopProjectPoller,
 } from "./composables/useProjectScan.js";
+import { useAppViews } from "./composables/useAppViews.js";
+import ViewErrorBoundary from "./components/ViewErrorBoundary.vue";
+import { isUnsettled } from "./lib/settlement.js";
 
 const tab = ref("map");
 /* 服务桥是否在 Tauri 壳内：浏览器环境不渲染窗口控制按钮，也不调用窗口 API */
@@ -354,6 +352,10 @@ const navTasks = computed(() => {
 const unfinishedTasks = computed(() =>
   navTasks.value.filter((t) => !t.archived && !["merged", "completed"].includes(t.status))
 );
+/* 未收尾任务角标：partial / interrupted / uncertain 状态，需人工重试或确认；已归档不再提醒 */
+const unsettledTasks = computed(() =>
+  navTasks.value.filter((t) => !t.archived && isUnsettled(t))
+);
 const runningCount = computed(() => {
   return navTasks.value.filter((t) => !t.archived && t.status === "running").length;
 });
@@ -391,15 +393,12 @@ function badgeTitleOf(id) {
   return badgeOf(id) ? `${badgeOf(id)}${badgeDetailOf(id)}` : "";
 }
 
-const VIEWS = {
-  map: ProjectsView,
-  tasks: TasksView,
-  contracts: ContractView,
-  agents: AgentsView,
-  branches: BranchesView,
-  knowledge: KnowledgeView,
-  settings: SettingsView,
-};
+const { VIEWS } = useAppViews();
+/* 当前分页的中文名：给 ViewErrorBoundary 的错误面板用 */
+const viewTitle = computed(() => {
+  const t = tabs.concat(bottomTabs).find((x) => x.id === tab.value);
+  return t ? t.label : "页面";
+});
 
 /* ---- 项目选择器：m3e-menu 锚在触发按钮上 ---- */
 const projBtn = ref(null);
@@ -689,6 +688,7 @@ onUnmounted(() => {
       >
         重试
       </m3e-button>
+      <DiagnosticsGateButton v-if="bootGate.phase !== 'pairing'" :root="proj.root" />
     </div>
 
     <div v-if="bootGate.phase === 'ready'" class="app">
@@ -737,6 +737,8 @@ onUnmounted(() => {
             <span class="nav-label">
               <span>{{ t.label }}</span>
               <m3e-badge v-if="badgeOf(t.id)" class="nav-badge" :title="badgeTitleOf(t.id)">{{ badgeOf(t.id) }}<span class="sr-only">{{ badgeDetailOf(t.id) }}</span></m3e-badge>
+              <m3e-badge v-if="t.id === 'tasks' && unsettledTasks.length" class="nav-badge nav-badge-warn"
+                :title="`${unsettledTasks.length} 个任务待人工收尾`">!</m3e-badge>
             </span>
           </m3e-nav-item>
         </m3e-nav-rail>
@@ -756,8 +758,13 @@ onUnmounted(() => {
       <m3e-content-pane class="stage">
         <!-- 分页离开即卸载：释放对应页面的 DOM、定时器与事件订阅；
            任务 / 契约等共享数据在应用级 useProjectWork 与扫描缓存中，
-           重新挂载时靠缓存快速铺出内容。加载中的页面各自展示骨架屏。 -->
-      <component v-if="proj.ready" :is="VIEWS[tab]" :key="tab" />
+           重新挂载时靠缓存快速铺出内容。加载中的页面各自展示骨架屏。
+           外层错误边界捕获当前分页的运行时异常并给出重试，避免整块内容区白屏且无提示 -->
+        <ViewErrorBoundary v-if="proj.ready" :key="tab" :title="viewTitle">
+          <component :is="VIEWS[tab]" />
+        </ViewErrorBoundary>
+        <!-- 应用级浮层容器：各页 PageFab 把按钮 Teleport 到这里，全应用只有这一个定位锚点 -->
+        <div class="stage-fabs"></div>
       </m3e-content-pane>
     </div>
 
@@ -790,6 +797,7 @@ onUnmounted(() => {
     </AppDialog>
 
     <AppContextMenu />
+    <CommandPalette />
 
     <AppSnackbar
       v-if="snackState.current"
@@ -802,391 +810,4 @@ onUnmounted(() => {
   </div>
 </template>
 
-<style scoped>
-.shell {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
-/* 启动遮罩未撤下前，只隐藏标题栏以下的侧栏与主区；标题栏保持可见可操作 */
-.shell.is-booting > .app {
-  visibility: hidden;
-}
-
-/* 服务桥未就绪期间，标题栏以下的业务视图隐藏，标题栏仍保留可拖动与操作 */
-.shell.gate-active > .app {
-  visibility: hidden;
-}
-
-/* 服务桥连接中 / 失败兜底面板：位置由 .below-titlebar 限定在标题栏以下 */
-.gate-screen {
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 24px;
-  background: var(--surface-container-low);
-  color: var(--on-surface);
-}
-
-.gate-indicator {
-  scale: 1.2;
-}
-
-.gate-fail-icon {
-  font-size: 32px;
-  color: var(--error);
-}
-
-.gate-title {
-  margin: 0;
-  font-size: 17px;
-  line-height: 24px;
-  font-weight: 600;
-  text-align: center;
-}
-
-.gate-hint {
-  margin: 0;
-  max-width: 420px;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
-  text-align: center;
-}
-
-.gate-error {
-  margin: 0;
-  max-width: 420px;
-  font-size: 13px;
-  line-height: 18px;
-  color: var(--error);
-  text-align: center;
-  word-break: break-all;
-}
-
-.gate-detail {
-  margin: 0;
-  max-width: 420px;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  text-align: center;
-  word-break: break-all;
-}
-
-.gate-retry {
-  margin-top: 8px;
-}
-
-
-/* ---- 标题栏（高 40px，除右上三个按钮外全部可拖动） ---- */
-.titlebar {
-  flex: none;
-  height: var(--titlebar-h, 40px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-left: 14px;
-  background: var(--surface-container-low);
-  user-select: none;
-}
-
-.tb-brand {
-  display: flex;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.tb-mark {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.tb-mark img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
-.tb-name {
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--secondary);
-  flex: none;
-
-  margin-left: 0.5rem;
-}
-
-.tb-actions {
-  display: flex;
-  align-items: stretch;
-  height: 100%;
-  flex: none;
-}
-
-.win-btn {
-  width: 46px;
-  height: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  background: transparent;
-  color: var(--on-surface-variant);
-  transition:
-    background var(--spring-effects),
-    color var(--spring-effects);
-}
-
-.win-btn .material-symbols-rounded {
-  font-size: 1.25rem;
-}
-
-.middle-btn .material-symbols-rounded {
-  font-size: 1rem;
-}
-
-.win-btn:hover {
-  background: var(--surface-container-highest);
-  color: var(--on-surface);
-}
-
-.win-btn.close:hover {
-  background: var(--error);
-  color: var(--on-error);
-}
-
-.app {
-  position: relative;
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  background: var(--surface-container-low);
-}
-
-/* 展开式导航轨道：surface container 色，无分隔线 */
-.rail {
-  width: var(--rail-w, 236px);
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  padding: 16px 12px 18px;
-  background: var(--surface-container-low);
-  overflow: hidden;
-}
-
-.rail-top {
-  margin-bottom: 14px;
-}
-
-/* 项目选择器：标题栏 + 项目切换 */
-.proj-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px;
-  border: none;
-  border-radius: var(--r-xl);
-  background: transparent;
-  color: var(--on-surface);
-  text-align: left;
-  transition: background var(--spring-effects);
-}
-
-.proj-btn:hover {
-  background: var(--surface-container-high);
-}
-
-.proj-btn.open {
-  background: var(--primary-container);
-  color: var(--on-primary-container);
-}
-
-.proj-avatar {
-  width: 36px;
-  height: 36px;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-md);
-  background: var(--tertiary-container);
-  color: var(--on-tertiary-container);
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.proj-btn.open .proj-avatar {
-  background: var(--primary);
-  color: var(--on-primary);
-}
-
-.proj-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.proj-name {
-  font-size: 16px;
-  line-height: 22px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.proj-sub {
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.03em;
-  color: var(--on-surface-variant);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.proj-btn.open .proj-sub {
-  color: var(--on-primary-container);
-  opacity: 0.8;
-}
-
-.caret {
-  font-size: 20px;
-  flex: none;
-  color: var(--on-surface-variant);
-}
-
-.proj-btn.open .caret {
-  color: var(--on-primary-container);
-}
-
-/* 项目菜单：最小宽度对齐触发按钮，最大宽度由菜单项文本截断自然撑开，不再溢出菜单表面 */
-.proj-menu {
-  --m3e-menu-container-min-width: 212px;
-  --m3e-menu-container-max-width: none;
-}
-
-.pick-name {
-  display: inline-block;
-  max-width: 168px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-}
-
-.pick-avatar {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--r-sm);
-  background: var(--well);
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.rail-nav {
-  --m3e-nav-rail-expanded-width: 100%;
-  --m3e-nav-rail-top-space: 0;
-  --m3e-nav-rail-bottom-space: 0;
-  --m3e-nav-rail-inline-padding: 0.5rem;
-  --m3e-nav-bar-container-color: transparent;
-  flex: none;
-}
-
-.nav-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.nav-badge {
-  display: inline-flex;
-  align-items: center;
-  height: 1rem;
-  pointer-events: auto;
-  user-select: none;
-  --m3e-badge-container-color: var(--error);
-  --m3e-badge-color: var(--on-error);
-  --m3e-badge-medium-size: 18px;
-  --m3e-badge-medium-font-size: 11px;
-  --m3e-badge-medium-line-height: 16px;
-  --m3e-badge-medium-font-weight: 600;
-  --m3e-badge-medium-tracking: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-  border: 0;
-}
-
-/* 配置入口贴底：由剩余空间的自动外边距顶到侧边栏底部，divider + 小标题与主导航分隔 */
-.rail-bottom {
-  margin-top: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 4px;
-}
-
-.rail-subhead {
-  padding: 0 12px;
-  font-size: 12px;
-  line-height: 16px;
-  letter-spacing: 0.04em;
-  color: var(--on-surface-variant);
-}
-
-/* 移除项目确认弹窗正文 */
-.dlg-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--on-surface-variant);
-}
-
-/* 内容区舞台：m3e-content-pane 承载圆角表面与纵向滚动，加载遮罩绝对定位铺满舞台 */
-.stage {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  margin: 0 0.5rem 0.5rem 0;
-  --m3e-content-pane-container-shape: var(--r-2xl);
-  --m3e-content-pane-container-color: var(--surface);
-  --m3e-content-pane-container-padding: 0px;
-  /* 页面内布局按内容区实际宽度响应（侧栏占掉宽度后窗口媒体查询不再准确） */
-  container-type: inline-size;
-  container-name: stage;
-}
-</style>
+<style scoped src="./App.css"></style>

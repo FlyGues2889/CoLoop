@@ -1,14 +1,18 @@
 <script setup>
-import { computed, inject, ref } from "vue";
+import { inject, computed } from "vue";
 import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import MarkdownView from "../MarkdownView.vue";
 import DetailNotice from "../DetailNotice.vue";
+import TaskSettlementNotice from "./TaskSettlementNotice.vue";
+import TaskContextManifest from "./TaskContextManifest.vue";
 import TaskTurnsPanel from "./TaskTurnsPanel.vue";
+import RelayProgressCard from "./RelayProgressCard.vue";
 import AppDialog from "../AppDialog.vue";
 import { PERMISSION_PRESETS, presetHighlighted, presetHint, presetLabel } from "../../lib/presets.js";
 import TaskReviewPanel from "./TaskReviewPanel.vue";
 import { TASK_PAGE } from "./taskContext.js";
+import { useTaskDetailLocal } from "../../composables/useTaskDetailLocal.js";
 
 const ctx = inject(TASK_PAGE);
 const {
@@ -68,6 +72,7 @@ const {
   openActivity,
   openReplyHistory,
   openTask,
+  proj,
   propose,
   redispatchFallbackReason,
   refContent,
@@ -112,85 +117,35 @@ const {
   work,
 } = ctx;
 
-/* 委派来源：父任务（若仍在列表中可点击跳转） */
-const selParent = computed(() => (sel.value?.parent_id ? resolverOf(sel.value.parent_id) : null));
+const {
+  selParent,
+  refTarget,
+  onRefContext,
+  onRefKeydown,
+  onResolverContext,
+  onResolverKeydown,
+  acceptanceStatus,
+  presetDialogOpen,
+  presetBusy,
+  openPresetDialog,
+  choosePreset,
+} = useTaskDetailLocal(ctx);
 
-/* 引用 / 关联任务精简右键：优先用共享列表里的最新任务，找不到时用条目兜底对象；kind: ref（引用）/ branch（关联） */
-function refTarget(r) {
-  return hub.taskOf(r?.id) || r;
-}
-function onRefContext(ev, r, kind) {
-  ev.preventDefault();
-  ev.stopPropagation();
-  if (!r?.id) return;
-  hub.compactMenu(ev, kind, refTarget(r));
-}
-function onRefKeydown(ev, r, kind) {
-  if (ev.defaultPrevented) return;
-  if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) {
-    ev.preventDefault();
-    ev.stopPropagation();
-    onRefContext(ev, r, kind);
-  }
-}
-function onResolverContext(ev) {
-  ev.preventDefault();
-  ev.stopPropagation();
-  const id = sel.value?.resolved_by;
-  if (!id) return;
-  hub.compactMenu(ev, "branch", resolverOf(id) || { id, title: "" });
-}
-function onResolverKeydown(ev) {
-  if (ev.defaultPrevented) return;
-  if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) {
-    ev.preventDefault();
-    ev.stopPropagation();
-    onResolverContext(ev);
-  }
-}
-
-/* 验收审查状态：按验收标准逐条打勾 / AI 核验结果汇总成徽标 */
-const acceptanceStatus = computed(() => {
-  const t = sel.value;
-  const items = t?.acceptance || [];
-  const total = items.length;
-  const done = items.filter((a) => a.done).length;
-  if (total && done === total) {
-    return { tone: "ok", icon: "check_circle", label: "验收通过", detail: `${done}/${total} 条通过` };
-  }
-  const reviewed = items.some((a) => !!a.note) || /AI 已逐条验证验收标准/.test(t?.note || "");
-  if (done > 0 || reviewed) {
-    return { tone: "bad", icon: "error", label: "验收未通过", detail: `${done}/${total} 条通过` };
-  }
-  if (/AI 验收验证未完成/.test(t?.note || "")) {
-    return { tone: "warn", icon: "pending_actions", label: "验收未完成", detail: `${done}/${total} 条通过` };
-  }
-  if (["review", "merged", "completed", "failed", "terminated"].includes(t?.status)) {
-    return { tone: "bad", icon: "error", label: "验收未通过", detail: `${done}/${total} 条通过` };
-  }
-  return { tone: "neutral", icon: "pending_actions", label: "待验收", detail: `${done}/${total} 条通过` };
-});
-
-/* 权限预设：概览行点击弹窗切换 */
-const presetDialogOpen = ref(false);
-const presetBusy = ref(false);
-function openPresetDialog() {
-  presetDialogOpen.value = true;
-}
-async function choosePreset(preset) {
-  if (!sel.value || presetBusy.value) return;
-  presetBusy.value = true;
-  try {
-    const updated = await work.setTaskPermissionPreset(sel.value.id, preset);
-    if (updated) {
-      const idx = work.tasks.value.findIndex((t) => t.id === sel.value.id);
-      if (idx >= 0) work.tasks.value[idx] = { ...work.tasks.value[idx], ...updated };
+/* proposal.raw 有时是板块 id 列表的 JSON 串（板块已由 chips 展示），这种不当作 Markdown 正文渲染 */
+const proposalRaw = computed(() => {
+  const raw = sel.value?.proposal?.raw;
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  if (s.startsWith("[") || s.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (parsed && typeof parsed === "object") return "";
+    } catch {
+      /* 非 JSON，按 Markdown 正文处理 */
     }
-    presetDialogOpen.value = false;
-  } finally {
-    presetBusy.value = false;
   }
-}
+  return raw;
+});
 </script>
 
 <template>
@@ -228,6 +183,8 @@ async function choosePreset(preset) {
         :title="sel.last_error ? (sel.status === 'failed' ? '执行失败' : '最近一次错误') : '执行已中断'"
         :detail="sel.last_error || ''"
       />
+
+      <TaskSettlementNotice v-if="sel" />
 
       <div class="row action-row">
         <!-- 草稿：主动作是继续编辑；派发在弹窗里确认 -->
@@ -303,7 +260,7 @@ async function choosePreset(preset) {
               isCompleting(sel.id) ? "progress_activity" : "task_alt" }}</span>
         </m3e-icon-button>
         <m3e-icon-button variant="standard" aria-label="查看活动" title="查看活动" @click="openActivity(sel)">
-          <span class="material-symbols-rounded" aria-hidden="true">timeline</span>
+          <span class="material-symbols-rounded" aria-hidden="true">history</span>
         </m3e-icon-button>
         <span class="grow"></span>
         <m3e-icon-button variant="standard" :aria-label="sel.archived ? '取消归档' : '归档'"
@@ -352,8 +309,9 @@ async function choosePreset(preset) {
         {{ t.label }}
       </m3e-tab>
 
-      <!-- 回复：按轮次从新到旧 -->
-      <m3e-tab-panel v-if="hasReply" id="task-tab-reply" class="detail-panel scroll-y">
+      <!-- 回复：按轮次从新到旧。面板必须常驻：m3e-tab 挂载时按 for 绑定 control，面板若用 v-if 后创建，
+           m3e-tabs 算不出 panelIndex，所有面板都会被隐藏 -->
+      <m3e-tab-panel id="task-tab-reply" class="detail-panel scroll-y">
         <!-- 回复卡片：只展示最新一轮回答，不展示权限审批 / 工具调用等过程信息 -->
         <m3e-list variant="segmented">
           <m3e-list-item>
@@ -482,6 +440,8 @@ async function choosePreset(preset) {
 
         </m3e-list>
 
+        <RelayProgressCard :task="sel" />
+
         <m3e-list v-if="sel.contract_id && contractOf(sel.contract_id)" variant="segmented">
           <m3e-list-item>
             <span slot="leading" class="material-symbols-rounded" aria-hidden="true">handshake</span>
@@ -600,6 +560,8 @@ async function choosePreset(preset) {
             </span>
             </m3e-list-action>
         </m3e-list>
+
+        <TaskContextManifest v-if="sel" :root="proj.root" :task="sel" />
       </m3e-tab-panel>
 
       <!-- 工作：涉及板块 + 工作状态 -->
@@ -638,8 +600,8 @@ async function choosePreset(preset) {
                   </StatusChip>
                   <span v-if="!sel.proposal.sectors.length" class="tiny">整个项目</span>
                 </div>
-                <MarkdownView v-if="sel.proposal.raw" class="proposal-raw tiny"
-                  :source="sel.proposal.raw" />
+                <MarkdownView v-if="proposalRaw" class="proposal-raw tiny"
+                  :source="proposalRaw" />
               </template>
               <div v-if="!sel.sector_approved" class="row proposal-actions">
                 <m3e-button v-if="!sel.proposal" variant="filled" size="extra-small"
@@ -782,20 +744,22 @@ async function choosePreset(preset) {
         </m3e-list>
       </m3e-tab-panel>
 
-      <!-- 审查：diff / 文件树 / 内嵌终端 / PR（项 7），懒加载 -->
-      <m3e-tab-panel v-if="detailTab === 'review'" id="task-tab-review" class="detail-panel scroll-y">
-        <TaskReviewPanel />
+      <!-- 审查：diff / 文件树 / 内嵌终端 / PR（项 7）。面板常驻 DOM，仅激活时挂载内容（同「回复」面板的约束） -->
+      <m3e-tab-panel id="task-tab-review" class="detail-panel scroll-y">
+        <TaskReviewPanel v-if="detailTab === 'review'" />
       </m3e-tab-panel>
 
       <!-- 回合：按回合检查点（可看差异 / 回退文件）+ 运行记录（事件日志与收尾 outbox） -->
-      <m3e-tab-panel v-if="hasTurns" id="task-tab-turns" class="detail-panel scroll-y">
-        <TaskTurnsPanel />
+      <m3e-tab-panel id="task-tab-turns" class="detail-panel scroll-y">
+        <TaskTurnsPanel v-if="detailTab === 'turns' && hasTurns" />
       </m3e-tab-panel>
     </m3e-tabs>
 
     <AppDialog :open="presetDialogOpen" dismissible width="520px" max-height="560px"
       aria-label="切换权限预设" @close="presetDialogOpen = false">
-      <h3>权限预设</h3>
+      <template #header>
+        <div class="dlg-title">权限预设</div>
+      </template>
       <m3e-list variant="segmented">
         <m3e-list-item v-for="p in PERMISSION_PRESETS" :key="p.id" class="preset-option"
           :selected="sel.permission_preset === p.id" @click="choosePreset(p.id)">
@@ -813,405 +777,4 @@ async function choosePreset(preset) {
 </div>
 </template>
 
-<style scoped>
-.tasks-page.fixed-layout .detail {
-  flex: 1 1 0;
-  min-height: 0;
-  height: auto;
-  max-height: 100%;
-}
-
-/* 未选任务时的空指示器占满详情列，与已选任务的详情卡保持同样的底边距（由 .detail-col 承担） */
-.tasks-page.fixed-layout .detail-col > .empty.is-sole-child {
-  flex: 1 1 0;
-  height: auto;
-  min-height: 0;
-}
-
-.tasks-page.fixed-layout .detail-tabs {
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.tasks-page.fixed-layout .detail-panel {
-  overscroll-behavior: contain;
-}
-
-/* 实时动态：tertiary-container 容器承载阶段文案、Agent、计时与等待回答提示 */
-.live-block {
-  gap: 8px;
-}
-
-.live-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px 12px 0 0;
-  border-radius: var(--r-md);
-}
-
-.live-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  font-size: 14px;
-  line-height: 20px;
-}
-
-.live-head> :last-child {
-  flex: none;
-}
-
-/* 计时 / Agent 名沿用 tertiary-container 的前景色，避免 .tiny 的弱化色对比不足 */
-.live-panel .tiny {
-  color: inherit;
-}
-
-.live-stage {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.live-agent {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.8;
-}
-
-/* 运行中指示器：按原 8px 圆点占位缩放到与行高一致（16px），不撑破实时动态行 */
-.live-run {
-  --m3e-loading-indicator-container-size: 16px;
-  --m3e-loading-indicator-active-indicator-size: 1rem;
-  width: 16px;
-  height: 16px;
-  flex: none;
-}
-
-/* 实时回复 / 思考过程：高度由折叠控制，不再设内部滚动，统一交给详情面板滚动 */
-.live-box {
-  flex: none;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.live-box :deep(pre),
-.live-box :deep(table) {
-  max-width: 100%;
-}
-
-.live-box :deep(pre) {
-  overflow-x: auto;
-}
-
-.live-thought,
-.live-reply {
-  display: block;
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.live-thought {
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.live-thought-preview {
-  margin: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  min-width: 0;
-  max-width: 100%;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.live-reply {
-  font-size: 14px;
-  line-height: 20px;
-  user-select: text;
-}
-
-.live-more {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-/* 过程事件：时间 + 类型 chip + 单行摘要，沿用活动页事件行样式 */
-.live-timeline {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.live-ev {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
-  font-size: 12px;
-  line-height: 16px;
-  min-width: 0;
-  color: var(--on-surface);
-  transition: background var(--spring-effects);
-}
-
-.live-ev:hover {
-  background: var(--surface-container-high);
-}
-
-.live-etime {
-  flex: none;
-  font-size: 11px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.live-chip {
-  flex: none;
-}
-
-.live-etext {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  user-select: text;
-}
-
-/* 详情 Tab 分区：密度只作用在 Tab 栏，面板内组件保持标准密度，避免 chip / 按钮被压扁 */
-.detail-tabs>m3e-tab {
-  --md-sys-density-scale: -3;
-}
-
-.meta-val {
-  max-width: 100%;
-  word-break: break-all;
-  text-align: right;
-  color: var(--on-surface);
-  user-select: text;
-}
-
-.meta-sub {
-  text-align: left;
-  line-height: 18px;
-}
-
-.branch-nav-item {
-  cursor: pointer;
-}
-
-.branch-line {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13px;
-  line-height: 20px;
-}
-
-.proposal-actions {
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.proposal-raw {
-  word-break: break-word;
-  max-height: 120px;
-  overflow-y: auto;
-  color: var(--on-surface-variant);
-  user-select: text;
-}
-
-/* 任务内的知识候选卡片 */
-.kb-cand {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.kb-cand-ico {
-  font-size: 20px;
-  color: var(--primary);
-}
-
-.kb-cand-text {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  word-break: break-word;
-  user-select: text;
-}
-
-.kb-cand-actions {
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* 验收标准：标题单独一个 list-item，验证项集中放在下一个 item 里逐行勾选 */
-.acc-block {
-  gap: 2px;
-}
-
-.acc-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-  padding: 6px 8px;
-  border-radius: var(--r-sm);
-  cursor: pointer;
-}
-
-.acc-line:hover {
-  background: var(--surface-container-high);
-}
-
-.acc-line m3e-checkbox {
-  pointer-events: auto;
-  flex: none;
-}
-
-.atext {
-  transition: color 180ms var(--ease-effects);
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.acc-line.done .atext {
-  color: var(--on-surface-variant);
-  text-decoration: line-through;
-}
-
-.acc-note {
-  flex: 1 1 100%;
-  color: var(--on-surface-variant);
-  word-break: break-word;
-  user-select: text;
-}
-
-/* 回复区分轮分割线 */
-.reply-divider {
-  margin: 4px 0;
-}
-
-.branch-sub {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--on-surface-variant);
-}
-
-.reply-more-item {
-  cursor: pointer;
-}
-
-.file-chip .material-symbols-rounded {
-  font-size: 16px;
-}
-
-h3 .tk-cat {
-  margin-right: 6px;
-  vertical-align: -3px;
-  width: 26px;
-  height: 26px;
-}
-
-h3 .tk-cat .material-symbols-rounded {
-  font-size: 16px;
-}
-
-.contract-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 14px;
-}
-
-.tk-arch-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 0 8px 0 5px;
-  border-radius: 999px;
-  background: var(--surface-container-high);
-  color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 18px;
-  font-weight: 600;
-}
-
-.tk-arch-tag .material-symbols-rounded {
-  font-size: 13px;
-}
-
-/* 实时动态：等待你的回答提示（位于 tertiary-container 容器内） */
-.live-asking {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: var(--r-sm);
-  background: color-mix(in srgb, var(--on-tertiary-container) 12%, transparent);
-  color: var(--on-tertiary-container);
-  font-size: 12px;
-  line-height: 16px;
-  overflow-wrap: anywhere;
-}
-
-.live-asking>.material-symbols-rounded {
-  flex: none;
-  font-size: 16px;
-  color: inherit;
-}
-
-/* 任务详情：解决合并冲突进度与放弃入口 */
-.resolve-banner-btn-loader {
-  --m3e-loading-indicator-container-size: 18px;
-  --m3e-loading-indicator-active-indicator-size: 14.2px;
-  width: 18px;
-  height: 18px;
-  flex: none;
-}
-
-@container stage (max-width: 680px) {
-  .tasks-page.fixed-layout .detail {
-    flex: none;
-    height: auto;
-  }
-
-  .tasks-page.fixed-layout .detail-tabs {
-    flex: none;
-    min-height: auto;
-  }
-
-  .tasks-page.fixed-layout .detail-panel {
-    overflow: visible;
-  }
-}
-</style>
+<style scoped src="./TaskDetail.css"></style>

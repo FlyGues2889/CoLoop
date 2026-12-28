@@ -7,8 +7,57 @@ import { contextMenuState, closeContextMenu } from "../composables/useContextMen
 
 const menuEl = ref(null);
 const anchorEl = ref(null);
+const layerEl = ref(null);
 const subEls = ref({});
 const items = computed(() => contextMenuState.items || []);
+
+/* m3e-menu 用 Floating 定位，但它的 shift 带 limitShift 限制：锚点是 0×0 的鼠标点 / 按钮下沿时，
+   长菜单既翻不上去也移不动，下半截会超出窗口。show 之后按实测矩形把菜单平移回视口内。
+   子菜单与晚到的布局变化同样通过 style 监听兜住；已经放得下时不写入样式，不会互相触发。 */
+const clampQueued = new WeakSet();
+
+function clampIntoViewport(menu) {
+  if (!menu || !menu.isConnected) return;
+  const pad = 8;
+  for (let i = 0; i < 2; i++) {
+    const r = menu.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    let dx = 0;
+    let dy = 0;
+    if (r.bottom > window.innerHeight - pad) dy = window.innerHeight - pad - r.bottom;
+    if (r.top + dy < pad) dy = pad - r.top;
+    if (r.right > window.innerWidth - pad) dx = window.innerWidth - pad - r.right;
+    if (r.left + dx < pad) dx = pad - r.left;
+    if (!dx && !dy) return;
+    menu.style.left = `${(parseFloat(menu.style.left) || r.left) + dx}px`;
+    menu.style.top = `${(parseFloat(menu.style.top) || r.top) + dy}px`;
+  }
+}
+
+function scheduleClamp(menu) {
+  if (!menu || clampQueued.has(menu)) return;
+  clampQueued.add(menu);
+  /* show() 返回后菜单项样式还在逐帧落地、高度持续变大：连续几帧收进视口，高度稳定后停 */
+  let frames = 0;
+  let stable = 0;
+  let lastH = -1;
+  const tick = () => {
+    if (!menu.isConnected) {
+      clampQueued.delete(menu);
+      return;
+    }
+    const r = menu.getBoundingClientRect();
+    if (r.height > 0) {
+      clampIntoViewport(menu);
+      stable = r.height === lastH ? stable + 1 : 0;
+      lastH = r.height;
+    }
+    frames++;
+    if (frames < 45 && stable < 6) requestAnimationFrame(tick);
+    else clampQueued.delete(menu);
+  };
+  requestAnimationFrame(tick);
+}
 
 function subId(index) {
   return `app-ctx-submenu-${index}`;
@@ -64,6 +113,7 @@ watch(
     if (!menu || !contextMenuState.open) return;
     try {
       await menu.show(anchorEl.value);
+      scheduleClamp(menu);
     } catch (e) {
       console.warn("context menu show failed", e);
     }
@@ -95,12 +145,28 @@ function onBlur() {
   if (contextMenuState.open) reset();
 }
 
+let menuObserver = null;
+
 onMounted(() => {
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("scroll", onScroll, true);
   window.addEventListener("resize", onBlur);
   window.addEventListener("blur", onBlur);
+  /* 子菜单 / 延迟布局的菜单在定位后同样需要收进视口 */
+  menuObserver = new MutationObserver((records) => {
+    for (const rec of records) {
+      const el = rec.target;
+      if (el && el.nodeType === 1 && el.classList?.contains("app-ctx-menu")) scheduleClamp(el);
+    }
+  });
+  if (layerEl.value) {
+    menuObserver.observe(layerEl.value, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+  }
 });
 
 onUnmounted(() => {
@@ -109,12 +175,14 @@ onUnmounted(() => {
   window.removeEventListener("scroll", onScroll, true);
   window.removeEventListener("resize", onBlur);
   window.removeEventListener("blur", onBlur);
+  menuObserver?.disconnect();
+  menuObserver = null;
   hideAll();
 });
 </script>
 
 <template>
-  <div class="app-ctx-layer" aria-hidden="true">
+  <div ref="layerEl" class="app-ctx-layer" aria-hidden="true">
     <div ref="anchorEl" class="app-ctx-anchor"></div>
     <template v-if="contextMenuState.open">
       <m3e-menu ref="menuEl" class="app-ctx-menu" position-x="after" position-y="below">

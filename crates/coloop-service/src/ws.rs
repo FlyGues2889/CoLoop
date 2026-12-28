@@ -50,17 +50,20 @@ pub(crate) async fn run_session(
     let (role, device_id) = match authenticate(&state, &mut ws, &peer_ip).await {
         Ok(pair) => pair,
         Err(e) => {
-            eprintln!("[service] 认证失败：{e}");
+            coloop_core::log_warn!("[service] 认证失败：{e}");
             return Ok(());
         }
     };
 
+    crate::commands::diagnostics::record_ws_event("connect", &peer_ip);
+
     let close = Arc::new(tokio::sync::Notify::new());
     let conn_id = state.registry.register(device_id.clone(), close.clone());
 
-    let inner = session_inner(state.clone(), ws, role, device_id, peer_ip, close).await;
+    let inner = session_inner(state.clone(), ws, role, device_id, peer_ip.clone(), close).await;
 
     state.registry.unregister(conn_id);
+    crate::commands::diagnostics::record_ws_event("disconnect", &peer_ip);
     inner
 }
 
@@ -164,7 +167,7 @@ async fn session_inner(
                 let msg = match item {
                     Ok(msg) => msg,
                     Err(e) => {
-                        eprintln!("[service] 连接读取错误：{e}");
+                        coloop_core::log_warn!("[service] 连接读取错误：{e}");
                         break;
                     }
                 };

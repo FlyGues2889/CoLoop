@@ -30,9 +30,9 @@ pub static ROUTES: &[Route] = &[
         }),
     },
     Route {
-        spec: RouteSpec { name: "list_agents", module: "agents", params: &[], result: "unknown[]", doc: "", local_only: false },
-        handler: |_host, _params| Box::pin(async move {
-        let out = crate::commands::agents::list_agents();
+        spec: RouteSpec { name: "list_agents", module: "agents", params: &[RouteParam { name: "root", ts: "string | null" }], result: "unknown[]", doc: "Agent 列表；每项含四段接入检查点（cli_discovered / self_check / model_probe / recent_task）", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let out = crate::commands::agents::list_agents(crate::routes::opt_str(&params, "root")?);
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
@@ -569,23 +569,108 @@ pub static ROUTES: &[Route] = &[
         }),
     },
     Route {
-        spec: RouteSpec { name: "task_dispatch", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }], result: "unknown", doc: "派发任务（新会话），可带可选补充说明 `note`", local_only: false },
+        spec: RouteSpec { name: "task_dispatch", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }, RouteParam { name: "relay_agents", ts: "unknown | null" }], result: "unknown", doc: "派发任务（新会话），可带可选补充说明 `note`；`relay_agents` 为有序接力成员列表（≥2），同任务 / 同 worktree 顺序回合", local_only: false },
         handler: |host, params| Box::pin(async move {
-        let out = crate::commands::orchestrator::task_dispatch(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?).await.map_err(crate::routes::internal_err)?;
+        let relay_agents = crate::routes::opt_deser::<Vec<crate::collab::CollabMember>>(&params, "relay_agents")?;
+        let out = crate::commands::orchestrator::task_dispatch(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?, relay_agents).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
     Route {
-        spec: RouteSpec { name: "task_resume", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }, RouteParam { name: "overrides", ts: "unknown | null" }], result: "unknown", doc: "继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明） 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。", local_only: false },
+        spec: RouteSpec { name: "task_resume", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }, RouteParam { name: "overrides", ts: "unknown | null" }, RouteParam { name: "reuse", ts: "string | null" }], result: "unknown", doc: "继续会话：用 session/load 在原会话里续聊（失败 / 终止 / 待审查 / 已完成 / 已合并任务可用，可带补充说明） 可同时覆盖 Agent 平台、模型与思考强度；切换平台时自动改为新会话并带入原任务上下文。 reuse: previous（默认）| fresh（全新开始，不带旧回复 / 交接 / 旧分支上下文）。", local_only: false },
         handler: |host, params| Box::pin(async move {
-        let out = crate::commands::orchestrator::task_resume(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?, crate::routes::opt_deser::<crate::commands::orchestrator::TaskRunOverrides>(&params, "overrides")?).await.map_err(crate::routes::internal_err)?;
+        let out = crate::commands::orchestrator::task_resume(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?, crate::routes::opt_deser::<crate::commands::orchestrator::TaskRunOverrides>(&params, "overrides")?, crate::routes::opt_str(&params, "reuse")?).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
     Route {
-        spec: RouteSpec { name: "task_redispatch", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }, RouteParam { name: "overrides", ts: "unknown | null" }], result: "unknown", doc: "带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。 同样支持覆盖 Agent 平台、", local_only: false },
+        spec: RouteSpec { name: "task_redispatch", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "ask_timeout", ts: "number | null" }, RouteParam { name: "note", ts: "string | null" }, RouteParam { name: "overrides", ts: "unknown | null" }, RouteParam { name: "reuse", ts: "string | null" }], result: "unknown", doc: "带补充说明重新派发：不支持 session/load 或缺少 session_id 的 Agent 降级路径。 保留原任务书与上一次回复作为引用，带上用户补充说明开新会话；询问类只读任务同样适用并保持只读。 同样支持覆盖 Agent 平台、模型与思考强度。 reuse: previous（默认）| fresh（全新开始，不带旧回复 / 交接 / 旧分支上下文）。", local_only: false },
         handler: |host, params| Box::pin(async move {
-        let out = crate::commands::orchestrator::task_redispatch(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?, crate::routes::opt_deser::<crate::commands::orchestrator::TaskRunOverrides>(&params, "overrides")?).await.map_err(crate::routes::internal_err)?;
+        let out = crate::commands::orchestrator::task_redispatch(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_u64(&params, "ask_timeout")?.map(|v| v as u64), crate::routes::opt_str(&params, "note")?, crate::routes::opt_deser::<crate::commands::orchestrator::TaskRunOverrides>(&params, "overrides")?, crate::routes::opt_str(&params, "reuse")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "task_outbox_retry", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "重试安全集合内的 failed 收尾步骤；uncertain / interrupted 步骤绝不自动重试。返回 retried 步骤与最新 settlement", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::orchestrator::task_outbox_retry(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "task_result_confirm", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }, RouteParam { name: "note", ts: "string | null" }], result: "unknown", doc: "人工确认外部副作用结果已生效：写 result_confirmed 事件，结算状态覆盖为 complete", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::orchestrator::task_result_confirm(host, crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?, crate::routes::opt_str(&params, "note")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "task_context_manifest", module: "orchestrator", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "读取任务最近一条上下文清单（manifest）；没有则返回 null", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let out = crate::commands::orchestrator::task_context_manifest(crate::routes::need_str(&params, "root")?, crate::routes::need_str(&params, "id")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "combo_list", module: "combo", params: &[RouteParam { name: "root", ts: "string" }], result: "unknown", doc: "列出全部 Agent 组合预设；成员带可用性探测（available / reason）", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let combos = crate::combo::list(std::path::Path::new(crate::routes::need_str(&params, "root")?.as_str()));
+        let out = serde_json::json!({ "combos": combos });
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "combo_save", module: "combo", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "combo", ts: "unknown" }], result: "unknown", doc: "保存组合（同 id 更新；id 为空时生成）；名称 2–20 字、成员非空、按规范化成员集合去重", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let combo: crate::combo::Combo = crate::routes::need_deser(&params, "combo")?;
+        let out = crate::combo::save(std::path::Path::new(&root), combo).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "combo_delete", module: "combo", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "id", ts: "string" }], result: "unknown", doc: "删除组合；返回 { deleted: true }", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let id = crate::routes::need_str(&params, "id")?;
+        let out = crate::combo::delete(std::path::Path::new(&root), &id).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(serde_json::json!({ "deleted": out })).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "collab_batch", module: "collab", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "task", ts: "unknown" }, RouteParam { name: "members", ts: "unknown" }, RouteParam { name: "dispatch", ts: "boolean | null" }], result: "unknown", doc: "创建对比批次：每位成员生成一个候选任务（独立分支 / worktree，共享任务书 / 板块 / 验收）；dispatch=true 并发派发，false 仅建草稿", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let task = crate::routes::need_value(&params, "task")?;
+        let members = crate::routes::need_deser::<Vec<crate::collab::CollabMember>>(&params, "members")?;
+        let dispatch = crate::routes::opt_bool(&params, "dispatch")?.unwrap_or(false);
+        let out = crate::collab::create_batch(host, &root, task, members, dispatch).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "collab_index", module: "collab", params: &[RouteParam { name: "root", ts: "string" }], result: "unknown", doc: "列出全部对比批次及候选任务（含 settlement / agent / model），按最新创建倒序", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let out = crate::collab::batch_index(&root).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "collab_promote", module: "collab", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "task_id", ts: "string" }], result: "unknown", doc: "晋升候选为主任务：其余候选终止并清理 worktree", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let task_id = crate::routes::need_str(&params, "task_id")?;
+        let out = crate::collab::promote(host, &root, &task_id).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "collab_batch_cancel", module: "collab", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "batch_id", ts: "string" }], result: "unknown", doc: "整批终止：终止未结束候选并清理 worktree", local_only: false },
+        handler: |host, params| Box::pin(async move {
+        let root = crate::routes::need_str(&params, "root")?;
+        let batch_id = crate::routes::need_str(&params, "batch_id")?;
+        let out = crate::collab::cancel_batch(host, &root, &batch_id).map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },
@@ -751,9 +836,23 @@ pub static ROUTES: &[Route] = &[
         }),
     },
     Route {
-        spec: RouteSpec { name: "tasks_list", module: "tasks", params: &[RouteParam { name: "root", ts: "string" }], result: "unknown", doc: "", local_only: false },
+        spec: RouteSpec { name: "diagnostics_export", module: "diagnostics", params: &[RouteParam { name: "root", ts: "string | null" }], result: "unknown", doc: "生成脱敏诊断包 JSON（版本 / 系统 / 监听地址 / WS 事件 / 失败 outbox / Agent 摘要 / 日志尾部），返回 { path, size, createdAt }", local_only: true },
+        handler: |host, params| Box::pin(async move {
+        let out = crate::commands::diagnostics::diagnostics_export(host, crate::routes::opt_str(&params, "root")?).map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "tasks_list", module: "tasks", params: &[RouteParam { name: "root", ts: "string" }, RouteParam { name: "limit", ts: "number | null" }, RouteParam { name: "offset", ts: "number | null" }], result: "unknown", doc: "任务列表摘要；limit / offset 缺省返回全量（向后兼容）", local_only: false },
         handler: |_host, params| Box::pin(async move {
-        let out = crate::commands::tasks::tasks_list(crate::routes::need_str(&params, "root")?).await.map_err(crate::routes::internal_err)?;
+        let out = crate::commands::tasks::tasks_list(crate::routes::need_str(&params, "root")?, crate::routes::opt_u64(&params, "limit")?, crate::routes::opt_u64(&params, "offset")?).await.map_err(crate::routes::internal_err)?;
+        Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
+        }),
+    },
+    Route {
+        spec: RouteSpec { name: "tasks_export_json", module: "tasks", params: &[RouteParam { name: "root", ts: "string" }], result: "unknown", doc: "导出任务与元数据为 JSON 文件，返回 { path, count }", local_only: false },
+        handler: |_host, params| Box::pin(async move {
+        let out = crate::commands::tasks::tasks_export_json(crate::routes::need_str(&params, "root")?).await.map_err(crate::routes::internal_err)?;
         Ok(serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))?)
         }),
     },

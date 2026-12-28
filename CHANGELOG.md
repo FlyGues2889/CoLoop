@@ -2,6 +2,20 @@
 
 ## 未发布
 
+### 本次 11 项改造（v3 提效与多 Agent 协作）
+
+- **CI 门禁与 bundle 预算**：新增 `.github/workflows/ci.yml`，push / PR 到 main 时前端跑 `pnpm build`、前端单测 `pnpm test:unit` 与 bundle 预算检查（`scripts/bundle-report.mjs --check`，入口 JS / CSS gzip 与单 chunk 超预算即失败）；Rust 侧三个 crate 分别跑 `cargo check` / `cargo test`，并执行 `rpc_contract` 同步校验、diff 生成的 `src/lib/rpcContract.generated.js` 防漂移；release.yml 构建前补测试步骤。
+- **SQLite 任务存储与迁移 / 导出**：任务与 task-meta 统一落 SQLite（`.project-os/coloop.db`，WAL），按行更新、事务写入、索引与分页查询，去掉旧的全局锁全量读写；旧 `tasks.json` / `task-meta.json` 启动自动迁移，归档作为列记录；保留 JSON 导出命令 `tasks_export_json`。
+- **首屏拆包与大视图治理**：协作组 / 分支 / 知识库 / Agent / 设置等非首屏视图改为 `defineAsyncComponent` 懒加载；超长视图拆为子组件与 composable；xterm、markdown 等重依赖按需加载；长任务 / 归档列表接入虚拟滚动；`scripts/bundle-report.mjs` 输出首屏与 chunk 清单并接入 CI 预算门禁。
+- **settlement 结算状态与 outbox uncertain / retry / confirm**：任务派生结算状态 `complete / partial / interrupted / uncertain`，来源为 journal 最近一条 `finalized` 事件关联的 outbox，只读不写回任务存储；outbox 新增 `uncertain` 状态（`sync_main`、`cleanup_worktree` 等外部副作用结果不明时使用，禁止自动重试）。新增命令 `task_outbox_retry`（仅重试安全集合内的 failed 步骤）与 `task_result_confirm`（写 `result_confirmed` 事件，结算覆盖为 complete）；全部消费方统一展示，文案含「取消只停调度、不撤销已发生动作」。判定与优先级口径见 [docs/task-control-and-gates.md](docs/task-control-and-gates.md)。
+- **对比 / 接力轻量模式**：对比模式一次派发生成 N 个候选任务（独立分支 + worktree，共享任务书 / 板块 / 验收），择优晋升为主任务、其余终止并清理 worktree；接力模式在同一任务、同一 worktree 按有序 Agent 列表顺序执行回合，后一位拿到前一位回复，每回合落检查点与 journal。命令：`collab_batch` / `collab_index` / `collab_promote` / `collab_batch_cancel`；状态机与边界详见 [docs/collab-modes-and-combos.md](docs/collab-modes-and-combos.md)。
+- **Agent 组合预设**：`.project-os/agent-combos.json` 随 Git 版本化，按成员集合去重、名称 2–20 字、不携带权限预设；命令 `combo_list` / `combo_save` / `combo_delete`，成员可用性前后端一致探测，不可用显示「当前不可用」及原因，派发、编辑、协作组拆任务、重派等入口均可一键填入。
+- **继续任务复用范围 reuse**：`task_resume` / `task_redispatch` 新增 `reuse: "previous" | "fresh"`（默认 `previous`）；`fresh` 不带上次回复、交接说明与旧分支上下文，旧回复仍保留在历史与 journal 中。
+- **任务上下文清单 manifest**：组装 dispatch prompt 的同一函数产出上下文清单（任务书、契约条款、知识 / 记忆命中、引用任务回复、上轮回复、MCP / Skill 注入来源），覆盖全部派发路径并写 journal `dispatch_context` 事件；新增命令 `task_context_manifest`，任务详情新增「上下文」小节。
+- **Agent 四段检查点与 `/` 命令面板**：`list_agents` 每个 Agent 输出固定四段检查点（CLI 已发现 / 自检通过 / 模型探测可用 / 最近一次真实任务成功），数据来自真实记录，每段带状态与修复动作；全局 `/` 命令面板（新建任务、运行自检、切换项目 / 页面、刷新、导出诊断包等），回车仅填入 / 定位，再次确认才执行。
+- **Mock ACP 集成测试与前端单测**：新增可配置 mock ACP CLI 夹件，走与真实 Agent 相同的 runner 与安全链路入口，集成测试覆盖派发 → 权限 → 检查点 → 收尾部分失败 → 继续会话 fresh / previous → 合并门禁 → 对比 / 接力 → 组合；前端用内置 `node --test` 跑 13 个用例文件共 **111** 个用例（taskRules、taskDraft、usageSummary、formReveal、settlement、combos、commandPalette、agentCheckpoints、collabModes 等）；手工回归清单见 [docs/manual-regression.md](docs/manual-regression.md)。
+- **滚动日志与诊断包**：滚动日志写 `%LOCALAPPDATA%\CoLoop\logs\`（单文件上限 2MB、保留 5 个滚动归档），收编零散 `eprintln!`，panic 经 hook 落盘；新增命令 `diagnostics_export` 生成脱敏诊断包（版本、系统、监听地址不含令牌、WS 重连记录、最近失败 outbox、Agent 检查点摘要、日志尾部），设置页与连接失败页提供导出入口。
+
 ### 新变化
 
 - **服务化内核（5A）**：业务模块、命令、状态、事件、scope 控制通道与任务栏通知桥从 `src-tauri` 迁入新 crate `crates/coloop-service`；`src-tauri` 瘦身为纯壳，只保留窗口显隐居中、关闭拦截、任务栏 / 系统通知、文件选择与本地服务生命周期。新增 `Host` 抽象（持有权限门 / 运行表 / 连接表 / 集成探测等状态与事件广播通道，替代旧 `AppHandle` / `State<AppState>`），业务命令签名改为 `(host: &Host, …)`，事件名与 payload 完全不变。引入路由注册表 `ROUTES`（`routes.rs` + 生成的 `routes_table.rs`）：`dispatch` 按名取参并同时兼容 snake_case / camelCase 键，`local_only` 标记本机专属方法；契约生成改读 `ROUTES` 渲染 `src/lib/rpcContract.generated.js`，`COLOOP_UPDATE_RPC_CONTRACT=1 cargo test rpc_contract` 用法不变。壳在 `setup` 阻塞启动本地服务（默认回环 `127.0.0.1:45871`，占用则系统分配），新增壳命令 `service_info` 返回 `{ port, token, protocol, serviceId }`；业务事件经 WS 推前端，`notice` 事件由壳订阅后映射回原任务栏中心方法。命令逻辑逐字保留，未改业务行为（5C 远程接入命令与设置界面另见下方条目）。

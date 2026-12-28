@@ -3,9 +3,11 @@ import { computed, inject, watch } from "vue";
 import AppDialog from "../AppDialog.vue";
 import DiffViewer from "../DiffViewer.vue";
 import StatusChip from "../StatusChip.vue";
+import SettlementChip from "./SettlementChip.vue";
+import { settlementState, settlementCountsText } from "../../lib/settlement.js";
 import { TASK_PAGE } from "./taskContext.js";
 
-/* 回合：按回合的检查点（隐藏 git ref 快照）与回退 + 运行记录（事件日志 / outbox 收尾） */
+/* 回合：按回合的检查点与回退 + 运行记录（事件与收尾步骤） */
 const ctx = inject(TASK_PAGE);
 const {
   sel,
@@ -185,6 +187,18 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
 
 <template>
   <div class="turns-panel">
+    <!-- 收尾结算：同步主分支 / AI 验证 / 级联引用 / 清理 worktree 的完成情况 -->
+    <m3e-list v-if="sel && settlementState(sel)" variant="segmented">
+      <m3e-list-item>
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">assessment</span>
+        收尾结算
+        <SettlementChip slot="trailing" :task="sel" />
+        <div slot="supporting-text" class="tab-block">
+          <p v-if="settlementCountsText(sel)" class="tiny quiet turn-note">{{ settlementCountsText(sel) }}</p>
+        </div>
+      </m3e-list-item>
+    </m3e-list>
+
     <!-- 文件已回退但会话没法回退：下一次继续会话会开新会话并带交接说明 -->
     <m3e-list v-if="desynced" variant="segmented">
       <m3e-list-item>
@@ -208,15 +222,12 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">history</span>
         回合检查点 · {{ turnsState.turns?.length || 0 }}
         <div slot="supporting-text" class="tab-block">
-          <p class="tiny quiet turn-note">
-            每轮执行结束自动快照到隐藏 git ref，不新增任务分支提交；可查看单回合差异，或把文件回退到某一回合结束时的状态。
-          </p>
           <div v-if="turnsState.loading && !turnsState.turns?.length" class="turn-loading tiny quiet">
             <span class="material-symbols-rounded spin" aria-hidden="true">progress_activity</span>
             读取回合检查点…
           </div>
           <p v-else-if="turnsState.error" class="tiny err turn-note">{{ turnsState.error }}</p>
-          <p v-else-if="!turnsState.turns?.length" class="tiny quiet turn-note">还没有回合检查点：任务完成第一轮执行后会自动保存。</p>
+          <p v-else-if="!turnsState.turns?.length" class="tiny quiet turn-note">首轮执行结束后会自动保存。</p>
         </div>
       </m3e-list-item>
 

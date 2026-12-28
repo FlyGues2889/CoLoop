@@ -5,11 +5,45 @@ use coloop_core::journal;
 use crate::commands::audit::check_running_connections;
 // ---------------- 任务 ----------------
 
-pub(crate) async fn tasks_list(root: String) -> Result<Vec<serde_json::Value>, String> {
+pub(crate) async fn tasks_list(
+    root: String,
+    limit: Option<u64>,
+    offset: Option<u64>,
+) -> Result<Vec<serde_json::Value>, String> {
     let root_p = clean_dir(&root);
-    tokio::task::spawn_blocking(move || taskmeta::enrich_tasks_slim(&root_p, &task::load_tasks(&root_p)))
-        .await
-        .map_err(|e| format!("读取任务失败：{e}"))
+    tokio::task::spawn_blocking(move || {
+        let tasks = task::load_tasks_paged(
+            &root_p,
+            limit.map(|v| v as usize),
+            offset.map(|v| v as usize),
+        );
+        taskmeta::enrich_tasks_slim(&root_p, &tasks)
+    })
+    .await
+    .map_err(|e| format!("读取任务失败：{e}"))
+}
+
+/// 导出任务与元数据为 JSON 文件（默认 `.project-os/exports/tasks-export-<时间戳>.json`）。
+pub(crate) async fn tasks_export_json(root: String) -> Result<serde_json::Value, String> {
+    let root_p = clean_dir(&root);
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let tasks = task::load_tasks(&root_p);
+        let meta = taskmeta::load_all(&root_p);
+        let dir = root_p.join(".project-os").join("exports");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建导出目录失败：{e}"))?;
+        let ts = chrono::Utc::now().timestamp_millis();
+        let path = dir.join(format!("tasks-export-{ts}.json"));
+        let payload = serde_json::json!({
+            "exported_at": ts,
+            "tasks": tasks,
+            "meta": meta,
+        });
+        let text = serde_json::to_string_pretty(&payload).map_err(|e| format!("序列化导出数据失败：{e}"))?;
+        std::fs::write(&path, text).map_err(|e| format!("写入导出文件失败：{e}"))?;
+        Ok(serde_json::json!({ "path": path.to_string_lossy().into_owned(), "count": tasks.len() }))
+    })
+    .await
+    .map_err(|e| format!("导出任务失败：{e}"))?
 }
 
 /// 按需拉取单个任务的完整详情：列表接口已剥离回复历史 / 最近回复 / 知识候选，
@@ -247,6 +281,8 @@ pub(crate) fn recover_orphans(
     let store = AuditStore::open_default().ok();
     // 上一进程遗留的 outbox 收尾任务标为 interrupted（不自动重放副作用）
     let _ = journal::interrupt_pending_outbox(root_p, "应用退出或重启：上一进程未执行的收尾任务已中止");
+    // 归档超过保留期的任务自动清除（连同任务行）
+    let _ = taskmeta::purge_expired_archived(root_p);
     // 「回合已结束但收尾未完成」的任务：事件日志里能明确区分
     let unfinalized = journal::unfinalized_tasks(root_p).unwrap_or_default();
     for t in tasks.iter().filter(|t| t.status == "running") {
@@ -410,6 +446,8 @@ pub(crate) fn task_interject(
 
 #[cfg(test)]
 mod tests {
+    use coloop_core::task::{self, Task};
+
     #[tokio::test]
     async fn task_detail_missing_id_returns_error() {
         let dir = std::env::temp_dir().join(format!("coloop-detail-missing-{}", std::process::id()));
@@ -419,6 +457,28 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("任务不存在：t-none"), "错误信息不符：{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn tasks_export_writes_json_file() {
+        let dir = std::env::temp_dir().join(format!("coloop-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let t = Task {
+            id: "t-export".into(),
+            title: "导出".into(),
+            goal: "g".into(),
+            ..Default::default()
+        };
+        task::upsert_task(&dir, &t).unwrap();
+
+        let out = super::tasks_export_json(dir.to_string_lossy().into()).await.unwrap();
+        let path: String = out["path"].as_str().unwrap().to_string();
+        assert!(std::path::Path::new(&path).exists());
+        assert_eq!(out["count"], 1);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("t-export"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,545 @@
+/* 固定布局：页头、搜索与筛选不动，列表独立滚动（与任务页一致） */
+.kb-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+/* 固定布局的 flex 列放在内容面板内部：m3e-content-pane 的滚动容器是普通块级流 */
+.kb-page.fixed-layout > .kb-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.kb-page.fixed-layout > .kb-body > * {
+  flex: none;
+}
+
+/* 三类展示：左导航 + 右详情（沿用设置页布局） */
+.kb-page.fixed-layout > .kb-body > .kb-split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.kb-page.fixed-layout .kb-nav {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: var(--fab-safe, 104px);
+  margin-bottom: 1rem;
+}
+
+/* 左侧分类导航沿用设置页 / 任务列表的 segmented list 令牌 */
+.kb-nav-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.kb-page.fixed-layout .detail-col {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 右侧详情卡片：固定头部（标题 + 搜索筛选）+ 独立滚动的正文，与设置页一致 */
+.kb-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.kb-detail .detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px 0;
+}
+
+.kb-detail .kb-tools {
+  margin-bottom: 6px;
+}
+
+.kb-panel {
+  --empty-surface: var(--surface-container-low);
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 12px;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 20px var(--fab-safe, 104px);
+  overflow-wrap: anywhere;
+  scroll-padding-bottom: var(--fab-safe, 104px);
+  --m3e-list-item-image-width: 24px;
+  --m3e-list-item-image-height: 24px;
+}
+
+.kb-panel > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
+.kb-list-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 共享 MCP / Skill 列表：设置页同款分组卡片 + 行项 */
+.kb-res-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.kb-res-ic {
+  font-size: 20px;
+  color: var(--primary);
+}
+
+.kb-res-name {
+  overflow-wrap: anywhere;
+}
+
+.kb-res-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.kb-res-sources {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.kb-res-label {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+@container stage (max-width: 680px) {
+  .kb-page.fixed-layout {
+    height: auto;
+    padding-bottom: var(--fab-safe, 104px);
+  }
+
+  .kb-page.fixed-layout > .kb-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .kb-page.fixed-layout > .kb-body > .kb-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .kb-page.fixed-layout .kb-nav,
+  .kb-page.fixed-layout .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .kb-detail {
+    flex: none;
+    height: auto;
+  }
+
+  .kb-panel {
+    overflow: visible;
+    padding-bottom: 24px;
+  }
+}
+
+/* ---- MCP / Skill 页顶部：已探测平台 + 重新探测 ---- */
+.kb-shared-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-shared-bar .kb-shared-platforms {
+  flex: 1 1 auto;
+}
+
+.kb-shared-sub,
+.kb-shared-hint {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.kb-shared-bar m3e-button {
+  flex: none;
+  --m3e-button-extra-small-container-height: 28px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.kb-shared-bar m3e-button .material-symbols-rounded {
+  font-size: 16px;
+}
+
+.kb-shared-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.kb-platform {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 8px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-high);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.kb-platform-name {
+  font-weight: 600;
+}
+
+.kb-platform-count {
+  color: var(--on-surface-variant);
+  font-variant-numeric: tabular-nums;
+}
+
+.kb-shared-empty {
+  margin: 0;
+  padding: 10px 4px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.kb-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--r-full);
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 列表工具区：搜索行 + 分类筛选一行 + 排序一行 */
+.kb-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  min-width: 0;
+}
+
+.list-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-search {
+  flex: 1;
+  min-width: 0;
+  --m3e-search-bar-container-color: var(--surface-container-high);
+  --m3e-search-bar-container-height: 48px;
+}
+
+.kb-search-ic {
+  font-size: 22px;
+  color: var(--on-surface-variant);
+}
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.filter-row m3e-button-group {
+  --m3e-button-extra-small-container-height: 32px;
+  --m3e-button-extra-small-leading-space: 8px;
+  --m3e-button-extra-small-trailing-space: 8px;
+  --m3e-button-extra-small-icon-label-space: 3px;
+  --m3e-button-extra-small-icon-size: 16px;
+  --m3e-button-extra-small-label-text-font-size: 12px;
+  --m3e-button-extra-small-label-text-line-height: 16px;
+}
+
+.filter-row .fcnt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.filter-row m3e-button {
+  --m3e-button-height: 32px;
+  --m3e-button-padding-inline-start: 6px;
+  --m3e-button-padding-inline-end: 6px;
+  --m3e-button-hero-icon-size: 18px;
+}
+
+.filter-row .sort-group m3e-button {
+  --m3e-button-selected-container-color: var(--secondary);
+  --m3e-button-selected-label-text-color: var(--on-secondary);
+  --m3e-button-selected-icon-color: var(--on-secondary);
+  --m3e-button-hover-selected-label-text-color: var(--on-secondary);
+  --m3e-button-hover-selected-icon-color: var(--on-secondary);
+  --m3e-button-hover-selected-state-layer-color: var(--on-secondary);
+  --m3e-button-focus-selected-label-text-color: var(--on-secondary);
+  --m3e-button-focus-selected-icon-color: var(--on-secondary);
+  --m3e-button-focus-selected-state-layer-color: var(--on-secondary);
+  --m3e-button-pressed-selected-label-text-color: var(--on-secondary);
+  --m3e-button-pressed-selected-icon-color: var(--on-secondary);
+  --m3e-button-pressed-selected-state-layer-color: var(--on-secondary);
+}
+
+
+/* 知识列表：分段列表，容器色 / 形状 / 文本色 / 选中态都走 m3e 的 list 令牌 */
+.kb-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.kb-item {
+  flex: none;
+  cursor: pointer;
+}
+
+.kb-item-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.kb-kind {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-top: -1px;
+  line-height: 1;
+  border-radius: 999px;
+  color: var(--primary);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.kb-kind.consensus {
+  color: var(--tertiary);
+}
+
+.kb-kind .material-symbols-rounded {
+  font-size: 1rem;
+}
+
+/* 条目正文最多显示 3 行，完整内容点开弹窗查看 */
+.kb-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.kb-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px -8px -6px 0;
+}
+
+.kb-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+/* 详情弹窗正文 */
+.kb-detail-text {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  font-size: 14px;
+  line-height: 20px;
+  word-break: break-word;
+  user-select: text;
+}
+
+/* 添加 / 编辑弹窗 */
+.kb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kb-form-meta {
+  margin: 0;
+}
+
+.kb-sector-field {
+  width: 100%;
+  --m3e-form-field-container-color: var(--surface-container-highest);
+}
+
+.kb-kind-group {
+  align-self: flex-start;
+}
+
+.kb-review-badge {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+}
+
+.kb-detail-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.kb-review-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.kb-review-note .material-symbols-rounded {
+  font-size: 15px;
+  margin-top: 1px;
+}
+
+.del-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
+}
+
+.spin {
+  animation: kb-spin 0.9s linear infinite;
+}
+
+@keyframes kb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

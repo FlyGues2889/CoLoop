@@ -35,7 +35,7 @@ impl DeviceStore {
             Ok(text) => match serde_json::from_str::<Vec<DeviceRecord>>(&text) {
                 Ok(records) => records,
                 Err(err) => {
-                    eprintln!("[service] devices.json 解析失败，按空表处理：{err}");
+                    coloop_core::log_warn!("[service] devices.json 解析失败，按空表处理：{err}");
                     Vec::new()
                 }
             },

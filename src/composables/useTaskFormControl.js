@@ -389,6 +389,8 @@ export function createTaskFormControl({ getActive, deps }) {
     thoughtSelectOptions: deps.thoughtSelectOptions,
     thoughtInfo: deps.thoughtInfo,
     thoughtOptions: deps.thoughtOptions,
+    root: deps.root,
+    ensureModels: deps.ensureModels,
     contractForm: true,
     splitGoal: computed(() => !!rowOf()?.splitGoal),
     contractInfo: computed(() => rowOf()?.contractInfo || null),

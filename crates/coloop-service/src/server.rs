@@ -25,6 +25,8 @@ pub async fn start_server(
     host: Arc<dyn RpcHost>,
     config: ServerConfig,
 ) -> Result<ServerHandle, String> {
+    // 幂等：壳侧已在 run() 初始化，这里兜底服务直接启动（CLI / 测试）路径。
+    coloop_core::log::init_logging();
     let service_id = random_hex(8);
     let master_token = crate::crypto::random_token();
 
@@ -75,7 +77,7 @@ pub async fn start_server(
         })
     };
 
-    eprintln!(
+    coloop_core::log_info!(
         "[service] CoLoop 本地服务已启动：{}:{}（远程访问：{}）",
         state.bind_addr(),
         port,
@@ -116,11 +118,11 @@ async fn accept_loop(state: Arc<ServerState>, listener: Arc<TcpListener>) {
                 let state = state.clone();
                 tokio::spawn(async move {
                     if let Err(e) = http::handle_connection(state, stream, peer).await {
-                        eprintln!("[service] 连接结束：{e}");
+                        coloop_core::log_warn!("[service] 连接结束：{e}");
                     }
                 });
             }
-            Err(e) => eprintln!("[service] 接受连接失败：{e}"),
+            Err(e) => coloop_core::log_warn!("[service] 接受连接失败：{e}"),
         }
     }
 }
@@ -210,7 +212,7 @@ impl ServerHandle {
             for handle in handles {
                 handle.notify_one();
             }
-            eprintln!("[service] 设备已撤销：{id}");
+            coloop_core::log_info!("[service] 设备已撤销：{id}");
         }
         Ok(removed)
     }
@@ -251,7 +253,7 @@ impl ServerHandle {
         *self.inner.accept_task.lock().unwrap() = Some(task);
         *self.inner.listener.lock().unwrap() = Some(new_listener);
 
-        eprintln!("[service] 监听地址已重绑：{}", state.socket_addr());
+        coloop_core::log_info!("[service] 监听地址已重绑：{}", state.socket_addr());
         Ok(BoundInfo {
             addr: state.socket_addr(),
             bind: bind.label().to_string(),
@@ -274,6 +276,6 @@ impl ServerHandle {
             relay.abort();
         }
         crate::commands::review::kill_all();
-        eprintln!("[service] 本地服务已停止");
+        coloop_core::log_info!("[service] 本地服务已停止");
     }
 }

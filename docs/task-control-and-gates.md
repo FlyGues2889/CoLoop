@@ -1,6 +1,6 @@
 # 任务控制与合并门禁
 
-说明 0.2.0 起任务扩展元数据、取消 / 恢复 / 继续会话、测试门禁、Agent 自检有效期与探测隔离的规则；0.3.0 起补充运行态文件移出版本控制、前置任务校验、提交后自动同步主分支与预检、终态 worktree 清理。适用于排查“为什么不能合并 / 为什么要求重新自检 / 任务状态为什么变了”这类问题。
+说明 0.2.0 起任务扩展元数据、取消 / 恢复 / 继续会话、测试门禁、Agent 自检有效期与探测隔离的规则；0.3.0 起补充运行态文件移出版本控制、前置任务校验、提交后自动同步主分支与预检、终态 worktree 清理；后续版本补充任务结算状态 settlement、outbox uncertain 与人工重试 / 确认、继续会话复用范围、上下文清单 manifest、Agent 四段检查点与日志诊断包。适用于排查“为什么不能合并 / 为什么要求重新自检 / 任务状态为什么变了”这类问题。
 
 ## 任务扩展元数据
 
@@ -197,6 +197,93 @@
 - **联合验收**：同组任务均无草稿 / 执行中任务后，按契约各条款核对任务分支相对主分支合并基准的 diff，逐条输出通过与否及依据，结果写入 `.project-os/contract-verify.json`（含各分支 HEAD 与验收时的契约版本）。
 - **合并阻断**：契约未锁定、版本不一致、联合验收未通过、联合验收结果版本与当前契约版本不一致，或分支在验收后有新提交时，拒绝派发 / 合并；契约升版后，绑定旧版本的任务需重新对齐并重新运行联合验收。
 
+## 任务结算状态 settlement
+
+### 判定口径
+
+结算状态由只读 journal 的派生函数计算，任务列表 enrich、启动孤儿回收与崩溃恢复共用同一判定（`settlement::derive`）；结算字段加在返回结果上，不写回任务存储。
+
+- 进行中任务（`running` / `draft` / `awaiting_approval`）不出结算状态（`null`）。
+- 取该任务最近一条 `finalized` 事件及其事务内关联的 outbox 行（`outbox.event_id` 对齐）：
+  - 无 `finalized` 且任务已终态（`failed` / `terminated` / `merged` / `completed`）→ `interrupted`；其余仍在流转 → `null`。
+  - 任意 outbox 行 `uncertain` → `uncertain`；
+  - 任意行 `interrupted`，或存在 pending 且非运行中 → `interrupted`；
+  - 有 failed 且有 done → `partial`；全部 failed 也按 `partial` 处理；
+  - 全部 done、或 finalized 没有 outbox 行 → `complete`。
+- `result_confirmed`：`finalized` 之后存在 `result_confirmed` 事件 → 状态覆盖为 `complete` 且 `confirmed: true`。
+- 优先级：confirmed > uncertain > interrupted > partial > complete。
+
+### 返回结构
+
+| 字段 | 含义 |
+|---|---|
+| `state` | `complete` / `partial` / `interrupted` / `uncertain` |
+| `confirmed` | 是否经人工确认（存在 `result_confirmed` 事件） |
+| `total` / `done` / `failed` / `interrupted` / `uncertain` / `pending` | 各状态步骤计数 |
+| `retryable` | 存在 failed 且步骤属于安全可重试集合（`sync_main`、`verify_acceptance`、`cascade_refs`、`cleanup_worktree`）；uncertain / interrupted 不计入 |
+| `confirmable` | `state != complete`，即还可人工确认 |
+| `items` | 各步骤 `kind` / `status` / `result`；列表摘要（slim 版本）省略 `items` |
+
+### 文案与消费方
+
+| state | 文案 |
+|---|---|
+| `complete` | 已完成收尾 |
+| `partial` | 部分完成：有步骤失败 |
+| `interrupted` | 被中断：有未完成步骤 |
+| `uncertain` | 结果不明：外部操作可能已生效，需人工确认 |
+
+结算提示统一带说明「取消只停调度、不撤销已发生动作」；消费方覆盖任务列表 chip、侧栏 / 导航徽标、任务栏通知、DetailNotice、TaskTurnsPanel、ActivityView 审计条目。
+
+## outbox uncertain 与人工重试 / 确认
+
+### uncertain 状态
+
+outbox 状态集合为 `pending | done | failed | interrupted | uncertain`：
+
+- 外部副作用类步骤（`sync_main`、`cleanup_worktree`）中断或超时、无法确认外部操作是否已生效时标 `uncertain`（`mark_outbox_uncertain`），不标 failed。
+- uncertain 步骤不进待执行队列，也绝不被当作 failed 自动重试；内部步骤（验收、级联）可重复执行，标 `interrupted`。
+
+### 命令
+
+| 命令 | 行为 |
+|---|---|
+| `task_outbox_retry(root, id)` | 仅重放安全集合内的 failed 步骤；uncertain / interrupted 不碰；返回 `retried` 步骤与最新 settlement |
+| `task_result_confirm(root, id, note?)` | 人工确认外部副作用结果已生效，追加 `result_confirmed` 事件（payload `{ note }`），结算覆盖为 complete；返回最新 settlement |
+
+两个入口放在 DetailNotice / TaskTurnsPanel 的结算提示区。
+
+## 继续会话复用范围（reuse）
+
+- `task_resume` / `task_redispatch` 增加可选参数 `reuse: "previous" | "fresh"`，默认 `previous`；未知值报错。
+- `previous`：沿用原口径（上次回复、交接说明、旧分支上下文）。
+- `fresh`：不带上轮回复（`last_reply` / 引用回复）、交接说明（handoff / note 中的旧摘要）、旧分支上下文（旧 changed_files / 旧会话不续用 `session/load`）；旧回复仍留在 replies 记录与 journal。
+- 接力任务：`fresh` 时丢弃上一回合回复；继续会话 / 重新派发从 `relay_index` 续跑剩余回合。所有弹窗与批量 / 右键入口默认 `previous`。
+
+## 任务上下文清单 manifest
+
+- 组装 dispatch prompt 的同一函数产出 manifest，覆盖 `task_dispatch` / `task_resume` / `task_redispatch` / relay / collab_batch 候选 / 协作组拆任务派发全部路径。
+- manifest 结构：`taskId`、`ts`、`mode`（`dispatch | resume | redispatch | relay | collab_candidate`）、`items`（`type`：`task_brief` / `contract_clause` / `knowledge_hit` / `memory_hit` / `ref_reply` / `prev_reply` / `mcp` / `skill`；含 `label`、`source`、`chars`、`summary`）、`totalChars`。
+- manifest 写 journal `dispatch_context` 事件（payload 即 manifest）；命令 `task_context_manifest(root, id)` 读取最近一条，无则返回 `null`。任务详情「上下文」小节按时间、模式、条目类型 / 标签 / 来源 / 字符数 / 摘要展示。
+
+## Agent 四段检查点
+
+`list_agents` 为每个 Agent 输出固定顺序的四段检查点，数据来自真实记录；每段带 `status`（`pass` / `fail` / `unknown`）、`detail` 与 `fix`（`label` + `action`：`install` / `rescan` / `check` / `models` / `task` / `none`）：
+
+| 段 | id | 判定口径 |
+|---|---|---|
+| CLI 已发现 | `cli_discovered` | Agent CLI 路径存在 |
+| 自检通过 | `self_check` | 自检记录 ok 且未过期；过期 → fail，修复动作为重新自检 |
+| 模型探测可用 | `model_probe` | models 缓存 / 探测结果存在可用模型 |
+| 最近一次真实任务成功 | `recent_task` | 最近一条非草稿任务执行成功（completed / merged / review 视为成功，failed / terminated 视为失败，无记录为 unknown） |
+
+AgentsView 按四段展示状态色点、detail 与修复按钮；fix 按钮按 action 调用 run_check / agent_models / cli_status / 新建任务等对应流程。
+
+## 日志与诊断包
+
+- **滚动日志**：`%LOCALAPPDATA%\CoLoop\logs\coloop.log`（其他平台回退 XDG_STATE_HOME 或 temp_dir）；单文件上限 2MB、保留 5 个滚动归档。`init_logging()` 幂等安装 panic hook，panic 消息与位置落盘后仍调用上一个 hook（默认 stderr 输出）；crates 与 src-tauri 下零散 `eprintln!` 收编到日志宏，CLI 面向用户的 stdout 输出保留。
+- **诊断包** `diagnostics_export(root?)`：写到应用数据目录 `diagnostics/coloop-diagnostics-<ts>.json`，返回 `{ path, size, createdAt }`。内容含版本、系统信息、监听地址（仅 IP:端口，不含令牌 / 设备令牌 / 配对码）、WS 重连记录、最近失败 outbox（脱敏）、Agent 检查点摘要、日志尾部（≤200 行）；`token` / `secret` / `password` / `api_key` / `authorization` / `bearer` 等键与 32 位以上 hex 长串打码。设置页与连接失败页提供导出入口，结果用 Snackbar 显示保存路径。
+
 ## 常见问题
 
 **合并时提示“未配置测试门禁”**
@@ -213,3 +300,9 @@
 
 **继续会话报 Agent 不支持加载会话**
 该 Agent 没有声明 `load_session` 能力，无法续聊原会话；改用「重新派发」，会从原任务说明新开会话。
+
+**结算显示「结果不明」，怎么办**
+外部副作用步骤（如同步主分支、清理 worktree）结果不明时标 uncertain，不会自动重试。先人工核对外部操作是否已生效：已生效点「确认结果」（`task_result_confirm`）覆盖为完成；确有失败步骤且属于安全集合时点「重试失败步骤」（`task_outbox_retry`）；uncertain 步骤本身不会被自动重放。
+
+**继续会话想不带旧上下文**
+续聊 / 重新派发时选择「全新开始」（`reuse: "fresh"`）：不带上轮回复、交接说明与旧分支上下文，旧回复仍保留在历史里；默认「复用上次结果」（`previous`）。

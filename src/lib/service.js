@@ -41,6 +41,9 @@ const METHOD_TIMEOUT_MS = new Map([
   ["task_redispatch", 31 * 60_000],
   ["task_merge", 31 * 60_000],
   ["task_commit", 31 * 60_000],
+  ["task_outbox_retry", 120_000],
+  ["task_result_confirm", 60_000],
+  ["task_context_manifest", 30_000],
 ]);
 
 const RECONNECT_BASE_MS = 500;

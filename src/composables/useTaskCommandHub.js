@@ -6,6 +6,7 @@ import { showError, showSnackbar } from "./useSnackbar.js";
 import { dispatchActionOf } from "../lib/taskRules.js";
 import { PERMISSION_PRESETS, presetLabel, presetHint } from "../lib/presets.js";
 import { BATCH_OP_META, TASK_BATCH_OPS, CONTRACT_BATCH_OPS, singleAvailability, batchAvailability, assembleGroups } from "../lib/taskCommands.js";
+import { CANCEL_NOTICE } from "../lib/settlement.js";
 
 /* 任务命令中枢（每个列表页一份）：单条 / 批量 / 精简菜单 + 执行资格 + 批量执行计划。
    - 资格判定统一走 taskCommands（与详情页按钮共用 taskRules）
@@ -236,7 +237,7 @@ export function useTaskCommandHub(options = {}) {
     ]);
     groups.push([
       mi("dispatch", dAct.icon, dAct.label, () => askDispatch(t), av.dispatch),
-      av.resume.show ? mi("resume", "chat", "继续会话…", () => askResume(t), av.resume) : null,
+      av.resume.show ? mi("resume", "resume", "继续会话…", () => askResume(t), av.resume) : null,
       av.redispatch.show ? mi("redispatch", "restart_alt", "重新派发…", () => askRedispatch(t), av.redispatch) : null,
     ]);
     groups.push([
@@ -249,7 +250,7 @@ export function useTaskCommandHub(options = {}) {
       mi("preset", "verified_user", "权限预设", null, av.preset, { children: presetChildrenSingle(t) }),
       av.archive.show ? mi("archive", "archive", "归档", () => runOpArchive(t, true), av.archive) : null,
       av.unarchive.show ? mi("unarchive", "unarchive", "取消归档", () => runOpArchive(t, false), av.unarchive) : null,
-      mi("activity", "timeline", "查看活动", () => openActivity(t), av.activity),
+      mi("activity", "history", "查看活动", () => openActivity(t), av.activity),
     ]);
     groups.push([
       mi("copyId", "content_copy", "复制编号", () => copyText(t.id, "编号")),
@@ -333,7 +334,7 @@ export function useTaskCommandHub(options = {}) {
     if (kind === "running") {
       groups.push([mi("open", "open_in_new", "打开任务", () => openTask(t))]);
       groups.push([
-        mi("activity", "timeline", "查看活动", () => openActivity(t), av.activity),
+        mi("activity", "history", "查看活动", () => openActivity(t), av.activity),
         av.cancel.show ? mi("cancel", "stop_circle", "取消执行", () => runOpCancel(t), av.cancel) : null,
       ]);
       groups.push([mi("copyId", "content_copy", "复制编号", () => copyText(t.id, "编号"))]);
@@ -424,11 +425,13 @@ export function useTaskCommandHub(options = {}) {
       : `没有可执行的任务${skipped.length ? `，将跳过 ${skipped.length} 个` : ""}`;
     const desc = op === "delete"
       ? "删除后不可恢复：已归档任务将被彻底删除；未归档任务将从任务列表中移除。"
-      : op === "merge"
-        ? "按队列逐个合并到主分支；冲突或与主工作区未提交改动重叠的任务会自动跳过。"
-        : op === "dispatch" || op === "redispatch"
-          ? "逐个按各任务当前应执行的派发动作执行（评估 / 批准开工 / 派发 / 重新派发）；不满足条件的自动跳过。"
-          : "";
+      : op === "cancel"
+        ? CANCEL_NOTICE
+        : op === "merge"
+          ? "按队列逐个合并到主分支；冲突或与主工作区未提交改动重叠的任务会自动跳过。"
+          : op === "dispatch" || op === "redispatch"
+            ? "逐个按各任务当前应执行的派发动作执行（评估 / 批准开工 / 派发 / 重新派发）；不满足条件的自动跳过。"
+            : "";
     const plan = {
       op,
       arg: arg || "",

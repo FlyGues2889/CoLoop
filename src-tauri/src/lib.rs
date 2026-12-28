@@ -188,6 +188,8 @@ static CLOSING: AtomicBool = AtomicBool::new(false);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 尽早初始化滚动日志与 panic hook（幂等）；服务启动路径也会再调一次。
+    coloop_core::log::init_logging();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -198,7 +200,7 @@ pub fn run() {
 
             // 启动内置 MCP 控制通道：AI 申请额外修改范围时经由本机回环通道弹出确认框。
             if let Err(e) = coloop_service::host::start_scope_control(&host) {
-                eprintln!("[scope] {e}");
+                coloop_core::log_warn!("[scope] {e}");
             }
 
             // 启动后立即在后台探测本机所有 Agent 平台的 MCP / Skill，结果经事件广播给前端。
@@ -223,7 +225,7 @@ pub fn run() {
             )) {
                 Ok(h) => h,
                 Err(e) => {
-                    eprintln!("[service] 本地服务启动失败：{e}");
+                    coloop_core::log_error!("[service] 本地服务启动失败：{e}");
                     return Ok(());
                 }
             };

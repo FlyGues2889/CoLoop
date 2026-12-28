@@ -50,3 +50,6 @@ target/
 .project-os/journal.db
 .project-os/journal.db-wal
 .project-os/journal.db-shm
+.project-os/coloop.db
+.project-os/coloop.db-wal
+.project-os/coloop.db-shm

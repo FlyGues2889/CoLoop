@@ -47,14 +47,25 @@ const {
       <input slot="input" aria-label="搜索任务" placeholder="搜索任务" autocomplete="off" autocorrect="off"
         autocapitalize="off" spellcheck="false" :value="search" @input="setSearch($event.target.value)" />
     </m3e-search-bar>
-    <m3e-button v-if="finishedCount" variant="tonal" size="small" :disabled="archiveBusy"
-      @click="archiveFinished">
-      归档已结束 · {{ finishedCount }}
-    </m3e-button>
-    <m3e-button v-if="filter === 'archived' && archivedTasks.length" variant="outlined" size="small"
-      :disabled="archiveBusy" @click="confirmPurge = true">
-      清空已归档
-    </m3e-button>
+    <!-- 归档相关操作收进溢出菜单，搜索行只留搜索框 -->
+    <span v-if="finishedCount || (filter === 'archived' && archivedTasks.length)" class="list-more">
+      <m3e-icon-button variant="standard" aria-label="归档操作" title="归档操作">
+        <m3e-menu-trigger for="task-archive-menu">
+          <span class="material-symbols-rounded" aria-hidden="true">more_vert</span>
+        </m3e-menu-trigger>
+      </m3e-icon-button>
+      <m3e-menu id="task-archive-menu" position-x="after" position-y="below">
+        <m3e-menu-item v-if="finishedCount" :disabled="archiveBusy" @click="archiveFinished">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">archive</span>
+          归档已结束 · {{ finishedCount }}
+        </m3e-menu-item>
+        <m3e-menu-item v-if="filter === 'archived' && archivedTasks.length" :disabled="archiveBusy"
+          @click="confirmPurge = true">
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">delete_sweep</span>
+          清空已归档
+        </m3e-menu-item>
+      </m3e-menu>
+    </span>
   </div>
 
   <div class="filter-row" role="toolbar" aria-label="任务筛选与排序">
@@ -133,8 +144,14 @@ const {
   color: var(--on-surface-variant);
 }
 
-.list-tools>m3e-button {
+.list-tools>m3e-button,
+.list-more {
   flex: none;
+}
+
+.list-more {
+  display: inline-flex;
+  align-items: center;
 }
 
 .filter-row {
@@ -193,9 +210,10 @@ const {
   --md-sys-density-scale: -4;
 }
 
+/* 状态下拉要能放下「已归档 · 118」这类最长选项，不再被截成「已归档 · …」 */
 .status-more-select {
-  width: 112px;
-  --m3e-form-field-width: 112px;
+  width: 136px;
+  --m3e-form-field-width: 136px;
 }
 
 .contract-task-toggle {

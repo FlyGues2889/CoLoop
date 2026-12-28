@@ -1,7 +1,7 @@
 <script setup>
 import { ref, watch, onBeforeUnmount } from "vue";
 import { openUrl } from "../lib/platform.js";
-import { renderMarkdown, renderMarkdownStreaming, renderInlineMarkdown } from "../lib/markdown.js";
+import { ensureRenderer } from "../lib/markdownRenderer.js";
 
 const props = defineProps({
   source: { type: String, default: "" },
@@ -16,21 +16,28 @@ let timer = null;
 let lastAt = 0;
 let cache = [];
 let cacheLinks = true;
+let renderToken = 0;
 
-function renderNow() {
+async function renderNow() {
+  const token = ++renderToken;
+  const r = await ensureRenderer();
+  if (token !== renderToken) return;
   const src = String(props.source ?? "");
+  let rendered;
   if (props.streaming) {
     if (cacheLinks !== props.links) {
       cache = [];
       cacheLinks = props.links;
     }
-    html.value = renderMarkdownStreaming(src, cache, { links: props.links });
+    rendered = r.renderMarkdownStreaming(src, cache, { links: props.links });
   } else {
     cache = [];
-    html.value = props.inline
-      ? renderInlineMarkdown(src, { links: props.links })
-      : renderMarkdown(src, { links: props.links });
+    rendered = props.inline
+      ? r.renderInlineMarkdown(src, { links: props.links })
+      : r.renderMarkdown(src, { links: props.links });
   }
+  if (token !== renderToken) return;
+  html.value = rendered;
 }
 
 function schedule() {
@@ -39,20 +46,20 @@ function schedule() {
       clearTimeout(timer);
       timer = null;
     }
-    renderNow();
+    void renderNow();
     return;
   }
   if (timer) return;
   const wait = Math.max(0, 60 - (Date.now() - lastAt));
   if (wait === 0) {
     lastAt = Date.now();
-    renderNow();
+    void renderNow();
     return;
   }
   timer = setTimeout(() => {
     timer = null;
     lastAt = Date.now();
-    renderNow();
+    void renderNow();
   }, wait);
 }
 
@@ -60,6 +67,7 @@ watch(() => [props.source, props.streaming, props.links], schedule, { immediate:
 
 onBeforeUnmount(() => {
   if (timer) clearTimeout(timer);
+  renderToken++;
 });
 
 async function onLinkClick(e) {

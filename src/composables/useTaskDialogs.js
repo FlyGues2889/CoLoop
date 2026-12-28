@@ -27,9 +27,12 @@ export function useTaskDialogs({
   const dispatchFor = ref("");
   const resumeFor = ref("");
   const resumeForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
+  /* 复用范围：previous 复用上次结果与上下文，fresh 全新开始；默认 previous */
+  const resumeReuse = ref("previous");
   const resumeDdReady = ref(false);
   const redispatchFor = ref("");
   const redispatchForm = ref({ note: "", agent: "", model: "", thoughtLevel: "", thoughtConfigId: null });
+  const redispatchReuse = ref("previous");
   const redispatchDdReady = ref(false);
 
 function armResumeDd() {
@@ -181,10 +184,14 @@ function setResumeModel(raw) {
 function setResumeThought(raw) {
   resumeForm.value.thoughtLevel = actualValue(raw);
 }
+function setResumeReuse(v) {
+  resumeReuse.value = v === "fresh" ? "fresh" : "previous";
+}
 function askResume(t) {
   if (!canResume(t) || !canResumeAgent(t)) return;
   resumeFor.value = t.id;
   resumeForm.value = runFormOf(t);
+  setResumeReuse("previous");
   armResumeDd();
   ensureModels(resumeForm.value.agent);
 }
@@ -208,7 +215,7 @@ function confirmResume() {
   const overrides = runOverridesOf(t, form);
   if (!overrides) return;
   resumeFor.value = "";
-  void startResume(t, note, overrides);
+  void startResume(t, note, overrides, resumeReuse.value);
 }
 function hasSessionId(t) {
   return !!String(t?.session_id || "").trim();
@@ -263,10 +270,14 @@ function setRedispatchModel(raw) {
 function setRedispatchThought(raw) {
   redispatchForm.value.thoughtLevel = actualValue(raw);
 }
+function setRedispatchReuse(v) {
+  redispatchReuse.value = v === "fresh" ? "fresh" : "previous";
+}
 function askRedispatch(t) {
   if (!canRedispatch(t)) return;
   redispatchFor.value = t.id;
   redispatchForm.value = runFormOf(t);
+  setRedispatchReuse("previous");
   armRedispatchDd();
   ensureModels(redispatchForm.value.agent);
   // 详情（最近回复）按需补拉，弹窗先打开，文案等合并回来再展示
@@ -287,7 +298,7 @@ function confirmRedispatch() {
   const overrides = runOverridesOf(t, form);
   if (!overrides) return;
   redispatchFor.value = "";
-  void startRedispatch(t, note, overrides);
+  void startRedispatch(t, note, overrides, redispatchReuse.value);
 }
 
   watch(selectedId, () => {
@@ -311,6 +322,8 @@ function confirmRedispatch() {
     confirmInterject,
     resumeFor,
     resumeForm,
+    resumeReuse,
+    setResumeReuse,
     resumeDdReady,
     resumeTarget,
     canResume,
@@ -330,6 +343,8 @@ function confirmRedispatch() {
     redispatchFallbackReason,
     redispatchFor,
     redispatchForm,
+    redispatchReuse,
+    setRedispatchReuse,
     redispatchDdReady,
     redispatchTarget,
     redispatchReplyRef,

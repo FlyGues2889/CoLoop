@@ -31,6 +31,9 @@ const RUNTIME_IGNORE_RULES: &[&str] = &[
     ".project-os/journal.db",
     ".project-os/journal.db-wal",
     ".project-os/journal.db-shm",
+    ".project-os/coloop.db",
+    ".project-os/coloop.db-wal",
+    ".project-os/coloop.db-shm",
 ];
 
 const RUNTIME_IGNORE_HEADER: &str = "# CoLoop 运行态文件（只留本地，不入库）";
@@ -700,6 +703,8 @@ mod tests {
     #[test]
     fn runtime_state_paths_are_recognized() {
         assert!(is_runtime_state_path(".project-os/tasks.json"));
+        assert!(is_runtime_state_path(".project-os/coloop.db"));
+        assert!(is_runtime_state_path(".project-os/coloop.db-wal"));
         assert!(is_runtime_state_path(".project-os\\memory.json"));
         assert!(is_runtime_state_path(".project-os/audit/s.json"));
         assert!(is_runtime_state_path(".project-os/skills/demo/SKILL.md"));

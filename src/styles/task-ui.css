@@ -139,7 +139,7 @@
   flex-direction: column;
   align-self: stretch;
   gap: 14px;
-  padding: 16px 20px 96px;
+  padding: 16px 20px var(--fab-safe, 104px);
 }
 
 .task-ui .detail-panel > m3e-list {

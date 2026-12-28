@@ -1,5 +1,6 @@
 <script setup>
-import { reactive } from "vue";
+import { reactive, computed } from "vue";
+import ComboPicker from "../combos/ComboPicker.vue";
 
 /* 执行配置字段：执行 Agent / 模型 / 思考强度。
    普通任务表单第 2 步与协作组拆分的「统一配置」面板共用同一套 DOM 与交互。 */
@@ -7,10 +8,28 @@ const props = defineProps({
   ctx: { type: Object, required: true },
 });
 const ctx = reactive(props.ctx);
+const comboRoot = computed(() => {
+  const r = ctx.root;
+  if (typeof r === "function") return r();
+  if (r && typeof r === "object" && r.value != null) return r.value;
+  return r || "";
+});
 </script>
 
 <template>
   <m3e-list variant="segmented" class="form-list" aria-label="执行配置">
+    <ComboPicker
+      v-if="ctx.editing"
+      :root="comboRoot"
+      :agents="ctx.agents"
+      :form="ctx.editing"
+      :model-options="ctx.modelSelectOptions"
+      :thought-options="ctx.thoughtOptions"
+      :pick-agent="ctx.pickAgent"
+      :set-model="ctx.setEditModel"
+      :set-thought="ctx.setEditThought"
+      :ensure-models="ctx.ensureModels"
+    />
     <m3e-list-item class="form-item" data-task-field="agent">
       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
       <h3 class="fl-title">执行 Agent</h3>

@@ -121,7 +121,7 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
 
     let expected_sha256 = notes.lines().next().and_then(extract_sha256);
     if expected_sha256.is_none() {
-        eprintln!("[updater] release notes 首行没有 sha256: <哈希>，本次跳过完整性校验");
+        coloop_core::log_warn!("[updater] release notes 首行没有 sha256: <哈希>，本次跳过完整性校验");
     }
 
     // 新旧按「发布时间 vs 本地构建时间」判定，不看版本号怎么编号：

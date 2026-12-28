@@ -646,7 +646,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
     let agent = if std::env::var("COLOOP_DEBUG").is_ok() {
         AcpAgent::new(cfg).with_debug(|line, dir| {
             let s: String = line.chars().take(300).collect();
-            eprintln!("[wire {:?}] {}", dir, s);
+            crate::log_debug!("[wire {:?}] {}", dir, s);
         })
     } else {
         AcpAgent::new(cfg)
@@ -693,7 +693,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                             if !quiet {
                                 let title = tc.title.replace('\n', " ");
                                 let title: String = title.chars().take(80).collect();
-                                eprintln!("[tool] {} {:?}", title, tc.kind);
+                                crate::log_debug!("[tool] {} {:?}", title, tc.kind);
                             }
                         }
                         SessionUpdate::UserMessageChunk(_) => {
@@ -977,7 +977,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
             )
             .await?;
             if mcp_fallback && !quiet {
-                eprintln!("[mcp] 带 MCP 创建会话失败，已改为空列表重试一次");
+                crate::log_warn!("[mcp] 带 MCP 创建会话失败，已改为空列表重试一次");
             }
             {
                 let mut s = state_conn.lock().unwrap();
@@ -997,10 +997,10 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 match cx.send_request::<UntypedMessage>(raw).block_task().await {
                     Ok(_) => {
                         if !quiet {
-                            eprintln!("[model] 已切换为 {m}");
+                            crate::log_debug!("[model] 已切换为 {m}");
                         }
                     }
-                    Err(e) => eprintln!("[model] 切换失败: {e:?}"),
+                    Err(e) => crate::log_warn!("[model] 切换失败: {e:?}"),
                 }
             }
 
@@ -1018,10 +1018,10 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                 match cx.send_request::<UntypedMessage>(raw).block_task().await {
                     Ok(_) => {
                         if !quiet {
-                            eprintln!("[thought] {cfg_id} = {value}");
+                            crate::log_debug!("[thought] {cfg_id} = {value}");
                         }
                     }
-                    Err(e) => eprintln!("[thought] 设置失败: {e:?}"),
+                    Err(e) => crate::log_warn!("[thought] 设置失败: {e:?}"),
                 }
             }
 
@@ -1074,7 +1074,7 @@ pub async fn run_session(req: RunRequest) -> RunOutcome {
                             } else {
                                 String::new()
                             };
-                            eprintln!(
+                            crate::log_debug!(
                                 "[watch] 会话仍在运行：已持续 {}s，累计事件 {} 条，最近活动 {}s 前{}",
                                 started_mono.elapsed().as_secs(),
                                 updates,

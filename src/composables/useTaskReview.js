@@ -1,6 +1,6 @@
 import { ref, computed, watch, onMounted, onUnmounted } from "vue";
 import { listen } from "../lib/events.js";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { openUrl } from "../lib/platform.js";
 import { invokeRpc } from "../lib/rpc.js";
 import { showError } from "./useSnackbar.js";
 
@@ -69,9 +69,12 @@ export function useTaskReview({ proj, sel }) {
     return () => sinks.delete(fn);
   }
 
+  let reviewSeq = 0; // 快速切换范围/文件时只采纳最后一次请求的结果，避免过期响应写回或留着旧报错
+
   async function loadReview() {
     const t = sel.value;
     if (!t) return;
+    const seq = ++reviewSeq;
     loading.value = true;
     error.value = "";
     try {
@@ -82,6 +85,7 @@ export function useTaskReview({ proj, sel }) {
         turn: turn.value ?? null,
         path: selectedPath.value || null,
       });
+      if (seq !== reviewSeq) return;
       files.value = res.files || [];
       diff.value = res.diff || "";
       diffBase.value = res.base || "";
@@ -89,11 +93,12 @@ export function useTaskReview({ proj, sel }) {
         selectedPath.value = files.value[0].path;
       }
     } catch (e) {
+      if (seq !== reviewSeq) return;
       error.value = String(e);
       files.value = [];
       diff.value = "";
     } finally {
-      loading.value = false;
+      if (seq === reviewSeq) loading.value = false;
     }
   }
 

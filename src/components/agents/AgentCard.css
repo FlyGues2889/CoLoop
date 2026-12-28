@@ -1,0 +1,249 @@
+.agent-item {
+  cursor: pointer;
+}
+
+.agent-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-trailing {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.agent-support {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.agent-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.model-pill {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-path {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  color: var(--on-surface-variant);
+}
+
+.agent-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-md);
+  background: var(--warn-container);
+  color: var(--on-warn-container);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.agent-warn .material-symbols-rounded {
+  font-size: 18px;
+  flex: none;
+  margin-top: 1px;
+}
+
+.agent-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--outline-variant);
+  cursor: default;
+}
+
+.agent-detail-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.agent-val {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface);
+  word-break: break-word;
+  user-select: text;
+}
+
+.agent-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cli-note {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.login-cmd {
+  padding: 2px 8px;
+  border-radius: var(--r-sm);
+  background: var(--surface-container-high);
+  font-size: 12px;
+  user-select: text;
+}
+
+.diag-desc {
+  margin-top: 2px;
+  font-size: 12.5px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.diag-sug {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+  opacity: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.probe-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--outline-variant);
+}
+
+.probe-row:last-of-type {
+  border-bottom: none;
+}
+
+.probe-row .probe-ic {
+  margin-top: 1px;
+}
+
+/* 非运行状态指示灯改为图标：通过 = check_circle（成功色），未通过 = cancel（错误色） */
+.probe-ic {
+  flex: none;
+  margin-top: 1px;
+  font-size: 18px;
+  line-height: 20px;
+}
+
+.probe-ic.ok {
+  color: var(--ok);
+}
+
+.probe-ic.bad {
+  color: var(--error);
+}
+
+.probe-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pname {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.pdetail {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  word-break: break-word;
+  user-select: text;
+}
+
+.probing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 4px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--on-surface-variant);
+}
+
+.expired-note {
+  color: var(--on-warn-container);
+  font-weight: 600;
+}
+
+/* 运行中指示器：按行内尺寸显示，不撑破状态胶囊 / 提示行 */
+.chip-loader {
+  --m3e-loading-indicator-container-size: 14px;
+  --m3e-loading-indicator-active-indicator-size: 11.1px;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  margin-right: 3px;
+}
+
+.probe-loader {
+  --m3e-loading-indicator-container-size: 16px;
+  --m3e-loading-indicator-active-indicator-size: 12.7px;
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.quiet.small {
+  font-size: 13px;
+}
+
+.spin {
+  animation: agent-spin 0.9s linear infinite;
+}
+
+@keyframes agent-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

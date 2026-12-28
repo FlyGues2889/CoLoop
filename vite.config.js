@@ -37,4 +37,22 @@ export default defineConfig(() => ({
       ignored: ["**/src-tauri/**"],
     },
   },
+
+  build: {
+    rollupOptions: {
+      output: {
+        // 共享第三方运行时与 vendored 重型库拆成独立 chunk，不压进入口 chunk；
+        // 各分页视图与终端 / markdown 渲染仍由动态 import 按需拉取。
+        manualChunks(id) {
+          if (id.includes("vendor/marked.esm.js")) return "marked";
+          if (id.includes("vendor/purify.es.mjs")) return "purify";
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@vue/") || id.includes("/vue/")) return "vendor-vue";
+          if (id.includes("@m3e/web")) return "vendor-m3e";
+          if (id.includes("@tauri-apps")) return "vendor-tauri";
+          return;
+        },
+      },
+    },
+  },
 }));

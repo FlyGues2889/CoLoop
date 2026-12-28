@@ -214,7 +214,7 @@ async fn pair(
                 .write()
                 .unwrap()
                 .add(&device_name, &token, &peer_ip)?;
-            eprintln!("[service] 设备配对成功：{} ({})", info.name, info.id);
+            coloop_core::log_info!("[service] 设备配对成功：{} ({})", info.name, info.id);
             let resp = serde_json::json!({ "token": token });
             send_json(stream, 200, "ok", &serde_json::to_vec(&resp).unwrap_or_default()).await
         }

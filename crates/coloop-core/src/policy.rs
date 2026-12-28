@@ -118,7 +118,7 @@ impl Policy {
             match Self::load(&p) {
                 Ok(pol) => pol,
                 Err(e) => {
-                    eprintln!("[policy] 警告：{e}，回退到内置策略");
+                    crate::log_warn!("[policy] 警告：{e}，回退到内置策略");
                     Self::builtin()
                 }
             }

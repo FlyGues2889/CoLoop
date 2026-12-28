@@ -1,6 +1,5 @@
 <script setup>
 import { inject } from "vue";
-import EmptyState from "../EmptyState.vue";
 import StatusChip from "../StatusChip.vue";
 import { openContextMenu } from "../../composables/useContextMenu.js";
 import { showSnackbar } from "../../composables/useSnackbar.js";
@@ -61,9 +60,7 @@ function onKeyMenu(ev, c) {
 
 <template>
 <div class="list">
-  <EmptyState v-if="!contracts.length" icon="handshake" title="暂无协作契约" />
   <m3e-selection-list
-    v-else
     variant="segmented"
     hide-selection-indicator
     class="task-list"

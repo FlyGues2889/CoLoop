@@ -76,9 +76,34 @@ function compactSummary(text) {
   return s.length > 240 ? `${s.slice(0, 240)}…` : s;
 }
 
+/* 工具状态 / 工具类型的中文化映射；未列入的值保留英文原样 */
+const TOOL_STATUS_CN = {
+  pending: "进行中",
+  in_progress: "进行中",
+  completed: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
+
+const TOOL_KIND_CN = {
+  read: "读取",
+  edit: "编辑",
+  execute: "执行",
+  search: "搜索",
+  fetch: "抓取",
+  think: "思考",
+  delete: "删除",
+  move: "移动",
+};
+
 function summarizeRaw(kind, raw) {
   const d = parsePayload(raw);
-  if (!d) return String(raw || "").slice(0, 160);
+  if (!d) {
+    const text = String(raw || "").trim();
+    /* 解析失败且原文像 JSON：不把原始报文抛给用户，用占位短语；纯文本照常展示 */
+    if (/^[\[\{]/.test(text)) return "记录";
+    return text.slice(0, 160);
+  }
   if (kind === "permission_request") {
     const dec = d.decision === "allow" ? "放行" : "拒绝";
     const target = d.command || (d.paths && d.paths.length ? d.paths.join(", ") : d.title || "");
@@ -112,17 +137,31 @@ function summarizeRaw(kind, raw) {
   }
   if (d.sessionUpdate === "current_mode_update") return `模式 → ${d.currentModeId ?? ""}`;
   if (d.sessionUpdate === "config_option_update") return `配置项 ${d.configOptions?.length ?? 0} 项`;
+  if (d.sessionUpdate === "plan") {
+    const list = Array.isArray(d.entries) ? d.entries : [];
+    const done = list.filter((x) => x && x.status === "completed").length;
+    return list.length ? `计划 ${list.length} 项 · 已完成 ${done}` : "计划已更新";
+  }
   if (d.sessionUpdate === "usage_update" || kind === "usage") {
     const used = d.used ?? d.tokensUsed ?? "";
     const size = d.size ?? d.contextSize ?? "";
     if (used !== "" || size !== "") return `上下文 ${used}/${size}${d.cost ? ` · $${d.cost}` : ""}`;
   }
+  /* 未识别的会话状态更新：能带出可识别字段就附上，否则用通用短语；不再落原始 JSON */
+  if (d.sessionUpdate) {
+    const field = d.title || d.name || d.currentModeId || d.message || "";
+    return field ? `会话状态更新 · ${String(field).slice(0, 60)}` : "Agent 更新";
+  }
   if (kind === "tool_call" || kind === "tool_call_update") {
-    const parts = [d.title, d.kind, d.status && d.status !== "pending" ? d.status : ""].filter(Boolean);
+    const parts = [
+      d.title,
+      d.kind ? TOOL_KIND_CN[d.kind] || d.kind : "",
+      d.status ? TOOL_STATUS_CN[d.status] || d.status : "",
+    ].filter(Boolean);
     if (parts.length) return parts.join(" · ");
   }
   if (d.title) return String(d.title);
-  return JSON.stringify(d).slice(0, 160);
+  return "Agent 更新";
 }
 
 export function summarize(kind, raw) {

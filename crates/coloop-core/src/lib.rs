@@ -11,6 +11,7 @@ pub mod gitops;
 pub mod integrations;
 pub mod journal;
 pub mod knowledge;
+pub mod log;
 pub mod memory;
 pub mod models;
 pub mod policy;
@@ -20,5 +21,6 @@ pub mod reply;
 pub mod runner;
 pub mod scope_mcp;
 pub mod task;
+pub mod task_db;
 
 pub use agent::AgentId;

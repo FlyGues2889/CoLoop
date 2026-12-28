@@ -4,6 +4,7 @@
 pub mod agents;
 pub mod audit;
 pub mod branches;
+pub mod diagnostics;
 pub mod gates;
 pub mod knowledge;
 pub mod orchestrator;

@@ -58,6 +58,10 @@ async function injectShadowStyles() {
       left: 0 !important;
       right: 0 !important;
     }
+    /* 头部 / 底部固定，正文区在自身高度内滚动：
+       flex 链上的容器都要 min-height: 0，否则正文撑高后外层不会收缩、滚动条落空 */
+    .container { min-height: 0; }
+    .content { min-height: 0; }
   `;
   root.appendChild(style);
 }
@@ -267,9 +271,11 @@ function onClosed() {
 }
 
 /* 正文区：滚动由 m3e-dialog 自带的 scroll-container（.content）统一承担，
-   这里只做内容包裹，不再叠加第二层可滚动父容器 */
+   这里只做内容包裹，不再叠加第二层可滚动父容器；
+   链路 min-height: 0 在 shadow 注入样式里兜底 */
 .dlg-scroll {
   min-width: 0;
+  min-height: 0;
   padding: 2px 0 4px;
 }
 

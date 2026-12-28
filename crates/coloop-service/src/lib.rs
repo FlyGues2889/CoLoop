@@ -4,13 +4,17 @@
 //! 5A 起业务行为全部在本 crate；Tauri 侧只保留窗口、托盘、系统通知等壳能力。
 
 // ---------- 业务内核 ----------
+pub mod collab;
 pub mod commands;
+pub mod combo;
 pub mod contract_verify;
 pub mod gate;
 pub mod gitmaint;
 pub mod host;
+pub mod manifest;
 pub mod routes;
 pub mod rpc_contract;
+pub mod settlement;
 pub mod session;
 pub mod taskmeta;
 

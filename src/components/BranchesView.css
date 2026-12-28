@@ -1,0 +1,98 @@
+.br-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+/* 固定布局的 flex 列放在内容面板内部：m3e-content-pane 的滚动容器是普通块级流 */
+.br-page.fixed-layout > .br-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.br-page.fixed-layout > .br-body > * {
+  flex: none;
+}
+
+.br-skeleton {
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+}
+
+.br-page.fixed-layout > .br-body > .br-split {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.hdr-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hdr-actions .sync-split {
+  --m3e-split-button-inner-corner-size: var(--r-full);
+}
+
+.hdr-sep {
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: var(--outline-variant);
+}
+
+.br-split {
+  display: grid;
+  grid-template-columns: 310px minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+}
+
+.spin {
+  animation: br-spin 0.9s linear infinite;
+}
+
+@keyframes br-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
+
+@container stage (max-width: 780px) {
+  .br-split {
+    grid-template-columns: 260px minmax(0, 1fr);
+  }
+}
+
+@container stage (max-width: 620px) {
+  .br-page.fixed-layout {
+    height: auto;
+    padding-bottom: var(--fab-safe, 104px);
+  }
+
+  .br-page.fixed-layout > .br-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .br-page.fixed-layout > .br-body > .br-split {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    height: auto;
+  }
+}

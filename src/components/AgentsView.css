@@ -1,0 +1,224 @@
+/* 固定布局：页头固定、左导航 + 右详情（与设置页 / 知识库页一致） */
+.agents-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.agents-page.fixed-layout > .agents-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.agents-page.fixed-layout > .agents-body > * {
+  flex: none;
+}
+
+.agents-page.fixed-layout > .agents-body > .split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.agents-page.fixed-layout .agents-nav {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+}
+
+/* 左侧分类导航沿用设置页 / 任务列表的 segmented list 令牌 */
+.agents-nav-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.agents-page.fixed-layout .detail-col {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 右侧详情：固定头部 + 独立滚动正文，与设置页一致 */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
+}
+
+.action-row {
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0.5rem 0;
+}
+
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  padding: 16px 20px var(--fab-safe, 104px);
+}
+
+.agents-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  scroll-padding-bottom: 64px;
+  -webkit-user-select: text;
+  user-select: text;
+  --m3e-list-item-image-width: 24px;
+  --m3e-list-item-image-height: 24px;
+}
+
+.agents-pane {
+  --empty-surface: var(--surface-container-low);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
+}
+
+.agents-pane:has(> .empty) {
+  flex: 1 1 auto;
+}
+
+.agents-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 各分类列表与设置页详情区一致：segmented list + list-item 变体 */
+.seg-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container-low);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 2px -4px;
+}
+
+.group-title {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.group-more {
+  display: flex;
+  justify-content: center;
+}
+
+.agent-sub {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.spin {
+  animation: agent-spin 0.9s linear infinite;
+}
+
+@keyframes agent-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (min-width: 1500px) {
+  .agents-page.fixed-layout {
+    max-width: var(--page-max-wide);
+  }
+}
+
+@container stage (max-width: 680px) {
+  .agents-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
+  }
+
+  .agents-page.fixed-layout > .agents-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .agents-page.fixed-layout > .agents-body > .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .agents-page.fixed-layout .agents-nav,
+  .agents-page.fixed-layout .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+    margin-bottom: 0;
+  }
+
+  .detail {
+    flex: none;
+    height: auto;
+    margin-bottom: 1rem;
+  }
+
+  .agents-panel {
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

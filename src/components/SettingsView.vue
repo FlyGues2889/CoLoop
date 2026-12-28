@@ -12,15 +12,8 @@ import SetupGuideDialog from "./SetupGuideDialog.vue";
 import RemoteAccessCard from "./RemoteAccessCard.vue";
 import AgentLogo from "./AgentLogo.vue";
 import { showError, showSnackbar } from "../composables/useSnackbar.js";
-import {
-  appUpdate,
-  available as updateAvailable,
-  checkUpdate,
-  downloadUpdate,
-  cancelDownload,
-  replaceAndRestart,
-  onUpdateProgress,
-} from "../lib/updater.js";
+import { exportDiagnostics } from "../composables/useDiagnostics.js";
+import { useSettingsUpdate } from "../composables/useSettingsUpdate.js";
 import { useProjectMemory, DEFAULT_ASK_TIMEOUT_SECS } from "../composables/useProjectMemory.js";
 import { getThemeMode, setThemeMode } from "../theme.js";
 import { getAiHelperAgent, setAiHelperAgent } from "../lib/aiHelper.js";
@@ -35,6 +28,8 @@ import {
   fetchAppPaths,
   fetchAuditSessions,
 } from "../composables/useInvokeCache.js";
+import AboutPanel from "./settings/AboutPanel.vue";
+import SetupStepsPanel from "./settings/SetupStepsPanel.vue";
 
 const proj = inject("project", { root: "", projects: [] });
 const go = inject("go", () => {});
@@ -52,6 +47,7 @@ const sessionCount = ref(0);
 const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
 const aiHelperAgent = ref(getAiHelperAgent());
 const settingsDdReady = ref(false);
+const diagBusy = ref(false);
 const loading = ref(false);
 const loaded = ref(false);
 const loadError = ref("");
@@ -284,6 +280,16 @@ async function saveTimeout() {
   showSnackbar(`已保存 · ${v} 秒`);
 }
 
+async function onExportDiagnostics() {
+  if (diagBusy.value) return;
+  diagBusy.value = true;
+  try {
+    await exportDiagnostics(proj.root);
+  } finally {
+    diagBusy.value = false;
+  }
+}
+
 async function initPolicy() {
   if (!proj.root) return;
   try {
@@ -313,118 +319,18 @@ watch(
   { immediate: true }
 );
 
-/* ---------- 检查更新 ---------- */
-const isDesktop = updateAvailable();
-const updateStage = ref("idle"); // idle | checking | latest | available | downloading | preparing | error
-const updateInfo = ref(appUpdate.info);
-const updateError = ref("");
-const updatePercent = ref(null);
-let downloadToken = 0;
-let stopProgress = null;
-
-function stopUpdateProgress() {
-  if (stopProgress) {
-    stopProgress();
-    stopProgress = null;
-  }
-}
-
-const updateStatusText = computed(() => {
-  switch (updateStage.value) {
-    case "checking":
-      return "正在检查…";
-    case "latest":
-      return `已是最新（v${updateInfo.value?.currentVersion ?? ""}）`;
-    case "available":
-      return `发现新版本 v${updateInfo.value?.latestVersion ?? ""}`;
-    case "downloading":
-      return updatePercent.value != null ? `正在下载 ${updatePercent.value}%` : "正在下载…";
-    case "preparing":
-      return "已下载，即将重启安装…";
-    case "error":
-      return updateError.value || "检查更新失败";
-    default:
-      return updateInfo.value?.hasUpdate
-        ? `发现新版本 v${updateInfo.value?.latestVersion ?? ""}`
-        : `当前版本 v${updateInfo.value?.currentVersion ?? ""}`;
-  }
-});
-
-const canInstallUpdate = computed(
-  () => updateStage.value === "available" && !!updateInfo.value?.hasUpdate
-);
-
-async function checkUpdateNow() {
-  updateStage.value = "checking";
-  updateError.value = "";
-  try {
-    const info = await checkUpdate();
-    updateInfo.value = info;
-    appUpdate.info = info;
-    updateStage.value = info.hasUpdate ? "available" : "latest";
-    if (!info.hasUpdate) showSnackbar(`已是最新版本 v${info.currentVersion}`);
-  } catch (e) {
-    updateError.value = errorText(e);
-    updateStage.value = "error";
-    showError(e);
-  }
-}
-
-async function startUpdate() {
-  const info = updateInfo.value;
-  if (!info) return;
-  updateStage.value = "downloading";
-  updatePercent.value = null;
-  updateError.value = "";
-  const token = ++downloadToken;
-  stopUpdateProgress();
-  try {
-    stopProgress = await onUpdateProgress((p) => {
-      if (token !== downloadToken) return;
-      const percent = Math.min(100, Math.max(0, Math.round(p)));
-      if (updatePercent.value != null && percent < updatePercent.value) return;
-      updatePercent.value = percent;
-    });
-    await downloadUpdate(info.downloadUrl, info.expectedSha256);
-    if (token !== downloadToken) return;
-    stopUpdateProgress();
-    updateStage.value = "preparing";
-    await replaceAndRestart();
-  } catch (e) {
-    stopUpdateProgress();
-    if (token !== downloadToken) return;
-    const msg = errorText(e);
-    updateError.value = msg;
-    updateStage.value = msg === "已取消下载" ? "available" : "error";
-    if (msg !== "已取消下载") showError(e);
-  }
-}
-
-async function cancelUpdateDownload() {
-  try {
-    await cancelDownload();
-  } catch (_) {
-    /* 取消失败就让下载继续跑完 */
-  }
-}
-
-function onUpdateButtonClick() {
-  if (canInstallUpdate.value) {
-    startUpdate();
-  } else {
-    checkUpdateNow();
-  }
-}
-
-/* 设置页先于启动检查打开时，结果回来再补显示（用户没在手动检查/下载中才接管） */
-watch(
-  () => appUpdate.info,
-  (info) => {
-    if (!info || updateStage.value !== "idle") return;
-    updateInfo.value = info;
-    if (info.hasUpdate) updateStage.value = "available";
-  }
-);
+/* ---------- 检查更新（状态与动作抽自 useSettingsUpdate） ---------- */
+const {
+  isDesktop,
+  currentVersion,
+  updateStage,
+  updatePercent,
+  updateStatusText,
+  canInstallUpdate,
+  cancelUpdateDownload,
+  onUpdateButtonClick,
+  detachUpdateProgress,
+} = useSettingsUpdate();
 
 onMounted(async () => {
   await load();
@@ -434,10 +340,6 @@ onMounted(async () => {
 
 /* 离开设置页时摘掉进度监听（下载本身在后端继续，回到页面时按状态续显示）；
    脱离 KeepAlive 卸载时同样执行，避免进度监听回调残留在已卸载页面上 */
-function detachUpdateProgress() {
-  stopUpdateProgress();
-  downloadToken++; // 让在途回调失效
-}
 onDeactivated(detachUpdateProgress);
 onUnmounted(detachUpdateProgress);
 </script>
@@ -516,47 +418,14 @@ onUnmounted(detachUpdateProgress);
               <PageSkeleton v-if="loading && !loaded" variant="settings" />
 
               <!-- 接入：初始化步骤 + 配置向导 -->
-              <template v-else-if="activePage === 'setup'">
-                <m3e-list variant="segmented" aria-label="接入进度">
-                  <m3e-list-item>
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">rocket_launch</span>
-                    初始化步骤
-                    <m3e-linear-progress-indicator
-                      slot="supporting-text"
-                      :value="doneCount"
-                      :max="steps.length"
-                      aria-label="接入进度"
-                    ></m3e-linear-progress-indicator>
-                  </m3e-list-item>
-                </m3e-list>
-
-                <m3e-list variant="segmented" aria-label="初始化步骤">
-                  <m3e-list-item v-for="s in steps" :key="s.n">
-                    <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{
-                      s.done ? "check_circle" : "radio_button_unchecked"
-                    }}</span>
-                    {{ s.title }}
-                    <m3e-button
-                      v-if="s.n === 4 && !s.done && proj.root"
-                      slot="trailing"
-                      variant="filled"
-                      size="small"
-                      @click="initPolicy"
-                    >
-                      <span class="material-symbols-rounded" slot="icon" aria-hidden="true">description</span>
-                      生成模板
-                    </m3e-button>
-                    <m3e-button
-                      v-else-if="s.action"
-                      slot="trailing"
-                      variant="text"
-                      size="small"
-                      @click="go(s.tab)"
-                    >{{ s.action }}</m3e-button>
-                    <span slot="supporting-text">{{ s.desc }}</span>
-                  </m3e-list-item>
-                </m3e-list>
-              </template>
+              <SetupStepsPanel
+                v-else-if="activePage === 'setup'"
+                :steps="steps"
+                :done-count="doneCount"
+                :has-project="!!proj.root"
+                @init-policy="initPolicy"
+                @go="go"
+              />
 
               <!-- 行为：权限确认超时 -->
               <m3e-list v-else-if="activePage === 'behavior'" variant="segmented" aria-label="权限与项目记忆">
@@ -698,50 +567,27 @@ onUnmounted(detachUpdateProgress);
                 </EmptyState>
               </template>
 
-              <!-- 关于 -->
-              <m3e-list v-else variant="segmented" aria-label="关于应用">
+              <m3e-list v-if="activePage === 'about'" variant="segmented" aria-label="诊断与日志">
                 <m3e-list-item>
-                  <img slot="leading" src="/appIcon.svg" alt="" aria-hidden="true" />
-                  CoLoop
-                  <span slot="trailing">v0.3.0</span>
-                  <span slot="supporting-text">本地优先的个人多 Agent 协作桌面端</span>
-                </m3e-list-item>
-                <m3e-list-item v-if="isDesktop">
-                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">system_update_alt</span>
-                  检查更新
-                  <span slot="supporting-text">
-                    <div>{{ updateStatusText }}</div>
-                    <m3e-linear-progress-indicator
-                      v-if="updateStage === 'downloading' && updatePercent != null"
-                      :value="updatePercent"
-                      :max="100"
-                      aria-label="下载进度"
-                    ></m3e-linear-progress-indicator>
-                  </span>
-                  <m3e-button
-                    v-if="updateStage === 'downloading'"
-                    slot="trailing"
-                    variant="outlined"
-                    size="small"
-                    @click="cancelUpdateDownload"
-                  >
-                    取消
-                  </m3e-button>
-                  <m3e-button
-                    v-else
-                    slot="trailing"
-                    :variant="canInstallUpdate ? 'filled' : 'outlined'"
-                    size="small"
-                    :disabled="updateStage === 'checking' || updateStage === 'preparing'"
-                    @click="onUpdateButtonClick"
-                  >
-                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{
-                      canInstallUpdate ? "system_update_alt" : "refresh"
-                    }}</span>
-                    {{ canInstallUpdate ? "立即更新" : "检查更新" }}
+                  <span slot="leading" class="material-symbols-rounded" aria-hidden="true">bug_report</span>
+                  导出诊断包
+                  <span slot="supporting-text">版本、日志与最近失败记录（已脱敏）</span>
+                  <m3e-button slot="trailing" variant="tonal" size="small" :disabled="diagBusy" @click="onExportDiagnostics">
+                    <span class="material-symbols-rounded" slot="icon" aria-hidden="true">download</span>
+                    {{ diagBusy ? "导出中…" : "导出" }}
                   </m3e-button>
                 </m3e-list-item>
               </m3e-list>
+              <AboutPanel
+                v-if="activePage === 'about'"
+                :is-desktop="isDesktop" :app-version="currentVersion"
+                :update-stage="updateStage"
+                :update-percent="updatePercent"
+                :update-status-text="updateStatusText"
+                :can-install-update="canInstallUpdate"
+                @update-action="onUpdateButtonClick"
+                @cancel-download="cancelUpdateDownload"
+              />
             </div>
           </m3e-card>
         </div>
@@ -853,7 +699,7 @@ onUnmounted(detachUpdateProgress);
   flex-direction: column;
   align-self: stretch;
   gap: 14px;
-  padding: 16px 20px 96px;
+  padding: 16px 20px var(--fab-safe, 104px);
 }
 
 .detail-panel > m3e-list {

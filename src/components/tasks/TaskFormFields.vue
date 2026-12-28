@@ -1,15 +1,22 @@
 <script setup>
-import { reactive } from "vue";
+import { reactive, computed } from "vue";
 import TaskRefPicker from "./TaskRefPicker.vue";
 import TaskRefMenu from "./TaskRefMenu.vue";
 import TaskPresetField from "./TaskPresetField.vue";
 import TaskAgentFields from "./TaskAgentFields.vue";
+import CollabModePicker from "./CollabModePicker.vue";
+import CollabMemberEditor from "./CollabMemberEditor.vue";
 
 /* 任务内容三步表单：普通任务弹窗与协作组拆分 / 契约任务编辑共用同一套 DOM、校验提示与字段 */
 const props = defineProps({
   ctx: { type: Object, required: true },
 });
 const ctx = reactive(props.ctx);
+
+const mode = computed(() => ctx.collabMode || "single");
+const isSingle = computed(() => mode.value === "single");
+const isCompare = computed(() => mode.value === "compare");
+const isRelay = computed(() => mode.value === "relay");
 </script>
 
 <template>
@@ -170,10 +177,25 @@ const ctx = reactive(props.ctx);
   </m3e-list>
 
   <template v-else-if="ctx.taskStep === 1">
+    <CollabModePicker :ctx="ctx" />
     <m3e-list v-if="ctx.editIsInquiry" variant="segmented" class="form-list preset-list" aria-label="权限预设">
       <TaskPresetField :ctx="ctx" />
     </m3e-list>
-    <TaskAgentFields :ctx="ctx" />
+    <TaskAgentFields v-if="isSingle" :ctx="ctx" />
+    <CollabMemberEditor v-else-if="isCompare || isRelay" :ctx="ctx" :mode="mode" />
+    <m3e-list v-else variant="segmented" class="form-list" aria-label="协作组说明">
+      <m3e-list-item class="form-item">
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">handshake</span>
+        <h3 class="fl-title">协作组任务</h3>
+        <div slot="supporting-text" class="fl-body">
+          <p class="fl-hint">协作组任务由契约流程创建：先在协作组页面拟定契约与板块，再按板块派发任务。</p>
+          <m3e-button variant="outlined" size="extra-small" @click="ctx.go('contracts')">
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">groups</span>
+            前往协作组
+          </m3e-button>
+        </div>
+      </m3e-list-item>
+    </m3e-list>
   </template>
 
   <template v-else-if="!ctx.editIsInquiry">

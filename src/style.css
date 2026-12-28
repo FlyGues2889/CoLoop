@@ -344,7 +344,7 @@ select:focus-visible {
   position: relative;
   max-width: var(--page-max);
   margin: 0 auto;
-  padding: 30px 32px 64px;
+  padding: 30px 32px var(--fab-safe, 104px);
   /* 分页离开即卸载（不保留 KeepAlive）；每次挂载只做一层很轻的淡入，避免切页有等待感 */
   animation: page-in 140ms cubic-bezier(0.2, 0, 0, 1) both;
 }

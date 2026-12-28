@@ -1,6 +1,7 @@
 <script setup>
 import { inject } from "vue";
 import AppDialog from "../AppDialog.vue";
+import ComboPicker from "../combos/ComboPicker.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
 const ctx = inject(TASK_PAGE);
@@ -8,14 +9,17 @@ const {
   DEFAULT_OPT,
   agents,
   confirmResume,
+  ensureModels,
   modelSelectOptions,
   pickResumeAgent,
   resumeDdReady,
   resumeFor,
   resumeForm,
+  resumeReuse,
   resumeTarget,
   selectableAgents,
   setResumeModel,
+  setResumeReuse,
   setResumeThought,
   taskTitle,
   thoughtInfo,
@@ -33,6 +37,18 @@ const {
   </template>
   <div v-if="resumeTarget" class="task-form resume-form">
     <m3e-list variant="segmented" class="form-list" aria-label="继续会话设置">
+      <ComboPicker
+        :root="ctx.proj.root"
+        :agents="agents"
+        :form="resumeForm"
+        :model-options="modelSelectOptions"
+        :thought-options="thoughtOptions"
+        :pick-agent="pickResumeAgent"
+        :set-model="setResumeModel"
+        :set-thought="setResumeThought"
+        :ensure-models="ensureModels"
+      />
+
       <m3e-list-item class="form-item goal-item">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
         <h3 class="fl-title">补充信息</h3>
@@ -40,6 +56,24 @@ const {
           <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
             placeholder="例如：先修复失败的测试" :value="resumeForm.note"
             @input="resumeForm.note = $event.target.value"></textarea>
+        </div>
+      </m3e-list-item>
+
+      <m3e-list-item class="form-item">
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">layers</span>
+        <h3 class="fl-title">复用范围</h3>
+        <div slot="supporting-text" class="fl-body">
+          <m3e-radio-group class="agent-radios" aria-label="复用范围"
+            @change="setResumeReuse($event.target.value)">
+            <label class="agent-radio" :class="{ on: resumeReuse === 'previous' }">
+              <m3e-radio value="previous" :checked="resumeReuse === 'previous'"></m3e-radio>
+              <span class="agent-radio-name">复用上次结果与上下文</span>
+            </label>
+            <label class="agent-radio" :class="{ on: resumeReuse === 'fresh' }">
+              <m3e-radio value="fresh" :checked="resumeReuse === 'fresh'"></m3e-radio>
+              <span class="agent-radio-name">全新开始，不带上次上下文</span>
+            </label>
+          </m3e-radio-group>
         </div>
       </m3e-list-item>
 

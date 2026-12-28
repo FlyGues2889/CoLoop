@@ -9,6 +9,10 @@ license = "MIT"
 name = "coloop_service"
 crate-type = ["rlib"]
 
+[[bin]]
+name = "coloop-mock-acp"
+path = "src/bin/coloop-mock-acp.rs"
+
 [dependencies]
 coloop-core = { path = "../coloop-core" }
 agent-client-protocol = { version = "5.9", features = ["stdio", "process"] }

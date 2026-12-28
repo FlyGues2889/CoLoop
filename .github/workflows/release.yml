@@ -55,6 +55,45 @@ jobs:
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/coloop-core
+            crates/coloop-service
+            crates/coloop-cli
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
+
+      # 打包前先过三 crate 的 check / test 与 RPC 契约同步校验，命令风格与 ci.yml 一致
+      - name: cargo check (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo check
+
+      - name: cargo test (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo test
+
+      - name: cargo check (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo check
+
+      - name: cargo test (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo test
+
+      - name: cargo check (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo check
+
+      - name: cargo test (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo test
+
+      - name: cargo test rpc_contract (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo test rpc_contract
+
+      - name: Verify RPC contract file is in sync
+        run: git diff --exit-code -- src/lib/rpcContract.generated.js
 
       - name: Build Tauri app
         run: pnpm tauri build --target x86_64-pc-windows-msvc

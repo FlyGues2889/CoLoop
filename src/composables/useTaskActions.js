@@ -264,7 +264,7 @@ export function useTaskActions(options = {}) {
     return await dispatch({ ...fresh, sector_approved: true }, true);
   }
 
-  async function dispatch(t, approved = false) {
+  async function dispatch(t, approved = false, opts = {}) {
     if (!t) return false;
     if (!approved && (isDispatching(t.id) || taskBusy(t.id))) return false;
     if (
@@ -281,8 +281,10 @@ export function useTaskActions(options = {}) {
     onStart(t, "dispatch");
     /* 权限确认超时跟着项目记忆走；没记住就交给后端用默认值 */
     const askTimeout = askTimeoutOf();
+    /* 接力模式：有序 Agent / 模型列表，同一任务顺序执行回合；单个模式为空 */
+    const relayAgents = Array.isArray(opts.relayAgents) && opts.relayAgents.length ? opts.relayAgents : null;
     try {
-      const res = await invokeSafe("task_dispatch", { root, id: t.id, askTimeout, note: null }, TASK_RUN_TIMEOUT_MS, "派发请求等待超时，任务可能仍在执行，请刷新确认");
+      const res = await invokeSafe("task_dispatch", { root, id: t.id, askTimeout, note: null, relayAgents }, TASK_RUN_TIMEOUT_MS, "派发请求等待超时，任务可能仍在执行，请刷新确认");
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
@@ -354,14 +356,15 @@ export function useTaskActions(options = {}) {
   }
 
   /* ---- 继续会话 / 带补充说明重新派发 ---- */
-  async function startResume(t, note, overrides) {
+  async function startResume(t, note, overrides, reuse = "previous") {
     const root = rootOf();
     setResult(t.id, null);
     setDispatching(t.id, "resume");
     onStart(t, "resume", { overrides });
     const askTimeout = askTimeoutOf();
+    const reuseMode = reuse === "fresh" ? "fresh" : "previous";
     try {
-      const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
+      const res = await invokeSafe("task_resume", { root, id: t.id, askTimeout, note, overrides, reuse: reuseMode }, TASK_RUN_TIMEOUT_MS, "继续会话请求等待超时，任务可能仍在执行，请刷新确认");
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();
@@ -375,14 +378,15 @@ export function useTaskActions(options = {}) {
     }
   }
 
-  async function startRedispatch(t, note, overrides) {
+  async function startRedispatch(t, note, overrides, reuse = "previous") {
     const root = rootOf();
     setResult(t.id, null);
     setDispatching(t.id, "redispatch");
     onStart(t, "redispatch", { overrides });
     const askTimeout = askTimeoutOf();
+    const reuseMode = reuse === "fresh" ? "fresh" : "previous";
     try {
-      const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note, overrides }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
+      const res = await invokeSafe("task_redispatch", { root, id: t.id, askTimeout, note, overrides, reuse: reuseMode }, TASK_RUN_TIMEOUT_MS, "重新派发请求等待超时，任务可能仍在执行，请刷新确认");
       setResult(t.id, res);
       await syncQuiet(root);
       if (rootOf() === root) await rescanQuiet();

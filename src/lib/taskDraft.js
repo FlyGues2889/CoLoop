@@ -32,8 +32,8 @@ function splitAcceptanceLines(raw) {
       .replace(/^\d{1,2}\s*[.、)）]\s*/, "")
       .replace(/^[一二三四五六七八九十]+\s*[、.]\s*/, "")
       .replace(/^["“'「]+/, "")
-      .replace(/["”'」]+$/, "")
       .replace(/[,，]+$/, "")
+      .replace(/["”'」]+$/, "")
       .trim();
     if (line) items.push(line);
   }

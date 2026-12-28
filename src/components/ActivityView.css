@@ -1,0 +1,380 @@
+/* 全局 .quiet 为 13px，这里统一回 M3E 字阶（Body medium 14/20） */
+.quiet {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.act-trail {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.act-page {
+  padding-bottom: var(--fab-safe, 104px);
+}
+
+.act-embed {
+  --empty-surface: transparent;
+  position: relative;
+  /* 加载中内部还没有内容，给遮罩留出高度 */
+  min-height: 360px;
+}
+
+.act-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* 嵌入任务页固定布局：双栏撑满剩余高度，左侧会话列表与右侧详情各自内部滚动 */
+.act-embed:has(> .empty) {
+  display: flex;
+  flex-direction: column;
+}
+
+.act-embed > .act-split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.act-embed > .act-split > .act-side,
+.act-embed > .act-split > .act-detail {
+  min-height: 0;
+  height: 100%;
+}
+
+.act-embed > .act-split > .act-side > .act-list {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.act-embed > .act-split > .act-detail {
+  overflow: hidden;
+}
+
+.act-sector-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: var(--r-full);
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.act-sector-chip .material-symbols-rounded {
+  font-size: 14px;
+}
+
+.act-sector-empty {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--on-surface-variant);
+}
+
+.act-detail {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: act-detail-in var(--spring-spatial) both;
+}
+
+.act-embed .act-detail {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.act-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.act-embed .act-card {
+  flex: 1 1 0;
+}
+
+.act-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
+}
+
+.act-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.act-tabs > m3e-tab {
+  --md-sys-density-scale: -3;
+}
+
+.act-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  min-height: 0;
+  padding: 16px 20px var(--fab-safe, 104px);
+  overscroll-behavior: contain;
+}
+
+.act-page .act-tabs {
+  flex: none;
+}
+
+.act-page .act-panel {
+  max-height: 560px;
+  overflow-y: auto;
+}
+
+.act-embed .act-panel {
+  flex: 1 1 0;
+  overflow-y: auto;
+}
+
+@keyframes act-detail-in {
+  from {
+    opacity: 0;
+    transform: translateX(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.act-split {
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+
+/* 窄屏会话列表与详情上下堆叠：.act-split 的列定义优先级高于全局 .split，需同级覆盖 */
+@media (max-width: 820px) {
+  .act-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.act-list {
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-container-shape: var(--r-md);
+  --m3e-list-item-selected-container-shape: var(--r-lg);
+  max-height: 620px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.panel {
+  display: block;
+  padding: 18px 20px;
+}
+
+.aname {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.aname.big {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.sid {
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.verdicts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.verdict {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--well);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.vmain {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vtool {
+  font-weight: 600;
+  flex: none;
+}
+
+.vtarget {
+  color: var(--on-surface-variant);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.vreason {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kind-filter {
+  margin-bottom: 0;
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.virt-spacer {
+  width: 100%;
+  flex: none;
+}
+
+.ev-more {
+  display: flex;
+  justify-content: center;
+  padding: 8px 0 4px;
+}
+
+.ev-sentinel {
+  height: 1px;
+  width: 100%;
+}
+
+.ev-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ev-sk-row {
+  height: 28px;
+  border-radius: var(--r-sm);
+}
+
+.ev {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  font-size: 12px;
+  line-height: 16px;
+  min-width: 0;
+  transition: background var(--spring-effects);
+}
+
+.ev:hover {
+  background: var(--surface-container-high);
+}
+
+.etime {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.etext {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+.spin {
+  animation: act-spin 0.9s linear infinite;
+}
+
+@keyframes act-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (max-width: 820px) {
+  .act-embed > .act-split {
+    flex: none;
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side,
+  .act-embed > .act-split > .act-detail {
+    height: auto;
+    overflow: visible;
+  }
+
+  .act-embed > .act-split > .act-side > .act-list {
+    flex: none;
+    max-height: 620px;
+  }
+
+  .act-embed .act-card {
+    flex: none;
+  }
+
+  .act-embed .act-tabs {
+    flex: none;
+    min-height: auto;
+  }
+
+  .act-embed .act-panel {
+    flex: none;
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}

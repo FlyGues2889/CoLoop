@@ -1,6 +1,7 @@
 <script setup>
 import { inject } from "vue";
 import AppDialog from "../AppDialog.vue";
+import ComboPicker from "../combos/ComboPicker.vue";
 import MarkdownView from "../MarkdownView.vue";
 import { TASK_PAGE } from "./taskContext.js";
 
@@ -9,15 +10,18 @@ const {
   DEFAULT_OPT,
   agents,
   confirmRedispatch,
+  ensureModels,
   modelSelectOptions,
   pickRedispatchAgent,
   redispatchDdReady,
   redispatchFor,
   redispatchForm,
+  redispatchReuse,
   redispatchReplyRef,
   redispatchTarget,
   selectableAgents,
   setRedispatchModel,
+  setRedispatchReuse,
   setRedispatchThought,
   taskTitle,
   thoughtInfo,
@@ -49,6 +53,18 @@ const {
       </div>
     </div>
     <m3e-list variant="segmented" class="form-list" aria-label="重新派发设置">
+      <ComboPicker
+        :root="ctx.proj.root"
+        :agents="agents"
+        :form="redispatchForm"
+        :model-options="modelSelectOptions"
+        :thought-options="thoughtOptions"
+        :pick-agent="pickRedispatchAgent"
+        :set-model="setRedispatchModel"
+        :set-thought="setRedispatchThought"
+        :ensure-models="ensureModels"
+      />
+
       <m3e-list-item class="form-item goal-item">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">edit_note</span>
         <h3 class="fl-title">补充信息</h3>
@@ -56,6 +72,24 @@ const {
           <textarea class="form-ta" aria-label="补充信息" autocomplete="off" spellcheck="false"
             placeholder="说明需要修正或补充的内容" :value="redispatchForm.note"
             @input="redispatchForm.note = $event.target.value"></textarea>
+        </div>
+      </m3e-list-item>
+
+      <m3e-list-item class="form-item">
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">layers</span>
+        <h3 class="fl-title">复用范围</h3>
+        <div slot="supporting-text" class="fl-body">
+          <m3e-radio-group class="agent-radios" aria-label="复用范围"
+            @change="setRedispatchReuse($event.target.value)">
+            <label class="agent-radio" :class="{ on: redispatchReuse === 'previous' }">
+              <m3e-radio value="previous" :checked="redispatchReuse === 'previous'"></m3e-radio>
+              <span class="agent-radio-name">复用上次结果与上下文</span>
+            </label>
+            <label class="agent-radio" :class="{ on: redispatchReuse === 'fresh' }">
+              <m3e-radio value="fresh" :checked="redispatchReuse === 'fresh'"></m3e-radio>
+              <span class="agent-radio-name">全新开始，不带上次上下文</span>
+            </label>
+          </m3e-radio-group>
         </div>
       </m3e-list-item>
 
