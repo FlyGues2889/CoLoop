@@ -61,3 +61,7 @@ target/
 
 # 覆盖率产物（vitest / llvm-cov）
 coverage/
+
+# Playwright 运行产物
+playwright-report/
+test-results/
