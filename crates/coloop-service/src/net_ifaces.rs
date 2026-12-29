@@ -20,12 +20,12 @@ pub fn list_non_loopback_v4() -> Vec<IfaceIp> {
 mod imp {
     use super::IfaceIp;
     use std::net::Ipv4Addr;
-    use windows::core::PWSTR;
     use windows::Win32::Foundation::ERROR_BUFFER_OVERFLOW;
     use windows::Win32::NetworkManagement::IpHelper::{
-        GetAdaptersAddresses, GAA_FLAG_INCLUDE_PREFIX, IP_ADAPTER_ADDRESSES_LH,
+        GAA_FLAG_INCLUDE_PREFIX, GetAdaptersAddresses, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    use windows::core::PWSTR;
 
     fn pwchar_to_string(p: PWSTR) -> String {
         if p.is_null() {
@@ -117,7 +117,10 @@ mod imp {
                             let name = std::ffi::CStr::from_ptr(ifa.ifa_name)
                                 .to_string_lossy()
                                 .into_owned();
-                            out.push(IfaceIp { name, ip: ip.to_string() });
+                            out.push(IfaceIp {
+                                name,
+                                ip: ip.to_string(),
+                            });
                         }
                     }
                 }

@@ -19,7 +19,7 @@
 //! 环境变量对应：`MOCK_ACP_SCENARIO` / `MOCK_ACP_REPLY` / `MOCK_ACP_FILE` /
 //! `MOCK_ACP_DELAY_MS` / `MOCK_ACP_TURN_REPLIES` / `MOCK_ACP_SESSION_ID`。
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::time::Duration;
@@ -106,7 +106,10 @@ impl MockAgent {
     }
 
     fn respond(&self, out: &mut impl Write, id: &Value, result: Value) {
-        self.send_line(out, &json!({ "jsonrpc": "2.0", "id": id, "result": result }));
+        self.send_line(
+            out,
+            &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+        );
     }
 
     fn respond_error(&self, out: &mut impl Write, id: &Value, message: &str) {
@@ -213,14 +216,14 @@ impl MockAgent {
             );
         }
 
-        if let Some(rel) = &self.cfg.file {
-            if let Ok(cwd) = std::env::current_dir() {
-                let p = cwd.join(rel);
-                if let Some(parent) = p.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let _ = std::fs::write(&p, self.reply_text());
+        if let Some(rel) = &self.cfg.file
+            && let Ok(cwd) = std::env::current_dir()
+        {
+            let p = cwd.join(rel);
+            if let Some(parent) = p.parent() {
+                let _ = std::fs::create_dir_all(parent);
             }
+            let _ = std::fs::write(&p, self.reply_text());
         }
 
         // 流式回复通知：AgentMessageChunk 文本块。
@@ -242,7 +245,10 @@ impl MockAgent {
     }
 
     fn dispatch(&mut self, out: &mut impl Write, input: &mut impl BufRead, msg: Value) {
-        let method = msg.get("method").and_then(|m| m.as_str()).unwrap_or_default();
+        let method = msg
+            .get("method")
+            .and_then(|m| m.as_str())
+            .unwrap_or_default();
         let id = msg.get("id").cloned();
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
 
@@ -261,7 +267,7 @@ impl MockAgent {
                     "agentInfo": { "name": "coloop-mock-acp", "version": "0.1.0" }
                 }),
             ),
-                    "session/new" => {
+            "session/new" => {
                 // 新会话：每次生成一个不同的 sid，便于测试区分 previous（load）与 fresh（new）。
                 self.sid = format!(
                     "mock-session-{}-{}",
@@ -286,15 +292,25 @@ impl MockAgent {
                 self.sid = sid.clone();
                 self.respond(out, &id.unwrap_or(Value::Null), json!({ "sessionId": sid }))
             }
-            "session/set_config_option" => self.respond(out, &id.unwrap_or(Value::Null), Value::Null),
+            "session/set_config_option" => {
+                self.respond(out, &id.unwrap_or(Value::Null), Value::Null)
+            }
             "session/prompt" => {
                 let id = id.unwrap_or(Value::Null);
                 self.handle_prompt(out, input);
                 self.respond(out, &id, json!({ "stopReason": "end_turn" }));
             }
-            "session/cancel" => self.respond(out, &id.unwrap_or(Value::Null), json!({ "stopReason": "cancelled" })),
+            "session/cancel" => self.respond(
+                out,
+                &id.unwrap_or(Value::Null),
+                json!({ "stopReason": "cancelled" }),
+            ),
             "session/close" => self.respond(out, &id.unwrap_or(Value::Null), Value::Null),
-            other => self.respond_error(out, &id.unwrap_or(Value::Null), &format!("未知方法：{other}")),
+            other => self.respond_error(
+                out,
+                &id.unwrap_or(Value::Null),
+                &format!("未知方法：{other}"),
+            ),
         }
     }
 }

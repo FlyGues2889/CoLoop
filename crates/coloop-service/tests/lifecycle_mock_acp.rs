@@ -9,140 +9,26 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
-use coloop_core::agent::{AgentId, CustomAcpAgent};
 use coloop_core::audit::AuditStore;
-use coloop_core::check::{AgentCheck, save_check_record};
 use coloop_core::journal::{self, NewEvent, NewOutbox};
 use coloop_core::task::{self, Task};
-use coloop_service::{
-    start_server, BindConfig, Host, RpcHost, ServerConfig, ServerHandle,
-};
 use coloop_service::settlement;
+use coloop_service::{RpcHost, ServerHandle};
 
-const BIN: &str = env!("CARGO_BIN_EXE_coloop-mock-acp");
+/// 生命周期用例共享进程级 env / 审计库 / mock 登记表，串行执行避免并发互相干扰。
+static LIFECYCLE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const MAX_WAIT: usize = 240;
 const POLL: Duration = Duration::from_millis(25);
 
 // ---------- 公共构件 ----------
 
-static TAG_COUNTER: AtomicU64 = AtomicU64::new(0);
-
-fn unique_tag() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let n = TAG_COUNTER.fetch_add(1, Ordering::SeqCst);
-    format!("{}-{}-{}", std::process::id(), nanos, n)
-}
-
-fn temp_dir() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("coloop-life-{}", unique_tag()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// 整个测试二进制共享的数据目录（审计库 / 自检记录 / 自定义 Agent 登记表）。
-/// 登记表来自进程级环境变量，若每个用例各设一个目录会在并发下互相覆盖，
-/// 因此进程内只设一次、全用例复用；审计记录按 session_id 过滤，互不串扰。
-static SHARED_DIR: OnceLock<PathBuf> = OnceLock::new();
-
-fn ensure_shared_env() -> PathBuf {
-    SHARED_DIR
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join(format!("coloop-life-shared-{}", std::process::id()));
-            std::fs::create_dir_all(&dir).unwrap();
-            unsafe { std::env::set_var("COLOOP_AUDIT_DB", dir.join("audit.db")); }
-            dir
-        })
-        .clone()
-}
-
-fn git(root: &Path, args: &[&str]) {
-    let out = std::process::Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .output()
-        .unwrap_or_else(|e| panic!("git 启动失败：{e}"));
-    if !out.status.success() {
-        panic!(
-            "git {args:?} 失败：{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-}
-
-/// 初始化一个带初始提交的临时 git 仓库（含 .project-os 运行态文件）。
-fn init_git_repo(root: &Path) {
-    std::fs::create_dir_all(root).unwrap();
-    git(root, &["init", "-q", "-b", "main"]);
-    git(root, &["config", "user.name", "tester"]);
-    git(root, &["config", "user.email", "tester@local"]);
-    std::fs::write(root.join("README.md"), "hello\n").unwrap();
-    std::fs::create_dir_all(root.join(".project-os")).unwrap();
-    std::fs::write(root.join(".project-os/tasks.json"), "[]\n").unwrap();
-    std::fs::write(root.join(".project-os/memory.json"), "{}\n").unwrap();
-    std::fs::write(root.join(".project-os/knowledge.json"), "[]\n").unwrap();
-    std::fs::write(root.join(".project-os/policy.json"), "{}\n").unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "init"]);
-}
-
-/// 登记一个指向 mock 夹件的自定义 ACP Agent，并写入自检记录绕过派发硬门禁。
-static REG_LOCK: Mutex<()> = Mutex::new(());
-
-fn register_mock(agent_id: &str, scenario: &str, reply: Option<&str>, extra: &[&str]) {
-    ensure_shared_env();
-    let _guard = REG_LOCK.lock().unwrap();
-    let mut args = vec!["--scenario".to_string(), scenario.to_string()];
-    if let Some(r) = reply {
-        args.push("--reply".to_string());
-        args.push(r.to_string());
-    }
-    for e in extra {
-        args.push(e.to_string());
-    }
-    let entry = CustomAcpAgent {
-        id: agent_id.to_string(),
-        display: format!("Mock {}", agent_id),
-        bin: BIN.to_string(),
-        args,
-        login_command: None,
-        login_hint: None,
-    };
-    coloop_core::agent::save_custom_agent(entry).expect("登记 mock Agent 失败");
-    let aid = AgentId::parse(agent_id).expect("解析 Agent id");
-    save_check_record(
-        aid,
-        &AgentCheck {
-            agent: agent_id.to_string(),
-            display: "Mock".to_string(),
-            ok: true,
-            probes: vec![],
-        },
-    );
-}
-
-/// 启动隔离的测试服务（审计库 / Agent 登记表落在临时目录）。
-async fn setup_service() -> (ServerHandle, Host, PathBuf) {
-    ensure_shared_env();
-    let dir = temp_dir();
-    let (tx, _rx) = tokio::sync::broadcast::channel::<coloop_service::HostEvent>(16);
-    let host = Host::new(dir.clone(), "life-test".to_string(), tx);
-    let mut config = ServerConfig::new(dir.clone(), "0.1.0".to_string(), BindConfig::Loopback);
-    config.prefer_port = 0;
-    let handle = start_server(Arc::new(host.clone()), config)
-        .await
-        .expect("启动测试服务失败");
-    (handle, host, dir)
-}
+use common::{init_git_repo, register_mock, setup_service, unique_tag};
 
 async fn connect(handle: &ServerHandle) -> common::Ws {
     let mut ws = common::ws_connect(handle.port()).await;
@@ -194,7 +80,7 @@ async fn wait_status(ws: &mut common::Ws, root: &str, id: &str, want: &[&str]) -
         let resp = rpc(ws, 2, "task_detail", json!({ "root": root, "id": id })).await;
         last = ok_result(&resp, "task_detail");
         let st = last["status"].as_str().unwrap_or_default();
-        if want.iter().any(|w| *w == st) {
+        if want.contains(&st) {
             return last;
         }
         tokio::time::sleep(POLL).await;
@@ -202,9 +88,11 @@ async fn wait_status(ws: &mut common::Ws, root: &str, id: &str, want: &[&str]) -
     panic!("等待任务 {id} 进入 {want:?} 超时；最后状态：{last}");
 }
 
-async fn wait_permission(rx: &mut tokio::sync::broadcast::Receiver<coloop_service::HostEvent>) -> String {
+async fn wait_permission(
+    rx: &mut tokio::sync::broadcast::Receiver<coloop_service::HostEvent>,
+) -> String {
     loop {
-        match tokio::time::timeout(Duration::from_secs(8), rx.recv()).await {
+        match tokio::time::timeout(Duration::from_secs(30), rx.recv()).await {
             Ok(Ok(ev)) if ev.name == "permission-request" => {
                 return ev.payload["id"].as_str().unwrap().to_string();
             }
@@ -241,10 +129,7 @@ fn count_kind(events: &[String], kind: &str) -> usize {
 async fn wait_events(root: &Path, id: &str, checks: &[(&str, usize)]) {
     for _ in 0..MAX_WAIT {
         let kinds = event_kinds(root, id);
-        if checks
-            .iter()
-            .all(|(k, n)| count_kind(&kinds, k) == *n)
-        {
+        if checks.iter().all(|(k, n)| count_kind(&kinds, k) == *n) {
             return;
         }
         tokio::time::sleep(POLL).await;
@@ -258,6 +143,7 @@ async fn wait_events(root: &Path, id: &str, checks: &[(&str, usize)]) {
 /// 1) 正常派发：走到 review，回合检查点与 turn_ended/finalized 都落 journal。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dispatch_normal_reaches_review_with_checkpoints() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let reply = "正常回合唯一回复-lifecycle";
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
@@ -281,7 +167,10 @@ async fn dispatch_normal_reaches_review_with_checkpoints() {
 
     assert_eq!(detail["status"], "review", "派发结果：{detail}");
     assert!(
-        detail["last_reply"].as_str().unwrap_or_default().contains(reply),
+        detail["last_reply"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(reply),
         "回复不符：{detail}"
     );
     assert!(!detail["session_id"].as_str().unwrap_or_default().is_empty());
@@ -309,6 +198,7 @@ async fn dispatch_normal_reaches_review_with_checkpoints() {
 /// 2) 权限 allow / deny 都落审计；两条会话分别可查到对应裁决。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn permission_allow_and_deny_recorded_in_audit() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let (handle, host, data) = setup_service().await;
     let root = data.join("repo");
     init_git_repo(&root);
@@ -330,15 +220,27 @@ async fn permission_allow_and_deny_recorded_in_audit() {
     let ws_a = main_ws.clone();
     let jh = tokio::spawn(async move {
         let mut w = ws_a.lock().await;
-        rpc(&mut w, 4, "task_dispatch", json!({
-            "root": root_a, "id": id_a, "ask_timeout": 10,
-            "note": Value::Null, "relay_agents": Value::Null
-        })).await
+        rpc(
+            &mut w,
+            4,
+            "task_dispatch",
+            json!({
+                "root": root_a, "id": id_a, "ask_timeout": 10,
+                "note": Value::Null, "relay_agents": Value::Null
+            }),
+        )
+        .await
     });
     let perm = wait_permission(&mut rx).await;
     answer_permission(&mut ctrl_ws, &perm, true).await;
     let _ = jh.await.unwrap();
-    let detail_allow = wait_status(&mut ctrl_ws, &root_s, &id_allow, &["review", "failed", "terminated"]).await;
+    let detail_allow = wait_status(
+        &mut ctrl_ws,
+        &root_s,
+        &id_allow,
+        &["review", "failed", "terminated"],
+    )
+    .await;
 
     // deny 任务
     let id_deny = upsert(&mut ctrl_ws, &root_s, "mock-deny", "拒绝路径任务").await;
@@ -346,15 +248,27 @@ async fn permission_allow_and_deny_recorded_in_audit() {
     let ws_d = main_ws.clone();
     let jh = tokio::spawn(async move {
         let mut w = ws_d.lock().await;
-        rpc(&mut w, 5, "task_dispatch", json!({
-            "root": root_d, "id": id_d, "ask_timeout": 10,
-            "note": Value::Null, "relay_agents": Value::Null
-        })).await
+        rpc(
+            &mut w,
+            5,
+            "task_dispatch",
+            json!({
+                "root": root_d, "id": id_d, "ask_timeout": 10,
+                "note": Value::Null, "relay_agents": Value::Null
+            }),
+        )
+        .await
     });
     let perm = wait_permission(&mut rx).await;
     answer_permission(&mut ctrl_ws, &perm, false).await;
     let _ = jh.await.unwrap();
-    let detail_deny = wait_status(&mut ctrl_ws, &root_s, &id_deny, &["review", "failed", "terminated"]).await;
+    let detail_deny = wait_status(
+        &mut ctrl_ws,
+        &root_s,
+        &id_deny,
+        &["review", "failed", "terminated"],
+    )
+    .await;
 
     let audit = AuditStore::open_default().expect("打开审计库");
     let sid_allow = detail_allow["session_id"].as_str().unwrap();
@@ -375,6 +289,7 @@ async fn permission_allow_and_deny_recorded_in_audit() {
 /// 3) 结算：部分失败 partial；结果不明 uncertain 且不被重试；人工确认后 complete。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settlement_partial_uncertain_retry_and_confirm() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
     init_git_repo(&root);
@@ -396,8 +311,14 @@ async fn settlement_partial_uncertain_retry_and_confirm() {
             kind: journal::EV_FINALIZED.into(),
             payload: json!({ "status": "review" }),
             outbox: vec![
-                NewOutbox { kind: "sync_main".into(), payload: json!({}) },
-                NewOutbox { kind: "verify_acceptance".into(), payload: json!({}) },
+                NewOutbox {
+                    kind: "sync_main".into(),
+                    payload: json!({}),
+                },
+                NewOutbox {
+                    kind: "verify_acceptance".into(),
+                    payload: json!({}),
+                },
             ],
         },
     )
@@ -427,8 +348,14 @@ async fn settlement_partial_uncertain_retry_and_confirm() {
             kind: journal::EV_FINALIZED.into(),
             payload: json!({ "status": "review" }),
             outbox: vec![
-                NewOutbox { kind: "sync_main".into(), payload: json!({}) },
-                NewOutbox { kind: "cascade_refs".into(), payload: json!({}) },
+                NewOutbox {
+                    kind: "sync_main".into(),
+                    payload: json!({}),
+                },
+                NewOutbox {
+                    kind: "cascade_refs".into(),
+                    payload: json!({}),
+                },
             ],
         },
     )
@@ -474,6 +401,7 @@ async fn settlement_partial_uncertain_retry_and_confirm() {
 /// 4) 合并门禁：未配置 / 已配置但未通过都阻断； seeded 通过结果时不再阻断。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn merge_gate_blocks_when_unconfigured_or_failed() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
     init_git_repo(&root);
@@ -509,9 +437,17 @@ async fn merge_gate_blocks_when_unconfigured_or_failed() {
         json!({ "test_command": "echo ok", "lint_command": "" }).to_string(),
     )
     .unwrap();
-    let branch = rpc(&mut ws, 11, "task_detail", json!({ "root": root_s, "id": id }))
-        .await;
-    let branch = branch["result"]["branch"].as_str().unwrap_or_default().to_string();
+    let branch = rpc(
+        &mut ws,
+        11,
+        "task_detail",
+        json!({ "root": root_s, "id": id }),
+    )
+    .await;
+    let branch = branch["result"]["branch"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let head = if branch.is_empty() {
         String::new()
     } else {
@@ -565,6 +501,7 @@ async fn merge_gate_blocks_when_unconfigured_or_failed() {
 /// 5) 继续会话：previous 复用原会话；fresh 新会话、不带旧回复，但历史回复仍保留。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_previous_keeps_session_fresh_omits_reply() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let reply1 = "第一轮回复-reuse";
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
@@ -595,7 +532,11 @@ async fn resume_previous_keeps_session_fresh_omits_reply() {
     .await;
     ok_result(&resp, "task_resume previous");
     let prev = wait_status(&mut ws, &root_s, &id, &["review", "failed", "terminated"]).await;
-    assert_eq!(prev["session_id"].as_str().unwrap(), sid_first, "previous 应复用会话");
+    assert_eq!(
+        prev["session_id"].as_str().unwrap(),
+        sid_first,
+        "previous 应复用会话"
+    );
 
     // fresh：开新会话，清单里不含上轮回复；历史回复仍在任务历史。
     let resp = rpc(
@@ -615,7 +556,9 @@ async fn resume_previous_keeps_session_fresh_omits_reply() {
     let manifest = coloop_service::manifest::last_manifest(&root, &id).unwrap_or(Value::Null);
     let items = manifest["items"].as_array().cloned().unwrap_or_default();
     assert!(
-        !items.iter().any(|i| i["type"].as_str() == Some(coloop_service::manifest::TYPE_PREV_REPLY)),
+        !items
+            .iter()
+            .any(|i| i["type"].as_str() == Some(coloop_service::manifest::TYPE_PREV_REPLY)),
         "fresh 清单不应包含上轮回复：{manifest}"
     );
     let meta = coloop_service::taskmeta::get(&root, &id);
@@ -630,6 +573,7 @@ async fn resume_previous_keeps_session_fresh_omits_reply() {
 /// 6) 对比模式：建两个候选 → 聚合 → 晋升其一，其余终止。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn compare_batch_index_promote_terminates_others() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
     init_git_repo(&root);
@@ -689,7 +633,8 @@ async fn compare_batch_index_promote_terminates_others() {
     .await;
     ok_result(&resp, "collab_promote");
     let others: Vec<Value> = serde_json::from_value(
-        rpc(&mut ws, 19, "collab_index", json!({ "root": root_s })).await["result"]["batches"].clone(),
+        rpc(&mut ws, 19, "collab_index", json!({ "root": root_s })).await["result"]["batches"]
+            .clone(),
     )
     .unwrap_or_default();
     let mine = others
@@ -709,6 +654,7 @@ async fn compare_batch_index_promote_terminates_others() {
 /// 7) 接力模式：两回合顺序推进，最后回合才 finalized；中间回合不执行最终收尾。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relay_two_turns_finish_only_last_step() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let reply1 = "第一轮接力回复";
     let reply2 = "第二轮接力回复";
     let (handle, _host, data) = setup_service().await;
@@ -733,33 +679,43 @@ async fn relay_two_turns_finish_only_last_step() {
     )
     .await;
     ok_result(&resp, "task_dispatch relay");
-    let final_detail = wait_status(&mut ws, &root_s, &id, &["review", "failed", "terminated"]).await;
+    let final_detail =
+        wait_status(&mut ws, &root_s, &id, &["review", "failed", "terminated"]).await;
 
     assert_eq!(final_detail["status"], "review");
     assert_eq!(final_detail["relay_index"].as_u64().unwrap(), 1);
     assert!(
-        final_detail["last_reply"].as_str().unwrap_or_default().contains(reply2),
+        final_detail["last_reply"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(reply2),
         "最后回合回复不符：{final_detail}"
     );
 
     wait_events(
         &root,
         &id,
-        &[
-            (&journal::EV_TURN_ENDED.to_string(), 2),
-            (&journal::EV_FINALIZED.to_string(), 1),
-        ],
+        &[(journal::EV_TURN_ENDED, 2), (journal::EV_FINALIZED, 1)],
     )
     .await;
     let kinds = event_kinds(&root, &id);
-    assert_eq!(count_kind(&kinds, journal::EV_TURN_ENDED), 2, "两回合各一条 turn_ended");
-    assert_eq!(count_kind(&kinds, journal::EV_FINALIZED), 1, "只有最后回合 finalized");
+    assert_eq!(
+        count_kind(&kinds, journal::EV_TURN_ENDED),
+        2,
+        "两回合各一条 turn_ended"
+    );
+    assert_eq!(
+        count_kind(&kinds, journal::EV_FINALIZED),
+        1,
+        "只有最后回合 finalized"
+    );
     handle.shutdown();
 }
 
 /// 8) 组合预设：保存 → 列表可用 → 删除。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn combo_save_list_delete() {
+    let _serial = LIFECYCLE_LOCK.lock().await;
     let (handle, _host, data) = setup_service().await;
     let root = data.join("repo");
     init_git_repo(&root);
@@ -790,7 +746,11 @@ async fn combo_save_list_delete() {
     let views = list["combos"].as_array().cloned().unwrap_or_default();
     assert_eq!(views.len(), 1);
     let member = &views[0]["members"][0];
-    assert_eq!(member["available"], Value::Bool(true), "成员可用性：{member}");
+    assert_eq!(
+        member["available"],
+        Value::Bool(true),
+        "成员可用性：{member}"
+    );
 
     let resp = rpc(
         &mut ws,

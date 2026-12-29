@@ -80,7 +80,10 @@ fn generate_id() -> String {
 fn validate(combo: &Combo, existing: &[Combo], self_id: &str) -> Result<(), String> {
     let name = combo.name.trim().chars().collect::<Vec<_>>();
     if name.len() < NAME_MIN || name.len() > NAME_MAX {
-        return Err(format!("组合名称需 {NAME_MIN}–{NAME_MAX} 字（当前 {} 字）", name.len()));
+        return Err(format!(
+            "组合名称需 {NAME_MIN}–{NAME_MAX} 字（当前 {} 字）",
+            name.len()
+        ));
     }
     if combo.members.is_empty() {
         return Err("组合至少包含一个成员".into());
@@ -114,7 +117,11 @@ pub fn probe_member(m: &ComboMember) -> (bool, String) {
         return (false, format!("当前不可用：{} CLI 未安装", agent.display()));
     }
     let model = m.model.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let thought = m.thought_level.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let thought = m
+        .thought_level
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let info = models::load_cached_model(agent.clone());
 
     if let Some(model) = model {
@@ -126,12 +133,18 @@ pub fn probe_member(m: &ComboMember) -> (bool, String) {
         }
         let known = info.options.iter().any(|o| o.value == model);
         if !known {
-            return (false, format!("当前不可用：模型 {model} 不在该 Agent 可用列表"));
+            return (
+                false,
+                format!("当前不可用：模型 {model} 不在该 Agent 可用列表"),
+            );
         }
     }
     if let Some(thought) = thought {
         let Some(info) = info.as_ref() else {
-            return (false, "当前不可用：思考强度尚未探测，请先运行模型探测".into());
+            return (
+                false,
+                "当前不可用：思考强度尚未探测，请先运行模型探测".into(),
+            );
         };
         let Some(t) = info.thought.as_ref() else {
             return (false, "当前不可用：该 Agent 不支持思考强度".into());
@@ -194,7 +207,12 @@ pub fn save(root: &Path, mut combo: Combo) -> Result<ComboView, String> {
     combo.name = combo.name.trim().to_string();
     for m in &mut combo.members {
         m.agent = m.agent.trim().to_string();
-        m.model = m.model.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        m.model = m
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
         m.thought_level = m
             .thought_level
             .as_deref()

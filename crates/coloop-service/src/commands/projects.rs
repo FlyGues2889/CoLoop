@@ -1,7 +1,7 @@
 //! 项目地图与项目登记命令。
 
-use crate::*;
 use crate::commands::tasks::recover_orphans;
+use crate::*;
 // ---------------- 项目地图 ----------------
 
 pub(crate) fn projects_list() -> Vec<ProjectEntry> {
@@ -10,10 +10,7 @@ pub(crate) fn projects_list() -> Vec<ProjectEntry> {
 
 /// 打开项目：扫描目录生成板块地图，并记入注册表；
 /// 顺带回收上次进程退出后遗留的 running 任务，保证重启后任务可继续会话 / 关闭
-pub(crate) async fn project_open(
-    host: &Host,
-    root: String,
-) -> Result<ProjectInfo, String> {
+pub(crate) async fn project_open(host: &Host, root: String) -> Result<ProjectInfo, String> {
     let root = root.trim().to_string();
     if root.is_empty() {
         return Err("请输入项目目录".to_string());
@@ -25,7 +22,11 @@ pub(crate) async fn project_open(
     // 重型维护（回收孤立任务、整理运行态文件、清理终态/残留 worktree）每个项目根在本进程只做一次；
     // 后续打开项目或轮询刷新只扫描目录与任务，避免每次 project_open 周期性卡顿
     let first_time = {
-        let mut maintained = host.state().maintained.lock().unwrap_or_else(|e| e.into_inner());
+        let mut maintained = host
+            .state()
+            .maintained
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         maintained.insert(root_p.to_string_lossy().to_string())
     };
     if first_time {
@@ -45,30 +46,28 @@ pub(crate) async fn project_open(
         let info_root = std::path::PathBuf::from(&info.root);
         host_scan.emit_boot_progress("正在读取任务与会话记录…");
         let tasks = task::load_tasks(&info_root);
-        if is_git_repo(&info_root) {
-            if first_time {
-                host_scan.emit_boot_progress("正在整理 Git 工作树与运行态文件…");
-                // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
-                let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
-                // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
-                for t in &tasks {
-                    if matches!(
-                        t.status.as_str(),
-                        "merged" | "completed" | "terminated" | "failed"
-                    ) {
-                        let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
-                        commands::review::kill_task(&info_root.to_string_lossy().to_string(), &t.id);
-                    }
+        if is_git_repo(&info_root) && first_time {
+            host_scan.emit_boot_progress("正在整理 Git 工作树与运行态文件…");
+            // 旧仓库打开时自动把运行态文件移出版本控制并补齐 .gitignore 规则
+            let _ = gitmaint::ensure_runtime_files_untracked(&info_root);
+            // 终态任务遗留的 worktree 顺手清理（改动先落到任务分支，分支保留）
+            for t in &tasks {
+                if matches!(
+                    t.status.as_str(),
+                    "merged" | "completed" | "terminated" | "failed"
+                ) {
+                    let _ = gitmaint::cleanup_terminal_task_worktree(&info_root, t);
+                    commands::review::kill_task(info_root.to_string_lossy().as_ref(), &t.id);
                 }
-                // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
-                let mut keep = active;
-                for t in &tasks {
-                    if t.status == "running" && !keep.contains(&t.id) {
-                        keep.push(t.id.clone());
-                    }
-                }
-                let _ = prune_stale_worktrees(&info_root, &keep);
             }
+            // 打开项目时顺手清掉 `<仓库>.worktrees` 下未登记在 git worktree list 的残留目录
+            let mut keep = active;
+            for t in &tasks {
+                if t.status == "running" && !keep.contains(&t.id) {
+                    keep.push(t.id.clone());
+                }
+            }
+            let _ = prune_stale_worktrees(&info_root, &keep);
         }
         host_scan.emit_boot_progress("正在汇总项目状态…");
         project::record_snapshot(&info_root, &mut info, &tasks);

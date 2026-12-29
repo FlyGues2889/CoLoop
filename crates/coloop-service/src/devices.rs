@@ -49,8 +49,7 @@ impl DeviceStore {
         if let Some(parent) = self.data_dir.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败：{e}"))?;
         }
-        std::fs::create_dir_all(&self.data_dir)
-            .map_err(|e| format!("创建数据目录失败：{e}"))?;
+        std::fs::create_dir_all(&self.data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
         let path = self.data_dir.join("devices.json");
         let text = serde_json::to_string_pretty(&self.records)
             .map_err(|e| format!("序列化设备表失败：{e}"))?;
@@ -83,7 +82,10 @@ impl DeviceStore {
     /// 按明文令牌查找设备（比对哈希）。
     pub fn find_by_token(&self, token: &str) -> Option<DeviceInfo> {
         let hash = sha256_hex(token);
-        self.records.iter().find(|r| r.token_hash == hash).map(to_info)
+        self.records
+            .iter()
+            .find(|r| r.token_hash == hash)
+            .map(to_info)
     }
 
     /// 更新最近连接时间与来源 IP。

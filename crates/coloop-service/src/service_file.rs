@@ -1,6 +1,6 @@
 //! `service.json` 写入：服务启动后落盘，重绑 / 关闭时同步更新端口。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -25,7 +25,7 @@ pub struct ServiceFile {
 
 impl ServiceFile {
     /// 绑定数据目录，记录启动时间（不落盘，待 [`Self::write`]）。
-    pub fn new(data_dir: &PathBuf) -> Self {
+    pub fn new(data_dir: &Path) -> Self {
         Self {
             path: data_dir.join("service.json"),
             started_at: Utc::now(),
@@ -44,8 +44,7 @@ impl ServiceFile {
         };
         let text = serde_json::to_string_pretty(&body)
             .map_err(|e| format!("序列化 service.json 失败：{e}"))?;
-        std::fs::write(&self.path, text)
-            .map_err(|e| format!("写入 service.json 失败：{e}"))
+        std::fs::write(&self.path, text).map_err(|e| format!("写入 service.json 失败：{e}"))
     }
 
     /// 仅更新端口（重绑后调用），其余字段保持不变。
@@ -55,8 +54,7 @@ impl ServiceFile {
 
     fn ensure_dir(&self) -> Result<(), String> {
         if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("创建数据目录失败：{e}"))?;
+            std::fs::create_dir_all(parent).map_err(|e| format!("创建数据目录失败：{e}"))?;
         }
         Ok(())
     }

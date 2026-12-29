@@ -9,11 +9,11 @@ build_fonts.py —— CoLoop 本地字体资源瘦身与重新生成脚本
 4. Material Symbols Rounded：按收集到的图标名子集化（保留可变轴 fvar/gvar 与 ligature 规则）；
 5. 自检产物：图标 glyph 存在、有轮廓、ligature 规则保留，输出体积与覆盖清单。
 
-用法（Windows / PowerShell）：
-    D:\\Anaconda\\python.exe scripts\\build_fonts.py            # 重新生成全部瘦身后字体
-    D:\\Anaconda\\python.exe scripts\\build_fonts.py --check-only  # 只自检现有产物，不重新生成
+用法（任意装有 Python 3 的环境）：
+    python scripts\build_fonts.py              # 重新生成全部瘦身后字体
+    python scripts\build_fonts.py --check-only # 只自检现有产物，不重新生成
 
-依赖：fontTools 4.63.0（Anaconda 已装）；WOFF2 压缩由 fontTools 自动使用 brotlicffi。
+依赖：fontTools 4.63.0；WOFF2 压缩由 fontTools 自动使用 brotlicffi。
 
 注意：重新生成 Maple / HarmonyOS 需要原始 TTF。瘦身完成后旧 TTF 已被删除，
 如需重建这两组字体，请先从 git 历史恢复对应 TTF 到 src/assets/fonts/ 再运行本脚本；

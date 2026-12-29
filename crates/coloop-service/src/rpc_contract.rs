@@ -50,7 +50,9 @@ pub fn specs_from_routes() -> Vec<RpcCommandSpec> {
 }
 
 fn js_escape(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+    s.replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', " ")
 }
 
 /// 渲染为前端 JS 契约模块（文本形状与旧产物一致：LF 行尾）。
@@ -65,13 +67,21 @@ pub fn render_js(specs: &[RpcCommandSpec]) -> String {
         out.push_str(&format!("  \"{}\",\n", s.name));
     }
     out.push_str("];\n\n");
-    out.push_str("/** @type {Readonly<RpcCommand[]>} */\nexport const RPC_COMMAND_LIST = RPC_COMMANDS;\n\n");
+    out.push_str(
+        "/** @type {Readonly<RpcCommand[]>} */\nexport const RPC_COMMAND_LIST = RPC_COMMANDS;\n\n",
+    );
     out.push_str("/** @type {Record<RpcCommand, RpcSpec>} */\nexport const RPC_SPECS = {\n");
     for s in specs {
         let params = s
             .params
             .iter()
-            .map(|p| format!("{{ name: \"{}\", type: \"{}\" }}", js_escape(&p.name), js_escape(&p.ts)))
+            .map(|p| {
+                format!(
+                    "{{ name: \"{}\", type: \"{}\" }}",
+                    js_escape(&p.name),
+                    js_escape(&p.ts)
+                )
+            })
             .collect::<Vec<_>>()
             .join(", ");
         out.push_str(&format!(
@@ -129,6 +139,10 @@ mod tests {
 
     #[test]
     fn rpc_contract_is_up_to_date() {
-        assert!(check_up_to_date().is_ok(), "{}", check_up_to_date().unwrap_err());
+        assert!(
+            check_up_to_date().is_ok(),
+            "{}",
+            check_up_to_date().unwrap_err()
+        );
     }
 }

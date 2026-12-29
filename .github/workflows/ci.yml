@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 env:
-  # 仓库 .cargo/config.toml 把 target-dir 指到本机 E:/demo/tauri/Coloop.target；
+  # 本地 .cargo/config.toml 可能把 target-dir 指到本机私有路径（该文件不入库，模板见 .cargo/config.toml.example）；
   # CI runner 上不存在该路径，用环境变量覆盖到工作区，编译产物随之固定，rust-cache 也按此目录缓存。
   CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
 

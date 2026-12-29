@@ -85,9 +85,7 @@ pub fn aggregate_status(
     {
         return "promoted".to_string();
     }
-    if tasks
-        .iter()
-        .all(|t| is_terminal_status(&t.status))
+    if tasks.iter().all(|t| is_terminal_status(&t.status))
         && tasks.iter().all(|t| t.status == "terminated")
     {
         return "terminated".to_string();
@@ -104,7 +102,7 @@ pub fn aggregate_status(
                 .unwrap_or("interrupted")
         })
         .collect();
-    if states.iter().any(|s| *s == "uncertain") {
+    if states.contains(&"uncertain") {
         return "uncertain".to_string();
     }
     if states.iter().all(|s| *s == "complete") {
@@ -141,7 +139,7 @@ pub fn batch_index(root: &str) -> Result<Value, String> {
         let status = aggregate_status(&refs, &states);
         let title = tasks
             .first()
-            .map(|t| taskmeta::display_title(t))
+            .map(taskmeta::display_title)
             .unwrap_or_default();
         let created_at = tasks.iter().map(|t| t.created_at).min().unwrap_or(0);
         let enriched = taskmeta::enrich_tasks_slim(&root_p, &tasks);
@@ -231,7 +229,10 @@ pub fn create_batch(
         t.collab_role = Some("candidate".to_string());
         t.candidate_index = Some(i as u32 + 1);
         let list = task::upsert_task(&root_p, &t)?;
-        let s = list.first().cloned().ok_or_else(|| "保存候选任务失败".to_string())?;
+        let s = list
+            .first()
+            .cloned()
+            .ok_or_else(|| "保存候选任务失败".to_string())?;
         taskmeta::update(&root_p, &s.id, |m| {
             m.category = category.clone();
             if let Some(p) = preset.clone() {
@@ -247,7 +248,10 @@ pub fn create_batch(
             let root_c = root_p.to_string_lossy().to_string();
             let id = s.id.clone();
             tokio::spawn(async move {
-                let _ = crate::commands::orchestrator::task_dispatch(&host_c, root_c, id, None, None, None).await;
+                let _ = crate::commands::orchestrator::task_dispatch(
+                    &host_c, root_c, id, None, None, None,
+                )
+                .await;
             });
         }
     }
@@ -268,11 +272,11 @@ fn terminate_candidate(host: &Host, root_p: &Path, t: &Task, reason: &str) {
     if is_terminal_status(&t.status) {
         return;
     }
-    if host.running().lock().unwrap().contains_key(&t.id) {
-        if let Some(tok) = host.running().lock().unwrap().get(&t.id).cloned() {
-            tok.cancel();
-            host.deny_key(&format!("task:{}", t.id), "任务已取消");
-        }
+    if host.running().lock().unwrap().contains_key(&t.id)
+        && let Some(tok) = host.running().lock().unwrap().get(&t.id).cloned()
+    {
+        tok.cancel();
+        host.deny_key(&format!("task:{}", t.id), "任务已取消");
     }
     let _ = task::update_task(root_p, &t.id, |cur| {
         cur.status = "terminated".to_string();
@@ -282,7 +286,7 @@ fn terminate_candidate(host: &Host, root_p: &Path, t: &Task, reason: &str) {
     });
     if let Some(cur) = task::get_task(root_p, &t.id) {
         let _ = gitmaint::cleanup_terminal_task_worktree(root_p, &cur);
-        crate::commands::review::kill_task(&root_p.to_string_lossy().to_string(), &cur.id);
+        crate::commands::review::kill_task(root_p.to_string_lossy().as_ref(), &cur.id);
     }
 }
 
@@ -292,7 +296,8 @@ pub fn promote(host: &Host, root: &str, task_id: &str) -> Result<Value, String> 
     if !root_p.is_dir() {
         return Err(format!("项目目录不存在：{}", root_p.display()));
     }
-    let current = task::get_task(&root_p, task_id).ok_or_else(|| format!("任务不存在：{task_id}"))?;
+    let current =
+        task::get_task(&root_p, task_id).ok_or_else(|| format!("任务不存在：{task_id}"))?;
     let batch_id = current
         .collab_batch_id
         .clone()
@@ -335,8 +340,8 @@ pub fn cancel_batch(host: &Host, root: &str, batch_id: &str) -> Result<Value, St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use coloop_core::task::{AcceptanceItem, Task};
     use crate::protocol::HostEvent;
+    use coloop_core::task::{AcceptanceItem, Task};
     use tokio::sync::broadcast;
 
     fn test_host() -> Host {

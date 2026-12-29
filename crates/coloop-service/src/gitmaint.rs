@@ -39,7 +39,10 @@ const RUNTIME_IGNORE_RULES: &[&str] = &[
 const RUNTIME_IGNORE_HEADER: &str = "# CoLoop 运行态文件（只留本地，不入库）";
 
 pub fn is_runtime_state_path(path: &str) -> bool {
-    let p = path.replace('\\', "/").trim_start_matches("./").to_lowercase();
+    let p = path
+        .replace('\\', "/")
+        .trim_start_matches("./")
+        .to_lowercase();
     if RUNTIME_IGNORE_RULES.iter().any(|r| {
         if let Some(dir) = r.strip_suffix('/') {
             p == dir || p.starts_with(&format!("{dir}/"))
@@ -357,13 +360,18 @@ fn append_note(cur: &mut Task, note: &str) {
 }
 
 fn terminal_worktree_path(root: &Path, t: &Task) -> Option<PathBuf> {
-    if let Some(w) = t.worktree.as_ref().map(PathBuf::from).filter(|p| p.is_dir()) {
+    if let Some(w) = t
+        .worktree
+        .as_ref()
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+    {
         return Some(w);
     }
-    if let Some(b) = t.branch.as_deref() {
-        if let Some(w) = worktree_of(root, b).filter(|p| p.is_dir()) {
-            return Some(w);
-        }
+    if let Some(b) = t.branch.as_deref()
+        && let Some(w) = worktree_of(root, b).filter(|p| p.is_dir())
+    {
+        return Some(w);
     }
     let fallback = isolation_root(root).join(&t.id);
     if fallback.is_dir() {
@@ -395,17 +403,20 @@ pub fn cleanup_terminal_task_worktree(root: &Path, t: &Task) -> Option<String> {
         return None;
     };
     if has_unmerged_conflicts(&wt) {
-        return Some(format!("worktree 仍有未解决冲突，暂不清理：{}", wt.display()));
+        return Some(format!(
+            "worktree 仍有未解决冲突，暂不清理：{}",
+            wt.display()
+        ));
     }
-    if let Some(branch) = t.branch.as_deref().filter(|b| !b.trim().is_empty()) {
-        if let Err(e) = commit_task_worktree(
+    if let Some(branch) = t.branch.as_deref().filter(|b| !b.trim().is_empty())
+        && let Err(e) = commit_task_worktree(
             root,
             &wt,
             branch,
             &format!("task({}): {}（终态快照）", t.id, t.title),
-        ) {
-            return Some(format!("worktree 改动提交失败，未清理：{e}"));
-        }
+        )
+    {
+        return Some(format!("worktree 改动提交失败，未清理：{e}"));
     }
     let note = match worktree_remove_force(root, &wt) {
         Ok(()) if !wt.exists() => format!("已清理终态任务 worktree {}", wt.display()),
@@ -416,7 +427,11 @@ pub fn cleanup_terminal_task_worktree(root: &Path, t: &Task) -> Option<String> {
             if detached {
                 format!(
                     "worktree 目录暂被占用，已{}并摘离分支 {}",
-                    if purged { "清掉构建产物" } else { "保留目录" },
+                    if purged {
+                        "清掉构建产物"
+                    } else {
+                        "保留目录"
+                    },
                     wt.display()
                 )
             } else {
@@ -460,14 +475,12 @@ mod tests {
     #[test]
     fn runtime_files_are_untracked_and_migration_keeps_working_files() {
         let root = init_repo("migrate");
-        std::fs::write(
-            root.join(".project-os/tasks.json"),
-            "[{\"id\":\"t-1\"}]\n",
-        )
-        .unwrap();
-        assert!(hidden_git(&root, &["ls-files", "--", ".project-os/tasks.json"])
-            .unwrap()
-            .contains("tasks.json"));
+        std::fs::write(root.join(".project-os/tasks.json"), "[{\"id\":\"t-1\"}]\n").unwrap();
+        assert!(
+            hidden_git(&root, &["ls-files", "--", ".project-os/tasks.json"])
+                .unwrap()
+                .contains("tasks.json")
+        );
 
         let notes = ensure_runtime_files_untracked(&root).unwrap();
         assert!(!notes.is_empty());
@@ -481,12 +494,16 @@ mod tests {
             std::fs::read_to_string(root.join(".project-os/tasks.json")).unwrap(),
             "[{\"id\":\"t-1\"}]\n"
         );
-        assert!(std::fs::read_to_string(root.join(".gitignore"))
-            .unwrap()
-            .contains(".project-os/tasks.json"));
-        assert!(hidden_git(&root, &["status", "--porcelain"])
-            .unwrap()
-            .is_empty());
+        assert!(
+            std::fs::read_to_string(root.join(".gitignore"))
+                .unwrap()
+                .contains(".project-os/tasks.json")
+        );
+        assert!(
+            hidden_git(&root, &["status", "--porcelain"])
+                .unwrap()
+                .is_empty()
+        );
 
         // 第二次打开不再产生提交
         let before = git(&root, &["rev-parse", "HEAD"]);
@@ -498,11 +515,25 @@ mod tests {
     #[test]
     fn sync_merges_main_and_refreshes_gate_for_unconfigured_or_configured() {
         let root = init_repo("sync");
-        let wt_root = root.parent().unwrap().join(format!("coloop-maint-sync-wt-{}", std::process::id()));
+        let wt_root = root
+            .parent()
+            .unwrap()
+            .join(format!("coloop-maint-sync-wt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&wt_root);
         let wt = wt_root.join("t-sync");
         let wt_s = wt.to_string_lossy().to_string();
-        git(&root, &["worktree", "add", "-q", "-b", "task/general/t-sync", &wt_s, "main"]);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "task/general/t-sync",
+                &wt_s,
+                "main",
+            ],
+        );
         std::fs::write(wt.join("feature.txt"), "from task\n").unwrap();
         git(&wt, &["add", "-A"]);
         git(&wt, &["commit", "-qm", "task commit"]);
@@ -537,7 +568,10 @@ mod tests {
         assert!(wt.join("feature.txt").exists());
         let head = rev_parse(&root, "task/general/t-sync").unwrap();
         let meta = taskmeta::get(&root, "t-sync");
-        assert_eq!(meta.gate_result.as_ref().map(|r| r.head.clone()), Some(head));
+        assert_eq!(
+            meta.gate_result.as_ref().map(|r| r.head.clone()),
+            Some(head)
+        );
         assert_eq!(meta.gate_result.as_ref().map(|r| r.passed), Some(true));
         assert!(meta.precheck.as_ref().is_some_and(|p| p.clean));
         assert!(meta.merge_state.is_none());
@@ -563,11 +597,25 @@ mod tests {
     #[test]
     fn sync_records_conflict_and_aborts_merge() {
         let root = init_repo("conflict");
-        let wt_root = root.parent().unwrap().join(format!("coloop-maint-conflict-wt-{}", std::process::id()));
+        let wt_root = root
+            .parent()
+            .unwrap()
+            .join(format!("coloop-maint-conflict-wt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&wt_root);
         let wt = wt_root.join("t-conflict");
         let wt_s = wt.to_string_lossy().to_string();
-        git(&root, &["worktree", "add", "-q", "-b", "task/general/t-conflict", &wt_s, "main"]);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "task/general/t-conflict",
+                &wt_s,
+                "main",
+            ],
+        );
         std::fs::write(wt.join("README.md"), "task version\n").unwrap();
         git(&wt, &["add", "-A"]);
         git(&wt, &["commit", "-qm", "task edit"]);
@@ -584,7 +632,11 @@ mod tests {
         };
         let out = sync_task_branch_with_main(&root, &t, "task/general/t-conflict", &wt);
         assert!(!out.synced);
-        assert!(out.conflicts.contains(&"README.md".to_string()), "{:?}", out.conflicts);
+        assert!(
+            out.conflicts.contains(&"README.md".to_string()),
+            "{:?}",
+            out.conflicts
+        );
         assert!(out.note.contains("冲突"), "{}", out.note);
         let meta = taskmeta::get(&root, "t-conflict");
         let ms = meta.merge_state.expect("应记录 merge_state");
@@ -597,11 +649,25 @@ mod tests {
     #[test]
     fn terminal_worktree_is_cleaned_but_branch_kept() {
         let root = init_repo("cleanup");
-        let wt_root = root.parent().unwrap().join(format!("coloop-maint-cleanup-wt-{}", std::process::id()));
+        let wt_root = root
+            .parent()
+            .unwrap()
+            .join(format!("coloop-maint-cleanup-wt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&wt_root);
         let wt = wt_root.join("t-done");
         let wt_s = wt.to_string_lossy().to_string();
-        git(&root, &["worktree", "add", "-q", "-b", "task/general/t-done", &wt_s, "main"]);
+        git(
+            &root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "task/general/t-done",
+                &wt_s,
+                "main",
+            ],
+        );
         std::fs::write(wt.join("work.txt"), "pending work\n").unwrap();
 
         let mut t = Task {
@@ -642,7 +708,10 @@ mod tests {
         let wt = wt_root.join("t-pending");
         let wt_s = wt.to_string_lossy().to_string();
         let branch = "task/general/t-pending";
-        git(&root, &["worktree", "add", "-q", "-b", branch, &wt_s, "main"]);
+        git(
+            &root,
+            &["worktree", "add", "-q", "-b", branch, &wt_s, "main"],
+        );
 
         // 分支还没有任何提交，Agent 只在 worktree 里写了文件没提交
         std::fs::write(wt.join("feature.txt"), "from agent\n").unwrap();
@@ -680,9 +749,11 @@ mod tests {
 
         // 再调用一次不会产生新提交
         let before = git(&root, &["rev-parse", branch]);
-        assert!(commit_pending_task_worktree(&root, &mut t, branch)
-            .unwrap()
-            .is_none());
+        assert!(
+            commit_pending_task_worktree(&root, &mut t, branch)
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(git(&root, &["rev-parse", branch]), before);
 
         // 合并后主分支拿到改动，清理 worktree 与分支

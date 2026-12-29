@@ -1,6 +1,13 @@
 # 更新日志
 
-## 未发布
+## v0.4.0 — 2026-12-29
+
+### 发布工程、质量门禁与自动更新闭环
+
+- **版本号与发布门禁**：新增 `scripts/bump-version.mjs`，把版本号同步到 `package.json`、`src-tauri/Cargo.toml`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.lock`（仅 coloop 包，不碰依赖版本）四处，支持 `--check` 校验一致性；新增 `scripts/check-release.mjs`，发布前校验 tag（`v<semver>`）与四处版本一致、CHANGELOG 对应段落非空。
+- **Release 工作流（draft → 校验 → publish）**：release.yml 改为 tag 推送触发 → 版本 / CHANGELOG 校验 → 前端构建与单测、三 crate `cargo check` / `cargo test` 与 RPC 契约同步校验 → 构建单文件 exe；先创建 draft release 上传 exe 与 `.sha256`，再回读 GitHub API 核对资产名（`CoLoop-<版本>-windows-x64.exe`）、下载资产摘要与正文首行 `sha256`，全部通过才转为正式发布；任一步失败删除 draft 与临时产物，不留半成品。
+- **自动更新加固**：替换脚本生成拆为纯函数并做路径安全引用；替换前备份当前 exe、等待旧进程退出、move 覆盖失败重试；失败时回滚备份、启动旧版、弹出可见错误提示并写 `%TEMP%\coloop-update.log`；补充 sha256 提取、新旧判定、下载哈希校验与取消清理的单元测试。
+- **仓库卫生与体积门禁**：`scripts/check-file-size.mjs` 单文件行数门禁（Rust / 前端 ≤ 800 行）；`scripts/check-repo-hygiene.mjs` 扫描本机路径、本机用户名与凭据 / token 泄露；日志与诊断包脱敏，`.cargo` 配置保持本机本地化、不入库。
 
 ### 本次 11 项改造（v3 提效与多 Agent 协作）
 
@@ -92,7 +99,7 @@
 
 ### 优化与修补
 
-- **任务分支存储瘦身**：仓库根 `.cargo/config.toml` 让主仓库、各 crate 与所有任务 worktree 共用一份 Cargo target 目录（`E:/demo/tauri/Coloop.target`），dev 配置只保留行级调试信息且依赖不生成调试信息；门禁命令以 `CARGO_INCREMENTAL=0` 执行，超时放宽到 900 秒。新建任务 worktree 时若依赖清单与主工作区一致，用 `node_modules` 目录联接共享前端依赖；清理 worktree 前先摘掉联接，目录删不掉时清掉构建产物，打开项目时自动清理 `<仓库>.worktrees` 下未登记的残留目录。
+- **任务分支存储瘦身**：仓库根本地 `.cargo/config.toml`（不入库，模板见 `.cargo/config.toml.example`）让主仓库、各 crate 与所有任务 worktree 共用一份本机 Cargo target 目录，dev 配置只保留行级调试信息且依赖不生成调试信息；门禁命令以 `CARGO_INCREMENTAL=0` 执行，超时放宽到 900 秒。新建任务 worktree 时若依赖清单与主工作区一致，用 `node_modules` 目录联接共享前端依赖；清理 worktree 前先摘掉联接，目录删不掉时清掉构建产物，打开项目时自动清理 `<仓库>.worktrees` 下未登记的残留目录。
 - **探测不再污染会话历史**：Agent 自检与模型探测改在应用数据目录下的独立工作区运行，不再写入项目目录，也不进入 Agent 的会话历史。
 - **标记完成保护**：执行中的任务不能手动标记完成，已合并或已完成的任务不能重复标记。
 - **交互细节**：所有文本框关闭自动补全与拼写检查；搜索框聚焦不再叠加方框；Snackbar 改用大圆角；无人值守开关随项目记忆保存，说明收进图标提示；界面文案统一精简。

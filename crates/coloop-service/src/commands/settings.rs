@@ -38,11 +38,7 @@ pub(crate) fn app_paths(root: Option<String>) -> serde_json::Value {
             .to_string()
     };
     // 探测 / 自检工作区固定在应用数据目录，不落进项目 worktrees，避免污染项目与 Agent 历史
-    let sandbox_dir = |name: &str| {
-        isolation_dir(None, name)
-            .to_string_lossy()
-            .to_string()
-    };
+    let sandbox_dir = |name: &str| isolation_dir(None, name).to_string_lossy().to_string();
     serde_json::json!({
         "audit_db": coloop_core::audit::default_audit_db_path(),
         "checks_dir": data_dir().join("checks"),

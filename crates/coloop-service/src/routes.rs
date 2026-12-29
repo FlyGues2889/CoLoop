@@ -93,9 +93,7 @@ fn camel(name: &str) -> String {
 
 /// 取参数值（同时兼容 snake_case 与 camelCase 键）。
 pub fn param_value<'a>(params: &'a Value, name: &str) -> Option<&'a Value> {
-    params
-        .get(name)
-        .or_else(|| params.get(camel(name)))
+    params.get(name).or_else(|| params.get(camel(name)))
 }
 
 fn missing(name: &str) -> RpcError {
@@ -157,7 +155,9 @@ pub fn opt_deser<T: serde::de::DeserializeOwned>(
 ) -> Result<Option<T>, RpcError> {
     match opt_value(params, name)? {
         None => Ok(None),
-        Some(v) => Ok(Some(serde_json::from_value(v).map_err(|e| type_err(name, &e.to_string()))?)),
+        Some(v) => Ok(Some(
+            serde_json::from_value(v).map_err(|e| type_err(name, &e.to_string()))?,
+        )),
     }
 }
 
@@ -179,9 +179,7 @@ pub fn opt_bool(params: &Value, name: &str) -> Result<Option<bool>, RpcError> {
 
 pub fn need_u64(params: &Value, name: &str) -> Result<u64, RpcError> {
     match param_value(params, name) {
-        Some(Value::Number(n)) => n
-            .as_u64()
-            .ok_or_else(|| type_err(name, "应为非负整数")),
+        Some(Value::Number(n)) => n.as_u64().ok_or_else(|| type_err(name, "应为非负整数")),
         Some(_) => Err(type_err(name, "应为数字")),
         None => Err(missing(name)),
     }
@@ -294,7 +292,11 @@ mod tests {
         let host = test_host();
         let dir = std::env::temp_dir().join("coloop-routes-test");
         // snake_case 键
-        let snake = dispatch(&host, "tasks_list", json!({ "root": dir.to_string_lossy() }));
+        let snake = dispatch(
+            &host,
+            "tasks_list",
+            json!({ "root": dir.to_string_lossy() }),
+        );
         assert!(snake.is_ok());
         // camelCase 键（root 本身无大小写差异，用 ask_timeout 验证映射表）
         let params = json!({ "askTimeout": 12 });

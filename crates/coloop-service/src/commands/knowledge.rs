@@ -8,10 +8,10 @@ pub(crate) async fn integrations_shared(
     host: &Host,
     force: Option<bool>,
 ) -> Result<integrations::SharedIntegrations, String> {
-    if !force.unwrap_or(false) {
-        if let Some(hit) = host.state().integrations.lock().unwrap().clone() {
-            return Ok(hit);
-        }
+    if !force.unwrap_or(false)
+        && let Some(hit) = host.state().integrations.lock().unwrap().clone()
+    {
+        return Ok(hit);
     }
     let scanned = tokio::task::spawn_blocking(integrations::detect_shared)
         .await
@@ -24,7 +24,10 @@ pub(crate) fn knowledge_list(root: String) -> Vec<KnowledgeItem> {
     knowledge::load_knowledge(&clean_dir(&root))
 }
 
-pub(crate) fn knowledge_upsert(root: String, item: KnowledgeItem) -> Result<Vec<KnowledgeItem>, String> {
+pub(crate) fn knowledge_upsert(
+    root: String,
+    item: KnowledgeItem,
+) -> Result<Vec<KnowledgeItem>, String> {
     knowledge::upsert_item(&clean_dir(&root), &item)
 }
 
@@ -59,15 +62,13 @@ pub(crate) fn task_knowledge_confirm(
         .knowledge_candidate
         .clone()
         .ok_or_else(|| "该任务没有待确认的知识候选".to_string())?;
-    let kind = kind
-        .filter(|k| !k.trim().is_empty())
-        .unwrap_or_else(|| {
-            if cand.kind.trim().is_empty() {
-                "norm".to_string()
-            } else {
-                cand.kind.clone()
-            }
-        });
+    let kind = kind.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| {
+        if cand.kind.trim().is_empty() {
+            "norm".to_string()
+        } else {
+            cand.kind.clone()
+        }
+    });
     let sector_id = t
         .sectors
         .first()

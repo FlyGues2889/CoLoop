@@ -53,7 +53,8 @@ pub fn save_result(root: &Path, res: &VerifyResult) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
     }
-    let text = serde_json::to_string_pretty(&all).map_err(|e| format!("序列化联合验收结果失败：{e}"))?;
+    let text =
+        serde_json::to_string_pretty(&all).map_err(|e| format!("序列化联合验收结果失败：{e}"))?;
     std::fs::write(&p, text).map_err(|e| format!("写入联合验收结果失败：{e}"))
 }
 
@@ -75,16 +76,20 @@ pub fn remove_result(root: &Path, contract_id: &str) {
 
 /// 合并前检查：任务绑定契约时，若最近一次联合验收未通过、版本不匹配或分支已变更，阻断合并
 pub fn block_reason(root: &Path, t: &Task) -> Option<String> {
-    let cid = t.contract_id.as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+    let cid = t
+        .contract_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
     let all = load_all(root);
     let res = all.get(cid)?;
-    if let Some(c) = coloop_core::contract::get(root, cid) {
-        if res.version != c.version {
-            return Some(format!(
-                "契约已升级到 v{}，当前联合验收结果基于 v{}，请重新运行契约联合验收",
-                c.version, res.version
-            ));
-        }
+    if let Some(c) = coloop_core::contract::get(root, cid)
+        && res.version != c.version
+    {
+        return Some(format!(
+            "契约已升级到 v{}，当前联合验收结果基于 v{}，请重新运行契约联合验收",
+            c.version, res.version
+        ));
     }
     let branch = t.branch.as_deref().unwrap_or("");
     if !branch.is_empty() {
@@ -117,9 +122,7 @@ pub fn block_reason(root: &Path, t: &Task) -> Option<String> {
         } else {
             why
         };
-        return Some(format!(
-            "契约联合验收未通过（{why}），请修复后重新验收"
-        ));
+        return Some(format!("契约联合验收未通过（{why}），请修复后重新验收"));
     }
     None
 }
@@ -182,13 +185,14 @@ mod tests {
             ..Default::default()
         };
         save_result(&root, &res).unwrap();
-        assert_eq!(load_all(&root).get("c-1").unwrap().passed, false);
+        assert!(!load_all(&root).get("c-1").unwrap().passed);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn version_mismatch_and_remove_result() {
-        let root = std::env::temp_dir().join(format!("coloop-verify-version-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("coloop-verify-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let contract = coloop_core::contract::Contract {

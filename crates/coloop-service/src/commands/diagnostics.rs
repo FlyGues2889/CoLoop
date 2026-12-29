@@ -2,7 +2,7 @@
 //! 统一脱敏后写单个 JSON 文件。
 
 use crate::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// WS 事件环形缓冲容量（连接 / 断开 / 重连）。
 const WS_EVENT_CAP: usize = 64;
@@ -75,7 +75,7 @@ pub fn sanitize_value(v: &mut Value) {
     }
 }
 
-/// 字符串级脱敏：`Bearer xxx`、`sk-xxx`、≥32 位连续 hex 串打码。
+/// 字符串级脱敏：`Bearer xxx`、`sk-xxx`、≥32 位连续 hex 串打码，并兜底抹掉本机用户目录路径。
 pub fn sanitize_string(input: &str) -> String {
     let bearer = redact_bearer(input);
     let mut out = String::with_capacity(bearer.len());
@@ -90,7 +90,7 @@ pub fn sanitize_string(input: &str) -> String {
         }
     }
     out.push_str(&redact_token(&token));
-    out
+    coloop_core::log::redact_home_paths(&out)
 }
 
 fn redact_bearer(s: &str) -> String {
@@ -102,11 +102,7 @@ fn redact_bearer(s: &str) -> String {
     while i < sb.len() {
         if i + 7 <= sb.len() && &lb[i..i + 7] == b"bearer " {
             let mut j = i + 7;
-            while j < sb.len()
-                && !sb[j].is_ascii_whitespace()
-                && sb[j] != b','
-                && sb[j] != b';'
-            {
+            while j < sb.len() && !sb[j].is_ascii_whitespace() && sb[j] != b',' && sb[j] != b';' {
                 j += 1;
             }
             out.push_str("Bearer ***");
@@ -123,10 +119,10 @@ fn redact_token(token: &str) -> String {
     if token.is_empty() {
         return String::new();
     }
-    if let Some(rest) = token.strip_prefix("sk-") {
-        if !rest.is_empty() {
-            return "sk-***".into();
-        }
+    if let Some(rest) = token.strip_prefix("sk-")
+        && !rest.is_empty()
+    {
+        return "sk-***".into();
     }
     if token.len() >= 32 && token.chars().all(|c| c.is_ascii_hexdigit()) {
         return "***".into();
@@ -155,10 +151,13 @@ pub(crate) fn diagnostics_export(
     let mut package = build_package(host, root.as_deref(), ts);
     sanitize_value(&mut package);
 
-    let text = serde_json::to_string_pretty(&package).map_err(|e| format!("序列化诊断包失败：{e}"))?;
+    let text =
+        serde_json::to_string_pretty(&package).map_err(|e| format!("序列化诊断包失败：{e}"))?;
     let path = dir.join(format!("coloop-diagnostics-{ts}.json"));
     std::fs::write(&path, &text).map_err(|e| format!("写入诊断包失败：{e}"))?;
-    let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(text.len() as u64);
+    let size = std::fs::metadata(&path)
+        .map(|m| m.len())
+        .unwrap_or(text.len() as u64);
     Ok(DiagnosticsResult {
         path: path.to_string_lossy().to_string(),
         size,
@@ -316,11 +315,19 @@ mod tests {
     }
 
     #[test]
-    fn failed_outbox_collects_failed_and_uncertain() {
-        let root = std::env::temp_dir().join(format!(
-            "coloop-diag-outbox-{}",
-            std::process::id()
+    fn sanitize_string_redacts_home_paths() {
+        let bs = "\\";
+        let s = sanitize_string(&format!(
+            "失败于 C:{bs}Users{bs}alice{bs}proj 与 /home/fly/proj"
         ));
+        assert!(!s.contains("alice"), "{s}");
+        assert!(s.contains("%USERPROFILE%\\proj"), "{s}");
+        assert!(s.contains("~/proj"), "{s}");
+    }
+
+    #[test]
+    fn failed_outbox_collects_failed_and_uncertain() {
+        let root = std::env::temp_dir().join(format!("coloop-diag-outbox-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
@@ -354,7 +361,10 @@ mod tests {
 
         let items = failed_outbox_for(&root).unwrap();
         assert_eq!(items.len(), 2);
-        let statuses: Vec<&str> = items.iter().map(|i| i["status"].as_str().unwrap()).collect();
+        let statuses: Vec<&str> = items
+            .iter()
+            .map(|i| i["status"].as_str().unwrap())
+            .collect();
         assert!(statuses.contains(&"failed"));
         assert!(statuses.contains(&"uncertain"));
         let _ = std::fs::remove_dir_all(&root);
@@ -362,10 +372,7 @@ mod tests {
 
     #[test]
     fn package_contains_expected_sections_and_tail_limit() {
-        let dir = std::env::temp_dir().join(format!(
-            "coloop-diag-pkg-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("coloop-diag-pkg-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (tx, _rx) = tokio::sync::broadcast::channel::<crate::protocol::HostEvent>(16);

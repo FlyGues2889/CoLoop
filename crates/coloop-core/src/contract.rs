@@ -129,7 +129,8 @@ pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
         cl.owner = cl.owner.trim().to_string();
         cl.assertion = cl.assertion.trim().to_string();
     }
-    c.clauses.retain(|cl| !cl.title.is_empty() || !cl.assertion.is_empty());
+    c.clauses
+        .retain(|cl| !cl.title.is_empty() || !cl.assertion.is_empty());
     if c.id.trim().is_empty() {
         c.id = new_id();
         c.status = "draft".to_string();
@@ -145,7 +146,9 @@ pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
                 || slot.body != c.body
                 || slot.clauses != c.clauses;
             if changed && c.version <= slot.version {
-                return Err("已锁定契约内容有变更，请编辑后升版保存（版本号需大于当前版本）".to_string());
+                return Err(
+                    "已锁定契约内容有变更，请编辑后升版保存（版本号需大于当前版本）".to_string(),
+                );
             }
             c.status = "locked".to_string();
             if changed {
@@ -155,7 +158,11 @@ pub fn upsert(root: &Path, item: &Contract) -> Result<Vec<Contract>, String> {
                 c.version = slot.version;
             }
         } else {
-            c.status = if c.version >= 1 { "locked".to_string() } else { "draft".to_string() };
+            c.status = if c.version >= 1 {
+                "locked".to_string()
+            } else {
+                "draft".to_string()
+            };
             if c.status == "locked" {
                 c.approved_at = now;
             } else {
@@ -216,7 +223,8 @@ pub fn prompt_instruction() -> String {
 pub fn render_prompt(c: &Contract) -> String {
     let mut out = format!(
         "# 协作契约：{}（v{}）\n\n本契约由方案审批锁定，是本次多 Agent 协作的共同约束，执行时必须遵守。\n",
-        c.title, c.version.max(1)
+        c.title,
+        c.version.max(1)
     );
     if !c.goal.trim().is_empty() {
         out.push_str(&format!("\n## 目标\n\n{}\n", c.goal.trim()));
@@ -224,10 +232,20 @@ pub fn render_prompt(c: &Contract) -> String {
     if !c.clauses.is_empty() {
         out.push_str("\n## 条款与职责归属\n\n");
         for cl in &c.clauses {
-            out.push_str(&format!("- **{} {}**：{} —— 断言：{}\n",
-                cl.id, cl.title,
-                if cl.owner.is_empty() { "未指定归属" } else { cl.owner.as_str() },
-                if cl.assertion.is_empty() { "按契约正文核验" } else { cl.assertion.as_str() }
+            out.push_str(&format!(
+                "- **{} {}**：{} —— 断言：{}\n",
+                cl.id,
+                cl.title,
+                if cl.owner.is_empty() {
+                    "未指定归属"
+                } else {
+                    cl.owner.as_str()
+                },
+                if cl.assertion.is_empty() {
+                    "按契约正文核验"
+                } else {
+                    cl.assertion.as_str()
+                }
             ));
         }
     }
@@ -238,7 +256,11 @@ pub fn render_prompt(c: &Contract) -> String {
 }
 
 /// 把锁定契约写进 Agent 的工作区；不存在或未锁定时不写，并清掉旧文件
-pub fn write_prompt_file(root: &Path, workspace: &Path, id: &str) -> Result<Option<PathBuf>, String> {
+pub fn write_prompt_file(
+    root: &Path,
+    workspace: &Path,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
     let path = prompt_path(workspace);
     let Some(c) = get(root, id) else {
         let _ = std::fs::remove_file(&path);
@@ -268,7 +290,8 @@ mod tests {
     use super::*;
 
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("coloop-contract-{tag}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("coloop-contract-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -324,7 +347,9 @@ mod tests {
         assert_eq!(list[0].version, 3);
 
         let ws = temp_root("ws");
-        let written = write_prompt_file(&root, &ws, &id).unwrap().expect("应写出契约文件");
+        let written = write_prompt_file(&root, &ws, &id)
+            .unwrap()
+            .expect("应写出契约文件");
         let md = std::fs::read_to_string(written).unwrap();
         assert!(md.contains("v3"));
         assert!(md.contains("C1 水印只加一次"));

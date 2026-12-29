@@ -52,16 +52,15 @@ mod imp {
     use tauri_winrt_notification::{Duration, IconCrop, Toast};
 
     use crate::taskbar::NoticeKind;
-    use windows::core::PCWSTR;
     use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
-        REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        FlashWindowEx, GetForegroundWindow, FLASHWINFO, FLASHW_ALL, FLASHW_STOP,
-        FLASHW_TIMERNOFG,
+        FLASHW_ALL, FLASHW_STOP, FLASHW_TIMERNOFG, FLASHWINFO, FlashWindowEx, GetForegroundWindow,
     };
+    use windows::core::PCWSTR;
 
     const APP_ID: &str = "com.coloop.app";
     const DISPLAY_NAME: &str = "CoLoop";
@@ -99,7 +98,9 @@ mod imp {
         let mut out = String::from("file:///");
         let normalized = path.to_string_lossy().replace('\\', "/");
         for byte in normalized.trim_start_matches('/').bytes() {
-            if byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'/' | b'-' | b'.' | b'_' | b'~') {
+            if byte.is_ascii_alphanumeric()
+                || matches!(byte, b':' | b'/' | b'-' | b'.' | b'_' | b'~')
+            {
                 out.push(byte as char);
             } else {
                 out.push('%');
@@ -125,7 +126,10 @@ mod imp {
         let dir = icon_dir();
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(name);
-        if std::fs::read(&path).map(|cur| cur == bytes).unwrap_or(false) {
+        if std::fs::read(&path)
+            .map(|cur| cur == bytes)
+            .unwrap_or(false)
+        {
             return Some(path);
         }
         std::fs::write(&path, bytes).ok()?;
@@ -163,17 +167,17 @@ mod imp {
     /// COM 操作放在独立 STA 线程：避免改动 Tauri 主线程的 COM/WinRT 公寓状态；
     /// PROPVARIANT 字符串用 CoTaskMemAlloc + PropVariantClear，不能用栈内存（内部可能释放）。
     fn ensure_shortcut(icon: Option<&Path>) {
-        use windows::core::{GUID, Interface, PWSTR};
         use windows::Win32::Foundation::S_OK;
         use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+        use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PropVariantClear};
         use windows::Win32::System::Com::{
-            CoCreateInstance, CoInitializeEx, CoTaskMemAlloc, CoUninitialize, IPersistFile,
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoTaskMemAlloc, CoUninitialize, IPersistFile,
         };
-        use windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
         use windows::Win32::System::Variant::VT_LPWSTR;
-        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
         use windows::Win32::UI::Shell::IShellLinkW;
+        use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+        use windows::core::{GUID, Interface, PWSTR};
 
         let Ok(exe) = std::env::current_exe() else {
             return;
@@ -202,14 +206,19 @@ mod imp {
                 if let Some(wd) = &work_dir {
                     let _ = link.SetWorkingDirectory(PCWSTR(wd.as_ptr()));
                 }
-                let icon_ptr = icon_w.as_ref().map(|v| v.as_ptr()).unwrap_or(exe_w.as_ptr());
+                let icon_ptr = icon_w
+                    .as_ref()
+                    .map(|v| v.as_ptr())
+                    .unwrap_or(exe_w.as_ptr());
                 let _ = link.SetIconLocation(PCWSTR(icon_ptr), 0);
                 let store: IPropertyStore = link.cast()?;
                 let mut pv: PROPVARIANT = std::mem::zeroed();
                 let bytes = appid_w.len() * std::mem::size_of::<u16>();
                 let mem = CoTaskMemAlloc(bytes) as *mut u16;
                 if mem.is_null() {
-                    return Err(windows::core::Error::from(windows::Win32::Foundation::E_OUTOFMEMORY));
+                    return Err(windows::core::Error::from(
+                        windows::Win32::Foundation::E_OUTOFMEMORY,
+                    ));
                 }
                 std::ptr::copy_nonoverlapping(appid_w.as_ptr(), mem, appid_w.len());
                 {

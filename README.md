@@ -101,6 +101,12 @@ cargo test --manifest-path crates/coloop-service/Cargo.toml
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+## 发布与自动更新
+
+- 版本号由 `scripts/bump-version.mjs` 同步到 `package.json`、`src-tauri/Cargo.toml`、`tauri.conf.json`、`Cargo.lock` 四处；推送 `v*` tag 触发 release.yml：版本 / CHANGELOG 门禁 → 测试 → 构建 → draft 上传 exe 与 `.sha256` → API 回读校验 → 正式发布，失败自动清理 draft。
+- 应用内更新查 GitHub `/releases/latest`，按 `published_at` 与本地构建时间判断新旧，下载后校验 SHA256；替换前备份旧 exe，失败自动回滚并提示。
+- 发布流程、手动补发、SmartScreen 提示与自动更新口径详见 [docs/RELEASING.md](docs/RELEASING.md)。
+
 ## 安全
 
 - 派发前必须通过 Agent 安全自检，未通过、从未自检或自检已过期一律拒绝；自检与模型探测在独立目录运行，不写入项目。

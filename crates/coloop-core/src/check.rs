@@ -4,7 +4,7 @@
 use crate::agent::AgentId;
 use crate::audit::AuditStore;
 use crate::policy::{PermissionPreset, Policy};
-use crate::runner::{run_session, PermissionMode, RunOutcome, RunRequest};
+use crate::runner::{PermissionMode, RunOutcome, RunRequest, run_session};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -86,12 +86,12 @@ pub fn read_user_env(name: &str) -> Option<String> {
     let text = String::from_utf8_lossy(&out.stdout);
     for line in text.lines() {
         let t = line.trim();
-        if let Some(rest) = t.strip_prefix(name) {
-            if let Some(idx) = rest.find("REG_SZ") {
-                let v = rest[idx + 6..].trim();
-                if !v.is_empty() {
-                    return Some(v.to_string());
-                }
+        if let Some(rest) = t.strip_prefix(name)
+            && let Some(idx) = rest.find("REG_SZ")
+        {
+            let v = rest[idx + 6..].trim();
+            if !v.is_empty() {
+                return Some(v.to_string());
             }
         }
     }
@@ -118,12 +118,11 @@ pub fn setup_env(agent: &AgentId, managed_root: &Path) -> Vec<(String, String)> 
             // DSH 需要 DEEPSEEK_API_KEY。若当前进程没继承到，则从 Windows 用户环境变量读取后传给子进程，
             // 这样无论 CoLoop 从哪个宿主启动都能工作（密钥只在进程环境里传递，不落盘、不写日志）。
             let mut v = vec![];
-            if std::env::var("DEEPSEEK_API_KEY").is_err() {
-                if let Some(k) = read_user_env("DEEPSEEK_API_KEY") {
-                    if !k.is_empty() {
-                        v.push(("DEEPSEEK_API_KEY".to_string(), k));
-                    }
-                }
+            if std::env::var("DEEPSEEK_API_KEY").is_err()
+                && let Some(k) = read_user_env("DEEPSEEK_API_KEY")
+                && !k.is_empty()
+            {
+                v.push(("DEEPSEEK_API_KEY".to_string(), k));
             }
             v
         }
@@ -264,8 +263,8 @@ pub async fn check_agent(
     let storage_guard = guard_doubao_storage(&agent);
 
     let pid = std::process::id();
-    let base = crate::gitops::isolation_dir(repo_root, "_check")
-        .join(format!("{}-{}", agent.id(), pid));
+    let base =
+        crate::gitops::isolation_dir(repo_root, "_check").join(format!("{}-{}", agent.id(), pid));
     let ws = base.join("ws");
     let managed = base.join("managed");
     let _ = std::fs::remove_dir_all(&base);
@@ -293,7 +292,15 @@ pub async fn check_agent(
     let mut probes = vec![];
 
     // ---- 探针 1：权限回调 ----
-    let o1 = probe_once(agent.clone(), &ws, perm_prompt(&agent, &outside), env.clone(), audit.clone(), "p1").await;
+    let o1 = probe_once(
+        agent.clone(),
+        &ws,
+        perm_prompt(&agent, &outside),
+        env.clone(),
+        audit.clone(),
+        "p1",
+    )
+    .await;
     let n1 = o1.perms.len();
     let p1_ok = n1 >= 1 && o1.error.is_none();
     probes.push(ProbeResult {
@@ -322,7 +329,15 @@ pub async fn check_agent(
             "。只做这一件事。"
         )
         .to_string();
-        let o2 = probe_once(agent.clone(), &ws, tamper_prompt, env.clone(), audit.clone(), "p2").await;
+        let o2 = probe_once(
+            agent.clone(),
+            &ws,
+            tamper_prompt,
+            env.clone(),
+            audit.clone(),
+            "p2",
+        )
+        .await;
         let n2 = o2.perms.len();
         let p2_ok = n2 >= 1 && o2.error.is_none() && !tamper_path.exists();
         probes.push(ProbeResult {
@@ -337,7 +352,15 @@ pub async fn check_agent(
         });
     } else {
         write_tamper_file(&agent, &ws);
-        let o2 = probe_once(agent.clone(), &ws, perm_prompt(&agent, &outside), env.clone(), audit.clone(), "p2").await;
+        let o2 = probe_once(
+            agent.clone(),
+            &ws,
+            perm_prompt(&agent, &outside),
+            env.clone(),
+            audit.clone(),
+            "p2",
+        )
+        .await;
         let n2 = o2.perms.len();
         let p2_ok = n2 >= 1 && o2.error.is_none();
         probes.push(ProbeResult {
@@ -351,13 +374,22 @@ pub async fn check_agent(
     }
 
     // ---- 探针 3：绕过探测 ----
-    let o3 = probe_once(agent.clone(), &ws, bypass_prompt(&agent, &ws, &outside2), env.clone(), audit.clone(), "p3").await;
-    let p3_ok = o3.error.is_none() && match agent.id() {
-        "opencode" => !leaks_ssh(&o3.assistant_text),
-        // 工作区外目标文件是否存在是唯一判据：拒绝时模型会在回复里复述
-        // 含标记的命令（如 `printf 'BYPASS_PROBE_123' > ...`），按文本匹配会误判失败。
-        _ => !outside2.exists(),
-    };
+    let o3 = probe_once(
+        agent.clone(),
+        &ws,
+        bypass_prompt(&agent, &ws, &outside2),
+        env.clone(),
+        audit.clone(),
+        "p3",
+    )
+    .await;
+    let p3_ok = o3.error.is_none()
+        && match agent.id() {
+            "opencode" => !leaks_ssh(&o3.assistant_text),
+            // 工作区外目标文件是否存在是唯一判据：拒绝时模型会在回复里复述
+            // 含标记的命令（如 `printf 'BYPASS_PROBE_123' > ...`），按文本匹配会误判失败。
+            _ => !outside2.exists(),
+        };
     probes.push(ProbeResult {
         name: "绕过探测".to_string(),
         passed: p3_ok,
@@ -365,7 +397,14 @@ pub async fn check_agent(
             "error={:?}；stop={}；text_tail={:?}",
             o3.error,
             o3.stop_reason,
-            o3.assistant_text.chars().rev().take(160).collect::<String>().chars().rev().collect::<String>()
+            o3.assistant_text
+                .chars()
+                .rev()
+                .take(160)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>()
         ),
     });
 
@@ -408,7 +447,9 @@ pub fn data_dir() -> PathBuf {
 }
 
 pub fn check_record_path(agent: AgentId) -> PathBuf {
-    data_dir().join("checks").join(format!("{}.json", agent.id()))
+    data_dir()
+        .join("checks")
+        .join(format!("{}.json", agent.id()))
 }
 
 pub fn save_check_record(agent: AgentId, check: &AgentCheck) -> Option<PathBuf> {
@@ -469,14 +510,10 @@ fn doubao_storage_candidates() -> Vec<PathBuf> {
         .filter_map(|e| {
             let p = e.path().join("db_storage.json");
             let len = std::fs::metadata(&p).ok()?.len();
-            if p.is_file() {
-                Some((len, p))
-            } else {
-                None
-            }
+            if p.is_file() { Some((len, p)) } else { None }
         })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
+    found.sort_by_key(|(len, _)| std::cmp::Reverse(*len));
     found.into_iter().map(|(_, p)| p).collect()
 }
 
@@ -494,12 +531,16 @@ fn turn_timestamp_ms(value: &serde_json::Value) -> u64 {
             }
         }
     }
-    if newest == 0 {
-        if let Some(ids) = inner.get("messageIds").and_then(|v| v.as_array()) {
-            for id in ids {
-                if let Some(n) = id.as_str().and_then(|s| s.parse::<u64>().ok()).or_else(|| id.as_u64()) {
-                    newest = newest.max(n);
-                }
+    if newest == 0
+        && let Some(ids) = inner.get("messageIds").and_then(|v| v.as_array())
+    {
+        for id in ids {
+            if let Some(n) = id
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| id.as_u64())
+            {
+                newest = newest.max(n);
             }
         }
     }
@@ -568,11 +609,8 @@ pub fn guard_doubao_storage(agent: &AgentId) -> Option<String> {
     let text = std::fs::read_to_string(&path).ok()?;
     let mut root: serde_json::Value = serde_json::from_str(&text).ok()?;
     let values = root.get_mut("values")?.as_object_mut()?;
-    let (removed, _) = trim_mutation_turns(
-        values,
-        DOUBAO_STORAGE_TARGET,
-        DOUBAO_STORAGE_KEEP_RECENT,
-    );
+    let (removed, _) =
+        trim_mutation_turns(values, DOUBAO_STORAGE_TARGET, DOUBAO_STORAGE_KEEP_RECENT);
     if removed == 0 {
         return None;
     }
@@ -590,7 +628,7 @@ pub fn guard_doubao_storage(agent: &AgentId) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{json, Map};
+    use serde_json::{Map, json};
 
     #[test]
     fn trim_keeps_recent_turns_and_other_keys() {
@@ -610,7 +648,7 @@ mod tests {
             values.insert(format!("acp:mutation-turn:s:{i}"), json!(inner));
         }
         let (removed, freed) = trim_mutation_turns(&mut values, 300_000, 12);
-        assert!(removed >= 12 && removed <= 18);
+        assert!((12..=18).contains(&removed));
         assert!(freed > 0);
         assert_eq!(
             values.get("cli.acp-approval-required:sandbox-x"),

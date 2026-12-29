@@ -18,8 +18,8 @@ use tauri::{Manager, State, WebviewWindow, WindowEvent};
 
 use coloop_service::session::CancelToken;
 use coloop_service::{
-    start_server, bind_from_pref, Host, HostEvent, NoticeKind, RemotePref, ServerConfig,
-    ServerHandle,
+    Host, HostEvent, NoticeKind, RemotePref, ServerConfig, ServerHandle, bind_from_pref,
+    start_server,
 };
 
 /// 壳侧托管状态：业务 Host、服务句柄、任务栏中心。
@@ -113,11 +113,7 @@ async fn pick_project_folder(window: WebviewWindow) -> Option<String> {
 }
 
 /// 把服务侧 `notice` 事件映射回原任务栏中心方法（前景 / 去重 / 闪烁逻辑不动）。
-fn handle_notice(
-    app: &tauri::AppHandle,
-    tb: &taskbar::TaskbarCenter,
-    event: &HostEvent,
-) {
+fn handle_notice(app: &tauri::AppHandle, tb: &taskbar::TaskbarCenter, event: &HostEvent) {
     let p = &event.payload;
     let op = p.get("op").and_then(|v| v.as_str()).unwrap_or("");
     let tag = p.get("tag").and_then(|v| v.as_str());
@@ -173,9 +169,7 @@ pub(crate) fn cleanup_for_update(app: &tauri::AppHandle) {
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     for (id, token) in &running {
-        state
-            .host
-            .deny_key(&format!("task:{id}"), "应用正在更新");
+        state.host.deny_key(&format!("task:{id}"), "应用正在更新");
         token.cancel();
     }
     if let Some(handle) = state.handle.lock().unwrap().as_ref() {
@@ -207,7 +201,7 @@ pub fn run() {
             let probe_host = host.clone();
             std::thread::spawn(move || {
                 let result = coloop_core::integrations::detect_shared();
-                let _ = probe_host.emit(
+                probe_host.emit(
                     "integrations-updated",
                     serde_json::to_value(&result).unwrap_or(serde_json::Value::Null),
                 );
@@ -254,10 +248,10 @@ pub fn run() {
             let fallback_handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(Duration::from_secs(10)).await;
-                if let Some(win) = fallback_handle.get_webview_window("main") {
-                    if !win.is_visible().unwrap_or(true) {
-                        reveal_main_window(&win);
-                    }
+                if let Some(win) = fallback_handle.get_webview_window("main")
+                    && !win.is_visible().unwrap_or(true)
+                {
+                    reveal_main_window(&win);
                 }
             });
 
@@ -294,9 +288,7 @@ pub fn run() {
             // 下次打开可以继续原会话，不会留下卡在执行中的任务。
             api.prevent_close();
             for (id, token) in &running {
-                state
-                    .host
-                    .deny_key(&format!("task:{id}"), "应用正在关闭");
+                state.host.deny_key(&format!("task:{id}"), "应用正在关闭");
                 token.cancel();
             }
             // 退出时结束全部内嵌终端会话，避免残留子进程。

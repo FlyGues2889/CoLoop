@@ -176,7 +176,13 @@ pub fn write_verdict_summary(
     let safe: String = summary
         .session_id
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect();
     let path = dir.join(format!("{safe}.json"));
     let text = serde_json::to_string_pretty(summary).unwrap_or_else(|_| "{}".to_string());
@@ -186,7 +192,8 @@ pub fn write_verdict_summary(
 
 /// 供 UI 展示的会话摘要
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SessionSummary {    pub session_id: String,
+pub struct SessionSummary {
+    pub session_id: String,
     pub agent: String,
     pub started_at: String,
     pub last_at: String,

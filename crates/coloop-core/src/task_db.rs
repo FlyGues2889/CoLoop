@@ -9,7 +9,7 @@
 //! 每个操作短连接打开、用完即关；并发由 SQLite WAL + busy_timeout 兜底，
 //! 不再使用进程内全局互斥锁做全量读写。
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use std::path::{Path, PathBuf};
 
 /// 任务 / 元数据 SQLite 库文件名
@@ -43,7 +43,7 @@ pub fn open(root: &Path) -> Result<Connection, String> {
         .unwrap_or(false);
     if !schema_ready {
         conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS tasks (
+            "CREATE TABLE IF NOT EXISTS tasks (
             id TEXT PRIMARY KEY,
             status TEXT NOT NULL DEFAULT '',
             created_at INTEGER NOT NULL DEFAULT 0,
@@ -66,7 +66,8 @@ pub fn open(root: &Path) -> Result<Connection, String> {
          CREATE TABLE IF NOT EXISTS kv (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL DEFAULT ''
-         );")
+         );",
+        )
         .map_err(|e| format!("初始化任务库失败：{e}"))?;
     }
     Ok(conn)
@@ -74,8 +75,10 @@ pub fn open(root: &Path) -> Result<Connection, String> {
 
 /// 读取 kv 标记。
 pub fn kv_get(conn: &Connection, key: &str) -> Option<String> {
-    conn.query_row("SELECT value FROM kv WHERE key = ?1", params![key], |r| r.get::<_, String>(0))
-        .ok()
+    conn.query_row("SELECT value FROM kv WHERE key = ?1", params![key], |r| {
+        r.get::<_, String>(0)
+    })
+    .ok()
 }
 
 /// 写入 kv 标记（普通连接内调用；事务内请用 [`kv_set_tx`]）。

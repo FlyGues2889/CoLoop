@@ -19,7 +19,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_tungstenite::tungstenite::{Bytes, Message};
-use tokio_tungstenite::{accept_async_with_config, WebSocketStream};
+use tokio_tungstenite::{WebSocketStream, accept_async_with_config};
 
 use crate::protocol::{Role, RpcErrorCode};
 use crate::state::ServerState;
@@ -241,13 +241,7 @@ async fn handle_request(
 
     // local_only 拦截：remote 一律 forbidden，不依赖业务实现。
     if state.host.local_only(method) && role == Role::Remote {
-        let _ = send_error_locked(
-            sink,
-            id,
-            RpcErrorCode::Forbidden,
-            "该方法仅允许本机调用",
-        )
-        .await;
+        let _ = send_error_locked(sink, id, RpcErrorCode::Forbidden, "该方法仅允许本机调用").await;
         return;
     }
 
@@ -292,10 +286,7 @@ async fn send_json(ws: &mut WsStream, value: Value) -> Result<(), String> {
         .map_err(|e| format!("发送消息失败：{e}"))
 }
 
-async fn send_json_locked(
-    sink: &Arc<Mutex<WsSink>>,
-    value: Value,
-) -> Result<(), String> {
+async fn send_json_locked(sink: &Arc<Mutex<WsSink>>, value: Value) -> Result<(), String> {
     let text = serde_json::to_string(&value).map_err(|e| format!("序列化消息失败：{e}"))?;
     let mut guard = sink.lock().await;
     guard
@@ -330,7 +321,10 @@ async fn send_close(sink: &Arc<Mutex<WsSink>>, code: u16) -> Result<(), String> 
         .send(Message::Close(Some(frame)))
         .await
         .map_err(|e| format!("发送关闭帧失败：{e}"))?;
-    guard.flush().await.map_err(|e| format!("刷新关闭帧失败：{e}"))
+    guard
+        .flush()
+        .await
+        .map_err(|e| format!("刷新关闭帧失败：{e}"))
 }
 
 async fn send_pong(sink: &Arc<Mutex<WsSink>>) -> Result<(), String> {
@@ -341,10 +335,7 @@ async fn send_pong(sink: &Arc<Mutex<WsSink>>) -> Result<(), String> {
         .map_err(|e| format!("发送 pong 失败：{e}"))
 }
 
-async fn send_pong_bytes(
-    sink: &Arc<Mutex<WsSink>>,
-    ping: Bytes,
-) -> Result<(), String> {
+async fn send_pong_bytes(sink: &Arc<Mutex<WsSink>>, ping: Bytes) -> Result<(), String> {
     let mut guard = sink.lock().await;
     guard
         .send(Message::Pong(ping))

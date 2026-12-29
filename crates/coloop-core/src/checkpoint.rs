@@ -8,7 +8,9 @@
 //!   HEAD 与任务分支保持不动），删掉更晚回合的检查点，并标记「会话已失配」。
 //!   Agent 的对话无法回退，所以回退文件后下一次继续会话必须改开新会话并带交接说明（由编排层处理）。
 
-use crate::gitops::{dirty_entries, has_unmerged_conflicts, is_git_repo, EPHEMERAL_PATHS, EPHEMERAL_PREFIXES};
+use crate::gitops::{
+    EPHEMERAL_PATHS, EPHEMERAL_PREFIXES, dirty_entries, has_unmerged_conflicts, is_git_repo,
+};
 use crate::project::{clean_root, git_exe, hidden_command};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -130,7 +132,8 @@ fn save_store(root: &Path, store: &Store) -> Result<(), String> {
     if let Some(d) = p.parent() {
         std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
     }
-    let text = serde_json::to_string_pretty(store).map_err(|e| format!("序列化回合检查点失败：{e}"))?;
+    let text =
+        serde_json::to_string_pretty(store).map_err(|e| format!("序列化回合检查点失败：{e}"))?;
     std::fs::write(&p, text).map_err(|e| format!("写入回合检查点失败：{e}"))
 }
 
@@ -193,11 +196,11 @@ pub fn mark_session_synced(root: &Path, task_id: &str) -> Result<(), String> {
     let root = clean_root(root);
     let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut store = load_store(&root);
-    if let Some(entry) = store.tasks.get_mut(task_id) {
-        if entry.session_desynced {
-            entry.session_desynced = false;
-            save_store(&root, &store)?;
-        }
+    if let Some(entry) = store.tasks.get_mut(task_id)
+        && entry.session_desynced
+    {
+        entry.session_desynced = false;
+        save_store(&root, &store)?;
     }
     Ok(())
 }
@@ -250,7 +253,10 @@ fn parse_diff_stats(numstat: &str, name_status: &str) -> Vec<CheckpointFile> {
         }
         let added = a.trim().parse::<u32>().unwrap_or(0);
         let deleted = d.trim().parse::<u32>().unwrap_or(0);
-        let status = status_of.get(&path).cloned().unwrap_or_else(|| "M".to_string());
+        let status = status_of
+            .get(&path)
+            .cloned()
+            .unwrap_or_else(|| "M".to_string());
         out.push(CheckpointFile {
             path,
             status,
@@ -261,7 +267,11 @@ fn parse_diff_stats(numstat: &str, name_status: &str) -> Vec<CheckpointFile> {
     out
 }
 
-fn diff_stat_totals(root: &Path, base_tree: &str, tree: &str) -> Result<(Vec<CheckpointFile>, u32, u32), String> {
+fn diff_stat_totals(
+    root: &Path,
+    base_tree: &str,
+    tree: &str,
+) -> Result<(Vec<CheckpointFile>, u32, u32), String> {
     let numstat = run_git(
         root,
         &["diff", "--numstat", "--no-renames", base_tree, tree],
@@ -298,7 +308,8 @@ pub fn capture(inp: &CaptureInput) -> Result<Checkpoint, String> {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let tmp_index = std::env::temp_dir().join(format!("coloop-ck-{}-{nanos}.index", std::process::id()));
+    let tmp_index =
+        std::env::temp_dir().join(format!("coloop-ck-{}-{nanos}.index", std::process::id()));
     let tmp_s = tmp_index.to_string_lossy().to_string();
     let idx_env = vec![("GIT_INDEX_FILE", tmp_s.clone())];
 
@@ -374,7 +385,15 @@ pub fn capture(inp: &CaptureInput) -> Result<Checkpoint, String> {
         head: head_str,
         at: chrono::Utc::now().timestamp(),
         kind: inp.kind.to_string(),
-        label: inp.label.lines().next().unwrap_or("").trim().chars().take(160).collect(),
+        label: inp
+            .label
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(160)
+            .collect(),
         session_id: inp.session_id.to_string(),
         agent: inp.agent.to_string(),
         model: inp.model.unwrap_or("").to_string(),
@@ -431,7 +450,12 @@ pub fn diff_turn(root: &Path, task_id: &str, turn: u32) -> Result<String, String
 /// 1) 先完成全部校验（会话在跑 / 有冲突 / 工作区脏都直接拒绝，不动任何文件）；
 /// 2) `git read-tree --reset -u <tree>` 恢复 worktree 文件与暂存区，任务分支 HEAD 保持不动；
 /// 3) 删除更晚回合的检查点与隐藏引用，并标记会话失配。
-pub fn revert(root: &Path, worktree: &Path, task_id: &str, turn: u32) -> Result<TaskCheckpoints, String> {
+pub fn revert(
+    root: &Path,
+    worktree: &Path,
+    task_id: &str,
+    turn: u32,
+) -> Result<TaskCheckpoints, String> {
     let root = clean_root(root);
     let wt = clean_root(worktree);
     if !wt.is_dir() {
@@ -462,8 +486,12 @@ pub fn revert(root: &Path, worktree: &Path, task_id: &str, turn: u32) -> Result<
         ));
     }
     // 确认快照对象仍在对象库里
-    run_git(&wt, &["cat-file", "-e", &format!("{}^{{tree}}", cp.tree)], &[])
-        .map_err(|_| "回合快照对象已丢失，无法回退".to_string())?;
+    run_git(
+        &wt,
+        &["cat-file", "-e", &format!("{}^{{tree}}", cp.tree)],
+        &[],
+    )
+    .map_err(|_| "回合快照对象已丢失，无法回退".to_string())?;
 
     // 写入工作区：只动 index + 工作树，HEAD / 分支不动
     run_git(&wt, &["read-tree", "--reset", "-u", &cp.tree], &[])?;
@@ -476,13 +504,12 @@ pub fn revert(root: &Path, worktree: &Path, task_id: &str, turn: u32) -> Result<
         let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut fresh = load_store(&root);
         // 极端情况：checkpoints.json 恰好被历史提交跟踪、又被 read-tree 从工作区移除 —— 回退到开头读到的存储
-        let lost = fresh.tasks.get(task_id).map_or(true, |e| e.turns.is_empty());
-        if lost {
-            if let Some(prev) = store.tasks.get(task_id) {
-                if !prev.turns.is_empty() {
-                    fresh.tasks.insert(task_id.to_string(), prev.clone());
-                }
-            }
+        let lost = fresh.tasks.get(task_id).is_none_or(|e| e.turns.is_empty());
+        if lost
+            && let Some(prev) = store.tasks.get(task_id)
+            && !prev.turns.is_empty()
+        {
+            fresh.tasks.insert(task_id.to_string(), prev.clone());
         }
         let e = fresh.tasks.entry(task_id.to_string()).or_default();
         e.turns.retain(|c| c.turn <= turn);
@@ -555,16 +582,41 @@ mod tests {
         std::fs::write(repo.join(".project-os/knowledge.md"), "tmp").unwrap();
         let c1 = capture_at(&repo, "t-1", "dispatch", "第一回合");
         assert_eq!(c1.turn, 1);
-        assert_eq!(c1.base_tree, run_git(&repo, &["rev-parse", "HEAD^{tree}"], &[]).unwrap());
-        assert!(c1.files.iter().any(|f| f.path == "a.txt" && f.status == "M"));
-        assert!(c1.files.iter().any(|f| f.path == "b.txt" && f.status == "A"));
+        assert_eq!(
+            c1.base_tree,
+            run_git(&repo, &["rev-parse", "HEAD^{tree}"], &[]).unwrap()
+        );
+        assert!(
+            c1.files
+                .iter()
+                .any(|f| f.path == "a.txt" && f.status == "M")
+        );
+        assert!(
+            c1.files
+                .iter()
+                .any(|f| f.path == "b.txt" && f.status == "A")
+        );
         assert!(!c1.files.iter().any(|f| f.path.contains(".project-os")));
         // 捕获不动工作区 / 暂存区 / 分支
-        assert_eq!(run_git(&repo, &["rev-parse", "HEAD"], &[]).unwrap(), head_before);
-        assert!(run_git(&repo, &["status", "--porcelain"], &[]).unwrap().contains("M a.txt"));
+        assert_eq!(
+            run_git(&repo, &["rev-parse", "HEAD"], &[]).unwrap(),
+            head_before
+        );
+        assert!(
+            run_git(&repo, &["status", "--porcelain"], &[])
+                .unwrap()
+                .contains("M a.txt")
+        );
         // 隐藏引用存在且不在分支上
-        assert_eq!(run_git(&repo, &["rev-parse", &c1.refname], &[]).unwrap(), c1.commit);
-        assert!(run_git(&repo, &["branch", "--list", "coloop*"], &[]).unwrap().is_empty());
+        assert_eq!(
+            run_git(&repo, &["rev-parse", &c1.refname], &[]).unwrap(),
+            c1.commit
+        );
+        assert!(
+            run_git(&repo, &["branch", "--list", "coloop*"], &[])
+                .unwrap()
+                .is_empty()
+        );
 
         // 提交第 1 回合（模拟 task_commit），再跑第 2 回合
         git(&repo, &["add", "-A"]);
@@ -604,11 +656,16 @@ mod tests {
         // 回退到第 1 回合：文件 = 第 1 回合快照，c.txt 被移除，分支 HEAD 保持第 2 回合提交
         let res = revert(&repo, &repo, "t-2", 1).unwrap();
         assert_eq!(
-            std::fs::read_to_string(repo.join("a.txt")).unwrap().replace("\r\n", "\n"),
+            std::fs::read_to_string(repo.join("a.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
             "line1\nline1.5\n"
         );
         assert!(!repo.join("c.txt").exists());
-        assert_eq!(run_git(&repo, &["rev-parse", "HEAD"], &[]).unwrap(), head_after_t2);
+        assert_eq!(
+            run_git(&repo, &["rev-parse", "HEAD"], &[]).unwrap(),
+            head_after_t2
+        );
         assert!(res.session_desynced);
         assert_eq!(res.reverted_turn, 1);
         assert_eq!(res.turns.len(), 1);

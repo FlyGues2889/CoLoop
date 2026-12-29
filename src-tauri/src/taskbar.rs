@@ -136,9 +136,7 @@ impl TaskbarCenter {
 
     /// 任务开始执行：进度条出现
     pub fn running_add(&self, app: &AppHandle, task_id: &str) {
-        self.lock_state()
-            .running
-            .insert(task_id.to_string());
+        self.lock_state().running.insert(task_id.to_string());
         self.refresh(app);
     }
 
@@ -150,9 +148,7 @@ impl TaskbarCenter {
 
     /// 进入等待确认（权限 / 提问 / 范围申请 / 板块待审批）
     pub fn confirm_add(&self, app: &AppHandle, source_id: &str) {
-        self.lock_state()
-            .confirm
-            .insert(source_id.to_string());
+        self.lock_state().confirm.insert(source_id.to_string());
         self.refresh(app);
     }
 
@@ -161,8 +157,7 @@ impl TaskbarCenter {
         {
             let mut s = self.lock_state();
             s.confirm.remove(source_id);
-            s.unread
-                .retain(|_, n| n.tag.as_deref() != Some(source_id));
+            s.unread.retain(|_, n| n.tag.as_deref() != Some(source_id));
         }
         self.refresh(app);
     }
@@ -186,12 +181,11 @@ impl TaskbarCenter {
                 }
             }
         }
-        if foreground {
-            if let Some(win) = app.get_webview_window("main") {
-                if let Ok(hwnd) = win.hwnd() {
-                    sysnotify::stop_flash(hwnd);
-                }
-            }
+        if foreground
+            && let Some(win) = app.get_webview_window("main")
+            && let Ok(hwnd) = win.hwnd()
+        {
+            sysnotify::stop_flash(hwnd);
         }
         self.refresh(app);
     }
@@ -289,10 +283,8 @@ impl TaskbarCenter {
             }
         }
 
-        if prev.title != desired.title {
-            if win.set_title(&desired.title).is_ok() {
-                applied.title = desired.title.clone();
-            }
+        if prev.title != desired.title && win.set_title(&desired.title).is_ok() {
+            applied.title = desired.title.clone();
         }
 
         #[cfg(target_os = "windows")]
@@ -304,7 +296,7 @@ impl TaskbarCenter {
                 None => win.set_overlay_icon(None).is_ok(),
             };
             if ok {
-                applied.badge = desired.badge.clone();
+                applied.badge = desired.badge;
             }
         }
 
@@ -385,7 +377,12 @@ fn draw_char(buf: &mut [u8], ch: char, x0: i32, y0: i32, scale: i32) {
             if bits & (1 << (2 - cx)) != 0 {
                 for sy in 0..scale {
                     for sx in 0..scale {
-                        put_px(buf, x0 + cx * scale + sx, y0 + ry as i32 * scale + sy, ON_PRIMARY_RGB);
+                        put_px(
+                            buf,
+                            x0 + cx * scale + sx,
+                            y0 + ry as i32 * scale + sy,
+                            ON_PRIMARY_RGB,
+                        );
                     }
                 }
             }
@@ -397,9 +394,9 @@ fn draw_char(buf: &mut [u8], ch: char, x0: i32, y0: i32, scale: i32) {
 /// 失败（无字体 / GDI 调用失败）时返回 None，由调用方退回点阵兜底。
 #[cfg(target_os = "windows")]
 fn rasterize_ink(label: &str, font_height: i32) -> Option<Ink> {
-    use windows::core::w;
     use windows::Win32::Foundation::{COLORREF, RECT};
     use windows::Win32::Graphics::Gdi::*;
+    use windows::core::w;
 
     unsafe {
         let dc = CreateCompatibleDC(None);
@@ -462,9 +459,8 @@ fn rasterize_ink(label: &str, font_height: i32) -> Option<Ink> {
         // 读回灰度覆盖度（黑底白字，R=G=B=覆盖度），并求墨迹包围盒
         let pixels =
             std::slice::from_raw_parts(bits as *const u32, (INK_CANVAS * INK_CANVAS) as usize);
-        let cov_at = |x: u32, y: u32| -> u8 {
-            ((pixels[(y * INK_CANVAS + x) as usize] >> 16) & 0xFF) as u8
-        };
+        let cov_at =
+            |x: u32, y: u32| -> u8 { ((pixels[(y * INK_CANVAS + x) as usize] >> 16) & 0xFF) as u8 };
         let (mut min_x, mut min_y) = (u32::MAX, u32::MAX);
         let (mut max_x, mut max_y) = (0u32, 0u32);
         let mut any = false;
@@ -627,9 +623,12 @@ mod tests {
         s.unseen_failed.insert("f1".into());
         s.unseen_done.insert("d1".into());
         s.running.insert("r1".into());
-        s.unread.insert(1, UnreadNotice {
-            tag: Some("a".into()),
-        });
+        s.unread.insert(
+            1,
+            UnreadNotice {
+                tag: Some("a".into()),
+            },
+        );
 
         let r = s.compute();
         assert_eq!(r.badge, Some((BadgeKind::Confirm, 2)));
@@ -655,9 +654,12 @@ mod tests {
         let mut s = snap(true);
         s.confirm.insert("a".into());
         s.unseen_failed.insert("f1".into());
-        s.unread.insert(1, UnreadNotice {
-            tag: Some("f1".into()),
-        });
+        s.unread.insert(
+            1,
+            UnreadNotice {
+                tag: Some("f1".into()),
+            },
+        );
         s.running.insert("r1".into());
         let r = s.compute();
         assert_eq!(r.badge, None);

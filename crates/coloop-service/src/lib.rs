@@ -5,8 +5,8 @@
 
 // ---------- 业务内核 ----------
 pub mod collab;
-pub mod commands;
 pub mod combo;
+pub mod commands;
 pub mod contract_verify;
 pub mod gate;
 pub mod gitmaint;
@@ -14,8 +14,8 @@ pub mod host;
 pub mod manifest;
 pub mod routes;
 pub mod rpc_contract;
-pub mod settlement;
 pub mod session;
+pub mod settlement;
 pub mod taskmeta;
 
 // ---------- 传输层 ----------
@@ -39,10 +39,10 @@ pub mod ws;
 pub use config::{
     BindConfig, BoundInfo, DEFAULT_PREFER_PORT, DeviceInfo, Identity, PairStart, ServerConfig,
 };
-pub use remote_pref::{bind_from_pref, RemotePref, DEFAULT_PORT};
 pub use host::{AppState, Host, NoticeKind, NoticeOp};
 pub use protocol::{HostEvent, Role, RpcError, RpcErrorCode, RpcHost};
-pub use server::{start_server, ServerHandle};
+pub use remote_pref::{DEFAULT_PORT, RemotePref, bind_from_pref};
+pub use server::{ServerHandle, start_server};
 
 // ---------- 命令模块共用的 prelude ----------
 pub mod prelude {
@@ -54,13 +54,15 @@ pub mod prelude {
     };
     pub use coloop_core::cli::{self, CliStatus, ProcessRestartReport, ResetReport};
     pub use coloop_core::contract::{self, Contract};
-    pub use coloop_core::gitops::{self, CommitOutcome, MergePlan, MergeResult, PrecheckResult, StashOutcome,
+    pub use coloop_core::gitops::{
+        self, CommitOutcome, MergePlan, MergeResult, PrecheckResult, StashOutcome,
         abort_worktree_merge, branch_exists, branch_merge, branch_precheck, cleanup_merged_branch,
         commit_paths, commit_paths_as_user, commit_task_worktree, current_branch, delete_branch,
         dirty_paths, ensure_task_worktree, finalize_worktree_merge, has_unmerged_conflicts,
         is_git_repo, isolation_dir, isolation_root, merge_head_exists, merge_plan, path_key,
         prune_stale_worktrees, resolve_worktree_path, restore_stash, rev_parse, stash_dirty,
-        unmerged_paths, worktree_add, worktree_merge_main, worktree_of, worktree_remove_force};
+        unmerged_paths, worktree_add, worktree_merge_main, worktree_of, worktree_remove_force,
+    };
     pub use coloop_core::integrations;
     pub use coloop_core::journal;
     pub use coloop_core::knowledge::{self, KnowledgeItem};
@@ -72,9 +74,9 @@ pub mod prelude {
         remember_project, scan_project,
     };
     pub use coloop_core::runner::{
-        self, run_session, AskAnswer, AskHandler, AskPrompt, ElicitationAnswer,
-        ElicitationAnswerKind, ElicitationHandler, ElicitationPrompt, EventHandler, PermissionMode,
-        RunOutcome, RunRequest,
+        self, AskAnswer, AskHandler, AskPrompt, ElicitationAnswer, ElicitationAnswerKind,
+        ElicitationHandler, ElicitationPrompt, EventHandler, PermissionMode, RunOutcome,
+        RunRequest, run_session,
     };
     pub use coloop_core::task::{self, SectorProposal, Task};
 
@@ -84,10 +86,10 @@ pub mod prelude {
     pub use super::gate;
     pub use super::gitmaint;
     pub use super::host::{
+        CLOSING, Host, MAIN_GIT_LOCK, NoticeKind, NoticeOp, RunningGuard, UNATTENDED_LOCK,
         check_record_expired, clean_dir, clear_unattended, dispatch_to_agent, emit_task_changed,
         ensure_agent_ready, load_unattended, notify_cascaded, notify_status, save_unattended,
-        taskbar_notify, workbuddy_guard, CLOSING, MAIN_GIT_LOCK, UNATTENDED_LOCK, Host,
-        NoticeKind, NoticeOp, RunningGuard,
+        taskbar_notify, workbuddy_guard,
     };
     pub use super::session;
     pub use super::taskmeta;

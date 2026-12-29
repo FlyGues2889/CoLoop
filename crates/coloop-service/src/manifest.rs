@@ -111,7 +111,10 @@ mod tests {
         b.add(TYPE_MCP, "修改范围工具", "scopes", "src/login");
         let m = b.build("t-1");
         assert_eq!(m.items.len(), 2);
-        assert_eq!(m.total_chars, m.items.iter().map(|i| i.chars).sum::<usize>());
+        assert_eq!(
+            m.total_chars,
+            m.items.iter().map(|i| i.chars).sum::<usize>()
+        );
         assert!(m.items[0].summary.contains("登录页"));
     }
 

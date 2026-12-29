@@ -6,10 +6,10 @@ use coloop_core::agent::AgentId;
 use coloop_core::audit::AuditStore;
 use coloop_core::policy::Policy;
 use coloop_core::runner::{
-    run_session, ElicitationAnswer, ElicitationHandler, ElicitationPrompt, PermissionMode,
-    RunRequest,
+    ElicitationAnswer, ElicitationHandler, ElicitationPrompt, PermissionMode, RunRequest,
+    run_session,
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -40,8 +40,15 @@ fn find_python() -> (String, Vec<String>) {
 #[tokio::test]
 async fn elicitation_roundtrip_with_mock_agent() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fixture = manifest.join("tests").join("fixtures").join("mock_acp_agent.py");
-    assert!(fixture.is_file(), "缺少 mock fixture: {}", fixture.display());
+    let fixture = manifest
+        .join("tests")
+        .join("fixtures")
+        .join("mock_acp_agent.py");
+    assert!(
+        fixture.is_file(),
+        "缺少 mock fixture: {}",
+        fixture.display()
+    );
 
     let root = std::env::temp_dir().join(format!("coloop-elicit-e2e-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -157,13 +164,16 @@ async fn elicitation_roundtrip_with_mock_agent() {
         .filter(|(k, _)| k == "elicitation_request")
         .collect();
     assert!(elicit_events.len() >= 4, "事件不足: {evs:?}");
-    assert!(elicit_events
-        .iter()
-        .any(|(_, p)| p.contains("\"phase\":\"pending\"")));
-    assert!(evs
-        .iter()
-        .any(|(k, p)| k == "elicitation_complete" && p.contains("mock-url-1")));
-    assert!(evs.iter().any(|(k, _)| k == "permission_request") == false);
+    assert!(
+        elicit_events
+            .iter()
+            .any(|(_, p)| p.contains("\"phase\":\"pending\""))
+    );
+    assert!(
+        evs.iter()
+            .any(|(k, p)| k == "elicitation_complete" && p.contains("mock-url-1"))
+    );
+    assert!(!evs.iter().any(|(k, _)| k == "permission_request"));
 
     // 审计：kind=elicitation_request，且不含用户填写的原文值
     let rows = audit.session_events("mock-session-1", 100);
@@ -175,9 +185,11 @@ async fn elicitation_roundtrip_with_mock_agent() {
         !audit_elicit.is_empty(),
         "缺少 elicitation_request 审计记录"
     );
-    assert!(audit_elicit
-        .iter()
-        .any(|r| r.payload.contains("\"action\":\"accept\"")));
+    assert!(
+        audit_elicit
+            .iter()
+            .any(|r| r.payload.contains("\"action\":\"accept\""))
+    );
     for r in &rows {
         assert!(
             !r.payload.contains("fly-secret-name"),

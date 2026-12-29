@@ -119,13 +119,17 @@ fn parse_head(buf: &[u8]) -> Result<RequestHead, String> {
         };
         headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
     }
-    Ok(RequestHead { method, path, headers })
+    Ok(RequestHead {
+        method,
+        path,
+        headers,
+    })
 }
 
 /// `GET /v1/identity`：免认证返回身份信息。
 async fn identity(state: &ServerState, stream: &mut TcpStream) -> Result<(), String> {
-    let body = serde_json::to_vec(&state.identity())
-        .map_err(|e| format!("序列化身份信息失败：{e}"))?;
+    let body =
+        serde_json::to_vec(&state.identity()).map_err(|e| format!("序列化身份信息失败：{e}"))?;
     send_json(stream, 200, "ok", &body).await
 }
 
@@ -143,13 +147,7 @@ async fn pair(
 
     // 回环模式下远程接入关闭，配对端点拒绝服务。
     if !state.remote_enabled() {
-        return send_simple(
-            stream,
-            403,
-            "forbidden",
-            "远程访问未开启，配对不可用",
-        )
-        .await;
+        return send_simple(stream, 403, "forbidden", "远程访问未开启，配对不可用").await;
     }
 
     // 限流检查（不跨 await 持有写锁）。
@@ -158,10 +156,7 @@ async fn pair(
         .unwrap_or_else(|_| std::net::Ipv4Addr::UNSPECIFIED.into());
     let limit_err: Option<LimitReason> = {
         let mut limiter = state.limiter.write().unwrap();
-        match limiter.check(peer_ip_addr) {
-            Ok(()) => None,
-            Err(reason) => Some(reason),
-        }
+        limiter.check(peer_ip_addr).err()
     };
     if let Some(reason) = limit_err {
         return send_simple(stream, 429, "too_many_requests", &reason.message()).await;
@@ -201,7 +196,13 @@ async fn pair(
         .trim()
         .to_string();
     if device_name.is_empty() || device_name.len() > 64 {
-        return send_simple(stream, 400, "bad_request", "设备名不能为空且不能超过 64 字符").await;
+        return send_simple(
+            stream,
+            400,
+            "bad_request",
+            "设备名不能为空且不能超过 64 字符",
+        )
+        .await;
     }
 
     let attempt = state.pair.write().unwrap().attempt(code);
@@ -216,12 +217,20 @@ async fn pair(
                 .add(&device_name, &token, &peer_ip)?;
             coloop_core::log_info!("[service] 设备配对成功：{} ({})", info.name, info.id);
             let resp = serde_json::json!({ "token": token });
-            send_json(stream, 200, "ok", &serde_json::to_vec(&resp).unwrap_or_default()).await
+            send_json(
+                stream,
+                200,
+                "ok",
+                &serde_json::to_vec(&resp).unwrap_or_default(),
+            )
+            .await
         }
         Err(reason) => {
             state.limiter.write().unwrap().record_failure(peer_ip_addr);
             let status = match reason {
-                PairFailReason::NoActiveCode | PairFailReason::Expired | PairFailReason::Used => 400,
+                PairFailReason::NoActiveCode | PairFailReason::Expired | PairFailReason::Used => {
+                    400
+                }
                 PairFailReason::WrongCode(_) => 401,
                 PairFailReason::Invalidated => 403,
             };
@@ -299,7 +308,14 @@ async fn send_json(
     code: &str,
     body: &[u8],
 ) -> Result<(), String> {
-    send_with_type(stream, status, code, "application/json; charset=utf-8", body).await
+    send_with_type(
+        stream,
+        status,
+        code,
+        "application/json; charset=utf-8",
+        body,
+    )
+    .await
 }
 
 async fn send_simple(

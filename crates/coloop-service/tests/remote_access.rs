@@ -5,12 +5,10 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use coloop_service::{
-    start_server, BindConfig, Host, HostEvent, ServerConfig, ServerHandle,
-};
+use coloop_service::{BindConfig, Host, HostEvent, ServerConfig, ServerHandle, start_server};
 
 /// 用真实业务 Host 起一个测试服务，并注入服务句柄。
 async fn setup_real(bind: BindConfig) -> (ServerHandle, Host, PathBuf) {
@@ -117,14 +115,7 @@ async fn devices_list_and_revoke() {
     // 经配对端点接入一台设备。
     let pair = handle.pair_start().unwrap();
     let body = common::body(json!({ "code": pair.code, "deviceName": "测试设备" }));
-    let (status, resp) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, resp) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 200);
     let _: Value = serde_json::from_slice(&resp).unwrap();
 

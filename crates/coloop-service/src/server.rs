@@ -81,7 +81,11 @@ pub async fn start_server(
         "[service] CoLoop 本地服务已启动：{}:{}（远程访问：{}）",
         state.bind_addr(),
         port,
-        if state.remote_enabled() { "开启" } else { "关闭" }
+        if state.remote_enabled() {
+            "开启"
+        } else {
+            "关闭"
+        }
     );
 
     Ok(ServerHandle {
@@ -241,9 +245,7 @@ impl ServerHandle {
         let new_listener = Arc::new(new_listener);
 
         *state.bind.write().unwrap() = bind;
-        state
-            .service_file
-            .update_port(port, &state.master_token)?;
+        state.service_file.update_port(port, &state.master_token)?;
 
         let state_clone = state.clone();
         let listener_clone = new_listener.clone();

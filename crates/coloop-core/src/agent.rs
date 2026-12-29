@@ -9,14 +9,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_OPENCODE_BIN: &str =
-    "C:/Users/LviFly/AppData/Local/Programs/ai.opencode.desktop/resources/opencode-cli.exe";
-pub const DEFAULT_WORKBUDDY_BIN: &str =
-    "C:/Users/LviFly/.workbuddy/binaries/node/versions/22.23.4-6/node.exe";
-pub const DEFAULT_WORKBUDDY_SCRIPT: &str =
-    "D:/workbuddycli/node_modules/@tencent-ai/codebuddy-code/bin/codebuddy-acp-server";
-pub const DEFAULT_DSH_BIN: &str = "D:/DSH/resources/runtime/cli/bin/dsh.cmd";
-pub const DEFAULT_DOUBAO_BIN: &str = "D:/doubao-cli/node_modules/.bin/doubao.cmd";
+// 历史兼容常量：不再内置个人机器的绝对路径。受管 Agent 的可执行文件一律在运行时按
+// 环境变量 > 界面自定义 > PATH/常见安装目录自动发现解析；这些符号名保留以免破坏外部引用。
+pub const DEFAULT_OPENCODE_BIN: &str = "";
+pub const DEFAULT_WORKBUDDY_BIN: &str = "";
+/// WorkBuddy ACP 服务脚本的模块名（运行时在 npm 全局前缀 / 工作目录下解析完整路径）。
+pub const DEFAULT_WORKBUDDY_SCRIPT: &str = "codebuddy-acp-server";
+pub const DEFAULT_DSH_BIN: &str = "";
+pub const DEFAULT_DOUBAO_BIN: &str = "";
 
 /// WorkBuddy 默认模型不可用（hy4-preview 会静默空转），必须显式切换
 pub const DEFAULT_WORKBUDDY_MODEL: &str = "deepseek-v4.1-flash";
@@ -235,7 +235,17 @@ fn save_custom_agents(list: &[CustomAcpAgent]) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| format!("创建配置目录失败：{e}"))?;
     }
     let text = serde_json::to_string_pretty(list).map_err(|e| e.to_string())?;
-    std::fs::write(&p, text).map_err(|e| format!("保存自定义 ACP 配置失败：{e}"))
+    // 原子写入：先写同目录临时文件再替换，避免并发读取到被截断的内容
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp = p.with_extension(format!("json.tmp-{}-{nanos}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|e| format!("保存自定义 ACP 配置失败：{e}"))?;
+    std::fs::rename(&tmp, &p).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("保存自定义 ACP 配置失败：{e}")
+    })
 }
 
 pub fn custom_agent(id: &str) -> Option<CustomAcpAgent> {
@@ -247,7 +257,9 @@ pub fn slug_valid(id: &str) -> bool {
     !bytes.is_empty()
         && bytes.len() <= 48
         && bytes[0].is_ascii_lowercase()
-        && bytes.iter().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
         && !id.ends_with('-')
         && !["opencode", "workbuddy", "dsh", "doubao"].contains(&id)
         && builtin_spec(id).is_none()
@@ -272,8 +284,14 @@ pub fn save_custom_agent(agent: CustomAcpAgent) -> Result<CustomAcpAgent, String
         display,
         bin,
         args: agent.args,
-        login_command: agent.login_command.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        login_hint: agent.login_hint.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
+        login_command: agent
+            .login_command
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        login_hint: agent
+            .login_hint
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
     let mut list = load_custom_agents();
     if let Some(x) = list.iter_mut().find(|a| a.id == entry.id) {
@@ -398,80 +416,84 @@ impl AgentId {
         crate::provider::adapter_of(self).supports_session_resume(self)
     }
 
-    /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 内置默认/自动发现
+    /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 运行时自动发现 > 内置兜底名
     pub fn bin(&self) -> String {
+        self.resolve_bin().unwrap_or_else(|_| self.default_bin())
+    }
+
+    /// 解析可执行文件：环境变量 > 界面自定义 > 用户自定义 ACP 登记 > 自动发现。
+    /// 全部失败时返回带中文引导的错误，说明安装方式与环境变量兜底。
+    pub fn resolve_bin(&self) -> Result<String, String> {
+        let ctx = ResolveCtx::real();
+        match self.resolve_bin_ctx(&ctx) {
+            Some(p) => Ok(p),
+            None => Err(self.missing_hint()),
+        }
+    }
+
+    fn resolve_bin_ctx(&self, ctx: &ResolveCtx) -> Option<String> {
         let key = format!("COLOOP_{}_BIN", self.id().to_ascii_uppercase());
-        if let Ok(v) = std::env::var(&key) {
-            let v = v.trim().to_string();
-            if !v.is_empty() {
-                return v;
-            }
+        if let Some(v) = ctx.var(&key) {
+            return Some(v);
         }
-        if let Some(b) = override_of(self).and_then(|o| o.bin) {
-            let b = b.trim().to_string();
-            if !b.is_empty() {
-                return b;
-            }
+        if let Some(b) = self.override_bin() {
+            return Some(b);
         }
-        if let AgentId::Generic(id) = self {
-            if let Some(c) = custom_agent(id) {
-                return c.bin;
-            }
+        if let AgentId::Generic(id) = self
+            && let Some(c) = custom_agent(id)
+        {
+            return Some(c.bin);
         }
-        let d = self.default_bin();
-        if Path::new(&d).is_file() {
-            return d;
-        }
-        self.discover_bin().unwrap_or(d)
+        discover_bin_ctx(self, ctx).map(|p| p.to_string_lossy().to_string())
+    }
+
+    /// 无可用 CLI 时的中文引导：安装说明 + Agent 页面指定路径 + 环境变量兜底。
+    pub fn missing_hint(&self) -> String {
+        let key = format!("COLOOP_{}_BIN", self.id().to_ascii_uppercase());
+        let install = match self {
+            AgentId::OpenCode => "安装 OpenCode 桌面端或命令行工具",
+            AgentId::WorkBuddy => "安装 WorkBuddy Code（含其内置 Node 运行时）",
+            AgentId::Dsh => "安装 DSH (DeepSeek Harness) CLI",
+            AgentId::Doubao => "安装豆包命令行工具",
+            AgentId::Generic(_) => "安装该通用 ACP CLI",
+        };
+        format!(
+            "未发现 {}（{}）。请先{}，或在 Agent 页面 / 设置中手动指定可执行文件路径；\
+             也可设置环境变量 {} 指向该 CLI。",
+            self.display(),
+            self.id(),
+            install,
+            key,
+        )
+    }
+
+    fn env_bin(&self) -> Option<String> {
+        let key = format!("COLOOP_{}_BIN", self.id().to_ascii_uppercase());
+        std::env::var(&key)
+            .ok()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+
+    fn override_bin(&self) -> Option<String> {
+        override_of(self)
+            .and_then(|o| o.bin)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
     }
 
     /// 本机常见安装位置与 PATH 的兜底发现（不递归全盘）
     pub fn discover_bin(&self) -> Option<String> {
-        let local = std::env::var("LOCALAPPDATA").ok();
-        let roaming = std::env::var("APPDATA").ok();
-        let mut candidates: Vec<PathBuf> = vec![];
-        match self {
-            AgentId::OpenCode => {
-                if let Some(l) = &local {
-                    candidates.push(PathBuf::from(l).join("Programs/ai.opencode.desktop/resources/opencode-cli.exe"));
-                    candidates.push(PathBuf::from(l).join("Programs/opencode/opencode.exe"));
-                }
-                if let Some(r) = &roaming {
-                    candidates.push(PathBuf::from(r).join("npm/opencode.cmd"));
-                }
-                if let Some(p) = find_in_path(&["opencode-cli.exe", "opencode.exe", "opencode.cmd", "opencode"]) {
-                    return Some(p);
-                }
-            }
-            AgentId::WorkBuddy => {
-                if let Some(p) = find_in_path(&["codebuddy-acp-server.exe", "codebuddy-acp-server.cmd", "codebuddy-acp-server"]) {
-                    return Some(p);
-                }
-            }
-            AgentId::Dsh => {
-                candidates.push(PathBuf::from("D:/DSH/resources/runtime/cli/bin/dsh.cmd"));
-                if let Some(p) = find_in_path(&["dsh.exe", "dsh.cmd", "dsh"]) {
-                    return Some(p);
-                }
-            }
-            AgentId::Doubao => {
-                candidates.push(PathBuf::from("D:/doubao-cli/node_modules/.bin/doubao.cmd"));
-                if let Some(r) = &roaming {
-                    candidates.push(PathBuf::from(r).join("npm/doubao.cmd"));
-                }
-                if let Some(p) = find_in_path(&["doubao.exe", "doubao.cmd", "doubao"]) {
-                    return Some(p);
-                }
-            }
-            AgentId::Generic(id) => {
-                if let Some(b) = builtin_spec(id) {
-                    if let Some(p) = find_in_path(b.launchers) {
-                        return Some(p);
-                    }
-                }
-            }
-        }
-        candidates.into_iter().find(|p| p.is_file()).map(|p| p.to_string_lossy().to_string())
+        let ctx = ResolveCtx::real();
+        discover_bin_ctx(self, &ctx).map(|p| p.to_string_lossy().to_string())
+    }
+
+    /// WorkBuddy ACP 脚本：自动发现完整路径；找不到时返回内置模块名兜底。
+    pub fn workbuddy_script(&self) -> String {
+        let ctx = ResolveCtx::real();
+        discover_workbuddy_script(&ctx)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| DEFAULT_WORKBUDDY_SCRIPT.to_string())
     }
 
     pub fn default_bin(&self) -> String {
@@ -484,14 +506,17 @@ impl AgentId {
         if let Ok(v) = std::env::var(&key) {
             return split_args(&v);
         }
-        if let Some(a) = override_of(self).and_then(|o| o.args) {
-            if !a.is_empty() {
-                return a;
-            }
+        if let Some(a) = override_of(self).and_then(|o| o.args)
+            && !a.is_empty()
+        {
+            return a;
         }
         // WorkBuddy 默认形态是 node.exe + ACP server 脚本；换成非 node 的可执行文件时不再附加脚本参数
         if matches!(self, AgentId::WorkBuddy) && !is_node_bin(&self.bin()) {
             return vec![];
+        }
+        if matches!(self, AgentId::WorkBuddy) {
+            return vec![self.workbuddy_script()];
         }
         self.default_args()
     }
@@ -502,24 +527,18 @@ impl AgentId {
 
     /// 可执行文件来源：env（环境变量覆盖）/ custom（界面自定义）/ detected（自动发现）/ default（内置默认）
     pub fn bin_source(&self) -> &'static str {
-        let key = format!("COLOOP_{}_BIN", self.id().to_ascii_uppercase());
-        if std::env::var(&key).map(|v| !v.trim().is_empty()).unwrap_or(false) {
+        if self.env_bin().is_some() {
             return "env";
         }
-        if let Some(b) = override_of(self).and_then(|o| o.bin) {
-            if !b.trim().is_empty() {
-                return "custom";
-            }
+        if self.override_bin().is_some() {
+            return "custom";
         }
-        if let AgentId::Generic(id) = self {
-            if custom_agent(id).is_some() {
-                return "custom";
-            }
+        if let AgentId::Generic(id) = self
+            && custom_agent(id).is_some()
+        {
+            return "custom";
         }
-        let d = self.default_bin();
-        if self.bin() == d {
-            "default"
-        } else if !Path::new(&d).is_file() {
+        if self.discover_bin().is_some() {
             "detected"
         } else {
             "default"
@@ -586,9 +605,7 @@ pub fn set_override(
     bin: Option<String>,
     args: Option<String>,
 ) -> Result<Option<CliOverride>, String> {
-    let bin = bin
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let bin = bin.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let args_v = args.map(|s| split_args(&s)).filter(|v| !v.is_empty());
     let mut map = load_overrides();
     let prev = map.get(agent.id()).cloned();
@@ -627,64 +644,22 @@ fn invalidate_agent_state(agent: &AgentId) {
     let _ = std::fs::remove_file(d.join("models").join(format!("{}.json", agent.id())));
 }
 
+#[path = "agent_resolve.rs"]
+mod resolve;
+pub(crate) use resolve::*;
 pub fn split_args(s: &str) -> Vec<String> {
     s.split_whitespace().map(|x| x.to_string()).collect()
 }
 
 fn is_node_bin(bin: &str) -> bool {
-    let b = bin.trim().trim_matches('"').replace('\\', "/").to_ascii_lowercase();
+    let b = bin
+        .trim()
+        .trim_matches('"')
+        .replace('\\', "/")
+        .to_ascii_lowercase();
     b.ends_with("/node.exe") || b.ends_with("/node") || b == "node.exe" || b == "node"
 }
 
-fn find_in_path(names: &[&str]) -> Option<String> {
-    let path = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path) {
-        for name in names {
-            let p = dir.join(name);
-            if p.is_file() {
-                return Some(p.to_string_lossy().to_string());
-            }
-        }
-    }
-    None
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn builtin_catalog_has_seventeen_entries() {
-        assert_eq!(BUILTIN_ACP.len(), 17);
-        assert_eq!(AgentId::all().len(), 21); // 4 受管 + 17 内置通用
-    }
-
-    #[test]
-    fn parse_managed_and_generic() {
-        assert_eq!(AgentId::parse("opencode"), Some(AgentId::OpenCode));
-        assert_eq!(AgentId::parse("WB"), Some(AgentId::WorkBuddy));
-        assert_eq!(
-            AgentId::parse("claude-agent"),
-            Some(AgentId::Generic("claude-agent".into()))
-        );
-        assert_eq!(AgentId::parse("not-an-agent"), None);
-    }
-
-    #[test]
-    fn generic_display_and_args() {
-        let a = AgentId::Generic("claude-agent".into());
-        assert_eq!(a.display(), "Claude Agent");
-        assert_eq!(a.default_args(), vec!["-y", "@agentclientprotocol/claude-agent-acp"]);
-        assert!(!a.is_managed());
-        assert!(AgentId::OpenCode.is_managed());
-    }
-
-    #[test]
-    fn slug_rules_reject_reserved_and_invalid() {
-        assert!(slug_valid("my-acp"));
-        assert!(!slug_valid("OpenCode"));
-        assert!(!slug_valid("claude-agent"));
-        assert!(!slug_valid("bad id"));
-        assert!(!slug_valid("-bad"));
-    }
-}
+#[path = "agent_tests.rs"]
+mod tests;

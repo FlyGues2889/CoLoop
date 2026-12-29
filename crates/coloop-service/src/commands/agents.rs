@@ -17,9 +17,7 @@ pub(crate) fn list_agents(root: Option<String>) -> Vec<AgentInfo> {
                 args: a.args(),
                 model: models::effective_model(a.clone()).or_else(|| a.default_model()),
                 exists: a.exists(),
-                ok: rec
-                    .as_ref()
-                    .map(|r| r.check.ok && !check_record_expired(r)),
+                ok: rec.as_ref().map(|r| r.check.ok && !check_record_expired(r)),
                 checked_at: rec.map(|r| r.ts),
                 expired,
                 managed: a.is_managed(),
@@ -411,13 +409,14 @@ mod tests {
     }
 
     fn make_task(id: &str, title: &str, agent: &AgentId, status: &str, updated_at: i64) -> Task {
-        let mut t = Task::default();
-        t.id = id.into();
-        t.title = title.into();
-        t.agent = agent.id().to_string();
-        t.status = status.into();
-        t.updated_at = updated_at;
-        t
+        Task {
+            id: id.into(),
+            title: title.into(),
+            agent: agent.id().to_string(),
+            status: status.into(),
+            updated_at,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -468,7 +467,10 @@ mod tests {
     #[test]
     fn recent_task_unknown_without_records() {
         let root = temp_root("empty");
-        let cp = recent_task(&AgentId::WorkBuddy, &Some(root.to_string_lossy().to_string()));
+        let cp = recent_task(
+            &AgentId::WorkBuddy,
+            &Some(root.to_string_lossy().to_string()),
+        );
         assert_eq!(cp.status, "unknown");
         assert_eq!(cp.fix.action, "task");
         let _ = std::fs::remove_dir_all(&root);

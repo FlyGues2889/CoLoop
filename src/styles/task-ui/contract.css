@@ -1,0 +1,294 @@
+/* ---------- 协作组局部样式（自包含，限定在 .contracts-wrap.task-ui 内，不再依赖任务页 scoped） ---------- */
+
+/* 协作组独立页面：沿用 tasks-page 的宽屏宽度；页头固定，列表与详情占满页头以下高度、各自滚动 */
+.contracts-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.contracts-page.fixed-layout > .contracts-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.contracts-page.fixed-layout > .contracts-body > .page-head {
+  flex: none;
+}
+
+.contracts-page.fixed-layout > .contracts-body > .contracts-wrap {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* ---------- 协作组内容区：占满页头以下剩余高度，列表与详情各自滚动 ---------- */
+.contracts-wrap.task-ui {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.contracts-wrap.task-ui > .split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.contracts-wrap.task-ui .list {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+}
+
+.contracts-wrap.task-ui .detail-col {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.contracts-wrap.task-ui .detail {
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+}
+
+.contracts-wrap.task-ui .detail-tabs {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.contracts-wrap.task-ui .detail-tabs > m3e-tab {
+  --md-sys-density-scale: -3;
+}
+
+/* 首次加载骨架屏：占满页头下方区域，与 .split 同列高 */
+.contracts-wrap.task-ui > .contracts-skeleton {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-bottom: 16px;
+}
+
+
+/* 批量派发确认弹窗：待派发任务列表 */
+.contracts-wrap.task-ui .batch-dispatch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.contracts-wrap.task-ui .batch-dispatch .quiet {
+  margin: 0;
+}
+
+.contracts-wrap.task-ui .batch-dispatch-list {
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.contracts-wrap.task-ui .batch-task-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.contracts-wrap.task-ui .batch-task-agent {
+  flex: none;
+  max-width: 35%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--on-surface-variant);
+}
+
+.contracts-wrap.task-ui .batch-dispatch-note {
+  margin: 0;
+  color: var(--on-surface-variant);
+}
+
+/* 详情 Tab 面板：占满卡片剩余高度并内部滚动 */
+.contracts-wrap.task-ui .detail-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+@container stage (max-width: 680px) {
+  .contracts-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
+  }
+
+  .contracts-page.fixed-layout > .contracts-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .contracts-page.fixed-layout > .contracts-body > .contracts-wrap {
+    flex: none;
+    min-height: auto;
+  }
+
+  .contracts-wrap.task-ui {
+    flex: none;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .contracts-wrap.task-ui > .split {
+    flex: none;
+    min-height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .contracts-wrap.task-ui .list,
+  .contracts-wrap.task-ui .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .contracts-wrap.task-ui .detail {
+    flex: none;
+    height: auto;
+  }
+
+  .contracts-wrap.task-ui .detail-tabs {
+    flex: none;
+    min-height: auto;
+  }
+
+  .contracts-wrap.task-ui .detail-panel {
+    overflow: visible;
+  }
+}
+
+/* 组内任务行标题撑满行宽：共享 .task-ui .ttl 只提供省略号与对齐的基础排版 */
+.contracts-wrap.task-ui .ttl {
+  flex: 1 1 auto;
+}
+
+.contracts-wrap.task-ui .status-pill {
+  justify-content: center;
+  min-width: 24px;
+  padding: 0;
+  flex: none;
+}
+
+/* ---------- 契约条款 ---------- */
+.contracts-wrap.task-ui .clause-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.contracts-wrap.task-ui .clause-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--r-lg);
+  background: var(--surface-container-low);
+}
+
+.contracts-wrap.task-ui .clause-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.contracts-wrap.task-ui .clause-id {
+  font-size: 12px;
+  line-height: 16px;
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.contracts-wrap.task-ui .clause-owner {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+}
+
+.contracts-wrap.task-ui .clause-reason {
+  margin: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--on-surface-variant);
+  user-select: text;
+}
+
+/* ---------- 组内任务行：排版走共享 .task-ui 样式，这里只补指针与行内操作 ---------- */
+.contracts-wrap.task-ui .ref-item {
+  cursor: pointer;
+}
+
+.contracts-wrap.task-ui .ref-actions {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* ---------- 弹窗表单：共享 .task-ui 样式已覆盖字阶与控件，这里只留局部差异 ---------- */
+.contracts-wrap.task-ui .dlg-sub {
+  margin-top: 2px;
+}
+
+.contracts-wrap.task-ui .fl-hint {
+  margin: 0;
+}
+
+.contracts-wrap.task-ui .contract-body-ta {
+  min-height: 168px;
+}
+
+.contracts-wrap.task-ui .split-row .fl-title {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.contracts-wrap.task-ui .split-selects {
+  display: flex;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.contracts-wrap.task-ui .split-selects m3e-dropdown {
+  flex: 1;
+  min-width: 0;
+}
+
+

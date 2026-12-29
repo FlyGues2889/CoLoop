@@ -8,8 +8,8 @@
 //! `AgentId` 的平台相关方法全部委托到这里，新增平台时只改注册表，不再散落 match。
 
 use crate::agent::{
-    builtin_spec, custom_agent, AgentId, DEFAULT_DOUBAO_BIN, DEFAULT_DSH_BIN, DEFAULT_OPENCODE_BIN,
-    DEFAULT_WORKBUDDY_BIN, DEFAULT_WORKBUDDY_MODEL, DEFAULT_WORKBUDDY_SCRIPT,
+    AgentId, DEFAULT_DOUBAO_BIN, DEFAULT_DSH_BIN, DEFAULT_OPENCODE_BIN, DEFAULT_WORKBUDDY_BIN,
+    DEFAULT_WORKBUDDY_MODEL, DEFAULT_WORKBUDDY_SCRIPT, builtin_spec, custom_agent,
 };
 use serde::{Deserialize, Serialize};
 
@@ -126,7 +126,10 @@ impl ProviderAdapter for ManagedProvider {
     }
 
     fn is_managed(&self, agent: &AgentId) -> bool {
-        matches!(agent, AgentId::OpenCode | AgentId::WorkBuddy | AgentId::Dsh | AgentId::Doubao)
+        matches!(
+            agent,
+            AgentId::OpenCode | AgentId::WorkBuddy | AgentId::Dsh | AgentId::Doubao
+        )
     }
 
     fn driver(&self, agent: &AgentId) -> ProviderDriver {

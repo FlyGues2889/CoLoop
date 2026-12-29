@@ -1,0 +1,24 @@
+# CoLoop 本机 Cargo 配置示例（模板，不含任何个人本机路径）
+#
+# 用法：复制本文件为同目录下的 config.toml，再按本机环境修改：
+#   Linux / macOS / PowerShell 7+：
+#       cp .cargo/config.toml.example .cargo/config.toml
+#   Windows PowerShell 5.1：
+#       copy .cargo\config.toml.example .cargo\config.toml
+#
+# config.toml 已被 .gitignore 忽略，不会进入版本库，可放心写入本机绝对路径。
+# 不配置本文件时，Cargo 默认使用各 crate 目录下的 target/ 作为编译产物目录。
+# 环境变量 CARGO_TARGET_DIR 若存在，优先级高于本文件中的 target-dir。
+
+[build]
+# 可选：把主仓库、各 crate 与所有任务 worktree 的编译产物集中到一份共享
+# target 目录，避免每个分支各存一份构建缓存。路径可省略（使用默认
+# target/），也可写为本机绝对路径或相对仓库根的相对路径。
+#
+# Windows 示例（正斜杠可用；反斜杠需转义）：
+# target-dir = "D:/dev/coloop-target"
+# target-dir = "D:\\dev\\coloop-target"
+#
+# Linux / macOS 示例：
+# target-dir = "~/dev/coloop-target"
+# target-dir = "../coloop-target"

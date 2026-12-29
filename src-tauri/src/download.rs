@@ -14,6 +14,32 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// 取消下载时返回的固定文案，前端据此区分「用户取消」与「真失败」
 pub const CANCELLED: &str = "已取消下载";
 
+/// 计算字节内容的 SHA256（小写十六进制）。
+#[cfg(test)]
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+/// 校验下载哈希：expected 为空（缺失 / 空白）时跳过校验；不一致返回带双方哈希的错误。
+pub fn check_sha256(actual: &str, expected: Option<&str>) -> Result<(), String> {
+    let expected = expected.map(str::trim).filter(|s| !s.is_empty());
+    let Some(expected) = expected else {
+        return Ok(());
+    };
+    if !expected.eq_ignore_ascii_case(actual) {
+        return Err(format!(
+            "下载文件的 SHA256 与发布说明不一致，已丢弃：期望 {expected}，实际 {actual}"
+        ));
+    }
+    Ok(())
+}
+
+/// 取消下载并删除半成品文件，返回取消文案。
+fn cancel_and_cleanup(target: &Path) -> String {
+    let _ = std::fs::remove_file(target);
+    CANCELLED.to_string()
+}
+
 /// 把 url 分块下载到 target；进度按 1% 步进发到 progress_event（0-100）。
 /// cancel 置位时中止并删除半成品；expected_sha256 非空时校验不一致即丢弃。
 pub async fn stream_download(
@@ -52,8 +78,7 @@ pub async fn stream_download(
     while let Some(chunk) = resp.chunk().await.map_err(|e| format!("下载中断：{e}"))? {
         if cancel.is_some_and(|f| f.load(Ordering::SeqCst)) {
             drop(file);
-            let _ = std::fs::remove_file(target);
-            return Err(CANCELLED.to_string());
+            return Err(cancel_and_cleanup(target));
         }
         hasher.update(&chunk);
         if let Err(e) = file.write_all(&chunk) {
@@ -62,9 +87,9 @@ pub async fn stream_download(
             return Err(format!("写入临时文件失败：{e}"));
         }
         downloaded += chunk.len() as u64;
-        if total > 0 {
+        if let Some(percent) = downloaded.saturating_mul(100).checked_div(total) {
             // 钳到 0-100：服务端声明长度与实际字节数不一致时不让进度越界
-            let percent = (downloaded.saturating_mul(100) / total).min(100);
+            let percent = percent.min(100);
             if percent != last_percent {
                 last_percent = percent;
                 let _ = app.emit(progress_event, percent);
@@ -74,15 +99,63 @@ pub async fn stream_download(
     file.flush().map_err(|e| format!("写入临时文件失败：{e}"))?;
     drop(file);
 
-    if let Some(expected) = expected_sha256.map(str::trim).filter(|s| !s.is_empty()) {
-        let actual = hex::encode(hasher.finalize());
-        if !expected.eq_ignore_ascii_case(&actual) {
-            let _ = std::fs::remove_file(target);
-            return Err(format!(
-                "下载文件的 SHA256 与发布说明不一致，已丢弃：期望 {expected}，实际 {actual}"
-            ));
-        }
+    let actual = hex::encode(hasher.finalize());
+    if let Err(e) = check_sha256(&actual, expected_sha256) {
+        let _ = std::fs::remove_file(target);
+        return Err(e);
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_constant_is_stable() {
+        assert_eq!(CANCELLED, "已取消下载");
+    }
+
+    #[test]
+    fn sha256_matches_case_insensitively() {
+        let bytes = b"coloop update payload";
+        let actual = sha256_hex(bytes);
+        // 完全一致
+        check_sha256(&actual, Some(&actual)).expect("小写一致应通过");
+        // 大写期望也认
+        check_sha256(&actual, Some(&actual.to_ascii_uppercase())).expect("大写应通过");
+        // 前后空白容忍
+        check_sha256(&actual, Some(&format!("  {actual}  "))).expect("空白应通过");
+    }
+
+    #[test]
+    fn sha256_mismatch_is_rejected() {
+        let actual = sha256_hex(b"one");
+        let expected = sha256_hex(b"two");
+        let err = check_sha256(&actual, Some(&expected)).expect_err("不一致应报错");
+        assert!(err.contains("期望"));
+        assert!(err.contains(&expected));
+    }
+
+    #[test]
+    fn empty_expected_skips_check() {
+        check_sha256("any-hash", None).expect("None 跳过");
+        check_sha256("any-hash", Some("")).expect("空串跳过");
+        check_sha256("any-hash", Some("   ")).expect("纯空白跳过");
+    }
+
+    #[test]
+    fn cancel_cleanup_removes_half_file() {
+        let dir = std::env::temp_dir();
+        let target = dir.join("coloop-cancel-test-half.exe");
+        std::fs::write(&target, b"partial").expect("写临时文件");
+        assert!(target.exists());
+
+        let msg = cancel_and_cleanup(&target);
+        assert_eq!(msg, CANCELLED);
+        assert!(!target.exists(), "半成品应被删除");
+        // 文件本来就不存在时也不报错
+        assert_eq!(cancel_and_cleanup(&target), CANCELLED);
+    }
 }

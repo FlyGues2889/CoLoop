@@ -1,8 +1,8 @@
 //! 任务 CRUD、归档、孤儿回收、取消与插话命令。
 
+use crate::commands::audit::check_running_connections;
 use crate::*;
 use coloop_core::journal;
-use crate::commands::audit::check_running_connections;
 // ---------------- 任务 ----------------
 
 pub(crate) async fn tasks_list(
@@ -38,7 +38,8 @@ pub(crate) async fn tasks_export_json(root: String) -> Result<serde_json::Value,
             "tasks": tasks,
             "meta": meta,
         });
-        let text = serde_json::to_string_pretty(&payload).map_err(|e| format!("序列化导出数据失败：{e}"))?;
+        let text = serde_json::to_string_pretty(&payload)
+            .map_err(|e| format!("序列化导出数据失败：{e}"))?;
         std::fs::write(&path, text).map_err(|e| format!("写入导出文件失败：{e}"))?;
         Ok(serde_json::json!({ "path": path.to_string_lossy().into_owned(), "count": tasks.len() }))
     })
@@ -49,10 +50,7 @@ pub(crate) async fn tasks_export_json(root: String) -> Result<serde_json::Value,
 /// 按需拉取单个任务的完整详情：列表接口已剥离回复历史 / 最近回复 / 知识候选，
 /// 详情页与弹窗需要时再调本命令；返回含 `last_reply` / `replies` / `knowledge_candidate`
 /// 的完整 enrich 结果（含 checkpoint_turns / parent_title）。
-pub(crate) async fn task_detail(
-    root: String,
-    id: String,
-) -> Result<serde_json::Value, String> {
+pub(crate) async fn task_detail(root: String, id: String) -> Result<serde_json::Value, String> {
     let root_p = clean_dir(&root);
     let detail = tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         let task = task::get_task(&root_p, &id).ok_or_else(|| format!("任务不存在：{id}"))?;
@@ -75,54 +73,60 @@ pub(crate) async fn task_upsert(
         .map(|s| s.trim().is_empty())
         .unwrap_or(true);
     let emit_root = root_p.clone();
-    let (list, saved_id) = tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, Option<String>), String> {
-        let mut t: Task =
-            serde_json::from_value(task.clone()).map_err(|e| format!("任务数据无效：{e}"))?;
-        // 分类与标题分开存：category 进 task-meta.json；旧调用方把分类塞在 title 里也兼容
-        let mut category = task
-            .get("category")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .trim()
-            .to_string();
-        if category.is_empty() && taskmeta::is_legacy_category_title(&t.title) {
-            category = if t.title.trim() == "增加功能" {
-                "新增".to_string()
-            } else {
-                t.title.trim().to_string()
-            };
-        }
-        // 标题允许留空：空标题 / 旧数据里的分类标题都存为空串，展示时回退为「分类#ID」
-        t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
-        t.refs = task::normalize_refs(&t.refs, None);
-        if taskmeta::is_inquiry_category(&category) {
-            // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
-            t.sectors.clear();
-            t.sector = None;
-            t.sector_mode = "fixed".to_string();
-            t.sector_approved = false;
-            t.proposal = None;
-            if t.status == "awaiting_approval" {
-                t.status = "draft".to_string();
+    let (list, saved_id) = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<serde_json::Value>, Option<String>), String> {
+            let mut t: Task =
+                serde_json::from_value(task.clone()).map_err(|e| format!("任务数据无效：{e}"))?;
+            // 分类与标题分开存：category 进 task-meta.json；旧调用方把分类塞在 title 里也兼容
+            let mut category = task
+                .get("category")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if category.is_empty() && taskmeta::is_legacy_category_title(&t.title) {
+                category = if t.title.trim() == "增加功能" {
+                    "新增".to_string()
+                } else {
+                    t.title.trim().to_string()
+                };
             }
-        }
-        let list = task::upsert_task(&root_p, &t)?;
-        let saved_id = if is_new {
-            list.first().map(|x| x.id.clone())
-        } else {
-            Some(t.id.clone())
-        };
-        if let Some(sid) = &saved_id {
-            taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
-        }
-        Ok((taskmeta::enrich_tasks_slim(&root_p, &list), saved_id))
-    })
+            // 标题允许留空：空标题 / 旧数据里的分类标题都存为空串，展示时回退为「分类#ID」
+            t.title = taskmeta::clean_title(&t.title, &t.goal, &category);
+            t.refs = task::normalize_refs(&t.refs, None);
+            if taskmeta::is_inquiry_category(&category) {
+                // 询问任务只读回答：不修改文件，也不涉及板块（清掉板块选择与评估结果）
+                t.sectors.clear();
+                t.sector = None;
+                t.sector_mode = "fixed".to_string();
+                t.sector_approved = false;
+                t.proposal = None;
+                if t.status == "awaiting_approval" {
+                    t.status = "draft".to_string();
+                }
+            }
+            let list = task::upsert_task(&root_p, &t)?;
+            let saved_id = if is_new {
+                list.first().map(|x| x.id.clone())
+            } else {
+                Some(t.id.clone())
+            };
+            if let Some(sid) = &saved_id {
+                taskmeta::update(&root_p, sid, |m| m.category = category.clone())?;
+            }
+            Ok((taskmeta::enrich_tasks_slim(&root_p, &list), saved_id))
+        },
+    )
     .await
     .map_err(|e| format!("保存任务失败：{e}"))??;
     emit_task_changed(
         host,
         &emit_root,
-        if is_new { "task_created" } else { "task_updated" },
+        if is_new {
+            "task_created"
+        } else {
+            "task_updated"
+        },
         saved_id.as_deref(),
     );
     if let Some(sid) = &saved_id {
@@ -150,12 +154,18 @@ pub(crate) async fn task_delete(
         clear_unattended(&root_p, &id);
         let _ = taskmeta::remove(&root_p, &id);
         // 任务删除：结束其关联的内嵌终端
-        commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
+        commands::review::kill_task(root_p.to_string_lossy().as_ref(), &id);
         Ok(taskmeta::enrich_tasks_slim(&root_p, &list))
     })
     .await
     .map_err(|e| format!("删除任务失败：{e}"))??;
-    host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&delete_id), "", "");
+    host.notify(
+        NoticeOp::ConfirmRemove,
+        NoticeKind::Info,
+        Some(&delete_id),
+        "",
+        "",
+    );
     emit_task_changed(host, &emit_root, "task_deleted", Some(&delete_id));
     Ok(list)
 }
@@ -174,7 +184,10 @@ pub(crate) async fn task_archive(
             m.archived = archived;
             m.archived_at = if archived { now } else { 0 };
         })?;
-        Ok(taskmeta::enrich_tasks_slim(&root_p, &task::load_tasks(&root_p)))
+        Ok(taskmeta::enrich_tasks_slim(
+            &root_p,
+            &task::load_tasks(&root_p),
+        ))
     })
     .await
     .map_err(|e| format!("归档任务失败：{e}"))??;
@@ -231,8 +244,8 @@ pub(crate) async fn task_delete_many(
     let root_p = clean_dir(&root);
     let emit_root = root_p.clone();
     let active: Vec<String> = host.running().lock().unwrap().keys().cloned().collect();
-    let (list, removed_ids) =
-        tokio::task::spawn_blocking(move || -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
+    let (list, removed_ids) = tokio::task::spawn_blocking(
+        move || -> Result<(Vec<serde_json::Value>, Vec<String>), String> {
             let mut list = task::load_tasks(&root_p);
             let mut removed = 0usize;
             let mut removed_ids: Vec<String> = Vec::new();
@@ -250,7 +263,7 @@ pub(crate) async fn task_delete_many(
                 list = task::delete_task(&root_p, id)?;
                 clear_unattended(&root_p, id);
                 let _ = taskmeta::remove(&root_p, id);
-                commands::review::kill_task(&root_p.to_string_lossy().to_string(), id);
+                commands::review::kill_task(root_p.to_string_lossy().as_ref(), id);
                 removed += 1;
                 removed_ids.push(id.clone());
             }
@@ -258,9 +271,10 @@ pub(crate) async fn task_delete_many(
                 return Err("没有可清理的任务：只能删除已归档且不在执行中的任务".to_string());
             }
             Ok((taskmeta::enrich_tasks_slim(&root_p, &list), removed_ids))
-        })
-        .await
-        .map_err(|e| format!("清理任务失败：{e}"))??;
+        },
+    )
+    .await
+    .map_err(|e| format!("清理任务失败：{e}"))??;
     for id in &removed_ids {
         host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(id), "", "");
     }
@@ -271,16 +285,14 @@ pub(crate) async fn task_delete_many(
 /// 回收孤立任务：不在本进程执行却仍停在 running 的任务标为失败；
 /// 若该任务已有会话 id，把断开信息写入原会话事件流（活动页仍能检测到这次会话）。
 /// 本进程正在执行的任务不受影响。
-pub(crate) fn recover_orphans(
-    host: &Host,
-    root_p: &Path,
-) -> Vec<serde_json::Value> {
+pub(crate) fn recover_orphans(host: &Host, root_p: &Path) -> Vec<serde_json::Value> {
     let active: Vec<String> = host.running().lock().unwrap().keys().cloned().collect();
     let now = chrono::Utc::now().timestamp();
     let tasks = task::load_tasks(root_p);
     let store = AuditStore::open_default().ok();
     // 上一进程遗留的 outbox 收尾任务标为 interrupted（不自动重放副作用）
-    let _ = journal::interrupt_pending_outbox(root_p, "应用退出或重启：上一进程未执行的收尾任务已中止");
+    let _ =
+        journal::interrupt_pending_outbox(root_p, "应用退出或重启：上一进程未执行的收尾任务已中止");
     // 归档超过保留期的任务自动清除（连同任务行）
     let _ = taskmeta::purge_expired_archived(root_p);
     // 「回合已结束但收尾未完成」的任务：事件日志里能明确区分
@@ -382,11 +394,7 @@ pub(crate) fn task_recover_orphans(
 
 /// 取消正在执行的任务：向 Agent 发 session/cancel（由 session 执行器处理），
 /// 若任务不在本进程执行（孤立 running）则直接按已终止回收
-pub(crate) fn task_cancel(
-    host: &Host,
-    root: String,
-    id: String,
-) -> Result<String, String> {
+pub(crate) fn task_cancel(host: &Host, root: String, id: String) -> Result<String, String> {
     let root_p = clean_dir(&root);
     let token = host.running().lock().unwrap().get(&id).cloned();
     if let Some(tok) = token {
@@ -409,7 +417,7 @@ pub(crate) fn task_cancel(
     clear_unattended(&root_p, &id);
     if let Some(cur) = task::get_task(&root_p, &id) {
         let _ = gitmaint::cleanup_terminal_task_worktree(&root_p, &cur);
-        commands::review::kill_task(&root_p.to_string_lossy().to_string(), &id);
+        commands::review::kill_task(root_p.to_string_lossy().as_ref(), &id);
     }
     host.notify(NoticeOp::RunningRemove, NoticeKind::Info, Some(&id), "", "");
     host.notify(NoticeOp::ConfirmRemove, NoticeKind::Info, Some(&id), "", "");
@@ -450,7 +458,8 @@ mod tests {
 
     #[tokio::test]
     async fn task_detail_missing_id_returns_error() {
-        let dir = std::env::temp_dir().join(format!("coloop-detail-missing-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("coloop-detail-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let err = super::task_detail(dir.to_string_lossy().into(), "t-none".into())
@@ -473,7 +482,9 @@ mod tests {
         };
         task::upsert_task(&dir, &t).unwrap();
 
-        let out = super::tasks_export_json(dir.to_string_lossy().into()).await.unwrap();
+        let out = super::tasks_export_json(dir.to_string_lossy().into())
+            .await
+            .unwrap();
         let path: String = out["path"].as_str().unwrap().to_string();
         assert!(std::path::Path::new(&path).exists());
         assert_eq!(out["count"], 1);

@@ -58,7 +58,9 @@ pub struct AgentModelInfo {
 }
 
 fn cache_path(agent: AgentId) -> PathBuf {
-    data_dir().join("models").join(format!("{}.json", agent.id()))
+    data_dir()
+        .join("models")
+        .join(format!("{}.json", agent.id()))
 }
 
 pub fn load_cached_model(agent: AgentId) -> Option<AgentModelInfo> {
@@ -108,10 +110,7 @@ pub fn effective_model(agent: AgentId) -> Option<String> {
 
 /// 是否为思考强度类配置项（优先看语义 category，再退回 id/名称关键词）
 fn is_thought_option(o: &SessionConfigOption) -> bool {
-    if matches!(
-        o.category,
-        Some(SessionConfigOptionCategory::ThoughtLevel)
-    ) {
+    if matches!(o.category, Some(SessionConfigOptionCategory::ThoughtLevel)) {
         return true;
     }
     let id = o.id.0.to_string().to_lowercase();
@@ -126,7 +125,9 @@ fn is_thought_option(o: &SessionConfigOption) -> bool {
 }
 
 /// 把 select 型配置项的候选拍平（兼容分组）
-fn flatten_select(sel: &agent_client_protocol::v1::schema::SessionConfigSelect) -> Vec<ModelOption> {
+fn flatten_select(
+    sel: &agent_client_protocol::v1::schema::SessionConfigSelect,
+) -> Vec<ModelOption> {
     let mut opts: Vec<ModelOption> = vec![];
     match &sel.options {
         SessionConfigSelectOptions::Ungrouped(v) => {
@@ -160,13 +161,11 @@ pub async fn probe_agent_model(
     refresh: bool,
     repo_root: Option<&Path>,
 ) -> AgentModelInfo {
-    if !refresh {
-        if let Some(mut c) = load_cached_model(agent.clone()) {
-            let age = chrono::Utc::now().timestamp() - c.probed_at;
-            if age >= 0 && age < 600 {
-                c.effective = effective_for(agent, &c);
-                return c;
-            }
+    if !refresh && let Some(mut c) = load_cached_model(agent.clone()) {
+        let age = chrono::Utc::now().timestamp() - c.probed_at;
+        if (0..600).contains(&age) {
+            c.effective = effective_for(agent, &c);
+            return c;
         }
     }
 
@@ -191,60 +190,71 @@ pub async fn probe_agent_model(
     }));
     let out_c = out.clone();
     let ws_c = ws.clone();
-    let fut = Client.v1().connect_with(acp, move |cx: ConnectionTo<Agent>| async move {
-        let mut init = InitializeRequest::new(ProtocolVersion::V1);
-        init.client_info = Some(agent_client_protocol::v1::schema::Implementation::new("CoLoop", "0.1.0"));
-        crate::runner::apply_client_capabilities(&mut init);
-        cx.send_request(init).block_task().await?;
-        let sess = cx
-            .send_request(NewSessionRequest::new(ws_c))
-            .block_task()
-            .await?;
+    let fut = Client
+        .v1()
+        .connect_with(acp, move |cx: ConnectionTo<Agent>| async move {
+            let mut init = InitializeRequest::new(ProtocolVersion::V1);
+            init.client_info = Some(agent_client_protocol::v1::schema::Implementation::new(
+                "CoLoop", "0.1.0",
+            ));
+            crate::runner::apply_client_capabilities(&mut init);
+            cx.send_request(init).block_task().await?;
+            let sess = cx
+                .send_request(NewSessionRequest::new(ws_c))
+                .block_task()
+                .await?;
 
-        let mut found = false;
-        if let Some(opts) = &sess.config_options {
-            for o in opts.iter() {
-                if o.id.0.as_ref() == "model" {
-                    if let SessionConfigKind::Select(sel) = &o.kind {
-                        let cur = sel.current_value.0.to_string();
-                        let mut label = None;
-                        let mut n = 0u32;
-                        let mut opts: Vec<ModelOption> = vec![];
-                        match &sel.options {
-                            SessionConfigSelectOptions::Ungrouped(v) => {
-                                n = v.len() as u32;
-                                for x in v {
-                                    let val = x.value.0.to_string();
-                                    if val == cur {
-                                        label = Some(x.name.clone());
-                                    }
-                                    opts.push(ModelOption { value: val, label: x.name.clone() });
-                                }
-                            }
-                            SessionConfigSelectOptions::Grouped(gs) => {
-                                for g in gs {
-                                    for x in &g.options {
-                                        n += 1;
+            let mut found = false;
+            if let Some(opts) = &sess.config_options {
+                for o in opts.iter() {
+                    if o.id.0.as_ref() == "model" {
+                        if let SessionConfigKind::Select(sel) = &o.kind {
+                            let cur = sel.current_value.0.to_string();
+                            let mut label = None;
+                            let mut n = 0u32;
+                            let mut opts: Vec<ModelOption> = vec![];
+                            match &sel.options {
+                                SessionConfigSelectOptions::Ungrouped(v) => {
+                                    n = v.len() as u32;
+                                    for x in v {
                                         let val = x.value.0.to_string();
                                         if val == cur {
                                             label = Some(x.name.clone());
                                         }
-                                        opts.push(ModelOption { value: val, label: x.name.clone() });
+                                        opts.push(ModelOption {
+                                            value: val,
+                                            label: x.name.clone(),
+                                        });
                                     }
                                 }
+                                SessionConfigSelectOptions::Grouped(gs) => {
+                                    for g in gs {
+                                        for x in &g.options {
+                                            n += 1;
+                                            let val = x.value.0.to_string();
+                                            if val == cur {
+                                                label = Some(x.name.clone());
+                                            }
+                                            opts.push(ModelOption {
+                                                value: val,
+                                                label: x.name.clone(),
+                                            });
+                                        }
+                                    }
+                                }
+                                _ => {}
                             }
-                            _ => {}
+                            let mut m = out_c.lock().unwrap();
+                            m.model = Some(cur);
+                            m.label = label;
+                            m.candidates = n;
+                            m.options = opts;
+                            m.ok = true;
+                            found = true;
                         }
-                        let mut m = out_c.lock().unwrap();
-                        m.model = Some(cur);
-                        m.label = label;
-                        m.candidates = n;
-                        m.options = opts;
-                        m.ok = true;
-                        found = true;
-                    }
-                } else if is_thought_option(o) {
-                    if let SessionConfigKind::Select(sel) = &o.kind {
+                    } else if is_thought_option(o)
+                        && let SessionConfigKind::Select(sel) = &o.kind
+                    {
                         let info = ThoughtInfo {
                             id: o.id.0.to_string(),
                             name: o.name.clone(),
@@ -255,13 +265,12 @@ pub async fn probe_agent_model(
                     }
                 }
             }
-        }
-        if !found {
-            let mut m = out_c.lock().unwrap();
-            m.note = "会话未提供 model 配置项".to_string();
-        }
-        Ok(())
-    });
+            if !found {
+                let mut m = out_c.lock().unwrap();
+                m.note = "会话未提供 model 配置项".to_string();
+            }
+            Ok(())
+        });
 
     let res = tokio::time::timeout(Duration::from_secs(25), fut).await;
     let mut info = out.lock().unwrap().clone();
@@ -277,12 +286,17 @@ pub async fn probe_agent_model(
         }
     }
     // 派发时显式切换的模型优先（WorkBuddy 默认模型不可用，必须切）
-    if let Some(m) = agent.default_model() {
-        if info.ok && info.model.as_deref() != Some(m.as_str()) {
-            let cur = info.label.clone().or_else(|| info.model.clone()).unwrap_or_default();
-            if !cur.is_empty() {
-                info.note = format!("派发时从 {cur} 切到 {m}");
-            }
+    if let Some(m) = agent.default_model()
+        && info.ok
+        && info.model.as_deref() != Some(m.as_str())
+    {
+        let cur = info
+            .label
+            .clone()
+            .or_else(|| info.model.clone())
+            .unwrap_or_default();
+        if !cur.is_empty() {
+            info.note = format!("派发时从 {cur} 切到 {m}");
         }
     }
     info.effective = effective_for(agent, &info);

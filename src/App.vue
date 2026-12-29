@@ -9,14 +9,12 @@ import {
 } from "vue";
 import { listen } from "./lib/events.js";
 import { invoke } from "./lib/tauri.js";
-import { initService, retryConnect } from "./lib/service.js";
 import { isTauri } from "./lib/platform.js";
-import { getCurrentWindow } from "@tauri-apps/api/window";
 import RemotePairGate from "./components/RemotePairGate.vue";
 import PermissionDialog from "./components/PermissionDialog.vue";
 import ScopeRequestDialog from "./components/ScopeRequestDialog.vue";
 import ElicitationDialog from "./components/ElicitationDialog.vue";
-import AppDialog, { hasOpenModalDialog } from "./components/AppDialog.vue";
+import AppDialog from "./components/AppDialog.vue";
 import AppContextMenu from "./components/AppContextMenu.vue";
 import AppSnackbar from "./components/AppSnackbar.vue";
 import GlobalLoader from "./components/GlobalLoader.vue";
@@ -28,7 +26,7 @@ import { checkUpdateOnStartup } from "./lib/updater.js";
 import { useProjectWork, PROJECT_WORK } from "./composables/useProjectWork.js";
 import { showContractTasks } from "./composables/useTasksData.js";
 import { bootProgress, setBootProgress, listenBootProgress } from "./composables/useBootProgress.js";
-import { fetchCliStatus, warmPageCaches } from "./composables/useInvokeCache.js";
+import { fetchCliStatus } from "./composables/useInvokeCache.js";
 import { ensureIntegrations, applyIntegrations } from "./composables/useIntegrations.js";
 import {
   entryOf,
@@ -39,54 +37,14 @@ import {
 } from "./composables/useProjectScan.js";
 import { useAppViews } from "./composables/useAppViews.js";
 import ViewErrorBoundary from "./components/ViewErrorBoundary.vue";
-import { isUnsettled } from "./lib/settlement.js";
+import { useAppWindow } from "./composables/useAppWindow.js";
+import { useAppBoot } from "./composables/useAppBoot.js";
+import { useAppBadges } from "./composables/useAppBadges.js";
+import { useWarmCaches } from "./composables/useWarmCaches.js";
 
 const tab = ref("map");
 /* 服务桥是否在 Tauri 壳内：浏览器环境不渲染窗口控制按钮，也不调用窗口 API */
 const inTauri = isTauri();
-/* 启动服务桥状态：connecting / pairing / failed / ready。
-   服务未连上时在标题栏以下展示连接中 / 重试 / 配对界面，标题栏始终保留可拖动与操作。 */
-const bootGate = reactive({ phase: "connecting", error: "", detail: "" });
-
-async function bootService() {
-  const svc = await initService();
-  if (svc.state === "need_pairing") {
-    bootGate.phase = "pairing";
-    bootGate.error = "";
-    bootGate.detail = "";
-    return;
-  }
-  if (svc.state === "failed") {
-    bootGate.phase = "failed";
-    bootGate.error = svc.lastError;
-    bootGate.detail = svc.lastDetail || "";
-    return;
-  }
-  bootGate.phase = "ready";
-  bootGate.error = "";
-  bootGate.detail = "";
-}
-
-async function onRetryService() {
-  bootGate.phase = "connecting";
-  bootGate.error = "";
-  bootGate.detail = "";
-  const svc = await retryConnect();
-  if (svc.state === "need_pairing") {
-    bootGate.phase = "pairing";
-  } else if (svc.state === "failed") {
-    bootGate.phase = "failed";
-    bootGate.error = svc.lastError;
-    bootGate.detail = svc.lastDetail || "";
-  } else {
-    bootGate.phase = "ready";
-  }
-}
-
-/* 重连成功后各视图由 composable 自行刷新；这里补一次项目列表与当前项目快照 */
-function onServiceReconnected() {
-  proj.refresh().catch(() => {});
-}
 
 /* 首次使用且还没有可控 Agent 时自动打开配置向导 */
 const guideOpen = ref(false);
@@ -131,84 +89,11 @@ let unlistenBoot = null;
 let unlistenIntegrations = null;
 let unWinState = null;
 
-/* ---- 自制标题栏：只留右上角三个窗口操作 ---- */
-const appWindow = (() => {
-  try {
-    return getCurrentWindow();
-  } catch (_) {
-    return null;
-  }
-})();
-const maximized = ref(false);
-
-async function syncMaximized() {
-  if (!appWindow) return;
-  try {
-    maximized.value = await appWindow.isMaximized();
-  } catch (_) { }
-}
-
-async function minimizeWin() {
-  try {
-    await appWindow?.minimize();
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-async function toggleMaxWin() {
-  try {
-    await appWindow?.toggleMaximize();
-    await syncMaximized();
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-async function closeWin() {
-  try {
-    await appWindow?.close();
-  } catch (e) {
-    console.error(e);
-  }
-}
-
-/* ---- 模态弹窗打开时标题栏仍可拖动 / 操作 ----
-   m3e-dialog 走 <dialog>.showModal()，打开期间对话框以外的文档内容全部 inert：
-   标题栏虽然可见（scrim 从标题栏下沿开始），但 DOM 事件到不了它的按钮与拖动区。
-   这里在 document 捕获阶段兜底：模态弹窗打开且按在标题栏区域内时，按坐标转成
-   拖动窗口 / 最小化 / 最大化 / 关闭。弹窗未打开时完全不介入。 */
-const titlebarEl = ref(null);
-const WIN_BTN_W = 46; // 与 .win-btn 宽度一致
-function onTitlebarPointerDownWhenModal(e) {
-  if (e.button !== 0 || !hasOpenModalDialog()) return;
-  const bar = titlebarEl.value;
-  if (!bar) return;
-  const rect = bar.getBoundingClientRect();
-  if (
-    e.clientY < rect.top ||
-    e.clientY >= rect.bottom ||
-    e.clientX < rect.left ||
-    e.clientX > rect.right
-  ) {
-    return;
-  }
-  const path = typeof e.composedPath === "function" ? e.composedPath() : [];
-  /* 事件本来就落在标题栏或弹窗内（非 inert 情况）：交给正常路径，不重复处理 */
-  if (path.includes(bar) || path.some((n) => n && n.tagName === "DIALOG")) return;
-  e.preventDefault();
-  e.stopPropagation();
-  const fromRight = rect.right - e.clientX;
-  if (inTauri && fromRight <= WIN_BTN_W * 3) {
-    if (fromRight <= WIN_BTN_W) closeWin();
-    else if (fromRight <= WIN_BTN_W * 2) toggleMaxWin();
-    else minimizeWin();
-    return;
-  }
-  try {
-    appWindow?.startDragging?.();
-  } catch (_) { }
-}
+/* ---- 自制标题栏：窗口操作与模态兜底转发抽离到 useAppWindow ---- */
+const {
+  appWindow, maximized, syncMaximized, minimizeWin, toggleMaxWin, closeWin,
+  titlebarEl, onTitlebarPointerDownWhenModal,
+} = useAppWindow(inTauri);
 
 function go(id) {
   if (id) tab.value = id;
@@ -330,6 +215,11 @@ provide("project", proj);
 const work = useProjectWork({ root: () => proj.root });
 provide(PROJECT_WORK, work);
 
+/* 本地服务桥启动门（connecting / pairing / failed / ready）抽离到 useAppBoot */
+const { bootGate, bootService, onRetryService, onServiceReconnected } = useAppBoot(proj);
+/* 空闲时预热其它分页缓存，卸载时清理定时器，抽离到 useWarmCaches */
+const { scheduleWarmCaches, cleanup: cleanupWarmCaches } = useWarmCaches(() => proj.root);
+
 const tabs = [
   { id: "map", label: "地图", icon: "map" },
   { id: "tasks", label: "任务", icon: "checklist" },
@@ -343,55 +233,11 @@ const bottomTabs = [
   { id: "settings", label: "设置", icon: "settings" },
 ];
 
-/* 任务角标：所有未完成、未合并的任务（除「已合并 / 已完成」和已归档外的全部状态都要计数），
-   与任务页「显示协作组任务」开关保持一致 */
-const navTasks = computed(() => {
-  const tasks = entryOf(proj.root)?.tasks || [];
-  return showContractTasks.value ? tasks : tasks.filter((t) => !t.contract_id);
-});
-const unfinishedTasks = computed(() =>
-  navTasks.value.filter((t) => !t.archived && !["merged", "completed"].includes(t.status))
-);
-/* 未收尾任务角标：partial / interrupted / uncertain 状态，需人工重试或确认；已归档不再提醒 */
-const unsettledTasks = computed(() =>
-  navTasks.value.filter((t) => !t.archived && isUnsettled(t))
-);
-const runningCount = computed(() => {
-  return navTasks.value.filter((t) => !t.archived && t.status === "running").length;
-});
-/* 分支角标只数「待处理分支」：有任务对应的按任务状态判断（已合并 / 已完成不算，
-   待审查、已终止等都算）；没有任务对应的孤立分支，只有 ahead > 0 或 changed > 0 才计数 */
-const pendingBranches = computed(() => {
-  const entry = entryOf(proj.root);
-  const info = entry?.info;
-  if (!info?.is_git) return [];
-  const tasks = entry?.tasks || [];
-  return (info.branches || []).filter((b) => {
-    if (!b.name || b.name === info.main_branch) return false;
-    const t = tasks.find((x) => x.branch === b.name);
-    if (t) return !["merged", "completed"].includes(t.status);
-    return (b.ahead || 0) > 0 || (b.changed || 0) > 0;
-  });
-});
-
-function badgeOf(id) {
-  if (id === "tasks") return unfinishedTasks.value.length;
-  if (id === "branches") return pendingBranches.value.length;
-  /* 协作组不显示角标 */
-  return 0;
-}
-function badgeDetailOf(id) {
-  if (id === "tasks") {
-    return runningCount.value
-      ? ` 个未完成 / 未合并的任务，其中 ${runningCount.value} 个正在执行`
-      : " 个未完成 / 未合并的任务";
-  }
-  if (id === "branches") return " 个待处理分支";
-  return "";
-}
-function badgeTitleOf(id) {
-  return badgeOf(id) ? `${badgeOf(id)}${badgeDetailOf(id)}` : "";
-}
+/* 导航角标（任务未完成 / 待收尾 / 执行中、待处理分支）派生抽离到 useAppBadges */
+const {
+  navTasks, unfinishedTasks, unsettledTasks, runningCount, pendingBranches,
+  badgeOf, badgeDetailOf, badgeTitleOf,
+} = useAppBadges(() => proj.root, showContractTasks);
 
 const { VIEWS } = useAppViews();
 /* 当前分页的中文名：给 ViewErrorBoundary 的错误面板用 */
@@ -611,26 +457,9 @@ onMounted(async () => {
   } catch (_) { }
 });
 
-/* 空闲时预热其它分页的数据缓存：不阻塞首屏，首次切页也能直接出内容 */
-let warmTimer = 0;
-let warmIdle = 0;
-function scheduleWarmCaches() {
-  const run = () => {
-    warmTimer = 0;
-    warmIdle = 0;
-    warmPageCaches(proj.root);
-  };
-  if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-    warmIdle = window.requestIdleCallback(run, { timeout: 2000 });
-  } else {
-    warmTimer = setTimeout(run, 600);
-  }
-}
-
 onUnmounted(() => {
   document.removeEventListener("pointerdown", onTitlebarPointerDownWhenModal, true);
-  if (warmTimer) clearTimeout(warmTimer);
-  if (warmIdle && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(warmIdle);
+  cleanupWarmCaches();
   window.removeEventListener("coloop:reconnected", onServiceReconnected);
   if (unlisten) unlisten();
   if (unlistenScope) unlistenScope();

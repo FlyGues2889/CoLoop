@@ -19,7 +19,8 @@ const KEEP_FILES: usize = 5;
 pub const TAIL_LINES: usize = 200;
 
 static GLOBAL: Mutex<Option<RollingWriter>> = Mutex::new(None);
-static PREV_HOOK: OnceLock<Box<dyn Fn(&PanicHookInfo) + Send + Sync>> = OnceLock::new();
+type PanicHook = Box<dyn Fn(&PanicHookInfo) + Send + Sync>;
+static PREV_HOOK: OnceLock<PanicHook> = OnceLock::new();
 
 /// 日志级别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,24 +44,24 @@ impl Level {
 
 /// 应用数据目录下的日志目录（`%LOCALAPPDATA%\CoLoop\logs`；其他平台回退 XDG_STATE_HOME / temp_dir）。
 pub fn log_dir() -> PathBuf {
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        if !local.is_empty() {
-            return PathBuf::from(local).join("CoLoop").join("logs");
-        }
+    if let Ok(local) = std::env::var("LOCALAPPDATA")
+        && !local.is_empty()
+    {
+        return PathBuf::from(local).join("CoLoop").join("logs");
     }
-    if let Ok(xdg) = std::env::var("XDG_STATE_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("coloop").join("logs");
-        }
+    if let Ok(xdg) = std::env::var("XDG_STATE_HOME")
+        && !xdg.is_empty()
+    {
+        return PathBuf::from(xdg).join("coloop").join("logs");
     }
-    if let Ok(home) = std::env::var("HOME") {
-        if !home.is_empty() {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("state")
-                .join("coloop")
-                .join("logs");
-        }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return PathBuf::from(home)
+            .join(".local")
+            .join("state")
+            .join("coloop")
+            .join("logs");
     }
     std::env::temp_dir().join("coloop-logs")
 }
@@ -123,6 +124,7 @@ impl RollingWriter {
 
 /// 写入一条日志；全局写锁内完成，格式化失败回退到 stderr。
 pub fn write(level: Level, msg: &str) {
+    let msg = redact_home_paths(msg);
     let line = format!(
         "{} [{}] {}\n",
         chrono::Local::now().to_rfc3339(),
@@ -184,7 +186,10 @@ pub fn init_logging() {
             .location()
             .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
             .unwrap_or_else(|| "未知位置".to_string());
-        write(Level::Error, &format!("PANIC at {loc}: {}", panic_payload_str(info)));
+        write(
+            Level::Error,
+            &format!("PANIC at {loc}: {}", panic_payload_str(info)),
+        );
         if let Some(prev) = PREV_HOOK.get() {
             prev(info);
         }
@@ -199,7 +204,7 @@ pub fn tail_lines(max_lines: usize) -> Vec<String> {
     };
     let mut lines: Vec<String> = text
         .lines()
-        .map(|s| s.to_string())
+        .map(redact_home_paths)
         .filter(|s| !s.is_empty())
         .collect();
     let len = lines.len();
@@ -207,6 +212,73 @@ pub fn tail_lines(max_lines: usize) -> Vec<String> {
         lines.drain(0..len - max_lines);
     }
     lines
+}
+
+/// 把本机用户目录路径替换为占位符，避免用户名 / 个人目录写进日志与诊断包：
+///
+/// - Windows 用户目录（盘符 + `Users` + 用户名，分隔符为反斜杠或斜杠，大小写不敏感）→ `%USERPROFILE%`，保留其后路径；
+/// - `/home/<name>`、`/Users/<name>` → `~`，保留其后路径。
+///
+/// 用户名段到下一个路径分隔符为止；`Users` 段后没有用户名时不替换。
+pub fn redact_home_paths(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = String::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        // Windows：盘符 + 分隔符 + Users + 用户名
+        if i + 2 < bytes.len()
+            && bytes[i].is_ascii_alphabetic()
+            && bytes[i + 1] == b':'
+            && (bytes[i + 2] == b'\\' || bytes[i + 2] == b'/')
+        {
+            let rest = &input[i + 3..];
+            if let Some((_, name_len)) = match_prefix_home(rest, "Users") {
+                out.push_str("%USERPROFILE%");
+                i += 3 + 5 + 1 + name_len;
+                continue;
+            }
+        }
+        // Unix：/home/<name>、/Users/<name>
+        if bytes[i] == b'/' {
+            let rest = &input[i + 1..];
+            if let Some((label_len, name_len)) =
+                match_prefix_home(rest, "home").or_else(|| match_prefix_home(rest, "Users"))
+            {
+                out.push('~');
+                i += 1 + label_len + 1 + name_len;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// 检查 `rest` 是否以 `<label><sep><name>` 开头；返回 `(label 字节长, name 字节长)`。
+fn match_prefix_home(rest: &str, label: &str) -> Option<(usize, usize)> {
+    let rb = rest.as_bytes();
+    let lb = label.as_bytes();
+    if rb.len() < lb.len() + 1 {
+        return None;
+    }
+    if !rb[..lb.len()].eq_ignore_ascii_case(lb) {
+        return None;
+    }
+    let sep = rb[lb.len()];
+    if sep != b'\\' && sep != b'/' {
+        return None;
+    }
+    let after = &rest[lb.len() + 1..];
+    let name_end = after
+        .bytes()
+        .position(|c| c == b'\\' || c == b'/')
+        .unwrap_or(after.len());
+    if name_end == 0 {
+        return None;
+    }
+    Some((lb.len(), name_end))
 }
 
 #[macro_export]
@@ -238,5 +310,65 @@ mod tests {
         // 未初始化时回退 stderr，tail 读文件可能为空；只验证函数不 panic。
         let lines = tail_lines(TAIL_LINES);
         assert!(lines.len() <= TAIL_LINES);
+    }
+
+    #[test]
+    fn redact_windows_home_paths() {
+        let bs = "\\";
+        let fwd = "/";
+        assert_eq!(
+            redact_home_paths(&format!("C:{bs}Users{bs}alice{bs}AppData{bs}Local{bs}x")),
+            r"%USERPROFILE%\AppData\Local\x"
+        );
+        assert_eq!(
+            redact_home_paths(&format!("C:{fwd}Users{fwd}alice{fwd}.workbuddy{fwd}bin")),
+            "%USERPROFILE%/.workbuddy/bin"
+        );
+        // 大小写不敏感
+        assert_eq!(
+            redact_home_paths(&format!("c:{bs}users{bs}l-v{bs}tmp")),
+            r"%USERPROFILE%\tmp"
+        );
+    }
+
+    #[test]
+    fn redact_unix_home_paths() {
+        assert_eq!(redact_home_paths("/home/fly/project/src"), "~/project/src");
+        assert_eq!(redact_home_paths("/Users/fly/Documents"), "~/Documents");
+    }
+
+    #[test]
+    fn redact_mixed_text_and_keeps_other_paths() {
+        let bs = "\\";
+        let text = format!("打开 C:{bs}Users{bs}alice{bs}a 与 /home/fly/b，另见 /usr/local/bin");
+        let out = redact_home_paths(&text);
+        assert_eq!(
+            out,
+            format!("打开 %USERPROFILE%{bs}a 与 ~/b，另见 /usr/local/bin")
+        );
+    }
+
+    #[test]
+    fn redact_ignores_bare_users_and_empty() {
+        let bs = "\\";
+        assert_eq!(redact_home_paths(""), "");
+        assert_eq!(
+            redact_home_paths(&format!("C:{bs}Users")),
+            format!("C:{bs}Users")
+        );
+        assert_eq!(
+            redact_home_paths(&format!("C:{bs}Users{bs}")),
+            format!("C:{bs}Users{bs}")
+        );
+        assert_eq!(redact_home_paths("/home"), "/home");
+    }
+
+    #[test]
+    fn redact_does_not_keep_username() {
+        let bs = "\\";
+        let out = redact_home_paths(&format!("C:{bs}Users{bs}alice{bs}secret 与 /home/alice/x"));
+        assert!(!out.contains("alice"), "{out}");
+        assert!(out.contains("%USERPROFILE%"), "{out}");
+        assert!(out.contains("~"), "{out}");
     }
 }

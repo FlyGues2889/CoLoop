@@ -26,10 +26,10 @@ pub enum StaticResult {
 
 /// 解析前端静态资源目录（不存在返回 `None`）。
 pub fn resolve_dist(config: &ServerConfig) -> Option<PathBuf> {
-    if let Some(dir) = &config.dist_dir {
-        if dir.is_dir() {
-            return Some(dir.clone());
-        }
+    if let Some(dir) = &config.dist_dir
+        && dir.is_dir()
+    {
+        return Some(dir.clone());
     }
     if let Ok(dir) = std::env::var("COLOOP_DIST_DIR") {
         let dir = PathBuf::from(dir);
@@ -39,10 +39,10 @@ pub fn resolve_dist(config: &ServerConfig) -> Option<PathBuf> {
     }
     if let Ok(exe) = std::env::current_exe() {
         let candidate = exe.parent().map(|p| p.join("dist"));
-        if let Some(candidate) = candidate {
-            if candidate.is_dir() {
-                return Some(candidate);
-            }
+        if let Some(candidate) = candidate
+            && candidate.is_dir()
+        {
+            return Some(candidate);
         }
     }
     None
@@ -51,7 +51,9 @@ pub fn resolve_dist(config: &ServerConfig) -> Option<PathBuf> {
 /// 按 URL 路径在 `dist` 目录内查找静态资源。
 pub fn serve(dist: Option<&Path>, url_path: &str) -> StaticResult {
     let Some(dist) = dist else {
-        return StaticResult::Notice { body: notice_page() };
+        return StaticResult::Notice {
+            body: notice_page(),
+        };
     };
 
     let segments = match normalize_path(url_path) {
@@ -84,7 +86,9 @@ pub fn serve(dist: Option<&Path>, url_path: &str) -> StaticResult {
         };
     }
 
-    StaticResult::Notice { body: notice_page() }
+    StaticResult::Notice {
+        body: notice_page(),
+    }
 }
 
 /// 规范化 URL 路径；遇到 `..` / 绝对路径 / 反斜杠越界返回 `None`。

@@ -2,12 +2,12 @@
 
 use std::net::Ipv4Addr;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use crate::config::BindConfig;
 use crate::host::Host;
 use crate::net_ifaces::list_non_loopback_v4;
-use crate::remote_pref::{active_mode_label, urls_for, RemotePref};
+use crate::remote_pref::{RemotePref, active_mode_label, urls_for};
 use crate::server::ServerHandle;
 
 fn require_handle(host: &Host) -> Result<ServerHandle, String> {
@@ -80,7 +80,11 @@ pub(crate) async fn remote_set(
     new_pref.save(host.data_dir())?;
 
     // 总开关关闭时一律回环；重绑失败回滚偏好并返回错误，不把服务留在半新半旧状态。
-    let target_bind = if enabled { target } else { BindConfig::Loopback };
+    let target_bind = if enabled {
+        target
+    } else {
+        BindConfig::Loopback
+    };
     if let Err(e) = handle.reconfigure(target_bind).await {
         let _ = old_pref.save(host.data_dir());
         return Err(format!("应用监听配置失败：{e}"));

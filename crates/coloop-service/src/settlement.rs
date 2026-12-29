@@ -44,7 +44,10 @@ pub struct Settlement {
 
 /// 找到任务最近一条 finalized 事件及其之后的 result_confirmed 事件。
 fn last_finalized(events: &[JournalEvent]) -> Option<(&JournalEvent, bool)> {
-    let finalized = events.iter().rev().find(|e| e.kind == journal::EV_FINALIZED)?;
+    let finalized = events
+        .iter()
+        .rev()
+        .find(|e| e.kind == journal::EV_FINALIZED)?;
     let confirmed = events
         .iter()
         .any(|e| e.kind == journal::EV_RESULT_CONFIRMED && e.id > finalized.id);
@@ -157,11 +160,12 @@ pub fn settle_slim(root: &Path, task: &Task) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use coloop_core::task::{AcceptanceItem, Task};
     use coloop_core::journal::{NewEvent, NewOutbox};
+    use coloop_core::task::{AcceptanceItem, Task};
 
     fn temp_root(tag: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("coloop-settlement-{tag}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("coloop-settlement-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -210,8 +214,14 @@ mod tests {
             &root,
             "t-1",
             vec![
-                NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                NewOutbox {
+                    kind: "sync_main".into(),
+                    payload: serde_json::json!({}),
+                },
+                NewOutbox {
+                    kind: "verify_acceptance".into(),
+                    payload: serde_json::json!({}),
+                },
             ],
         );
         let ob = journal::list_outbox(&root, "t-1").unwrap();
@@ -232,8 +242,14 @@ mod tests {
             &root,
             "t-1",
             vec![
-                NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                NewOutbox {
+                    kind: "sync_main".into(),
+                    payload: serde_json::json!({}),
+                },
+                NewOutbox {
+                    kind: "verify_acceptance".into(),
+                    payload: serde_json::json!({}),
+                },
             ],
         );
         let ob = journal::list_outbox(&root, "t-1").unwrap();
@@ -256,8 +272,14 @@ mod tests {
             &root,
             "t-1",
             vec![
-                NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                NewOutbox {
+                    kind: "sync_main".into(),
+                    payload: serde_json::json!({}),
+                },
+                NewOutbox {
+                    kind: "verify_acceptance".into(),
+                    payload: serde_json::json!({}),
+                },
             ],
         );
         let ob = journal::list_outbox(&root, "t-1").unwrap();
@@ -278,7 +300,10 @@ mod tests {
         finalized(
             &root,
             "t-1",
-            vec![NewOutbox { kind: "cascade_refs".into(), payload: serde_json::json!({}) }],
+            vec![NewOutbox {
+                kind: "cascade_refs".into(),
+                payload: serde_json::json!({}),
+            }],
         );
         let t = mk_task("t-1", "failed");
         let s = derive(&root, &t).unwrap();
@@ -293,7 +318,10 @@ mod tests {
         finalized(
             &root,
             "t-1",
-            vec![NewOutbox { kind: "cascade_refs".into(), payload: serde_json::json!({}) }],
+            vec![NewOutbox {
+                kind: "cascade_refs".into(),
+                payload: serde_json::json!({}),
+            }],
         );
         // 模拟启动回收：内部步骤标 interrupted
         journal::interrupt_pending_outbox(&root, "应用退出").unwrap();
@@ -310,7 +338,10 @@ mod tests {
         finalized(
             &root,
             "t-1",
-            vec![NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) }],
+            vec![NewOutbox {
+                kind: "sync_main".into(),
+                payload: serde_json::json!({}),
+            }],
         );
         let ob = journal::list_outbox(&root, "t-1").unwrap();
         journal::mark_outbox_uncertain(&root, ob[0].id, "无法确认").unwrap();
@@ -350,7 +381,10 @@ mod tests {
         finalized(
             &root,
             "t-1",
-            vec![NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) }],
+            vec![NewOutbox {
+                kind: "verify_acceptance".into(),
+                payload: serde_json::json!({}),
+            }],
         );
         let t = mk_task("t-1", "review");
         let a = derive(&root, &t).unwrap();

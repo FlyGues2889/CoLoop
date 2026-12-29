@@ -7,7 +7,7 @@
 //! 在同一个事务里提交。outbox 任务逐个执行并回写状态；应用重启时把上一进程遗留的 pending
 //! 标为 interrupted，并用 `unfinalized_tasks` 找出「回合已结束但收尾没完成」的任务。
 
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -49,8 +49,18 @@ pub fn is_unclear_failure(kind: &str, msg: &str) -> bool {
     }
     let low = msg.to_lowercase();
     [
-        "超时", "timeout", "连接", "中断", "断开", "disconnect", "connection", "network",
-        "reset", "eof", "pipe", "broken pipe",
+        "超时",
+        "timeout",
+        "连接",
+        "中断",
+        "断开",
+        "disconnect",
+        "connection",
+        "network",
+        "reset",
+        "eof",
+        "pipe",
+        "broken pipe",
     ]
     .iter()
     .any(|k| low.contains(k))
@@ -219,7 +229,9 @@ pub fn list_events(
         }
         None => {
             let mut stmt = conn
-                .prepare("SELECT id, ts, task_id, kind, payload FROM events ORDER BY id DESC LIMIT ?1")
+                .prepare(
+                    "SELECT id, ts, task_id, kind, payload FROM events ORDER BY id DESC LIMIT ?1",
+                )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(params![lim], row_to_event)
@@ -271,7 +283,9 @@ pub fn pending_outbox(root: &Path) -> Result<Vec<OutboxItem>, String> {
     let mut stmt = conn
         .prepare("SELECT id, event_id, task_id, kind, payload, status, attempts, created_at, done_at, result FROM outbox WHERE status = 'pending' ORDER BY id ASC")
         .map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([], row_to_outbox).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], row_to_outbox)
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r.map_err(|e| e.to_string())?);
@@ -349,7 +363,9 @@ pub fn unfinalized_tasks(root: &Path) -> Result<Vec<JournalEvent>, String> {
              ORDER BY e.id ASC",
         )
         .map_err(|e| e.to_string())?;
-    let rows = stmt.query_map([], row_to_event).map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], row_to_event)
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for r in rows {
         out.push(r.map_err(|e| e.to_string())?);
@@ -363,7 +379,8 @@ mod tests {
     use super::*;
 
     fn temp_root(tag: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("coloop-journal-{tag}-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("coloop-journal-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
@@ -406,8 +423,14 @@ mod tests {
                 kind: EV_FINALIZED.into(),
                 payload: serde_json::json!({"status":"review"}),
                 outbox: vec![
-                    NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                    NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                    NewOutbox {
+                        kind: "sync_main".into(),
+                        payload: serde_json::json!({}),
+                    },
+                    NewOutbox {
+                        kind: "verify_acceptance".into(),
+                        payload: serde_json::json!({}),
+                    },
                 ],
             },
         )
@@ -434,13 +457,22 @@ mod tests {
                 kind: EV_FINALIZED.into(),
                 payload: serde_json::json!({}),
                 outbox: vec![
-                    NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                    NewOutbox { kind: "verify_acceptance".into(), payload: serde_json::json!({}) },
+                    NewOutbox {
+                        kind: "sync_main".into(),
+                        payload: serde_json::json!({}),
+                    },
+                    NewOutbox {
+                        kind: "verify_acceptance".into(),
+                        payload: serde_json::json!({}),
+                    },
                 ],
             },
         )
         .unwrap();
-        assert_eq!(interrupt_pending_outbox(&root, "应用退出，未执行").unwrap(), 2);
+        assert_eq!(
+            interrupt_pending_outbox(&root, "应用退出，未执行").unwrap(),
+            2
+        );
         assert!(pending_outbox(&root).unwrap().is_empty());
         let ob2 = list_outbox(&root, "t-2").unwrap();
         assert_eq!(ob2[0].status, "uncertain");
@@ -464,8 +496,14 @@ mod tests {
                 kind: EV_FINALIZED.into(),
                 payload: serde_json::json!({}),
                 outbox: vec![
-                    NewOutbox { kind: "sync_main".into(), payload: serde_json::json!({}) },
-                    NewOutbox { kind: "cascade_refs".into(), payload: serde_json::json!({}) },
+                    NewOutbox {
+                        kind: "sync_main".into(),
+                        payload: serde_json::json!({}),
+                    },
+                    NewOutbox {
+                        kind: "cascade_refs".into(),
+                        payload: serde_json::json!({}),
+                    },
                 ],
             },
         )
@@ -485,8 +523,14 @@ mod tests {
 
     #[test]
     fn unclear_failure_only_flags_external_side_effects() {
-        assert!(is_unclear_failure("sync_main", "超时，推送未能确认是否生效"));
-        assert!(is_unclear_failure("cleanup_worktree", "connection reset by peer"));
+        assert!(is_unclear_failure(
+            "sync_main",
+            "超时，推送未能确认是否生效"
+        ));
+        assert!(is_unclear_failure(
+            "cleanup_worktree",
+            "connection reset by peer"
+        ));
         assert!(!is_unclear_failure("sync_main", "本地有未解决冲突"));
         assert!(!is_unclear_failure("verify_acceptance", "超时未返回结果"));
     }
@@ -496,13 +540,23 @@ mod tests {
         let root = temp_root("orphan");
         append(
             &root,
-            &NewEvent { task_id: "t-9".into(), kind: EV_TURN_ENDED.into(), payload: serde_json::json!({}), outbox: vec![] },
+            &NewEvent {
+                task_id: "t-9".into(),
+                kind: EV_TURN_ENDED.into(),
+                payload: serde_json::json!({}),
+                outbox: vec![],
+            },
         )
         .unwrap();
         assert_eq!(unfinalized_tasks(&root).unwrap().len(), 1);
         append(
             &root,
-            &NewEvent { task_id: "t-9".into(), kind: EV_ORPHAN_RECOVERED.into(), payload: serde_json::json!({"reason":"app_restart"}), outbox: vec![] },
+            &NewEvent {
+                task_id: "t-9".into(),
+                kind: EV_ORPHAN_RECOVERED.into(),
+                payload: serde_json::json!({"reason":"app_restart"}),
+                outbox: vec![],
+            },
         )
         .unwrap();
         assert!(unfinalized_tasks(&root).unwrap().is_empty());

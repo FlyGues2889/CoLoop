@@ -27,7 +27,10 @@ impl ConnRegistry {
     /// 登记一条连接，返回连接 id。
     pub fn register(&self, device_id: Option<String>, close: Arc<Notify>) -> u64 {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let entry = ConnEntry { close, device_id: device_id.clone() };
+        let entry = ConnEntry {
+            close,
+            device_id: device_id.clone(),
+        };
         self.conns.write().unwrap().insert(id, entry);
         if let Some(device_id) = device_id {
             self.by_device
@@ -43,14 +46,14 @@ impl ConnRegistry {
     /// 移除一条连接（正常断开或被踢后调用）。
     pub fn unregister(&self, id: u64) {
         let entry = self.conns.write().unwrap().remove(&id);
-        if let Some(entry) = entry {
-            if let Some(device_id) = entry.device_id {
-                let mut by_device = self.by_device.write().unwrap();
-                if let Some(list) = by_device.get_mut(&device_id) {
-                    list.retain(|c| *c != id);
-                    if list.is_empty() {
-                        by_device.remove(&device_id);
-                    }
+        if let Some(entry) = entry
+            && let Some(device_id) = entry.device_id
+        {
+            let mut by_device = self.by_device.write().unwrap();
+            if let Some(list) = by_device.get_mut(&device_id) {
+                list.retain(|c| *c != id);
+                if list.is_empty() {
+                    by_device.remove(&device_id);
                 }
             }
         }

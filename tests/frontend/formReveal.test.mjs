@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test } from "vitest";
 import assert from "node:assert/strict";
 import { fieldStepOf, flashElement, revealFormField } from "../../src/lib/formReveal.js";
 

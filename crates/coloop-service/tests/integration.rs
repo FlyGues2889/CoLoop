@@ -5,12 +5,10 @@ mod common;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use coloop_service::{
-    start_server, BindConfig, Role, ServerConfig, ServerHandle,
-};
+use coloop_service::{BindConfig, Role, ServerConfig, ServerHandle, start_server};
 use common::{FakeHost, Ws};
 
 /// 启动一个测试服务，返回句柄、Host 句柄与数据目录。
@@ -34,9 +32,7 @@ async fn expect_close(ws: &mut Ws, expected: u16) {
         let msg = item.expect("读取关闭帧失败");
         match msg {
             Message::Close(frame) => {
-                let code = frame
-                    .map(|f| u16::from(f.code))
-                    .unwrap_or(0);
+                let code = frame.map(|f| u16::from(f.code)).unwrap_or(0);
                 assert_eq!(code, expected, "关闭码不符");
                 return;
             }
@@ -49,14 +45,8 @@ async fn expect_close(ws: &mut Ws, expected: u16) {
 #[tokio::test]
 async fn identity_endpoint_returns_expected_fields() {
     let (handle, _host, _dir) = setup(BindConfig::Loopback).await;
-    let (status, body) = common::http_request(
-        handle.port(),
-        "GET",
-        "/v1/identity",
-        &[],
-        None,
-    )
-    .await;
+    let (status, body) =
+        common::http_request(handle.port(), "GET", "/v1/identity", &[], None).await;
     assert_eq!(status, 200);
     let value: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(value["app"], "CoLoop");
@@ -71,11 +61,7 @@ async fn identity_endpoint_returns_expected_fields() {
 async fn unauthenticated_request_is_rejected() {
     let (handle, _host, _dir) = setup(BindConfig::Loopback).await;
     let mut ws = common::ws_connect(handle.port()).await;
-    common::send_msg(
-        &mut ws,
-        json!({ "id": 1, "method": "echo", "params": {} }),
-    )
-    .await;
+    common::send_msg(&mut ws, json!({ "id": 1, "method": "echo", "params": {} })).await;
     expect_close(&mut ws, 4001).await;
     handle.shutdown();
 }
@@ -101,13 +87,7 @@ async fn local_auth_welcome_and_dispatch() {
     assert_eq!(welcome["op"], "welcome");
     assert_eq!(welcome["role"], "local");
 
-    let resp = common::rpc_call(
-        &mut ws,
-        json!(1),
-        "echo",
-        json!({ "text": "你好", "n": 3 }),
-    )
-    .await;
+    let resp = common::rpc_call(&mut ws, json!(1), "echo", json!({ "text": "你好", "n": 3 })).await;
     assert_eq!(resp["ok"], true);
     assert_eq!(resp["result"]["text"], "你好");
     assert_eq!(resp["result"]["n"], 3);
@@ -151,14 +131,7 @@ async fn pair_flow_issues_token_and_stores_hash_only() {
         "code": pair.code,
         "deviceName": "测试设备"
     }));
-    let (status, resp) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, resp) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 200);
     let value: Value = serde_json::from_slice(&resp).unwrap();
     let token = value["token"].as_str().unwrap().to_string();
@@ -185,14 +158,8 @@ async fn repeated_wrong_code_invalidates_pair() {
             "code": "000000",
             "deviceName": "x"
         }));
-        let (status, _) = common::http_request(
-            handle.port(),
-            "POST",
-            "/v1/pair",
-            &body,
-            None,
-        )
-        .await;
+        let (status, _) =
+            common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
         assert!(status == 400 || status == 401);
     }
 
@@ -201,14 +168,7 @@ async fn repeated_wrong_code_invalidates_pair() {
         "code": "000000",
         "deviceName": "x"
     }));
-    let (status, resp) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, resp) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 403);
     let value: Value = serde_json::from_slice(&resp).unwrap();
     assert!(value["error"].as_str().unwrap().contains("作废"));
@@ -218,14 +178,7 @@ async fn repeated_wrong_code_invalidates_pair() {
         "code": pair.code,
         "deviceName": "y"
     }));
-    let (status, _) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, _) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert!(status != 200, "作废/锁定后正确码不应换令牌，收到 {status}");
     handle.shutdown();
 }
@@ -237,14 +190,7 @@ async fn pair_is_rejected_in_loopback_mode() {
         "code": "123456",
         "deviceName": "x"
     }));
-    let (status, _) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, _) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 403);
     handle.shutdown();
 }
@@ -262,18 +208,9 @@ async fn remote_call_to_local_method_is_forbidden() {
         "code": pair.code,
         "deviceName": "远程设备"
     }));
-    let (status, resp) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, resp) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 200);
-    let token = serde_json::from_slice::<Value>(&resp)
-        .unwrap()
-        ["token"]
+    let token = serde_json::from_slice::<Value>(&resp).unwrap()["token"]
         .as_str()
         .unwrap()
         .to_string();
@@ -296,18 +233,9 @@ async fn revoke_device_kicks_online_connection_and_rejects_token() {
         "code": pair.code,
         "deviceName": "待撤销设备"
     }));
-    let (status, resp) = common::http_request(
-        handle.port(),
-        "POST",
-        "/v1/pair",
-        &body,
-        None,
-    )
-    .await;
+    let (status, resp) = common::http_request(handle.port(), "POST", "/v1/pair", &body, None).await;
     assert_eq!(status, 200);
-    let token = serde_json::from_slice::<Value>(&resp)
-        .unwrap()
-        ["token"]
+    let token = serde_json::from_slice::<Value>(&resp).unwrap()["token"]
         .as_str()
         .unwrap()
         .to_string();
@@ -356,14 +284,7 @@ async fn reconfigure_switches_bind_and_keeps_service_alive() {
     assert!(info.remote_enabled);
 
     // 重绑后身份端点仍然可用。
-    let (status, _) = common::http_request(
-        handle.port(),
-        "GET",
-        "/v1/identity",
-        &[],
-        None,
-    )
-    .await;
+    let (status, _) = common::http_request(handle.port(), "GET", "/v1/identity", &[], None).await;
     assert_eq!(status, 200);
 
     let info = handle.reconfigure(BindConfig::Loopback).await.unwrap();
@@ -404,7 +325,8 @@ async fn static_dist_serves_files_and_blocks_traversal() {
     assert_eq!(body, b"console.log(1);");
 
     // 路径穿越被拒。
-    let (status, _) = common::http_request(handle.port(), "GET", "/../src-tauri/Cargo.toml", &[], None).await;
+    let (status, _) =
+        common::http_request(handle.port(), "GET", "/../src-tauri/Cargo.toml", &[], None).await;
     assert_eq!(status, 403);
     handle.shutdown();
 }
@@ -421,6 +343,3 @@ async fn service_json_is_written_with_required_fields() {
     assert!(!value["startedAt"].as_str().unwrap().is_empty());
     handle.shutdown();
 }
-
-
-

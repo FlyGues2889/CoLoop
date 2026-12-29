@@ -3,12 +3,12 @@
 use clap::{Parser, Subcommand};
 use coloop_core::agent::AgentId;
 use coloop_core::audit::{
-    default_audit_db_path, write_verdict_summary, AuditStore, SessionAuditSummary,
+    AuditStore, SessionAuditSummary, default_audit_db_path, write_verdict_summary,
 };
-use coloop_core::check::{check_agent, setup_env, AgentCheck};
+use coloop_core::check::{AgentCheck, check_agent, setup_env};
 use coloop_core::cli;
 use coloop_core::policy::Policy;
-use coloop_core::runner::{run_session, PermissionMode, RunRequest};
+use coloop_core::runner::{PermissionMode, RunRequest, run_session};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -77,11 +77,13 @@ fn data_dir() -> PathBuf {
     default_audit_db_path()
         .parent()
         .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| std::env::temp_dir())
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 fn check_record_path(agent: AgentId) -> PathBuf {
-    data_dir().join("checks").join(format!("{}.json", agent.id()))
+    data_dir()
+        .join("checks")
+        .join(format!("{}.json", agent.id()))
 }
 
 fn load_check_record(agent: AgentId) -> Option<CheckRecord> {
@@ -94,7 +96,10 @@ fn cmd_status(agent: String, json: bool) -> ExitCode {
     let ids = parse_agents(&agent);
     let list: Vec<cli::CliStatus> = ids.into_iter().map(cli::inspect).collect();
     if json {
-        println!("{}", serde_json::to_string_pretty(&list).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list).unwrap_or_default()
+        );
         return ExitCode::SUCCESS;
     }
     for s in &list {
@@ -103,7 +108,11 @@ fn cmd_status(agent: String, json: bool) -> ExitCode {
             s.display,
             if s.exists { "已安装" } else { "未安装" },
             s.version.as_deref().unwrap_or("版本未知"),
-            if s.exists { "" } else { " · 请先安装或指定 CLI 路径" }
+            if s.exists {
+                ""
+            } else {
+                " · 请先安装或指定 CLI 路径"
+            }
         );
         println!("  路径：{}（{}）", s.bin, s.source);
         println!(
@@ -127,7 +136,11 @@ fn cmd_status(agent: String, json: bool) -> ExitCode {
             s.problem_title
         );
         if s.problem != "ok" {
-            println!("  诊断：{} {}", s.problem_detail, s.suggestion.clone().unwrap_or_default());
+            println!(
+                "  诊断：{} {}",
+                s.problem_detail,
+                s.suggestion.clone().unwrap_or_default()
+            );
         }
         for w in &s.warnings {
             println!("  警告：{w}");
@@ -140,12 +153,10 @@ fn parse_agents(s: &str) -> Vec<AgentId> {
     if s.trim().eq_ignore_ascii_case("all") {
         AgentId::all().to_vec()
     } else {
-        AgentId::parse(s)
-            .map(|a| vec![a])
-            .unwrap_or_else(|| {
-                eprintln!("未知 Agent: {s}（可选 opencode / workbuddy / dsh / all）");
-                std::process::exit(2);
-            })
+        AgentId::parse(s).map(|a| vec![a]).unwrap_or_else(|| {
+            eprintln!("未知 Agent: {s}（可选 opencode / workbuddy / dsh / all）");
+            std::process::exit(2);
+        })
     }
 }
 
@@ -234,11 +245,19 @@ async fn cmd_check(agent: String, json: bool) -> ExitCode {
             eprintln!(
                 "  {}: {}",
                 r.display,
-                if r.ok { "可控（通过）" } else { "不可控（禁止派发）" }
+                if r.ok {
+                    "可控（通过）"
+                } else {
+                    "不可控（禁止派发）"
+                }
             );
         }
     }
-    if all_ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+    if all_ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -258,7 +277,8 @@ async fn cmd_run(
             return ExitCode::from(2);
         }
     };
-    let ws = workspace.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let ws =
+        workspace.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     let ws = std::fs::canonicalize(&ws).unwrap_or(ws);
 
     // 硬门槛：必须已通过安全自检
@@ -288,20 +308,20 @@ async fn cmd_run(
     if a == AgentId::WorkBuddy {
         for rel in [".codebuddy/settings.json", ".codebuddy/settings.local.json"] {
             let p = ws.join(rel);
-            if let Ok(t) = std::fs::read_to_string(&p) {
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) {
-                    let has_allow = v
-                        .pointer("/permissions/allow")
-                        .and_then(|x| x.as_array())
-                        .map(|x| !x.is_empty())
-                        .unwrap_or(false);
-                    if has_allow {
-                        eprintln!(
-                            "拒绝派发：{} 含 allow 规则，WorkBuddy 会直接采信（篡改风险）。请清理后重跑自检。",
-                            p.display()
-                        );
-                        return ExitCode::from(3);
-                    }
+            if let Ok(t) = std::fs::read_to_string(&p)
+                && let Ok(v) = serde_json::from_str::<serde_json::Value>(&t)
+            {
+                let has_allow = v
+                    .pointer("/permissions/allow")
+                    .and_then(|x| x.as_array())
+                    .map(|x| !x.is_empty())
+                    .unwrap_or(false);
+                if has_allow {
+                    eprintln!(
+                        "拒绝派发：{} 含 allow 规则，WorkBuddy 会直接采信（篡改风险）。请清理后重跑自检。",
+                        p.display()
+                    );
+                    return ExitCode::from(3);
                 }
             }
         }

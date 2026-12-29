@@ -167,7 +167,7 @@
 
 任务分支与 worktree 只存放源码，构建产物与依赖统一共享，避免每个任务分支各存一份：
 
-- 仓库根的 `.cargo/config.toml` 把 `target-dir` 指向共享目录 `E:/demo/tauri/Coloop.target`，主仓库、三个 crate 与所有任务 worktree 共用同一份 Cargo 编译缓存。
+- 仓库根本地 `.cargo/config.toml`（不入库，模板见 `.cargo/config.toml.example`）可把 `target-dir` 指向本机共享目录，主仓库、三个 crate 与所有任务 worktree 共用同一份 Cargo 编译缓存。
 - 三个 Cargo 清单的 `[profile.dev]` 使用 `debug = "line-tables-only"`，`[profile.dev.package."*"]` 使用 `debug = 0`，缩小共享 target 体积。
 - 新建（或复用）任务 worktree 时，如果主仓库有 `node_modules` 且 worktree 的 `package.json`、`pnpm-lock.yaml` 与主工作区一致，会在 worktree 里建 `node_modules` 目录联接指向主仓库，前端依赖零复制。
 - 合并或删除分支前先摘掉 `node_modules` 联接；worktree 目录被占用删不掉时，清掉其中的本地 `target` 与 `node_modules` 再摘离分支。

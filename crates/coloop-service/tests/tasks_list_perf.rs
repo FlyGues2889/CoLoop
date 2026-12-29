@@ -66,9 +66,6 @@ fn tasks_list_1000_p95_under_30ms() {
     println!(
         "tasks_list(1000) 实测：avg={avg:?} P95={p95:?} max={max:?} 累计 load={load_total:?} enrich={enrich_total:?} 目标阈值={target:?} samples={times:?}"
     );
-    assert!(
-        p95 < target,
-        "P95 {p95:?} 超过阈值 {target:?}"
-    );
+    assert!(p95 < target, "P95 {p95:?} 超过阈值 {target:?}");
     let _ = std::fs::remove_dir_all(&root);
 }

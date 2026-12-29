@@ -3,10 +3,7 @@
 use crate::*;
 
 /// 列出最近会话（附带本进程运行中任务的连接状态）。
-pub(crate) async fn audit_sessions(
-    host: &Host,
-    limit: Option<usize>,
-) -> Vec<SessionSummary> {
+pub(crate) async fn audit_sessions(host: &Host, limit: Option<usize>) -> Vec<SessionSummary> {
     let connections = host.connections();
     let host = host.clone();
     let limit = limit.unwrap_or(30);
@@ -85,13 +82,15 @@ pub(crate) fn check_connections(
             && snap.waiting_input == 0;
         let (phase, message) = match snap.status.as_str() {
             "reconnecting" => ("reconnecting", format!("连接检测：{}", snap.message)),
-            "lost" => ("lost", format!("连接检测：{}，已请求立即重连", snap.message)),
+            "lost" => (
+                "lost",
+                format!("连接检测：{}，已请求立即重连", snap.message),
+            ),
             "failed" => ("failed", format!("连接检测：{}", snap.message)),
             "connecting" => ("connecting", "连接检测：正在建立连接".to_string()),
-            _ if snap.waiting_input > 0 => (
-                "ok",
-                "连接检测：连接正常（正在等待权限确认）".to_string(),
-            ),
+            _ if snap.waiting_input > 0 => {
+                ("ok", "连接检测：连接正常（正在等待权限确认）".to_string())
+            }
             _ if stale => (
                 "stale",
                 format!(
@@ -130,15 +129,15 @@ pub(crate) fn check_connections(
             "sessionId": snap.session_id,
         });
         let payload_str = payload.to_string();
-        if !snap.session_id.trim().is_empty() {
-            if let Some(store) = &store {
-                let agent = if snap.agent.trim().is_empty() {
-                    "coloop"
-                } else {
-                    snap.agent.as_str()
-                };
-                store.record_event(&snap.session_id, agent, "connection", &payload_str);
-            }
+        if !snap.session_id.trim().is_empty()
+            && let Some(store) = &store
+        {
+            let agent = if snap.agent.trim().is_empty() {
+                "coloop"
+            } else {
+                snap.agent.as_str()
+            };
+            store.record_event(&snap.session_id, agent, "connection", &payload_str);
         }
         if emit_live {
             host.emit(

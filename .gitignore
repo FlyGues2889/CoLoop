@@ -26,6 +26,12 @@ dist-ssr
 # 一次性探针（不进主仓库，M0 完成后可删除）
 /probe
 
+# 本机 Cargo 配置（含个人本机路径，仅本地使用；模板见 .cargo/config.toml.example）
+.cargo/config.toml
+
+# 个人临时草稿文件
+*.miora
+
 # Rust 构建产物
 target/
 **/target/
@@ -43,7 +49,6 @@ target/
 .project-os/exports/
 .project-os/audit/
 .workbuddy/
-.workbuddy/memory/2026-12-24.md
 .project-os/contract.md
 .project-os/contract-verify.json
 .project-os/checkpoints.json
@@ -53,3 +58,6 @@ target/
 .project-os/coloop.db
 .project-os/coloop.db-wal
 .project-os/coloop.db-shm
+
+# 覆盖率产物（vitest / llvm-cov）
+coverage/

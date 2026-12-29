@@ -329,6 +329,8 @@ def split_result(ret: str):
 
 def emit_routes_table(routes: list):
     lines = ["// 路由表由 scripts/gen_routes.py 自动生成，请勿手改。", ""]
+    lines.append("#[allow(clippy::map_identity)]")
+    lines.append("#[rustfmt::skip]")
     lines.append("pub static ROUTES: &[Route] = &[")
     for r in routes:
         name = r["name"]

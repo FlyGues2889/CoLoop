@@ -49,8 +49,8 @@ impl RemotePref {
     /// 落盘到 `data_dir/remote.json`。
     pub fn save(&self, data_dir: &Path) -> Result<(), String> {
         std::fs::create_dir_all(data_dir).map_err(|e| format!("创建数据目录失败：{e}"))?;
-        let text = serde_json::to_string_pretty(self)
-            .map_err(|e| format!("序列化远程偏好失败：{e}"))?;
+        let text =
+            serde_json::to_string_pretty(self).map_err(|e| format!("序列化远程偏好失败：{e}"))?;
         std::fs::write(data_dir.join("remote.json"), text)
             .map_err(|e| format!("写入 remote.json 失败：{e}"))
     }
