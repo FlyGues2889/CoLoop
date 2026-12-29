@@ -16,6 +16,14 @@ import json
 import os
 import sys
 
+# Windows CI 的控制台默认编码可能是 cp1252，中文 JSON 直接写 stdout 会 UnicodeEncodeError；
+# 协议是换行分隔 UTF-8 JSON，这里显式统一 stdio 编码，不依赖运行环境的 locale。
+try:
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
 TRANSCRIPT = os.environ.get("MOCK_ACP_TRANSCRIPT", "")
 
 

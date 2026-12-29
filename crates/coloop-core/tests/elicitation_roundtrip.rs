@@ -13,12 +13,28 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-fn python_bin() -> String {
-    let found = std::process::Command::new("python").arg("--version").output();
-    if found.is_ok() {
-        return "python".to_string();
+/// 找可用的 Python 解释器：Windows CI 上可能只有 `py -3` 或 `python3`，
+/// 本机常见的是 `python`，逐个探测而不假定一定叫 python。
+fn find_python() -> (String, Vec<String>) {
+    for candidate in ["python", "python3"] {
+        if std::process::Command::new(candidate)
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            return (candidate.to_string(), Vec::new());
+        }
     }
-    panic!("测试需要 PATH 中可用的 python 来运行 mock ACP Agent");
+    if std::process::Command::new("py")
+        .args(["-3", "--version"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+    {
+        return ("py".to_string(), vec!["-3".to_string()]);
+    }
+    panic!("测试需要 PATH 中可用的 Python（python / python3 / py -3）来运行 mock ACP Agent");
 }
 
 #[tokio::test]
@@ -39,8 +55,11 @@ async fn elicitation_roundtrip_with_mock_agent() {
     // 用环境变量覆盖 OpenCode 可执行文件与参数，让 run_session 拉起 mock Agent
     // （本文件只有一个测试，环境变量改动不会与其他测试并发冲突）
     unsafe {
-        std::env::set_var("COLOOP_OPENCODE_BIN", python_bin());
-        std::env::set_var("COLOOP_OPENCODE_ARGS", fixture.to_string_lossy().to_string());
+        let (python, prefix_args) = find_python();
+        let mut opencode_args = prefix_args;
+        opencode_args.push(fixture.to_string_lossy().to_string());
+        std::env::set_var("COLOOP_OPENCODE_BIN", python);
+        std::env::set_var("COLOOP_OPENCODE_ARGS", opencode_args.join("\n"));
     }
 
     let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(vec![]));
