@@ -111,8 +111,12 @@ pub fn check_up_to_date() -> Result<(), String> {
         std::fs::write(&path, &expected).expect("write contract");
         return Ok(());
     }
-    let actual = std::fs::read_to_string(&path).unwrap_or_default();
-    if actual == expected {
+    // 统一按 LF 比较：Windows checkout 若开启 core.autocrlf 会把生成文件换成 CRLF，
+    // 内容本身没漂移，不应因此误报「契约不一致」。
+    let actual = std::fs::read_to_string(&path)
+        .unwrap_or_default()
+        .replace("\r\n", "\n");
+    if actual == expected.replace("\r\n", "\n") {
         Ok(())
     } else {
         Err("src/lib/rpcContract.generated.js 与路由表不一致：运行 COLOOP_UPDATE_RPC_CONTRACT=1 cargo test rpc_contract 重新生成".to_string())
