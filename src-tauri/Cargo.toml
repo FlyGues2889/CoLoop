@@ -1,6 +1,6 @@
 [package]
 name = "coloop"
-version = "0.3.0"
+version = "0.4.0"
 description = "CoLoop 桌面端：本地优先的个人多 Agent 协作应用"
 authors = ["FlyGues"]
 edition = "2024"

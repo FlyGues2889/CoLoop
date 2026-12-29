@@ -45,8 +45,14 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
-      - name: Frontend unit tests
-        run: pnpm test:unit
+      - name: Frontend unit tests + coverage gate
+        run: pnpm test:unit:coverage
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Frontend e2e smoke
+        run: pnpm test:e2e
 
       - name: Check bundle size budget
         # 脚本由另一处提供：从仓库根执行，读取 dist/，超预算返回非 0
@@ -72,10 +78,19 @@ jobs:
             crates/coloop-core
             crates/coloop-service
             crates/coloop-cli
+            src-tauri
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
 
       # coloop-core：本地核心
+      - name: cargo fmt --check (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: cargo check (coloop-core)
         working-directory: crates/coloop-core
         run: cargo check
@@ -85,6 +100,14 @@ jobs:
         run: cargo test
 
       # coloop-service：本地服务内核
+      - name: cargo fmt --check (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: cargo check (coloop-service)
         working-directory: crates/coloop-service
         run: cargo check
@@ -94,6 +117,14 @@ jobs:
         run: cargo test
 
       # coloop-cli：命令行入口
+      - name: cargo fmt --check (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: cargo check (coloop-cli)
         working-directory: crates/coloop-cli
         run: cargo check
@@ -102,7 +133,24 @@ jobs:
         working-directory: crates/coloop-cli
         run: cargo test
 
-      # RPC 契约同步校验：不带 COLOOP_UPDATE_RPC_CONTRACT 跑契约测试，
+      # 桌面壳：fmt / clippy / check / test
+      - name: cargo fmt --check (src-tauri)
+        working-directory: src-tauri
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (src-tauri)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo check (src-tauri)
+        working-directory: src-tauri
+        run: cargo check
+
+      - name: cargo test (src-tauri)
+        working-directory: src-tauri
+        run: cargo test
+
+      # 契约：不带 COLOOP_UPDATE_RPC_CONTRACT 跑契约测试，
       # 确认 src/lib/rpcContract.generated.js 与路由表一致；
       # 再在仓库根 diff 生成文件，防止契约文件被静默改动或漂移
       - name: cargo test rpc_contract (coloop-service)

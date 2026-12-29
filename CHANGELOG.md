@@ -9,6 +9,14 @@
 - **自动更新加固**：替换脚本生成拆为纯函数并做路径安全引用；替换前备份当前 exe、等待旧进程退出、move 覆盖失败重试；失败时回滚备份、启动旧版、弹出可见错误提示并写 `%TEMP%\coloop-update.log`；补充 sha256 提取、新旧判定、下载哈希校验与取消清理的单元测试。
 - **仓库卫生与体积门禁**：`scripts/check-file-size.mjs` 单文件行数门禁（Rust / 前端 ≤ 800 行）；`scripts/check-repo-hygiene.mjs` 扫描本机路径、本机用户名与凭据 / token 泄露；日志与诊断包脱敏，`.cargo` 配置保持本机本地化、不入库。
 
+### 代码拆分、测试基座与 CI 加固
+
+- **单文件 ≤ 800 行治理**：拆分 core（gitops/integrations/project/runner/elicitation/scope_mcp/cli/task/agent/policy）与 service（taskmeta/branches/review/gates/host/session/orchestrator）超长模块，并把 dispatch 的板块范围计算抽为独立 helper；`scripts/check-file-size.mjs` 当前扫描 441 个源码文件全部 ≤ 800 行。
+- **格式与静态检查清零**：四个 crate（coloop-core / coloop-service / coloop-cli / src-tauri）均通过 `cargo fmt -- --check` 与 `cargo clippy --all-targets -- -D warnings`；CI 的 Rust job 新增 fmt、clippy 与 src-tauri check/test 步骤。
+- **前端测试与 e2e**：Vitest 承接旧 110 条用例并新增 29 条组件单测（共 20 文件 139 用例）；覆盖率门槛 lines 10 / functions 7 / statements 10 / branches 9，CI 改为执行 `pnpm test:unit:coverage`；新增 Playwright Chromium 4 条 mock 冒烟（外壳导航、懒加载分页、命令面板、任务详情与审查/回合空态）并接入 CI。
+- **仓库卫生与可移植性**：`scripts/check-repo-hygiene.mjs` 全仓 0 命中；Git 安装路径改由 `ProgramFiles` 环境变量推导；自定义 ACP Agent 配置改为临时文件原子替换写入，避免并发读取截断；移除跟踪的 `.cargo/config.toml` 并提供 `.cargo/config.toml.example`；新增 `.github/PULL_REQUEST_TEMPLATE.md`。
+- **Rust 测试稳定性**：生命周期 mock ACP 集成测试串行执行，避免共享进程级环境/登记表并发干扰；修复 `wait_retry` 不循环告警并补全拆分后的可见性与导入。
+
 ### 本次 11 项改造（v3 提效与多 Agent 协作）
 
 - **CI 门禁与 bundle 预算**：新增 `.github/workflows/ci.yml`，push / PR 到 main 时前端跑 `pnpm build`、前端单测 `pnpm test:unit` 与 bundle 预算检查（`scripts/bundle-report.mjs --check`，入口 JS / CSS gzip 与单 chunk 超预算即失败）；Rust 侧三个 crate 分别跑 `cargo check` / `cargo test`，并执行 `rpc_contract` 同步校验、diff 生成的 `src/lib/rpcContract.generated.js` 防漂移；release.yml 构建前补测试步骤。
