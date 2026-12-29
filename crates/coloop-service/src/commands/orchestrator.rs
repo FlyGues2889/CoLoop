@@ -317,6 +317,10 @@ pub(crate) async fn task_dispatch_impl(
         // 询问任务直接在主工作区只读执行：不建分支也不建 worktree
         (None, None, root_p.clone())
     } else if git {
+        // 对比批次等入口会并发派发多个任务：建分支 / worktree 必须串行，
+        // 否则两个 `git worktree add` 同时写同一仓库的 index / worktrees 元数据会随机失败，
+        // 失败的那条候选会停在 draft 状态。锁只覆盖 Git 准备阶段，不阻塞后续会话并发执行。
+        let _git_guard = MAIN_GIT_LOCK.lock().await;
         let wt_root = isolation_root(&root_p);
         let (b, wt) = ensure_task_worktree(&root_p, t.sector.as_deref(), &t.id, &wt_root)?;
         // 新 worktree 里没有 .project-os；策略文件从主工作区读取（相对路径一致）
