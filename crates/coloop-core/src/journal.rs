@@ -171,7 +171,7 @@ pub fn append(root: &Path, ev: &NewEvent) -> Result<i64, String> {
     let ts = now_ts();
     let payload_text = serde_json::to_string(&ev.payload).unwrap_or_else(|_| "{}".to_string());
     let tx = conn
-        .transaction()
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("开启事件事务失败：{e}"))?;
     tx.execute(
         "INSERT INTO events (ts, task_id, kind, payload) VALUES (?1, ?2, ?3, ?4)",

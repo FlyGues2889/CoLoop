@@ -9,7 +9,7 @@
 //! 每个操作短连接打开、用完即关；并发由 SQLite WAL + busy_timeout 兜底，
 //! 不再使用进程内全局互斥锁做全量读写。
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 
 /// 任务 / 元数据 SQLite 库文件名
@@ -29,7 +29,7 @@ pub fn open(root: &Path) -> Result<Connection, String> {
         std::fs::create_dir_all(d).map_err(|e| format!("创建 .project-os 失败：{e}"))?;
     }
     let conn = Connection::open(&p).map_err(|e| format!("打开任务库失败：{e}"))?;
-    conn.busy_timeout(std::time::Duration::from_millis(3000))
+    conn.busy_timeout(std::time::Duration::from_millis(5000))
         .map_err(|e| format!("配置任务库失败：{e}"))?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
         .map_err(|e| format!("配置任务库失败：{e}"))?;
@@ -103,7 +103,208 @@ pub fn kv_set_tx(tx: &rusqlite::Transaction<'_>, key: &str, value: &str) -> Resu
     Ok(())
 }
 
+/// 开启立即写事务（`BEGIN IMMEDIATE`）：先持写锁再读，避免 WAL 下并发 DEFERRED 读→写升级触发 SQLITE_BUSY 死锁。
+pub fn write_tx(conn: &mut Connection) -> Result<Transaction<'_>, String> {
+    conn.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(err)
+}
+
 /// 把错误转成 String（rusqlite / serde_json 等实现 Display 均可）。
 pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::task::{Task, load_tasks, load_tasks_paged, tasks_path, upsert_task};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let id = SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("coloop-taskdb-{tag}-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn open_initializes_schema_wal_and_indexes_idempotently() {
+        let root = temp_root("schema");
+        let conn = open(&root).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
+
+        let table_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('tasks', 'task_meta', 'kv')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(table_count, 3);
+
+        let idx_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('idx_tasks_status', 'idx_tasks_updated_at', 'idx_tasks_contract', 'idx_meta_archived')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(idx_count, 4);
+
+        kv_set(&conn, "probe", "v1").unwrap();
+        drop(conn);
+
+        // 再次打开不得破坏既有数据与表结构
+        let conn2 = open(&root).unwrap();
+        assert_eq!(kv_get(&conn2, "probe").as_deref(), Some("v1"));
+        drop(conn2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn kv_upsert_and_transaction_rollback() {
+        let root = temp_root("kv");
+        let mut conn = open(&root).unwrap();
+        assert_eq!(kv_get(&conn, "k1"), None);
+        kv_set(&conn, "k1", "a").unwrap();
+        assert_eq!(kv_get(&conn, "k1").as_deref(), Some("a"));
+        kv_set(&conn, "k1", "b").unwrap();
+        assert_eq!(kv_get(&conn, "k1").as_deref(), Some("b"));
+
+        // 未提交的事务必须回滚
+        {
+            let tx = conn.transaction().unwrap();
+            kv_set_tx(&tx, "k1", "rolled_back").unwrap();
+            kv_set_tx(&tx, "k2", "never").unwrap();
+        }
+        assert_eq!(kv_get(&conn, "k1").as_deref(), Some("b"));
+        assert_eq!(kv_get(&conn, "k2"), None);
+
+        // 已提交事务生效
+        {
+            let tx = conn.transaction().unwrap();
+            kv_set_tx(&tx, "k2", "committed").unwrap();
+            tx.commit().unwrap();
+        }
+        assert_eq!(kv_get(&conn, "k2").as_deref(), Some("committed"));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn wal_concurrent_writers_persist_all_tasks() {
+        let root = temp_root("concurrent");
+        // 先初始化库结构
+        drop(open(&root).unwrap());
+
+        let mut handles = Vec::new();
+        for worker in 0..4 {
+            let dir = root.clone();
+            handles.push(std::thread::spawn(move || {
+                for i in 0..8 {
+                    let t = Task {
+                        id: format!("t-w{worker}-{i}"),
+                        title: format!("并发任务 {worker}-{i}"),
+                        goal: "并发写入".into(),
+                        agent: "opencode".into(),
+                        status: "draft".into(),
+                        ..Default::default()
+                    };
+                    upsert_task(&dir, &t).unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let all = load_tasks(&root);
+        assert_eq!(all.len(), 32);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn legacy_tasks_json_migrates_once_and_supports_paging() {
+        let root = temp_root("migrate");
+        let legacy_path = tasks_path(&root);
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        let legacy = vec![
+            Task {
+                id: "t-old-1".into(),
+                title: "旧一".into(),
+                status: "draft".into(),
+                created_at: 0,
+                updated_at: 100,
+                refs: vec!["t-old-1".into(), "t-old-2".into()],
+                ..Default::default()
+            },
+            Task {
+                id: "t-old-2".into(),
+                title: "旧二".into(),
+                status: "completed".into(),
+                created_at: 200,
+                updated_at: 0,
+                ..Default::default()
+            },
+            Task {
+                id: "t-old-3".into(),
+                title: "旧三".into(),
+                status: "review".into(),
+                created_at: 300,
+                updated_at: 300,
+                ..Default::default()
+            },
+        ];
+        std::fs::write(&legacy_path, serde_json::to_string(&legacy).unwrap()).unwrap();
+
+        let page1 = load_tasks_paged(&root, Some(2), Some(0));
+        let page2 = load_tasks_paged(&root, Some(2), Some(2));
+        assert_eq!(page1.len(), 2);
+        assert_eq!(page2.len(), 1);
+
+        // 验证时间戳补齐与自引用剔除
+        let t1 = page1
+            .iter()
+            .chain(page2.iter())
+            .find(|t| t.id == "t-old-1")
+            .unwrap();
+        assert_eq!(t1.created_at, 100);
+        assert_eq!(t1.refs, vec!["t-old-2".to_string()]);
+        let t2 = page1
+            .iter()
+            .chain(page2.iter())
+            .find(|t| t.id == "t-old-2")
+            .unwrap();
+        assert_eq!(t2.updated_at, 200);
+
+        // 标记已落盘，后续改写旧 JSON 不再重复导入
+        let conn = open(&root).unwrap();
+        assert_eq!(kv_get(&conn, KV_TASKS_MIGRATED).as_deref(), Some("1"));
+        drop(conn);
+        std::fs::write(&legacy_path, "[]").unwrap();
+        assert_eq!(load_tasks(&root).len(), 3);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupted_legacy_json_falls_back_to_empty_and_marks_migrated() {
+        let root = temp_root("corrupt-json");
+        let legacy_path = tasks_path(&root);
+        std::fs::create_dir_all(legacy_path.parent().unwrap()).unwrap();
+        std::fs::write(&legacy_path, "{ not valid json").unwrap();
+
+        assert!(load_tasks(&root).is_empty());
+        let conn = open(&root).unwrap();
+        assert_eq!(kv_get(&conn, KV_TASKS_MIGRATED).as_deref(), Some("1"));
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

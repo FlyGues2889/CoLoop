@@ -15,6 +15,7 @@
 - **格式与静态检查清零**：四个 crate（coloop-core / coloop-service / coloop-cli / src-tauri）均通过 `cargo fmt -- --check` 与 `cargo clippy --all-targets -- -D warnings`；CI 的 Rust job 新增 fmt、clippy 与 src-tauri check/test 步骤。
 - **前端测试与 e2e**：Vitest 承接旧 110 条用例并新增 29 条组件单测（共 20 文件 139 用例）；覆盖率门槛 lines 10 / functions 7 / statements 10 / branches 9，CI 改为执行 `pnpm test:unit:coverage`；新增 Playwright Chromium 4 条 mock 冒烟（外壳导航、懒加载分页、命令面板、任务详情与审查/回合空态）并接入 CI。
 - **仓库卫生与可移植性**：`scripts/check-repo-hygiene.mjs` 全仓 0 命中；Git 安装路径改由 `ProgramFiles` 环境变量推导；自定义 ACP Agent 配置改为临时文件原子替换写入，避免并发读取截断；移除跟踪的 `.cargo/config.toml` 并提供 `.cargo/config.toml.example`；新增 `.github/PULL_REQUEST_TEMPLATE.md`。
+- **Rust 补测、并发加固与覆盖率门禁**：补齐 `task_db`（含 WAL 并发与旧 JSON 迁移，顺手把 SQLite 写事务统一为 `BEGIN IMMEDIATE` 消除并发读→写锁死）、`gitops::tests_3`（分支/标签/暂存/cherry-pick/revert/reset/本地 bare 远端）、`lifecycle_resilience`（运行中取消 / 崩溃断连 / 权限超时 / 孤儿回收）与 `src-tauri::sysnotify` 单测；`verify-release-assets.mjs` 改走 `RELEASE_ID` + API `asset.url` 回读校验 draft 资产并补本地 HTTP 单测；CI 接入 `cargo-llvm-cov` 行覆盖率不降门禁（core ≥ 65% / service `--lib` ≥ 25% / src-tauri `--lib` ≥ 35%）。
 - **Rust 测试稳定性**：生命周期 mock ACP 集成测试串行执行，避免共享进程级环境/登记表并发干扰；修复 `wait_retry` 不循环告警并补全拆分后的可见性与导入。
 
 ### 本次 11 项改造（v3 提效与多 Agent 协作）

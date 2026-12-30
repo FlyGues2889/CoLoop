@@ -120,11 +120,10 @@ mod imp {
             .join("com.coloop.app")
     }
 
-    /// 把编译期内嵌的图标写到固定路径；内容未变化时跳过写入。
+    /// 把编译期内嵌的图标写到指定目录；内容未变化时跳过写入。
     /// 文件名带版本号，避免图标更换后通知中心里的旧通知串图或命中旧缓存。
-    fn write_icon(name: &str, bytes: &[u8]) -> Option<PathBuf> {
-        let dir = icon_dir();
-        std::fs::create_dir_all(&dir).ok()?;
+    fn write_icon_to(dir: &Path, name: &str, bytes: &[u8]) -> Option<PathBuf> {
+        std::fs::create_dir_all(dir).ok()?;
         let path = dir.join(name);
         if std::fs::read(&path)
             .map(|cur| cur == bytes)
@@ -134,6 +133,10 @@ mod imp {
         }
         std::fs::write(&path, bytes).ok()?;
         Some(path)
+    }
+
+    fn write_icon(name: &str, bytes: &[u8]) -> Option<PathBuf> {
+        write_icon_to(&icon_dir(), name, bytes)
     }
 
     /// 当前通知分类对应的左侧图标路径（首次调用时落盘并缓存）
@@ -344,5 +347,70 @@ mod imp {
             toast = toast.icon(icon, IconCrop::Square, "");
         }
         let _ = toast.show();
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn wide_encodes_ascii_and_cjk_with_nul_terminator() {
+            let empty = wide("");
+            assert_eq!(empty, vec![0]);
+
+            let text = wide("CoLoop 通知");
+            assert_eq!(*text.last().unwrap(), 0);
+            let decoded = String::from_utf16(&text[..text.len() - 1]).unwrap();
+            assert_eq!(decoded, "CoLoop 通知");
+        }
+
+        #[test]
+        fn file_uri_normalizes_separators_and_encodes_non_ascii_and_spaces() {
+            let p = Path::new(r"C:\example\CoLoop App\图标 #1%.png");
+            let uri = file_uri(p);
+            assert!(
+                uri.starts_with("file:///C:/example/CoLoop%20App/"),
+                "got: {uri}"
+            );
+            assert!(uri.contains("%231%25.png"), "got: {uri}");
+            assert!(!uri.contains('\\'));
+            assert!(!uri.contains(' '));
+        }
+
+        #[test]
+        fn write_icon_to_is_idempotent_and_overwrites_on_change() {
+            let dir =
+                std::env::temp_dir().join(format!("coloop-sysnotify-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+
+            let p1 = write_icon_to(&dir, "demo.png", b"v1-bytes").unwrap();
+            assert_eq!(std::fs::read(&p1).unwrap(), b"v1-bytes");
+
+            // 内容相同时跳过重写并返回同一路径
+            let p2 = write_icon_to(&dir, "demo.png", b"v1-bytes").unwrap();
+            assert_eq!(p1, p2);
+
+            // 内容变更时更新文件内容
+            let p3 = write_icon_to(&dir, "demo.png", b"v2-updated").unwrap();
+            assert_eq!(p3, p1);
+            assert_eq!(std::fs::read(&p3).unwrap(), b"v2-updated");
+
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+
+        #[test]
+        fn embedded_notify_assets_have_valid_magic_headers() {
+            const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            for bytes in [
+                ICON_CONFIRM,
+                ICON_FAILED,
+                ICON_DONE,
+                ICON_INFO,
+                APP_ICON_PNG,
+            ] {
+                assert!(bytes.starts_with(PNG_MAGIC));
+            }
+            assert!(APP_ICON_ICO.starts_with(&[0x00, 0x00, 0x01, 0x00]));
+        }
     }
 }

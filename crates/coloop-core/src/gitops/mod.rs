@@ -37,6 +37,8 @@ mod tests_1;
 #[cfg(test)]
 mod tests_2;
 #[cfg(test)]
+mod tests_3;
+#[cfg(test)]
 mod tests_common;
 mod worktree;
 

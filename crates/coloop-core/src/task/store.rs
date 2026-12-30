@@ -21,7 +21,7 @@ fn migrate_tasks_json(conn: &mut Connection, root: &Path) -> Result<(), String> 
         .ok()
         .and_then(|t| serde_json::from_str::<Vec<Task>>(&t).ok())
         .unwrap_or_default();
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(conn)?;
     for (i, t) in legacy.iter().enumerate() {
         let data = serde_json::to_string(t).map_err(task_db::err)?;
         tx.execute(
@@ -108,7 +108,7 @@ pub fn load_tasks(root: &Path) -> Vec<Task> {
 /// 全量写回（保留旧签名；内部走 SQLite 事务整表替换）。
 pub fn save_tasks(root: &Path, tasks: &[Task]) -> Result<(), String> {
     let mut conn = open_conn(root)?;
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     tx.execute("DELETE FROM tasks", []).map_err(task_db::err)?;
     let n = tasks.len() as i64;
     for (i, t) in tasks.iter().enumerate() {
@@ -161,7 +161,7 @@ pub fn upsert_task(root: &Path, task: &Task) -> Result<Vec<Task>, String> {
             "manual".to_string()
         };
     }
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     if t.id.trim().is_empty() {
         // 并行新建可能落在同一毫秒：顺延毫秒位直到 id 唯一
         let mut millis = chrono::Utc::now().timestamp_millis() as u64;
@@ -266,7 +266,7 @@ pub fn delete_unexecuted_for_contract(
     if removed.is_empty() {
         return Ok(Vec::new());
     }
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     for id in &removed {
         tx.execute("DELETE FROM tasks WHERE id = ?1", params![id])
             .map_err(task_db::err)?;
@@ -307,7 +307,7 @@ pub fn delete_stale_unexecuted_for_contract(
     if removed.is_empty() {
         return Ok(Vec::new());
     }
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     for id in &removed {
         tx.execute("DELETE FROM tasks WHERE id = ?1", params![id])
             .map_err(task_db::err)?;
@@ -333,7 +333,7 @@ pub fn set_status(
     patch: impl FnOnce(&mut Task),
 ) -> Option<Task> {
     let mut conn = open_conn(root).ok()?;
-    let tx = conn.transaction().ok()?;
+    let tx = task_db::write_tx(&mut conn).ok()?;
     let data: String = tx
         .query_row("SELECT data FROM tasks WHERE id = ?1", params![id], |r| {
             r.get(0)
@@ -361,7 +361,7 @@ pub fn update_task(
     patch: impl FnOnce(&mut Task),
 ) -> Result<Option<Task>, String> {
     let mut conn = open_conn(root)?;
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     let existing = tx
         .query_row("SELECT data FROM tasks WHERE id = ?1", params![id], |r| {
             r.get::<_, String>(0)
@@ -493,7 +493,7 @@ pub fn complete_task(
         ));
     }
     let cascaded = cascade_refs(&mut tasks, id, now);
-    let tx = conn.transaction().map_err(task_db::err)?;
+    let tx = task_db::write_tx(&mut conn)?;
     upsert_row_tx(&tx, &tasks[idx])?;
     for c in &cascaded {
         upsert_row_tx(&tx, c)?;
@@ -509,7 +509,7 @@ pub fn cascade_referenced(root: &Path, source_id: &str) -> Result<Vec<Task>, Str
     let now = chrono::Utc::now().timestamp();
     let changed = cascade_refs(&mut tasks, source_id, now);
     if !changed.is_empty() {
-        let tx = conn.transaction().map_err(task_db::err)?;
+        let tx = task_db::write_tx(&mut conn)?;
         for c in &changed {
             upsert_row_tx(&tx, c)?;
         }

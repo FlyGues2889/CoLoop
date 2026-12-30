@@ -18,7 +18,7 @@ fn migrate_meta_json(conn: &mut Connection, root: &Path) -> Result<(), String> {
         .ok()
         .and_then(|t| serde_json::from_str::<HashMap<String, TaskMeta>>(&t).ok())
         .unwrap_or_default();
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = task_db::write_tx(conn)?;
     for (id, meta) in &legacy {
         let data = serde_json::to_string(meta).map_err(|e| e.to_string())?;
         tx.execute(
@@ -75,7 +75,7 @@ pub fn load_all(root: &Path) -> HashMap<String, TaskMeta> {
 /// 全量写回（保留旧签名；内部走 SQLite 事务整表替换）。
 pub fn save_all(root: &Path, map: &HashMap<String, TaskMeta>) -> Result<(), String> {
     let mut conn = open_conn(root)?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = task_db::write_tx(&mut conn)?;
     tx.execute("DELETE FROM task_meta", [])
         .map_err(|e| e.to_string())?;
     for (id, meta) in map {
@@ -146,7 +146,7 @@ pub fn update(
     patch: impl FnOnce(&mut TaskMeta),
 ) -> Result<TaskMeta, String> {
     let mut conn = open_conn(root)?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = task_db::write_tx(&mut conn)?;
     let existing: String = tx
         .query_row(
             "SELECT data FROM task_meta WHERE id = ?1",
@@ -168,7 +168,7 @@ pub fn update_many(
     mut patch: impl FnMut(&mut TaskMeta),
 ) -> Result<(), String> {
     let mut conn = open_conn(root)?;
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = task_db::write_tx(&mut conn)?;
     for id in ids {
         let existing: String = tx
             .query_row(
@@ -218,7 +218,7 @@ pub fn purge_expired_archived_before(root: &Path, cutoff: i64) -> Result<Vec<Str
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    let tx = task_db::write_tx(&mut conn)?;
     for id in &ids {
         tx.execute("DELETE FROM task_meta WHERE id = ?1", rusqlite::params![id])
             .map_err(|e| e.to_string())?;

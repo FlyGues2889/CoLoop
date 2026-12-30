@@ -70,7 +70,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.96.0
-          components: rustfmt, clippy
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
@@ -150,6 +153,19 @@ jobs:
       - name: cargo test (src-tauri)
         working-directory: src-tauri
         run: cargo test
+
+      # Rust 行覆盖率不降门禁（基线：coloop-core 70.4% / coloop-service --lib 29.1% / src-tauri --lib 38.4%）
+      - name: Rust coverage gate (coloop-core >= 65%)
+        working-directory: crates/coloop-core
+        run: cargo llvm-cov --summary-only --fail-under-lines 65
+
+      - name: Rust coverage gate (coloop-service --lib >= 25%)
+        working-directory: crates/coloop-service
+        run: cargo llvm-cov --lib --summary-only --fail-under-lines 25
+
+      - name: Rust coverage gate (src-tauri --lib >= 35%)
+        working-directory: src-tauri
+        run: cargo llvm-cov --lib --summary-only --fail-under-lines 35
 
       # 契约：不带 COLOOP_UPDATE_RPC_CONTRACT 跑契约测试，
       # 确认 src/lib/rpcContract.generated.js 与路由表一致；
