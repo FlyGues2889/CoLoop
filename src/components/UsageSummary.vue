@@ -93,7 +93,7 @@ function compute() {
 
 <template>
   <div class="usage-pane">
-    <m3e-list variant="segmented" class="usage-list seg-list" aria-label="用量计算">
+    <m3e-list variant="segmented" class="usage-list" aria-label="用量计算">
       <m3e-list-item>
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">calculate</span>
         <span class="usage-name">用量计算</span>
@@ -131,31 +131,32 @@ function compute() {
 
       <m3e-list-item>
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">tune</span>
-        <span class="usage-name">汇总维度</span>
-        <div slot="supporting-text" class="usage-dims-row">
-          <m3e-button-group
-            class="usage-dims"
-            variant="connected"
+        汇总维度
+        <span slot="supporting-text">按 {{ dimLabel }} 汇总用量明细</span>
+        <m3e-button-group
+          slot="trailing"
+          class="usage-dims"
+          variant="connected"
+          size="extra-small"
+          aria-label="用量汇总维度"
+          @change="dim = $event.target.dataset.dim || dim"
+        >
+          <m3e-button
+            v-for="d in DIMS"
+            :key="d.id"
+            variant="tonal"
+            shape="square"
             size="extra-small"
-            aria-label="用量汇总维度"
-            @change="dim = $event.target.dataset.dim || dim"
+            toggle
+            :data-dim="d.id"
+            :selected="dim === d.id"
+            :aria-label="`按${d.label}汇总`"
+            :title="`按${d.label}汇总`"
           >
-            <m3e-button
-              v-for="d in DIMS"
-              :key="d.id"
-              :variant="dim === d.id ? 'tonal' : 'text'"
-              size="extra-small"
-              toggle
-              :data-dim="d.id"
-              :selected="dim === d.id"
-              :aria-label="`按${d.label}汇总`"
-              :title="`按${d.label}汇总`"
-            >
-              <span class="material-symbols-rounded" aria-hidden="true">{{ d.icon }}</span>
-              {{ d.label }}
-            </m3e-button>
-          </m3e-button-group>
-        </div>
+            <span class="material-symbols-rounded" slot="icon" aria-hidden="true">{{ d.icon }}</span>
+            {{ d.label }}
+          </m3e-button>
+        </m3e-button-group>
       </m3e-list-item>
 
       <m3e-list-item v-if="loading">
@@ -216,7 +217,7 @@ function compute() {
 
       <template v-else>
         <m3e-list-item v-for="r in viewRows" :key="r.key">
-          <AgentLogo v-if="dim === 'agent' && r.agentId" slot="leading" :agent="r.agentId" :size="22" />
+          <AgentLogo v-if="dim === 'agent' && r.agentId" slot="leading" :agent="r.agentId" :size="24" />
           <span v-else slot="leading" class="material-symbols-rounded usage-ic" aria-hidden="true">{{
             r.icon || "data_usage"
           }}</span>
@@ -267,14 +268,10 @@ function compute() {
   min-width: 0;
 }
 
-/* 与设置页详情区一致的 segmented list 令牌 */
-.seg-list {
+/* 与设置页详情区一致：使用原生 segmented list 表面色与字阶 */
+m3e-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
 }
 
 .usage-name {
@@ -283,8 +280,6 @@ function compute() {
 
 .usage-sub {
   color: var(--on-surface-variant);
-  font-size: 12px;
-  line-height: 18px;
 }
 
 .usage-ic {
@@ -297,19 +292,6 @@ function compute() {
 
 .usage-ic.warn {
   color: var(--warn);
-}
-
-.usage-dims-row {
-  margin: 8px 0 2px;
-}
-
-.usage-dims {
-  --m3e-button-extra-small-container-height: 28px;
-  --m3e-button-extra-small-leading-space: 7px;
-  --m3e-button-extra-small-trailing-space: 7px;
-  --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-label-text-font-size: 12px;
-  --m3e-button-extra-small-label-text-line-height: 16px;
 }
 
 .usage-metrics {

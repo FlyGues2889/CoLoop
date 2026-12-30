@@ -201,10 +201,10 @@ defineExpose({ reload, loading });
     <PageSkeleton v-if="loading && !agents.length" variant="security" />
 
     <template v-else>
-      <m3e-list variant="segmented" class="seg-list" aria-label="安全防线">
+      <m3e-list variant="segmented" aria-label="安全防线">
         <m3e-list-item v-for="l in layers" :key="l.lv">
           <span slot="leading" class="lv" :class="l.cls" aria-hidden="true">{{ l.lv }}</span>
-          <span class="sec-title">{{ l.title }}</span>
+          {{ l.title }}
           <StatusChip slot="trailing" :tone="l.cls">{{ l.tag }}</StatusChip>
           <span slot="supporting-text" class="sec-support">
             <span>{{ l.text }}</span>
@@ -213,10 +213,10 @@ defineExpose({ reload, loading });
         </m3e-list-item>
       </m3e-list>
 
-      <m3e-list variant="segmented" class="seg-list" aria-label="默认权限预设">
+      <m3e-list variant="segmented" aria-label="默认权限预设">
         <m3e-list-item>
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">verified_user</span>
-          <span class="sec-title">默认权限预设</span>
+          默认权限预设
           <span slot="supporting-text" class="sec-support">新建任务默认套用此预设，可在任务内单独调整</span>
         </m3e-list-item>
         <m3e-list-item v-for="p in PERMISSION_PRESETS" :key="p.id" class="preset-option"
@@ -224,7 +224,7 @@ defineExpose({ reload, loading });
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">
             {{ defaultPreset === p.id ? "check_circle" : p.icon }}
           </span>
-          <span class="sec-title">{{ p.label }}</span>
+          {{ p.label }}
           <span slot="supporting-text" class="sec-support">{{ p.hint }}</span>
         </m3e-list-item>
         <m3e-list-item>
@@ -233,10 +233,10 @@ defineExpose({ reload, loading });
         </m3e-list-item>
       </m3e-list>
 
-      <m3e-list variant="segmented" class="seg-list" aria-label="安全策略">
+      <m3e-list variant="segmented" aria-label="安全策略">
         <m3e-list-item v-if="pinfo">
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">policy</span>
-          <span class="sec-title">策略文件</span>
+          策略文件
           <StatusChip slot="trailing" tone="neutral">{{ pinfo.source === "project" ? "项目文件" : "内置默认" }}</StatusChip>
           <div slot="supporting-text" class="sec-support">
             <span class="mono sec-path">{{ pinfo.path }}</span>
@@ -251,7 +251,7 @@ defineExpose({ reload, loading });
         </m3e-list-item>
         <m3e-list-item v-else>
           <span slot="leading" class="material-symbols-rounded" aria-hidden="true">policy</span>
-          <span class="sec-title">安全策略</span>
+          安全策略
           <span slot="supporting-text" class="sec-support">选择项目后显示其策略</span>
         </m3e-list-item>
 
@@ -262,7 +262,7 @@ defineExpose({ reload, loading });
             :class="actionCls(r.action)"
             aria-hidden="true"
           >{{ ruleIcon(r.action) }}</span>
-          <span class="mono sec-title">{{ r.tool || "任意" }}</span>
+          <span class="mono">{{ r.tool || "任意" }}</span>
           <StatusChip slot="trailing" :tone="actionCls(r.action)">{{ actionLabel(r.action) }}</StatusChip>
           <span slot="supporting-text" class="mono sec-support">{{ r.path || r.command || "任意" }}</span>
         </m3e-list-item>
@@ -280,19 +280,10 @@ defineExpose({ reload, loading });
   width: 100%;
 }
 
-/* 与设置页详情区一致的 segmented list 令牌 */
-.seg-list {
+/* 与设置页详情区一致：使用原生 segmented list 表面色与字阶 */
+m3e-list {
   flex: none;
   overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
-}
-
-.sec-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 
 .lv {
@@ -317,11 +308,8 @@ defineExpose({ reload, loading });
 .sec-support {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
   overflow-wrap: anywhere;
   user-select: text;
 }

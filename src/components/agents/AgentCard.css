@@ -1,6 +1,6 @@
 .agent-panel {
   min-width: 0;
-  --m3e-expansion-panel-container-color: var(--surface-container-low);
+  --m3e-expansion-panel-container-color: var(--surface);
   --m3e-expansion-panel-shape: var(--r-lg);
   --m3e-expansion-panel-open-shape: var(--r-lg);
   --m3e-expansion-panel-elevation: none;
@@ -45,9 +45,9 @@
 
 .agent-title {
   min-width: 0;
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 500;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
   color: var(--on-surface);
   overflow-wrap: anywhere;
 }

@@ -44,7 +44,7 @@ const {
     <div class="agents-body">
       <PageHeader title="Agent" />
 
-      <PageFab v-if="activePage !== 'usage'">
+      <PageFab v-if="activePage !== 'usage' && !(activePage === 'agents' && loading && !items.length)">
         <m3e-fab
           variant="secondary-container"
           size="small"
@@ -88,35 +88,6 @@ const {
         <!-- 右侧：当前分类内容 -->
         <div class="detail-col">
           <m3e-card class="detail">
-            <div v-if="activePage === 'agents'" class="detail-fixed">
-              <div class="row action-row">
-                <m3e-button
-                  v-if="items.length"
-                  variant="tonal"
-                  size="small"
-                  :disabled="anyBusy"
-                  :title="anyRunning ? '自检中' : '全部自检'"
-                  @click="runAll"
-                >
-                  <span
-                    class="material-symbols-rounded"
-                    slot="icon"
-                    :class="{ spin: anyRunning }"
-                    aria-hidden="true"
-                  >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
-                  {{ anyRunning ? "自检中" : "全部自检" }}
-                </m3e-button>
-                <m3e-button variant="tonal" size="small" @click="guideOpen = true">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
-                  配置向导
-                </m3e-button>
-                <m3e-button variant="filled" size="small" @click="openAcpDialog()">
-                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
-                  添加 ACP
-                </m3e-button>
-              </div>
-            </div>
-
             <div ref="detailPanelRef" class="detail-panel agents-panel">
               <!-- 用量 -->
               <div v-if="activePage === 'usage'" class="agents-pane">
@@ -137,19 +108,53 @@ const {
                 </EmptyState>
 
                 <div v-else class="agents-stack">
+                  <m3e-list variant="segmented" aria-label="Agent 管理">
+                    <m3e-list-item>
+                      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">smart_toy</span>
+                      Agent 管理
+                      <span slot="supporting-text">已就绪 {{ readyCount }} / 共 {{ items.length }} 个</span>
+                      <m3e-button slot="trailing" variant="filled" size="small" @click="openAcpDialog()">
+                        <span class="material-symbols-rounded" slot="icon" aria-hidden="true">add</span>
+                        添加 ACP
+                      </m3e-button>
+                    </m3e-list-item>
+                    <m3e-list-item>
+                      <div class="row action-row">
+                        <m3e-button
+                          variant="tonal"
+                          size="small"
+                          :disabled="anyBusy"
+                          :title="anyRunning ? '自检中' : '全部自检'"
+                          @click="runAll"
+                        >
+                          <span
+                            class="material-symbols-rounded"
+                            slot="icon"
+                            :class="{ spin: anyRunning }"
+                            aria-hidden="true"
+                          >{{ anyRunning ? "progress_activity" : "health_and_safety" }}</span>
+                          {{ anyRunning ? "自检中" : "全部自检" }}
+                        </m3e-button>
+                        <m3e-button variant="tonal" size="small" @click="guideOpen = true">
+                          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">rocket_launch</span>
+                          配置向导
+                        </m3e-button>
+                      </div>
+                    </m3e-list-item>
+                  </m3e-list>
+
                   <m3e-list
                     v-if="items.length && !readyCount"
                     variant="segmented"
-                    class="seg-list"
                     aria-label="首次配置"
                   >
                     <m3e-list-item>
                       <span slot="leading" class="material-symbols-rounded" aria-hidden="true">rocket_launch</span>
-                      <span class="agent-title">三步完成首次配置</span>
+                      三步完成首次配置
                       <m3e-button slot="trailing" variant="filled" size="small" @click="guideOpen = true">
                         开始配置
                       </m3e-button>
-                      <span slot="supporting-text" class="agent-sub">
+                      <span slot="supporting-text">
                         检测或指定 CLI → 登录 / 配置密钥 → 通过安全自检
                       </span>
                     </m3e-list-item>

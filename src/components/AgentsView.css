@@ -73,18 +73,9 @@
   overflow: hidden;
 }
 
-.detail-fixed {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 18px 20px 0;
-}
-
 .action-row {
   flex-wrap: wrap;
   gap: 8px;
-  margin: 0.5rem 0;
 }
 
 .detail-panel {
@@ -95,13 +86,18 @@
   padding: 16px 20px var(--fab-safe, 104px);
 }
 
+.detail-panel > :deep(m3e-list),
+.agents-stack > m3e-list {
+  flex: none;
+  overflow: visible;
+}
+
 .agents-panel {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
-  scroll-padding-bottom: 64px;
   -webkit-user-select: text;
   user-select: text;
   --m3e-list-item-image-width: 24px;
@@ -109,7 +105,7 @@
 }
 
 .agents-pane {
-  --empty-surface: var(--surface-container-low);
+  --empty-surface: var(--surface);
   flex: none;
   display: flex;
   flex-direction: column;
@@ -125,18 +121,8 @@
 .agents-stack {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-}
-
-/* 各分类列表与设置页详情区一致：segmented list + list-item 变体 */
-.seg-list {
-  flex: none;
-  overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container-low);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
 }
 
 .agent-accordion {
@@ -164,12 +150,6 @@
   justify-content: center;
 }
 
-.agent-sub {
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--on-surface-variant);
-}
-
 .spin {
   animation: agent-spin 0.9s linear infinite;
 }
@@ -177,12 +157,6 @@
 @keyframes agent-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@media (min-width: 1500px) {
-  .agents-page.fixed-layout {
-    max-width: var(--page-max-wide);
   }
 }
 
@@ -210,13 +184,11 @@
     max-height: none;
     overflow: visible;
     padding-bottom: 0;
-    margin-bottom: 0;
   }
 
   .detail {
     flex: none;
     height: auto;
-    margin-bottom: 1rem;
   }
 
   .agents-panel {
