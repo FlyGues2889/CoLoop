@@ -155,7 +155,7 @@ onUnmounted(() => {
           <span class="material-symbols-rounded" aria-hidden="true">account_tree</span>
         </span>
         <span class="ttl"><span class="tk-ttl-text">{{ taskTitle(t) }}</span></span>
-        <!-- 行 1 只留归档标记 + 状态 chip：次要的预设 / 结算状态下沉到 meta 行做紧凑徽标 -->
+        <!-- 行 1 只留归档标记 + 状态 chip：预设下沉到 meta 行，结算徽标下沉到 sub 行左侧开头 -->
         <span class="trail">
           <span v-if="t.archived" class="material-symbols-rounded tk-archived" title="已归档"
             aria-label="已归档">archive</span>
@@ -183,9 +183,9 @@ onUnmounted(() => {
             <span class="material-symbols-rounded" aria-hidden="true">verified_user</span>
             {{ presetLabel(t.permission_preset) }}
           </span>
-          <SettlementChip :task="t" :show-label="false" badge />
         </span>
         <span class="tk-sub">
+          <SettlementChip :task="t" :show-label="false" badge />
           <span class="tk-metrics">
             <span v-if="t.acceptance.length" class="tk-metric">
               <span class="material-symbols-rounded tk-m-icon" aria-hidden="true">fact_check</span>
@@ -288,7 +288,7 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* meta 行：单行 flex，编号·Agent 可收缩省略，后面的协作 / 预设 / 结算徽标定宽不被裁 */
+/* meta 行：单行 flex，编号·Agent 可收缩省略，后面的协作 / 预设徽标定宽不被裁 */
 .tk-item .tk-meta-line {
   display: flex;
   align-items: center;
@@ -330,7 +330,7 @@ onUnmounted(() => {
   flex: none;
 }
 
-/* 权限预设 / 结算状态在 meta 行的紧凑徽标：与合同徽标同尺寸（18px 高、6px 圆角内边距） */
+/* 权限预设在 meta 行的紧凑徽标：与合同徽标同尺寸（18px 高、6px 圆角内边距） */
 .tk-badge {
   display: inline-flex;
   align-items: center;
@@ -352,7 +352,7 @@ onUnmounted(() => {
   font-size: 13px;
 }
 
-.tk-meta-line :deep(.settlement-chip) {
+.tk-sub :deep(.settlement-chip) {
   flex: none;
 }
 

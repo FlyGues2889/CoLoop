@@ -455,10 +455,10 @@
 
 .live-head-btn {
   max-width: min(300px, 34vw);
-  --m3e-button-height: 34px;
-  --m3e-button-padding-inline-start: 12px;
-  --m3e-button-padding-inline-end: 12px;
-  --m3e-button-label-text-size: 12px;
+  --m3e-button-container-height: 34px;
+  --m3e-button-leading-space: 12px;
+  --m3e-button-trailing-space: 12px;
+  --m3e-button-label-text-font-size: 12px;
   --m3e-button-label-text-line-height: 16px;
   --m3e-button-container-color: var(--tertiary-container);
   --m3e-button-label-text-color: var(--on-tertiary-container);
@@ -469,10 +469,10 @@
 }
 
 .live-more-btn {
-  --m3e-button-height: 34px;
-  --m3e-button-padding-inline-start: 10px;
-  --m3e-button-padding-inline-end: 10px;
-  --m3e-button-label-text-size: 12px;
+  --m3e-button-container-height: 34px;
+  --m3e-button-leading-space: 10px;
+  --m3e-button-trailing-space: 10px;
+  --m3e-button-label-text-font-size: 12px;
   --m3e-button-label-text-line-height: 16px;
 }
 

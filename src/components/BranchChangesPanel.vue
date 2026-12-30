@@ -581,6 +581,7 @@ const {
 }
 
 .ch-item.clickable:focus-visible {
+  outline: 2px solid var(--primary);
   outline-offset: -2px;
 }
 

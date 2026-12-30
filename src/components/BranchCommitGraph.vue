@@ -103,6 +103,7 @@ function onScopeChange(e) {
         v-if="scopes.length > 1"
         class="cg-scope"
         variant="connected"
+        size="extra-small"
         aria-label="提交图范围"
         @change="onScopeChange"
       >
@@ -110,6 +111,7 @@ function onScopeChange(e) {
           v-for="s in scopes"
           :key="s.id"
           :variant="scope === s.id ? 'tonal' : 'text'"
+          size="extra-small"
           toggle
           :data-scope="s.id"
           :selected="scope === s.id"

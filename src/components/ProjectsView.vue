@@ -193,7 +193,7 @@ const {
           <m3e-button-group
             class="focus-group"
             variant="connected"
-            size="small"
+            size="extra-small"
             multi
             aria-label="按板块状态筛选"
             @change="onFocusChange"

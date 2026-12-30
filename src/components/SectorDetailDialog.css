@@ -238,9 +238,8 @@
 
 .task-chip {
   max-width: 100%;
-  --m3e-button-height: 30px;
-  --m3e-button-padding-inline-start: 8px;
-  --m3e-button-padding-inline-end: 10px;
+  --m3e-button-leading-space: 8px;
+  --m3e-button-trailing-space: 10px;
   --m3e-button-container-height: 30px;
 }
 
@@ -363,11 +362,11 @@
 
 .tl-link {
   align-self: flex-start;
-  --m3e-button-height: 22px;
-  --m3e-button-padding-inline-start: 0;
-  --m3e-button-padding-inline-end: 0;
-  --m3e-button-label-text-size: 13px;
-  --m3e-button-label-text-weight: 600;
+  --m3e-button-container-height: 22px;
+  --m3e-button-leading-space: 0;
+  --m3e-button-trailing-space: 0;
+  --m3e-button-label-text-font-size: 13px;
+  --m3e-button-label-text-font-weight: 600;
   --m3e-button-label-text-color: var(--on-surface);
 }
 

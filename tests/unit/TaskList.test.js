@@ -64,7 +64,7 @@ function mountList(ctx) {
 }
 
 describe("TaskList 信息分层", () => {
-  test("归档行：行1 归档图标 + 状态 chip，meta 行带预设徽标与结算 chip", () => {
+  test("归档行：行1 归档图标 + 状态 chip，meta 行带预设徽标，结算 chip 在 sub 行左侧开头", () => {
     const task = makeTask({ archived: true });
     const { ctx, refs } = makeCtx();
     refs.tasks.value = [task];
@@ -79,12 +79,18 @@ describe("TaskList 信息分层", () => {
     expect(trail.find(".tk-archived").text().trim()).toBe("archive");
     expect(trail.find(".status-pill").exists()).toBe(true);
 
-    // meta 行：预设徽标（tk-preset）与结算 chip
+    // meta 行：预设徽标（tk-preset），不含结算 chip
     const metaLine = wrapper.find(".tk-meta-line");
     expect(metaLine.exists()).toBe(true);
     expect(metaLine.find(".tk-preset").exists()).toBe(true);
     expect(metaLine.find(".tk-preset").text()).toContain("自动");
-    expect(wrapper.find(".settlement-chip").exists()).toBe(true);
+    expect(metaLine.find(".settlement-chip").exists()).toBe(false);
+
+    // sub 行：结算 chip 位于最左侧（.tk-metrics 之前）
+    const subLine = wrapper.find(".tk-sub");
+    expect(subLine.exists()).toBe(true);
+    expect(subLine.find(".settlement-chip").exists()).toBe(true);
+    expect(subLine.element.firstElementChild?.classList.contains("settlement-chip")).toBe(true);
   });
 
   test("未归档任务不渲染归档图标", () => {

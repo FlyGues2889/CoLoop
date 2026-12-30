@@ -334,12 +334,6 @@
   line-height: 1;
 }
 
-.filter-row m3e-button {
-  --m3e-button-height: 32px;
-  --m3e-button-padding-inline-start: 6px;
-  --m3e-button-padding-inline-end: 6px;
-}
-
 .filter-row .sort-group m3e-button {
   --m3e-button-selected-container-color: var(--secondary);
   --m3e-button-selected-label-text-color: var(--on-secondary);

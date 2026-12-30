@@ -72,15 +72,15 @@ const {
     <div class="tasks-body">
       <PageHeader title="任务">
         <template #actions>
-          <m3e-button-group class="mode-bar" variant="connected" aria-label="任务视图"
+          <m3e-button-group class="mode-bar" variant="connected" size="extra-small" aria-label="任务视图"
             @change="mode = $event.target.dataset.mode || mode">
-            <m3e-button variant="tonal" toggle data-mode="tasks" :selected="mode === 'tasks'">
+            <m3e-button variant="tonal" size="extra-small" toggle data-mode="tasks" :selected="mode === 'tasks'">
               任务
             </m3e-button>
-            <m3e-button variant="tonal" toggle data-mode="compare" :selected="mode === 'compare'">
+            <m3e-button variant="tonal" size="extra-small" toggle data-mode="compare" :selected="mode === 'compare'">
               候选对比
             </m3e-button>
-            <m3e-button variant="tonal" toggle data-mode="activity" :selected="mode === 'activity'">
+            <m3e-button variant="tonal" size="extra-small" toggle data-mode="activity" :selected="mode === 'activity'">
               活动
             </m3e-button>
           </m3e-button-group>

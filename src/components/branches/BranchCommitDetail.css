@@ -113,10 +113,10 @@
 }
 
 .cg-parent {
-  --m3e-button-height: 20px;
-  --m3e-button-padding-inline-start: 5px;
-  --m3e-button-padding-inline-end: 5px;
-  --m3e-button-label-text-size: 11px;
+  --m3e-button-container-height: 20px;
+  --m3e-button-leading-space: 5px;
+  --m3e-button-trailing-space: 5px;
+  --m3e-button-label-text-font-size: 11px;
   --m3e-button-label-text-line-height: 17px;
   --m3e-button-container-color: var(--surface-container-high);
   --m3e-button-label-text-color: inherit;

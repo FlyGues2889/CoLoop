@@ -15,13 +15,6 @@
   min-width: 0;
 }
 
-.cg-scope {
-  --m3e-button-container-height: 36px;
-  --m3e-button-padding-inline-start: 14px;
-  --m3e-button-padding-inline-end: 14px;
-  --m3e-button-label-text-font-size: 13px;
-}
-
 .cg-scope-label {
   color: var(--on-surface-variant);
 }

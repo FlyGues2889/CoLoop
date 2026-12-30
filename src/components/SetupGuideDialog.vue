@@ -506,13 +506,14 @@ const {
 
 .st-group {
   flex: 1;
+  width: 100%;
   min-width: 0;
-  --m3e-button-height: 36px;
-  --m3e-button-label-text-size: 13px;
+  --m3e-button-container-height: 36px;
+  --m3e-button-label-text-font-size: 13px;
   --m3e-button-label-text-line-height: 20px;
-  --m3e-button-label-text-weight: 500;
-  --m3e-button-padding-inline-start: 8px;
-  --m3e-button-padding-inline-end: 12px;
+  --m3e-button-label-text-font-weight: 500;
+  --m3e-button-leading-space: 8px;
+  --m3e-button-trailing-space: 12px;
 }
 
 .st-no {

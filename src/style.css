@@ -256,7 +256,9 @@ button {
   color: var(--on-primary-container);
 }
 
-:focus-visible {
+/* 仅给原生可聚焦交互元素补统一键盘焦点框；@m3e/web 组件一律走自身原生 <m3e-focus-ring> / Shadow DOM 焦点样式，
+   不用全局 :focus-visible 命中宿主或容器，避免叠加矩形外框与双焦点指示器 */
+:where(button:focus-visible, a[href]:focus-visible, summary:focus-visible) {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
@@ -523,6 +525,13 @@ m3e-card {
   --m3e-filled-card-container-color: var(--surface-container);
 }
 
+/* 按钮组按内容收缩宽度，避免在块级或纵向 flex 容器内拉满整行导致按钮被等分撑大；
+   需要铺满整行的步骤条等场景在组件样式里显式声明 width: 100% */
+m3e-button-group {
+  width: fit-content;
+  max-width: 100%;
+}
+
 /* ---------- 表单控件：默认撑满容器（m3e form-field 默认固定 270px，在弹窗双栏里会溢出） ---------- */
 
 m3e-text-field,
@@ -690,8 +699,9 @@ m3e-number-field {
   transform: translateY(-4px);
 }
 
-/* list-item 多行内容：小标题（默认插槽）与 supporting-text 默认紧贴，统一留出呼吸间距 */
-m3e-list-item > [slot="supporting-text"] {
+/* list-item 复合块级/多行结构内容（div / MetaList / 表单 / 进度条等）与小标题留呼吸间距；
+   单行或短文本 supporting-text（span）保持 m3e 原生间距 */
+m3e-list-item > div[slot="supporting-text"] {
   margin-block-start: 6px;
 }
 

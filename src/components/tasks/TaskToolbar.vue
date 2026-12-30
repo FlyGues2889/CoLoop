@@ -170,12 +170,6 @@ const {
   --m3e-button-extra-small-label-text-line-height: 16px;
 }
 
-.filter-row m3e-button {
-  --m3e-button-height: 32px;
-  --m3e-button-padding-inline-start: 6px;
-  --m3e-button-padding-inline-end: 6px;
-}
-
 .filter-row .fcnt {
   display: inline-flex;
   align-items: center;
