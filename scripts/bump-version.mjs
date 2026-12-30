@@ -84,9 +84,9 @@ function readCurrentVersions() {
   const conf = JSON.parse(readFileSync(TAURI_CONF, "utf8"));
   const tauriConf = conf.version;
 
-  // 4. Cargo.lock：仅 name = "coloop" 这个 package 的版本
+  // 4. Cargo.lock：仅 name = "coloop" 这个 package 的版本（兼容 LF / CRLF）
   const lock = readFileSync(CARGO_LOCK, "utf8");
-  const lockRe = /\[\[package\]\]\nname = "coloop"\nversion = "([^"]*)"/;
+  const lockRe = /\[\[package\]\]\r?\nname = "coloop"\r?\nversion = "([^"]*)"/;
   const lockMatch = lockRe.exec(lock);
   if (!lockMatch) throw new Error("Cargo.lock 中未找到 name = \"coloop\" 的 package");
   const cargoLock = lockMatch[1];
@@ -131,10 +131,10 @@ function writeVersion(version) {
   conf.version = version;
   writeFileSync(TAURI_CONF, `${JSON.stringify(conf, null, 2)}\n`, "utf8");
 
-  // 4. Cargo.lock：只替换 coloop 包版本，其余依赖版本原样保留
+  // 4. Cargo.lock：只替换 coloop 包版本，其余依赖版本原样保留（兼容 LF / CRLF）
   const lock = readFileSync(CARGO_LOCK, "utf8");
   const nextLock = lock.replace(
-    /(\[\[package\]\]\nname = "coloop"\nversion = ")[^"]*(")/,
+    /(\[\[package\]\]\r?\nname = "coloop"\r?\nversion = ")[^"]*(")/,
     `$1${version}$2`,
   );
   if (nextLock === lock) throw new Error("Cargo.lock 中 coloop 版本未被替换");

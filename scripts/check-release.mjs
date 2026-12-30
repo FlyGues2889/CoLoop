@@ -58,7 +58,7 @@ function readCargoTomlVersion(text) {
 }
 
 function readCargoLockVersion(text) {
-  const m = /\[\[package\]\]\nname = "coloop"\nversion = "([^"]*)"/.exec(text);
+  const m = /\[\[package\]\]\r?\nname = "coloop"\r?\nversion = "([^"]*)"/.exec(text);
   if (!m) throw new Error("Cargo.lock 中未找到 name = \"coloop\" 的 package");
   return m[1];
 }
