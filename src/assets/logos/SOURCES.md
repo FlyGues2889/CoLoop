@@ -10,7 +10,7 @@
 | doubao | `doubao.svg` | 仓库原有官方标识 |
 | claude-agent | `claude-agent.svg` | https://claude.com/icon.svg |
 | codex | `codex-light.svg` / `codex-dark.svg` | https://openai.com/favicon.svg（按官方明暗配色拆分为固定颜色） |
-| gemini | `gemini.png` | https://github.com/google-gemini/gemini-cli 仓库 `packages/vscode-ide-companion/assets/icon.png`（256px） |
+| antigravity | `antigravity.svg` | https://antigravity.google/favicon.svg（移除背景圆，保留官方透明底彩色图形） |
 | copilot | `copilot-light.svg` / `copilot-dark.svg` | https://unpkg.com/@primer/octicons@latest/build/svg/copilot-24.svg（GitHub 官方 Primer Octicons） |
 | cursor | `cursor-light.svg` / `cursor-dark.svg` | https://cursor.com/marketing-static/favicon-light.svg 、 https://cursor.com/marketing-static/favicon.svg |
 | qwen-code | `qwen-code.svg` | https://unpkg.com/@qwen-code/qwen-code@latest/web-shell/assets/icon.svg |

@@ -453,9 +453,9 @@ url = "https://example.test/mcp"
     write(&home.join(".codex/skills/.system/SKILL.md"), "hidden");
     write(
         &home.join(".gemini/config/mcp_config.json"),
-        r#"{"mcpServers":{"gemini-mcp":{"command":"npx","args":["-y","gem"],"env":{"GEMINI_SECRET":"secret-gemini-value"}}}}"#,
+        r#"{"mcpServers":{"agy-mcp":{"command":"npx","args":["-y","agy"],"env":{"AGY_SECRET":"secret-agy-value"}}}}"#,
     );
-    write(&home.join(".gemini/skills/gemini-only/SKILL.md"), "gemini");
+    write(&home.join(".gemini/config/skills/agy-only/SKILL.md"), "agy");
 }
 
 #[test]
@@ -485,7 +485,7 @@ fn shared_lists_detect_all_platforms_with_attribution() {
             "doubao",
             "claude",
             "codex",
-            "gemini"
+            "antigravity"
         ]
     );
 
@@ -510,7 +510,7 @@ fn shared_lists_detect_all_platforms_with_attribution() {
         shared
             .mcps
             .iter()
-            .any(|m| m.name == "gemini-mcp" && m.sources[0].platform_id == "gemini")
+            .any(|m| m.name == "agy-mcp" && m.sources[0].platform_id == "antigravity")
     );
 
     let apple = shared
@@ -534,7 +534,7 @@ fn shared_lists_detect_all_platforms_with_attribution() {
             .iter()
             .any(|s| s.name == "doubao-skill" && s.sources[0].platform_id == "doubao")
     );
-    assert!(shared.skills.iter().any(|s| s.name == "gemini-only"));
+    assert!(shared.skills.iter().any(|s| s.name == "agy-only"));
     assert!(!shared.skills.iter().any(|s| s.name == ".system"));
 
     let oc = shared
@@ -552,7 +552,7 @@ fn shared_lists_detect_all_platforms_with_attribution() {
         "secret-token-value",
         "secret-claude-value",
         "secret-codex-value",
-        "secret-gemini-value",
+        "secret-agy-value",
     ] {
         assert!(!json.contains(secret), "共享结果不应包含密钥：{secret}");
     }

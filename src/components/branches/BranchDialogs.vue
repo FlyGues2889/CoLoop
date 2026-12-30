@@ -84,7 +84,7 @@ const { proj, go, openTask, openActivity, work, info, tasks, pre, merging, delet
           spellcheck="false"
           :value="gateForm.lint_command"
           :disabled="gateForm.busy"
-          placeholder="例如：npm run lint"
+          placeholder="例如：pnpm run lint"
           @input="setGateFormField('lint_command', $event.target.value)"
         ></m3e-text-field>
         <m3e-text-field
@@ -94,7 +94,7 @@ const { proj, go, openTask, openActivity, work, info, tasks, pre, merging, delet
           spellcheck="false"
           :value="gateForm.test_command"
           :disabled="gateForm.busy"
-          placeholder="例如：cargo test 或 npm test"
+          placeholder="例如：cargo test 或 pnpm test"
           @input="setGateFormField('test_command', $event.target.value)"
         ></m3e-text-field>
         <p class="tiny gate-form-hint">两项都留空即不启用</p>

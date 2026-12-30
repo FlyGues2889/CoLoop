@@ -516,7 +516,7 @@ const { proj, go, openTask, openActivity, work, info, tasks, pre, merging, delet
                                   @click="resolveWithAgent(sel)"
                                 >
                                   <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
-                                    resolveBusy ? "progress_activity" : "auto_fix_high" }}</span>
+                                    resolveBusy ? "progress_activity" : "auto_fix_normal" }}</span>
                                   {{ resolveBusy ? "准备中…" : "让 Agent 解决冲突" }}
                                 </m3e-button>
                                 <span class="tiny">{{ agentReady(sel.task) ? "沿用原会话解决并提交，完成后需重新运行测试" : "请先到 Agent 页完成自检" }}</span>

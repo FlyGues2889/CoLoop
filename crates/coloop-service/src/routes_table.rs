@@ -109,6 +109,13 @@ pub static ROUTES: &[Route] = &[
         }),
     },
     Route {
+        spec: RouteSpec { name: "cli_install", module: "agents", params: &[RouteParam { name: "agent", ts: "string" }, RouteParam { name: "target_dir", ts: "string | null" }], result: "unknown", doc: "在白名单范围内一键安装 CLI（支持可选自定义绝对安装目录）", local_only: true },
+        handler: |_host, params| Box::pin(async move {
+        let out = crate::commands::agents::cli_install(crate::routes::need_str(&params, "agent")?, crate::routes::opt_str(&params, "target_dir")?).await.map_err(crate::routes::internal_err)?;
+        serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))
+        }),
+    },
+    Route {
         spec: RouteSpec { name: "audit_sessions", module: "audit", params: &[RouteParam { name: "limit", ts: "number | null" }], result: "unknown[]", doc: "", local_only: false },
         handler: |host, params| Box::pin(async move {
         let out = crate::commands::audit::audit_sessions(host, crate::routes::opt_u64(&params, "limit")?.map(|v| v as usize)).await;

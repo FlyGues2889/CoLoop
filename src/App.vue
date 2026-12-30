@@ -541,7 +541,7 @@ onUnmounted(() => {
                 p.name.slice(0, 1).toUpperCase()
               }}</span>
               <span class="pick-name">{{ p.name }}</span>
-              <span v-if="p.root === proj.root" class="material-symbols-rounded-fill" slot="trailing-icon"
+              <span v-if="p.root === proj.root" class="material-symbols-rounded" slot="trailing-icon"
                 aria-hidden="true">check</span>
             </m3e-menu-item>
 

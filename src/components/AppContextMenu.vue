@@ -289,7 +289,6 @@ onUnmounted(() => {
   user-select: none;
 }
 .app-ctx-ic {
-  font-size: 20px;
   line-height: 1;
 }
 .app-ctx-label {

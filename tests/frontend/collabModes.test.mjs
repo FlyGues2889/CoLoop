@@ -96,7 +96,7 @@ test("接力进度：当前步骤与文案", () => {
     relay_plan: [
       { agent: "codex", model: "a" },
       { agent: "claude", model: "b" },
-      { agent: "gemini", model: "c" },
+      { agent: "antigravity", model: "c" },
     ],
     relay_index: 1,
   };

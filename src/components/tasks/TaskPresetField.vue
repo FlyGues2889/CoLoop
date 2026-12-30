@@ -26,7 +26,7 @@ const activePreset = computed(
           :selected="ctx.editing?.permissionPreset === p.id"
           @change="ctx.setPermissionPreset(p.id)"
         >
-          <span class="material-symbols-rounded" aria-hidden="true">{{ p.icon }}</span>
+          <span slot="icon" class="material-symbols-rounded" aria-hidden="true">{{ p.icon }}</span>
           {{ p.label }}
         </m3e-filter-chip>
       </m3e-filter-chip-set>

@@ -8,7 +8,7 @@ import doubao from "../assets/logos/doubao.svg";
 import claudeAgent from "../assets/logos/claude-agent.svg";
 import codexLight from "../assets/logos/codex-light.svg";
 import codexDark from "../assets/logos/codex-dark.svg";
-import gemini from "../assets/logos/gemini.png";
+import antigravity from "../assets/logos/antigravity.svg";
 import copilotLight from "../assets/logos/copilot-light.svg";
 import copilotDark from "../assets/logos/copilot-dark.svg";
 import cursorLight from "../assets/logos/cursor-light.svg";
@@ -42,7 +42,7 @@ const LOGOS = {
   doubao: { light: doubao },
   "claude-agent": { light: claudeAgent },
   codex: { light: codexLight, dark: codexDark },
-  gemini: { light: gemini },
+  antigravity: { light: antigravity },
   copilot: { light: copilotLight, dark: copilotDark },
   cursor: { light: cursorLight, dark: cursorDark },
   "qwen-code": { light: qwenCode, dark: qwenCode, boostDark: true },

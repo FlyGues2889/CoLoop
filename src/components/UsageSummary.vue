@@ -308,13 +308,8 @@ function compute() {
   --m3e-button-extra-small-leading-space: 7px;
   --m3e-button-extra-small-trailing-space: 7px;
   --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-icon-size: 16px;
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
-}
-
-.usage-dims .material-symbols-rounded {
-  font-size: 16px;
 }
 
 .usage-metrics {

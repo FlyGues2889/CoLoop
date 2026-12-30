@@ -39,6 +39,36 @@ pub struct CliStatus {
     pub desktop_running: bool,
     /// 是否受管平台（有平台级策略注入与专属自检）；通用 ACP 为 false
     pub managed: bool,
+    /// 是否支持在配置向导内一键安装
+    pub can_install: bool,
+    /// 是否支持自定义安装目录
+    pub install_supports_dir: bool,
+    /// 可展示/复制的安装命令或官方脚本 URL
+    pub install_command: Option<String>,
+    /// 安装方式提示
+    pub install_hint: Option<String>,
+}
+
+/// 内置白名单 CLI 安装元信息
+#[derive(Debug, Clone, Copy)]
+pub struct InstallSpec {
+    pub method: &'static str,
+    pub command: &'static str,
+    pub hint: &'static str,
+    pub supports_dir: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct InstallReport {
+    pub agent: String,
+    pub display: String,
+    pub ok: bool,
+    pub installed_path: Option<String>,
+    /// pnpm | script | winget | unsupported
+    pub method: String,
+    pub command: String,
+    pub output: String,
+    pub note: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

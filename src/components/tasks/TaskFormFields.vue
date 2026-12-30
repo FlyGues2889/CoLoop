@@ -256,10 +256,6 @@ const isRelay = computed(() => mode.value === "relay");
 </template>
 
 <style scoped>
-.preset-list {
-  margin-bottom: 8px;
-}
-
 /* 弹窗内板块按文件夹分组，组内 chip 正常横向换行 */
 .sector-atlas {
   display: flex;

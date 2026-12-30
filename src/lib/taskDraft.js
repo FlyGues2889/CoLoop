@@ -9,7 +9,7 @@ export const CATEGORY_ICONS = {
   优化: "speed",
   重构: "autorenew",
   文档: "description",
-  询问: "question_answer",
+  询问: "forum",
 };
 
 export function taskDisplayTitle(t) {

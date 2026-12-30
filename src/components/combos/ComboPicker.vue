@@ -203,15 +203,6 @@ function memberKey(m) {
         </m3e-button>
       </div>
 
-      <m3e-list v-if="selectedCombo" variant="segmented" class="combo-members" aria-label="组合成员">
-        <m3e-list-item v-for="m in membersOf(selectedCombo)" :key="memberKey(m)">
-          <span slot="leading" class="material-symbols-rounded combo-member-icon"
-            :class="{ 'is-off': !m.available }" aria-hidden="true">{{ m.available ? "check_circle" : "error" }}</span>
-          {{ memberSummary(m) }}
-          <span v-if="!m.available" slot="supporting-text" class="fl-hint">{{ m.reason }}</span>
-        </m3e-list-item>
-      </m3e-list>
-
       <div v-if="saveOpen" class="combo-save">
         <input class="form-input combo-name" type="text" aria-label="组合名称" autocomplete="off"
           placeholder="组合名称（2–20 字）" :value="savingName"
@@ -230,6 +221,15 @@ function memberKey(m) {
       </div>
     </div>
   </m3e-list-item>
+
+  <template v-if="selectedCombo">
+    <m3e-list-item v-for="m in membersOf(selectedCombo)" :key="memberKey(m)" class="form-item combo-member-item">
+      <span slot="leading" class="material-symbols-rounded combo-member-icon"
+        :class="{ 'is-off': !m.available }" aria-hidden="true">{{ m.available ? "check_circle" : "error" }}</span>
+      {{ memberSummary(m) }}
+      <span v-if="!m.available" slot="supporting-text" class="fl-hint">{{ m.reason }}</span>
+    </m3e-list-item>
+  </template>
 </template>
 
 <style scoped>
@@ -244,13 +244,6 @@ function memberKey(m) {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-}
-
-.combo-members {
-  flex: none;
-  overflow: visible;
-  margin: 0;
-  --m3e-segmented-list-item-container-color: var(--surface-container);
 }
 
 .combo-member-icon.is-off {

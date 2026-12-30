@@ -82,7 +82,7 @@ defineExpose({ refresh });
 <template>
   <m3e-list v-if="manifest || loading || error" variant="segmented" class="manifest-list" aria-label="上下文清单">
     <m3e-list-item>
-      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">context</span>
+      <span slot="leading" class="material-symbols-rounded" aria-hidden="true">article</span>
       上下文清单
       <span v-if="manifest" slot="trailing" class="tiny quiet manifest-time" :title="timeTitle">
         {{ timeText }} · {{ modeLabel }} · {{ totalChars }} 字
@@ -110,7 +110,7 @@ defineExpose({ refresh });
 
 <style scoped>
 .manifest-list {
-  margin-top: 12px;
+  margin-top: 0;
 }
 
 .manifest-time {

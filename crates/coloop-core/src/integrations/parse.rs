@@ -101,7 +101,7 @@ fn json_scalar(v: &Value) -> Option<String> {
     }
 }
 
-// ---------------- Claude / Codex / Gemini 配置解析 ----------------
+// ---------------- Claude / Codex / Antigravity 配置解析 ----------------
 
 pub(crate) fn parse_claude(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
     if !path.exists() {
@@ -125,7 +125,7 @@ pub(crate) fn parse_claude(path: &Path) -> Result<BTreeMap<String, RawMcp>, Stri
     Ok(out)
 }
 
-pub(crate) fn parse_gemini(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
+pub(crate) fn parse_antigravity(path: &Path) -> Result<BTreeMap<String, RawMcp>, String> {
     if !path.exists() {
         return Ok(BTreeMap::new());
     }

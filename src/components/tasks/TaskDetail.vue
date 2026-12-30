@@ -660,7 +660,7 @@ const proposalRaw = computed(() => {
                   <span class="tiny">{{ selLiveElapsed }}</span>
                 </div>
                 <div v-if="selLive && selLive.asking" class="live-asking">
-                  <span class="material-symbols-rounded" aria-hidden="true">question_answer</span>
+                  <span class="material-symbols-rounded" aria-hidden="true">forum</span>
                   <span class="grow">{{ selLive.asking }}</span>
                 </div>
               </div>

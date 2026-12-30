@@ -37,6 +37,7 @@ export function useBranchesCore() {
   const filter = ref("all");
   const search = ref("");
   const collapsed = ref({});
+  const selectedChange = ref(null);
 
   /* 跨模块共享的普通可变标志（原文件中的 let 绑定，集中到一个可变对象上） */
   const flags = {
@@ -81,7 +82,7 @@ export function useBranchesCore() {
 
   /* ---------- 任务状态与门禁（保留原有逻辑） ---------- */
   const STATUS = {
-    draft: { label: "草稿", cls: "neutral", icon: "draft" },
+    draft: { label: "草稿", cls: "neutral", icon: "edit_document" },
     awaiting_approval: { label: "待审批", cls: "warn", icon: "pending_actions" },
     running: { label: "执行中", cls: "accent", icon: "hourglass_top" },
     review: { label: "待审查", cls: "warn", icon: "rate_review" },
@@ -143,7 +144,7 @@ export function useBranchesCore() {
     memory, saveMemory, syncNow,
     info, tasks, pre, merging, deleting, agents, mergeDlg, gateWarn,
     resolveStates, resolveBusy, resolvePending, completing, confirmDel,
-    loading, refreshing, loadError, selectedKey, filter, search, collapsed,
+    loading, refreshing, loadError, selectedKey, filter, search, collapsed, selectedChange,
     flags,
     gitOverview, gitLoading,
     commitFallbackNote, modeNoteText,

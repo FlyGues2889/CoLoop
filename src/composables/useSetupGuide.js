@@ -35,6 +35,11 @@ export function useSetupGuide(props, emit) {
   const editArgs = ref("");
   const editSaving = ref(false);
 
+  /* 内联安装 CLI（白名单支持的平台） */
+  const installId = ref("");
+  const installDir = ref("");
+  const installing = ref({});
+
   /* 重置确认（内联） */
   const resetId = ref("");
   const resetting = ref(false);
@@ -48,6 +53,7 @@ export function useSetupGuide(props, emit) {
       : items.value.filter((x) => x.managed !== false || x.exists || customAcpIds.value.includes(x.id))
   );
   const hiddenCount = computed(() => items.value.length - visibleItems.value.length);
+  const anyInstalling = computed(() => Object.values(installing.value).some(Boolean));
 
   async function loadCustomIds() {
     try {
@@ -167,11 +173,51 @@ export function useSetupGuide(props, emit) {
     editingId.value = s.id;
     editBin.value = s.bin || "";
     editArgs.value = (s.args || []).join(" ");
+    installId.value = "";
     resetId.value = "";
   }
 
   function cancelEdit() {
     editingId.value = "";
+  }
+
+  function startInstall(s) {
+    installId.value = s.id;
+    installDir.value = "";
+    editingId.value = "";
+    resetId.value = "";
+  }
+
+  function cancelInstall() {
+    installId.value = "";
+    installDir.value = "";
+  }
+
+  async function runInstall(s) {
+    if (!s || installing.value[s.id]) return;
+    installing.value = { ...installing.value, [s.id]: true };
+    try {
+      const targetDir = s.install_supports_dir ? installDir.value.trim() : "";
+      const rep = await invoke("cli_install", {
+        agent: s.id,
+        target_dir: targetDir || null,
+      });
+      await reloadOne(s.id);
+      invalidateCached(cacheKey.listAgents);
+      emit("changed");
+      if (rep?.ok) {
+        installId.value = "";
+        installDir.value = "";
+        showSnackbar(rep.note || `已安装 ${s.display}`);
+      } else {
+        const detail = rep?.output ? `（${String(rep.output).split("\n")[0]}）` : "";
+        showError(`${rep?.note || `安装 ${s.display} 失败`}${detail}`);
+      }
+    } catch (e) {
+      showError(`${s.display} 安装失败：${e}`);
+    } finally {
+      installing.value = { ...installing.value, [s.id]: false };
+    }
   }
 
   async function browseCli() {
@@ -250,6 +296,7 @@ export function useSetupGuide(props, emit) {
   const setStep = (n) => { step.value = n; };
   const setEditBin = (v) => { editBin.value = v; };
   const setEditArgs = (v) => { editArgs.value = v; };
+  const setInstallDir = (v) => { installDir.value = v; };
   const setResetId = (v) => { resetId.value = v; };
   const toggleShowAll = () => { showAll.value = !showAll.value; };
 
@@ -258,6 +305,8 @@ export function useSetupGuide(props, emit) {
     (open) => {
       if (open) {
         editingId.value = "";
+        installId.value = "";
+        installDir.value = "";
         resetId.value = "";
         step.value = 1;
         loadCustomIds();
@@ -279,6 +328,10 @@ export function useSetupGuide(props, emit) {
     editBin,
     editArgs,
     editSaving,
+    installId,
+    installDir,
+    installing,
+    anyInstalling,
     resetId,
     resetting,
     installed,
@@ -295,6 +348,9 @@ export function useSetupGuide(props, emit) {
     runAll,
     startEdit,
     cancelEdit,
+    startInstall,
+    cancelInstall,
+    runInstall,
     browseCli,
     saveOverride,
     doReset,
@@ -304,6 +360,7 @@ export function useSetupGuide(props, emit) {
     setStep,
     setEditBin,
     setEditArgs,
+    setInstallDir,
     setResetId,
     toggleShowAll,
     AUTH_LABEL,

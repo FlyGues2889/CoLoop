@@ -528,10 +528,6 @@ const {
   --m3e-list-item-one-line-height: 40px;
 }
 
-.ch-group-ic {
-  font-size: 20px;
-}
-
 .ch-group-name {
   display: block;
   min-width: 0;
@@ -737,10 +733,6 @@ const {
 .ch-stash-item.is-busy .ch-stash-ref,
 .ch-stash-item.is-busy .ch-stash-msg {
   opacity: 0.55;
-}
-
-.ch-stash-ic {
-  font-size: 20px;
 }
 
 .ch-stash-ref {

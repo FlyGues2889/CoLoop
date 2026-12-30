@@ -29,6 +29,11 @@ const REQUEST_TIMEOUT_MS = 65_000;
    - task_run_gates：lint / test 两条命令各最长 5 分钟
    - 执行、合并、提交类命令：前端 invokeSafe 给 30 分钟 */
 const METHOD_TIMEOUT_MS = new Map([
+  ["run_check", 500_000],
+  ["cli_install", 320_000],
+  ["cli_status", 120_000],
+  ["cli_reset", 120_000],
+  ["agent_models", 45_000],
   ["task_pr_create_gh", 90_000],
   ["task_acceptance_generate", 150_000],
   ["gate_config_generate", 120_000],

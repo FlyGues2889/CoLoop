@@ -231,7 +231,7 @@ export function useAgentsView() {
       const m = await invoke("agent_models", { agent: s.id, refresh: true, root: proj?.root || null });
       await refreshOne(s, true);
       if (m?.ok) showSnackbar(`${s.display}：${m.effective || m.model || "模型已读取"}`);
-      else showWarning(`${s.display} 模型探测失败`);
+      else showWarning(m?.note ? `${s.display} 模型探测失败：${m.note}` : `${s.display} 模型探测失败`);
     } catch (e) {
       showError(e);
     } finally {

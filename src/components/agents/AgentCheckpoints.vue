@@ -67,7 +67,7 @@ function onFix(cp) {
           class="cp-fix"
           @click="onFix(cp)"
         >
-          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">wrench</span>
+          <span class="material-symbols-rounded" slot="icon" aria-hidden="true">build</span>
           {{ checkpointFix(cp).label }}
         </m3e-button>
       </span>

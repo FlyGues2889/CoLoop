@@ -18,6 +18,10 @@ const {
   editBin,
   editArgs,
   editSaving,
+  installId,
+  installDir,
+  installing,
+  anyInstalling,
   resetId,
   resetting,
   installed,
@@ -33,6 +37,9 @@ const {
   runAll,
   startEdit,
   cancelEdit,
+  startInstall,
+  cancelInstall,
+  runInstall,
   browseCli,
   saveOverride,
   doReset,
@@ -42,6 +49,7 @@ const {
   setStep,
   setEditBin,
   setEditArgs,
+  setInstallDir,
   setResetId,
   toggleShowAll,
   AUTH_LABEL,
@@ -153,17 +161,64 @@ const {
                 </div>
                 <div class="mono row-path" :title="s.bin">{{ s.exists ? s.bin : `默认查找位置：${s.default_bin}` }}</div>
                 <div v-if="!s.exists" class="row-hint">
-                  安装或手动指定可执行文件后刷新检测。
+                  {{
+                    s.can_install
+                      ? "可点击「安装」一键安装，或手动指定可执行文件后刷新检测。"
+                      : "安装或手动指定可执行文件后刷新检测。"
+                  }}
                 </div>
               </div>
               <div class="row-actions">
-                <m3e-button variant="tonal" size="extra-small" @click="startEdit(s)">
+                <m3e-button
+                  v-if="!s.exists && s.can_install"
+                  variant="filled"
+                  size="extra-small"
+                  :disabled="installing[s.id]"
+                  @click="startInstall(s)"
+                >
+                  <span class="material-symbols-rounded" slot="icon" :class="{ spin: installing[s.id] }" aria-hidden="true">{{
+                    installing[s.id] ? "progress_activity" : "download"
+                  }}</span>
+                  {{ installing[s.id] ? "安装中…" : "安装" }}
+                </m3e-button>
+                <m3e-button variant="tonal" size="extra-small" :disabled="installing[s.id]" @click="startEdit(s)">
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">folder_open</span>
                   指定 CLI
                 </m3e-button>
-                <m3e-button variant="text" size="extra-small" @click="reloadOne(s.id)">
+                <m3e-button variant="text" size="extra-small" :disabled="installing[s.id]" @click="reloadOne(s.id)">
                   <span class="material-symbols-rounded" slot="icon" aria-hidden="true">refresh</span>
                   刷新
+                </m3e-button>
+              </div>
+            </div>
+
+            <!-- 内联安装 CLI（白名单支持的平台） -->
+            <div v-if="installId === s.id" class="edit-box">
+              <p v-if="s.install_hint" class="row-hint">{{ s.install_hint }}</p>
+              <div v-if="s.install_command" class="cmd-row">
+                <code class="login-cmd">{{ s.install_command }}</code>
+                <m3e-button variant="text" size="extra-small" @click="copyWithToast(s.install_command, '已复制安装命令')">
+                  <span class="material-symbols-rounded" slot="icon" aria-hidden="true">content_copy</span>
+                  复制
+                </m3e-button>
+              </div>
+              <m3e-text-field
+                v-if="s.install_supports_dir"
+                label="安装目录（可选，留空使用默认目录）"
+                hide-label
+                variant="filled"
+                autocomplete="off"
+                spellcheck="false"
+                :value="installDir"
+                placeholder="可选目录，如 D:\cli\..."
+                @input="setInstallDir($event.target.value)"
+              ></m3e-text-field>
+              <p v-else class="row-hint">将按官方默认位置安装。</p>
+              <div class="edit-actions">
+                <span class="grow"></span>
+                <m3e-button variant="text" size="extra-small" :disabled="installing[s.id]" @click="cancelInstall">取消</m3e-button>
+                <m3e-button variant="filled" size="extra-small" :disabled="installing[s.id]" @click="runInstall(s)">
+                  {{ installing[s.id] ? "安装中…" : "开始安装" }}
                 </m3e-button>
               </div>
             </div>
@@ -215,7 +270,7 @@ const {
           <div v-if="hiddenCount" class="step-more">
             <button class="chip-btn" :class="{ on: showAll }" @click="toggleShowAll">
               <span class="material-symbols-rounded" aria-hidden="true">{{ showAll ? "expand_less" : "expand_more" }}</span>
-              {{ showAll ? `收起未安装的 ${hiddenCount} 个通用 ACP` : `显示其余 ${hiddenCount} 个通用 ACP` }}
+              {{ showAll ? `收起未安装的 ${hiddenCount} 个通用 ACP` : `显示其余 ${hiddenCount} 个通用 ACP（支持一键安装）` }}
             </button>
           </div>
         </section>
@@ -388,7 +443,7 @@ const {
     </div>
 
     <template #actions>
-      <m3e-button variant="text" :disabled="checkingAll || anyRunning" @click="close">稍后配置</m3e-button>
+      <m3e-button variant="text" :disabled="checkingAll || anyRunning || anyInstalling" @click="close">稍后配置</m3e-button>
       <span class="grow"></span>
       <template v-if="step === 1">
         <m3e-button variant="text" :disabled="refreshing" @click="refreshAll">

@@ -4,6 +4,9 @@
   "version": "0.4.0",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "pnpm": ">=11.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

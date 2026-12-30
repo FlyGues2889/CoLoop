@@ -2,12 +2,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::model::{
-    ID_CLAUDE, ID_CODEX, ID_DOUBAO, ID_DSH, ID_GEMINI, ID_OPENCODE, ID_WORKBUDDY, MachineScan,
+    ID_ANTIGRAVITY, ID_CLAUDE, ID_CODEX, ID_DOUBAO, ID_DSH, ID_OPENCODE, ID_WORKBUDDY, MachineScan,
     McpInfo, PLATFORM_DEFS, PlatformInfo, PlatformSource, ProjectIntegrations, SharedIntegrations,
     SharedMcp, SharedSkill, SkillInfo, platform_name,
 };
 use super::parse::{
-    parse_claude, parse_codex, parse_dsh, parse_gemini, parse_opencode, parse_workbuddy,
+    parse_antigravity, parse_claude, parse_codex, parse_dsh, parse_opencode, parse_workbuddy,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -289,29 +289,26 @@ pub(crate) fn scan_machine(
     merge_mcp_source(&mut acc, ID_CODEX, parse_codex(&codex_cfg), &codex_cfg);
     scan_skill_dir(&mut acc, ID_CODEX, &codex_skills);
 
-    // Gemini
-    let gemini_dir = home.join(".gemini");
-    let gemini_cfg = gemini_dir.join("config").join("mcp_config.json");
-    let gemini_settings = gemini_dir.join("settings.json");
-    let gemini_skills = gemini_dir.join("skills");
+    // Antigravity（沿用 ~/.gemini/config 存放 MCP 与 Skill）
+    let agy_dir = home.join(".gemini");
+    let agy_cfg = agy_dir.join("config").join("mcp_config.json");
+    let agy_skills = agy_dir.join("config").join("skills");
     register_platform(
         &mut acc,
-        ID_GEMINI,
+        ID_ANTIGRAVITY,
         &[
-            gemini_dir.clone(),
-            gemini_cfg.clone(),
-            gemini_settings.clone(),
-            gemini_skills.clone(),
+            agy_dir.join("antigravity"),
+            agy_cfg.clone(),
+            agy_skills.clone(),
         ],
     );
-    merge_mcp_source(&mut acc, ID_GEMINI, parse_gemini(&gemini_cfg), &gemini_cfg);
     merge_mcp_source(
         &mut acc,
-        ID_GEMINI,
-        parse_gemini(&gemini_settings),
-        &gemini_settings,
+        ID_ANTIGRAVITY,
+        parse_antigravity(&agy_cfg),
+        &agy_cfg,
     );
-    scan_skill_dir(&mut acc, ID_GEMINI, &gemini_skills);
+    scan_skill_dir(&mut acc, ID_ANTIGRAVITY, &agy_skills);
 
     let platforms: Vec<PlatformInfo> = PLATFORM_DEFS
         .iter()

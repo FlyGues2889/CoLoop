@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(claude.source, "builtin");
         assert!(!claude.managed && !claude.tamper_guard);
         assert_eq!(claude.display, "Claude Agent");
-        assert!(claude.default_args.contains(&"-y".to_string()));
+        assert!(claude.default_args.contains(&"dlx".to_string()));
         assert!(claude.login_command.as_deref() == Some("claude login"));
         // 通用 ACP 是否支持续聊由握手能力判定，Driver 默认允许尝试
         assert!(claude.supports_session_resume);

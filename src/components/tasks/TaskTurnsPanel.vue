@@ -190,7 +190,7 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
     <!-- 收尾结算：同步主分支 / AI 验证 / 级联引用 / 清理 worktree 的完成情况 -->
     <m3e-list v-if="sel && settlementState(sel)" variant="segmented">
       <m3e-list-item>
-        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">assessment</span>
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">analytics</span>
         收尾结算
         <SettlementChip slot="trailing" :task="sel" />
         <div slot="supporting-text" class="tab-block">
@@ -233,7 +233,7 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
 
       <m3e-list-item v-for="c in orderedTurns" :key="c.turn" class="turn-item">
         <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{
-          c.reverted_at ? "restore" : "flag" }}</span>
+          c.reverted_at ? "history" : "flag" }}</span>
         <span class="turn-title">第 {{ c.turn }} 回合 · {{ turnKindLabel(c.kind) }}</span>
         <StatusChip v-if="c.reverted_at" slot="trailing" plain class="turn-chip" tone="warn"
           icon="undo" title="已回退到此回合" aria-label="已回退到此回合" />
@@ -267,7 +267,7 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
               @click="askRevert(sel.id, c.turn)">
               <span v-if="revertingOf(sel.id) === c.turn" class="material-symbols-rounded spin" slot="icon"
                 aria-hidden="true">progress_activity</span>
-              <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">restore</span>
+              <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">settings_backup_restore</span>
               {{ revertingOf(sel.id) === c.turn ? "回退中…" : c.reverted_at ? "再次回退到此" : "回退到此回合" }}
             </m3e-button>
           </div>
@@ -355,7 +355,7 @@ const confirming = computed(() => !!revertAsk.value && revertAsk.value.taskId ==
         <m3e-button variant="filled" :disabled="revertingOf(sel.id) > 0" @click="confirmRevert">
           <span v-if="revertingOf(sel.id) > 0" class="material-symbols-rounded spin" slot="icon"
             aria-hidden="true">progress_activity</span>
-          <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">restore</span>
+          <span v-else class="material-symbols-rounded" slot="icon" aria-hidden="true">settings_backup_restore</span>
           {{ revertingOf(sel.id) > 0 ? "回退中…" : "回退文件" }}
         </m3e-button>
       </template>

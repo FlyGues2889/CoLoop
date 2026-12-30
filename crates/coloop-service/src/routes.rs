@@ -272,6 +272,7 @@ mod tests {
         assert!(local_only("cli_override_save"));
         assert!(local_only("cli_reset"));
         assert!(local_only("cli_restart_processes"));
+        assert!(local_only("cli_install"));
         assert!(local_only("acp_custom_save"));
         assert!(local_only("acp_custom_delete"));
         // 普通业务命令不限制本地。

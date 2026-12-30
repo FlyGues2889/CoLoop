@@ -414,10 +414,6 @@ function createTasks() {
   --m3e-list-item-padding-block: 4px;
 }
 
-.split-add .material-symbols-rounded {
-  font-size: 18px;
-}
-
 /* 右侧详情：标题固定在滚动区外，内容区独立滚动 */
 .split-editor {
   display: flex;
@@ -473,6 +469,9 @@ function createTasks() {
 }
 
 .split-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;

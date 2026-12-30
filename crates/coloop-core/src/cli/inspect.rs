@@ -5,6 +5,22 @@ use crate::check::{self, AgentCheck, CHECK_TTL_DAYS, load_check_record, record_e
 use crate::models;
 use std::path::Path;
 use std::time::Duration;
+fn sanitize_version_error(out: &str) -> String {
+    let lower = out.to_ascii_lowercase();
+    if lower.contains("cannot find module")
+        || lower.contains("module_not_found")
+        || lower.contains("node:internal/")
+    {
+        return "启动脚本缺失或无法执行".to_string();
+    }
+    let msg = first_line(out);
+    if msg.is_empty() {
+        "版本查询失败".to_string()
+    } else {
+        msg
+    }
+}
+
 fn probe_version(agent: &AgentId, bin: &str) -> (Option<String>, Option<String>) {
     let mut argv: Vec<String> = if agent.id() == "workbuddy" {
         agent.args()
@@ -22,15 +38,8 @@ fn probe_version(agent: &AgentId, bin: &str) -> (Option<String>, Option<String>)
             }
         }
         Ok((false, out)) => {
-            let msg = first_line(&out);
-            (
-                None,
-                Some(if msg.is_empty() {
-                    "版本查询失败".to_string()
-                } else {
-                    msg
-                }),
-            )
+            let msg = sanitize_version_error(&out);
+            (None, Some(msg))
         }
         Ok((true, _)) => (None, Some("没有输出版本号".to_string())),
         Err(e) => (None, Some(e)),
@@ -336,7 +345,7 @@ pub fn inspect(agent: AgentId) -> CliStatus {
     let default_args = agent.default_args();
     let source = agent.bin_source().to_string();
     let custom_bin = agent::override_of(agent).and_then(|o| o.bin).is_some();
-    let exists = Path::new(&bin).is_file();
+    let exists = agent.exists();
 
     // DSH 的 dsh.cmd 会拉起 Electron 宿主，在无窗口管道下 --version 不会退出；版本交由界面显示「未知」
     let (version, version_error) = if exists && agent.id() != "dsh" {
@@ -367,8 +376,17 @@ pub fn inspect(agent: AgentId) -> CliStatus {
     let checked_at = rec.as_ref().map(|r| r.ts.clone());
     let check = rec.as_ref().map(|r| r.check.clone());
 
-    let (problem, problem_title, problem_detail, suggestion) =
+    let (mut problem, mut problem_title, mut problem_detail, mut suggestion) =
         diagnosis(agent, exists, &check_state, check.as_ref(), desktop_running);
+    if agent.id() == "workbuddy" && !exists && Path::new(&bin).is_file() {
+        problem = "not_installed".into();
+        problem_title = "缺少 WorkBuddy ACP 启动脚本".into();
+        problem_detail = "已找到内置 Node 运行时，但未找到 codebuddy-acp-server 启动脚本".into();
+        suggestion = Some(
+            "安装 @tencent-ai/codebuddy-code 后点击「刷新」，或点击「指定 CLI」配置可执行文件与脚本参数"
+                .into(),
+        );
+    }
     if auth_state == "missing" && problem == "ok" {
         warnings.push(auth_detail.clone());
     }
@@ -386,6 +404,7 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         None => (models::effective_model(agent.clone()), None),
     };
 
+    let inst = super::install::install_spec(agent);
     CliStatus {
         id: agent.id().to_string(),
         display: agent.display().to_string(),
@@ -416,6 +435,10 @@ pub fn inspect(agent: AgentId) -> CliStatus {
         model_note,
         desktop_running,
         managed: agent.is_managed(),
+        can_install: inst.is_some(),
+        install_supports_dir: inst.is_some_and(|i| i.supports_dir),
+        install_command: inst.map(|i| i.command.to_string()),
+        install_hint: inst.map(|i| i.hint.to_string()),
     }
 }
 

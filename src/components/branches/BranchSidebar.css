@@ -91,7 +91,6 @@
 }
 
 .br-search-ic {
-  font-size: 20px;
   color: var(--on-surface-variant);
 }
 
@@ -126,7 +125,6 @@
   --m3e-button-padding-inline-end: 8px;
   --m3e-button-label-text-font-size: 12px;
   --m3e-button-label-text-line-height: 16px;
-  --m3e-button-hero-icon-size: 18px;
 }
 
 .side-groups {
@@ -160,7 +158,6 @@
   --m3e-expansion-header-font-size: 12px;
   --m3e-expansion-header-font-weight: 600;
   --m3e-expansion-header-line-height: 16px;
-  --m3e-expansion-header-toggle-icon-size: 18px;
 }
 
 .group-head {

@@ -223,7 +223,7 @@ def main():
 LOCAL_ONLY = {
     "task_terminal_open", "task_terminal_write", "task_terminal_resize",
     "task_terminal_close", "task_terminal_attach",
-    "cli_override_save", "cli_reset", "cli_restart_processes",
+    "cli_override_save", "cli_reset", "cli_restart_processes", "cli_install",
     "acp_custom_save", "acp_custom_delete",
     "service_remote_get", "service_remote_set", "service_pair_start",
     "service_devices", "service_device_revoke",

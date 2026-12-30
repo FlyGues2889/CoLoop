@@ -52,7 +52,7 @@ const sortBy = ref("updated");
 const archiveBusy = ref(false);
 const confirmPurge = ref(false);
 const STATUS = {
-  draft: { label: "草稿", cls: "neutral", icon: "draft" },
+  draft: { label: "草稿", cls: "neutral", icon: "edit_document" },
   awaiting_approval: { label: "待审批", cls: "warn", icon: "pending_actions" },
   running: { label: "执行中", cls: "accent", icon: "hourglass_top" },
   review: { label: "待审查", cls: "warn", icon: "rate_review" },
@@ -72,11 +72,11 @@ const CATEGORY_ICONS = {
   优化: "speed",
   重构: "autorenew",
   文档: "description",
-  询问: "question_answer",
+  询问: "forum",
 };
 const SORT_OPTIONS = [
   { value: "updated", label: "最近更新", icon: "update" },
-  { value: "created", label: "最新创建", icon: "new_releases" },
+  { value: "created", label: "最新创建", icon: "fiber_new" },
   { value: "duration", label: "耗时最长", icon: "timer" },
   { value: "files", label: "改动最多", icon: "description" },
   { value: "category", label: "按分类", icon: "category" },

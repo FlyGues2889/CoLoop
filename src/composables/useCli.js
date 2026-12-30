@@ -55,7 +55,7 @@ export function versionText(s) {
   if (!s) return "";
   if (s.version) return s.version;
   if (!s.exists) return "未安装";
-  return s.version_error || "版本未知";
+  return "版本未知";
 }
 
 export function sourceText(s) {

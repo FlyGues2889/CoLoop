@@ -161,9 +161,9 @@ const {
                       <span class="grow"></span>
                       <span class="tiny">{{ g.items.length }}</span>
                     </div>
-                    <m3e-list variant="segmented" class="seg-list" :aria-label="g.title">
+                    <m3e-accordion multi class="agent-accordion" :aria-label="g.title">
                       <AgentCard v-for="s in g.items" :key="s.id" :agent="s" />
-                    </m3e-list>
+                    </m3e-accordion>
                   </template>
 
                   <div v-if="uninstalledCount" class="group-more">

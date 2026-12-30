@@ -197,6 +197,7 @@ const DANGEROUS_COMMANDS: &[(&str, &str)] = &[
     ("sudo ", "提权执行"),
     ("chmod -r 777", "放宽文件权限"),
     ("npm publish", "对外发布"),
+    ("pnpm publish", "对外发布"),
     ("cargo publish", "对外发布"),
     ("docker push", "对外发布"),
     ("gh release", "对外发布"),

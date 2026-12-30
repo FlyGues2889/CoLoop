@@ -128,7 +128,6 @@
 }
 
 .kb-res-ic {
-  font-size: 20px;
   color: var(--primary);
 }
 
@@ -224,13 +223,8 @@
   --m3e-button-extra-small-leading-space: 8px;
   --m3e-button-extra-small-trailing-space: 8px;
   --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-icon-size: 16px;
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
-}
-
-.kb-shared-bar m3e-button .material-symbols-rounded {
-  font-size: 16px;
 }
 
 .kb-shared-platforms {
@@ -306,7 +300,6 @@
 }
 
 .kb-search-ic {
-  font-size: 22px;
   color: var(--on-surface-variant);
 }
 
@@ -322,7 +315,6 @@
   --m3e-button-extra-small-leading-space: 8px;
   --m3e-button-extra-small-trailing-space: 8px;
   --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-icon-size: 16px;
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
 }
@@ -346,7 +338,6 @@
   --m3e-button-height: 32px;
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
-  --m3e-button-hero-icon-size: 18px;
 }
 
 .filter-row .sort-group m3e-button {

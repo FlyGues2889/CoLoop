@@ -135,7 +135,6 @@ function itemClass(index) {
 }
 
 .palette-ic {
-  font-size: 20px;
   line-height: 1;
 }
 

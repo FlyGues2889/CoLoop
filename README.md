@@ -57,9 +57,9 @@ CLI 源码在 `crates/coloop-cli`，完整参数以内建帮助为准：`coloop 
 
 ### 通用 ACP 目录
 
-内置 17 个通用 ACP 目录条目，仅在本机已安装时自动发现，CoLoop 不代为下载安装；只提供协议级权限回调、板块沙箱与审计，不声明平台级防篡改：
+内置 17 个通用 ACP 目录条目，仅在本机已安装时自动发现；其中受支持的内置 CLI（共 18/21 个 Agent）可在配置向导中按白名单一键安装（统一使用 `pnpm` / 官方脚本 / WinGet，项目构建与开发也统一使用 `pnpm`）。通用 ACP 只提供协议级权限回调、板块沙箱与审计，不声明平台级防篡改：
 
-Claude Agent、Codex、Gemini CLI、GitHub Copilot CLI、Cursor、Qwen Code、Kimi Code、GLM Agent、MiniMax Code、Cline、Kilo、Kiro CLI、Auggie CLI、Amp、Goose、Junie、Qoder CLI。
+Claude Agent、Codex、Antigravity、GitHub Copilot CLI、Cursor、Qwen Code、Kimi Code、GLM Agent、MiniMax Code、Cline、Kilo、Kiro CLI、Auggie CLI、Amp、Goose、Junie、Qoder CLI。
 
 ### 自定义 ACP
 

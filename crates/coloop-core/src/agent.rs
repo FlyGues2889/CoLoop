@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 // 环境变量 > 界面自定义 > PATH/常见安装目录自动发现解析；这些符号名保留以免破坏外部引用。
 pub const DEFAULT_OPENCODE_BIN: &str = "";
 pub const DEFAULT_WORKBUDDY_BIN: &str = "";
-/// WorkBuddy ACP 服务脚本的模块名（运行时在 npm 全局前缀 / 工作目录下解析完整路径）。
+/// WorkBuddy ACP 服务脚本的模块名（运行时在 pnpm 全局目录，及兼容历史 npm 全局前缀 / 工作目录下解析完整路径）。
 pub const DEFAULT_WORKBUDDY_SCRIPT: &str = "codebuddy-acp-server";
 pub const DEFAULT_DSH_BIN: &str = "";
 pub const DEFAULT_DOUBAO_BIN: &str = "";
@@ -50,26 +50,26 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
     BuiltinAcp {
         id: "claude-agent",
         display: "Claude Agent",
-        launchers: &["npx.cmd", "npx"],
-        args: &["-y", "@agentclientprotocol/claude-agent-acp"],
+        launchers: &["pnpm.cmd", "pnpm"],
+        args: &["dlx", "@agentclientprotocol/claude-agent-acp"],
         login_command: Some("claude login"),
-        login_hint: "通过 npx 适配器启动；需先在终端完成 Claude Code 登录或配置 ANTHROPIC_API_KEY",
+        login_hint: "通过 pnpm dlx 适配器启动；需先在终端完成 Claude Code 登录或配置 ANTHROPIC_API_KEY",
     },
     BuiltinAcp {
         id: "codex",
         display: "Codex",
-        launchers: &["npx.cmd", "npx"],
-        args: &["-y", "@agentclientprotocol/codex-acp"],
+        launchers: &["pnpm.cmd", "pnpm"],
+        args: &["dlx", "@agentclientprotocol/codex-acp"],
         login_command: Some("codex login"),
-        login_hint: "通过 npx 适配器启动；需先完成 Codex / ChatGPT 登录或配置 OPENAI_API_KEY",
+        login_hint: "通过 pnpm dlx 适配器启动；需先完成 Codex / ChatGPT 登录或配置 OPENAI_API_KEY",
     },
     BuiltinAcp {
-        id: "gemini",
-        display: "Gemini CLI",
-        launchers: &["gemini.cmd", "gemini.exe", "gemini"],
-        args: &["--acp"],
-        login_command: Some("gemini"),
-        login_hint: "先运行 gemini 完成 Google 登录，或配置 GEMINI_API_KEY / GOOGLE_AI_API_KEY",
+        id: "antigravity",
+        display: "Antigravity",
+        launchers: &["agy.exe", "agy.cmd", "agy"],
+        args: &["acp"],
+        login_command: Some("agy acp --login"),
+        login_hint: "先运行 agy acp --login 完成 Google 登录；Windows 默认安装于 %LOCALAPPDATA%\\agy\\bin\\agy.exe",
     },
     BuiltinAcp {
         id: "copilot",
@@ -114,10 +114,10 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
     BuiltinAcp {
         id: "minimax-code",
         display: "MiniMax Code",
-        launchers: &["npx.cmd", "npx"],
-        args: &["-y", "@minimax-ai/code", "acp"],
+        launchers: &["pnpm.cmd", "pnpm"],
+        args: &["dlx", "@minimax-ai/code", "acp"],
         login_command: None,
-        login_hint: "通过 npx 启动；需先配置 MiniMax 凭据",
+        login_hint: "通过 pnpm dlx 启动；需先配置 MiniMax 凭据",
     },
     BuiltinAcp {
         id: "cline",
@@ -518,7 +518,11 @@ impl AgentId {
         if matches!(self, AgentId::WorkBuddy) {
             return vec![self.workbuddy_script()];
         }
-        self.default_args()
+        let default = self.default_args();
+        if default.first().map(String::as_str) == Some("dlx") && !is_pnpm_bin(&self.bin()) {
+            return strip_dlx_args(default);
+        }
+        default
     }
 
     pub fn default_args(&self) -> Vec<String> {
@@ -560,7 +564,17 @@ impl AgentId {
     }
 
     pub fn exists(&self) -> bool {
-        PathBuf::from(self.bin()).is_file()
+        let bin = self.bin();
+        if !PathBuf::from(&bin).is_file() {
+            return false;
+        }
+        // WorkBuddy 以 node.exe 启动时，必须同时存在有效的 ACP 脚本文件；
+        // 仅有内置 node.exe 但找不到 codebuddy-acp-server 脚本时不能判定为已安装。
+        if matches!(self, AgentId::WorkBuddy) && is_node_bin(&bin) {
+            let args = self.args();
+            return args.first().is_some_and(|s| PathBuf::from(s).is_file());
+        }
+        true
     }
 }
 
@@ -658,6 +672,25 @@ fn is_node_bin(bin: &str) -> bool {
         .replace('\\', "/")
         .to_ascii_lowercase();
     b.ends_with("/node.exe") || b.ends_with("/node") || b == "node.exe" || b == "node"
+}
+
+fn is_pnpm_bin(bin: &str) -> bool {
+    let b = bin
+        .trim()
+        .trim_matches('"')
+        .replace('\\', "/")
+        .to_ascii_lowercase();
+    let name = b.rsplit('/').next().unwrap_or(b.as_str());
+    matches!(name, "pnpm" | "pnpm.cmd" | "pnpm.exe")
+}
+
+/// 当用户通过 `pnpm add -g` 安装了直连适配器二进制后，剥离默认参数前导的 `dlx <pkg>`。
+pub(crate) fn strip_dlx_args(args: Vec<String>) -> Vec<String> {
+    if args.len() >= 2 && args[0] == "dlx" {
+        args[2..].to_vec()
+    } else {
+        args
+    }
 }
 
 #[cfg(test)]

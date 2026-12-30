@@ -18,6 +18,7 @@
 .task-ui .task-form {
   display: flex;
   flex-direction: column;
+  gap: 12px;
   min-width: 0;
   padding: 0 2px 20px;
   position: relative;
@@ -27,7 +28,6 @@
   min-width: 0;
   margin-top: 8px;
   --m3e-step-padding: 10px 10px;
-  --m3e-step-icon-size: 20px;
   --m3e-step-icon-label-space: 6px;
   --m3e-step-icon-shape: var(--r-full);
   --m3e-step-divider-color: var(--outline-variant);
@@ -182,7 +182,6 @@
   flex-direction: column;
   gap: 6px;
   --m3e-radio-container-size: 28px;
-  --m3e-radio-icon-size: 18px;
 }
 
 .task-ui .agent-radio {

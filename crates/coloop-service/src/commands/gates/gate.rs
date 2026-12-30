@@ -180,7 +180,7 @@ pub(crate) async fn gate_config_generate(
     let mut cfg = crate::gate::GateConfig::default();
     if let Some(ag) = pick_helper_agent(&root_p, preferred.as_deref()) {
         let prompt = format!(
-            "你是项目构建验证助手。根据下面的项目信息，推荐可直接在项目根目录执行的 lint 命令与 test 命令（只给单条命令，不要解释）。\n{}\n只输出一个 JSON 对象，例如 {{\"lint_command\":\"npm run lint\",\"test_command\":\"npm test\"}}；没有合适命令的字段填空字符串。不要输出其他文字。",
+            "你是项目构建验证助手。根据下面的项目信息，推荐可直接在项目根目录执行的 lint 命令与 test 命令（只给单条命令，不要解释）。\n{}\n只输出一个 JSON 对象，例如 {{\"lint_command\":\"pnpm run lint\",\"test_command\":\"pnpm test\"}}；没有合适命令的字段填空字符串。不要输出其他文字。",
             desc
         );
         if let Ok(raw) = run_helper_prompt(&root_p, ag, &root_p, prompt, 60).await

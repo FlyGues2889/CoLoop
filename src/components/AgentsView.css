@@ -139,6 +139,13 @@
   --m3e-list-item-font-weight: 400;
 }
 
+.agent-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
 .group-head {
   display: flex;
   align-items: center;

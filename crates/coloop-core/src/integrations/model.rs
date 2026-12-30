@@ -11,7 +11,7 @@ const AGENT_DSH: &str = "DSH";
 const AGENT_DOUBAO: &str = "豆包";
 const AGENT_CLAUDE: &str = "Claude Code";
 const AGENT_CODEX: &str = "Codex";
-const AGENT_GEMINI: &str = "Gemini";
+const AGENT_ANTIGRAVITY: &str = "Antigravity";
 
 pub(crate) const ID_OPENCODE: &str = "opencode";
 pub(crate) const ID_WORKBUDDY: &str = "workbuddy";
@@ -19,7 +19,7 @@ pub(crate) const ID_DSH: &str = "dsh";
 pub(crate) const ID_DOUBAO: &str = "doubao";
 pub(crate) const ID_CLAUDE: &str = "claude";
 pub(crate) const ID_CODEX: &str = "codex";
-pub(crate) const ID_GEMINI: &str = "gemini";
+pub(crate) const ID_ANTIGRAVITY: &str = "antigravity";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PlatformDef {
@@ -53,8 +53,8 @@ pub(crate) const PLATFORM_DEFS: &[PlatformDef] = &[
         name: AGENT_CODEX,
     },
     PlatformDef {
-        id: ID_GEMINI,
-        name: AGENT_GEMINI,
+        id: ID_ANTIGRAVITY,
+        name: AGENT_ANTIGRAVITY,
     },
 ];
 

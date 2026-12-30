@@ -140,7 +140,6 @@ const {
 }
 
 .tk-search-ic {
-  font-size: 22px;
   color: var(--on-surface-variant);
 }
 
@@ -167,7 +166,6 @@ const {
   --m3e-button-extra-small-leading-space: 8px;
   --m3e-button-extra-small-trailing-space: 8px;
   --m3e-button-extra-small-icon-label-space: 3px;
-  --m3e-button-extra-small-icon-size: 16px;
   --m3e-button-extra-small-label-text-font-size: 12px;
   --m3e-button-extra-small-label-text-line-height: 16px;
 }
@@ -176,7 +174,6 @@ const {
   --m3e-button-height: 32px;
   --m3e-button-padding-inline-start: 6px;
   --m3e-button-padding-inline-end: 6px;
-  --m3e-button-hero-icon-size: 18px;
 }
 
 .filter-row .fcnt {
@@ -200,7 +197,6 @@ const {
   flex: none;
   width: 132px;
   --m3e-form-field-width: 132px;
-  --m3e-form-field-icon-size: 18px;
   --m3e-form-field-font-size: 12px;
   --m3e-form-field-line-height: 16px;
   --m3e-form-field-label-font-size: 12px;

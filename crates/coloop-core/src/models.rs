@@ -163,10 +163,23 @@ pub async fn probe_agent_model(
 ) -> AgentModelInfo {
     if !refresh && let Some(mut c) = load_cached_model(agent.clone()) {
         let age = chrono::Utc::now().timestamp() - c.probed_at;
-        if (0..600).contains(&age) {
+        if c.ok && (0..600).contains(&age) {
             c.effective = effective_for(agent, &c);
             return c;
         }
+    }
+
+    if !agent.exists() {
+        let info = AgentModelInfo {
+            agent: agent.id().to_string(),
+            effective: agent.default_model(),
+            ok: false,
+            note: agent.missing_hint(),
+            probed_at: chrono::Utc::now().timestamp(),
+            ..Default::default()
+        };
+        save_cached_model(&info);
+        return info;
     }
 
     let ws = isolation_dir(repo_root, "_probe");
@@ -299,10 +312,30 @@ pub async fn probe_agent_model(
             info.note = format!("派发时从 {cur} 切到 {m}");
         }
     }
+    if !info.ok {
+        let lower = info.note.to_ascii_lowercase();
+        if lower.contains("module_not_found") || lower.contains("cannot find module") {
+            info.note = format!("启动脚本缺失：{}", info.note);
+        }
+    }
     info.effective = effective_for(agent, &info);
     info.probed_at = chrono::Utc::now().timestamp();
-    if info.ok || info.note.is_empty() {
-        save_cached_model(&info);
-    }
+    save_cached_model(&info);
     info
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn probe_missing_agent_returns_error_immediately() {
+        let missing = AgentId::Generic("nonexistent-probe-agent".into());
+        let start = std::time::Instant::now();
+        let info = probe_agent_model(missing, true, None).await;
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(!info.ok);
+        assert!(!info.note.trim().is_empty());
+        let _ = std::fs::remove_file(cache_path_agent("nonexistent-probe-agent"));
+    }
 }

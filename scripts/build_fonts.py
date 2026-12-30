@@ -85,10 +85,12 @@ TOKEN_RE = re.compile(r"[a-z][a-z0-9_]+")
 SPAN_RE = re.compile(
     r"<span[^>]*material-symbols-rounded(?:-fill)?[^>]*>(.*?)</span>", re.S
 )
+# 模板属性 icon="名称"
+ATTR_ICON_RE = re.compile(r'\bicon\s*=\s*"([a-z][a-z0-9_]+)"')
 # JS/TS 数据表里的 icon: "名称"
 ICON_PROP_RE = re.compile(r"icon:\s*[\"`]([^\"`]+)[\"`]|icon:\s*'([^']+)'")
-# 普通字符串字面量（安全网：兜底收集动态映射里的图标名）
-QUOTED_RE = re.compile(r"[\"`]([^\"`]+)[\"`]|'([^']+)'")
+# 普通字符串字面量（安全网：兜底收集动态映射里的图标名；三类引号各自配对，避免跨行吞配）
+QUOTED_RE = re.compile(r'"([^"]+)"|\'([^\']+)\'|`([^`]+)`')
 
 SCAN_EXTS = {".vue", ".js", ".ts", ".html"}
 SCAN_SKIP_DIRS = {"vendor"}
@@ -141,6 +143,9 @@ def collect_icon_names() -> tuple[set[str], set[str], set[str]]:
             elif TOKEN_RE.fullmatch(body):
                 explicit.add(body)
 
+        for m in ATTR_ICON_RE.finditer(text):
+            explicit.add(m.group(1).strip())
+
         for m in ICON_PROP_RE.finditer(text):
             name = next(g for g in m.groups() if g is not None)
             if TOKEN_RE.fullmatch(name.strip()):
@@ -151,6 +156,26 @@ def collect_icon_names() -> tuple[set[str], set[str], set[str]]:
             name = name.strip()
             if TOKEN_RE.fullmatch(name):
                 quoted.add(name)
+
+    # 项目级板块配置里的自定义图标（如 .project-os/sectors.json 的 icon 字段）不在 src 扫描范围内
+    sectors_file = ROOT / ".project-os" / "sectors.json"
+    if sectors_file.exists():
+        try:
+            sectors_data = json.loads(sectors_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sectors_data = None
+
+        def _collect_config_icons(node) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if key == "icon" and isinstance(value, str) and TOKEN_RE.fullmatch(value.strip()):
+                        explicit.add(value.strip())
+                    _collect_config_icons(value)
+            elif isinstance(node, list):
+                for item in node:
+                    _collect_config_icons(item)
+
+        _collect_config_icons(sectors_data)
 
     from fontTools.ttLib import TTFont
 

@@ -353,6 +353,21 @@ pub(crate) async fn cli_restart_processes(agent: String) -> Result<ProcessRestar
         .map_err(|e| format!("重启相关进程失败：{e}"))?
 }
 
+/// 在白名单范围内一键安装 CLI（支持可选自定义绝对安装目录）
+pub(crate) async fn cli_install(
+    agent: String,
+    target_dir: Option<String>,
+) -> Result<cli::InstallReport, String> {
+    let id = AgentId::parse(&agent).ok_or_else(|| format!("未知 Agent：{agent}"))?;
+    let dir = target_dir
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    tokio::task::spawn_blocking(move || cli::install(id, dir.as_deref()))
+        .await
+        .map_err(|e| format!("安装 CLI 失败：{e}"))?
+}
+
 #[derive(Serialize)]
 pub(crate) struct AgentInfo {
     id: String,

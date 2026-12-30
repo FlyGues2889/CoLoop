@@ -141,7 +141,7 @@ async function confirmRevoke() {
     <!-- 当前监听状态 -->
     <m3e-list variant="segmented" aria-label="当前监听状态">
       <m3e-list-item>
-        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">activity</span>
+        <span slot="leading" class="material-symbols-rounded" aria-hidden="true">monitoring</span>
         当前监听
         <span slot="supporting-text">
           <div class="remote-status">
