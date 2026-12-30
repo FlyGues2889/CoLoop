@@ -24,11 +24,12 @@ export default defineConfig({
   test: {
     environment: "happy-dom",
     setupFiles: ["./vitest.setup.js"],
-    // Windows / CI 下单 worker 串行，避免并发 fork 启动超时
+    // Windows / CI 下单 worker 串行，避免并发 fork 启动超时；isolate 保持开启以隔离各测试文件的 vi.mock 与模块缓存
+    // （防止经 src/lib/rpc.js 间接导入的 src/lib/tauri.js 等被上一文件 mock 实例污染）
     pool: "forks",
     maxWorkers: 1,
     minWorkers: 1,
-    isolate: false,
+    isolate: true,
     include: [
       "tests/frontend/**/*.test.mjs",
       "tests/unit/**/*.test.{js,mjs}",
