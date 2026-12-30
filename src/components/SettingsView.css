@@ -1,0 +1,189 @@
+/* 设置页对齐任务页：固定布局（左导航 + 右详情），内容面板内部承载 flex 列 */
+.settings-page.fixed-layout {
+  height: 100%;
+  min-height: 0;
+  padding-bottom: 0;
+}
+
+.settings-page.fixed-layout > .settings-body {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-page.fixed-layout > .settings-body > * {
+  flex: none;
+}
+
+.settings-page.fixed-layout > .settings-body > .split {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+
+.settings-page.fixed-layout .list {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+}
+
+/* 左侧导航沿用任务列表的 segmented list 令牌（容器色 / 选中态 / 字阶） */
+.settings-nav-list {
+  flex: none;
+  overflow: visible;
+  --m3e-segmented-list-item-container-color: var(--surface-container);
+  --m3e-list-item-selected-container-color: var(--secondary-container);
+  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
+  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
+  --m3e-list-item-font-size: 14px;
+  --m3e-list-item-line-height: 20px;
+  --m3e-list-item-font-weight: 400;
+  --m3e-list-item-tracking: normal;
+}
+
+.settings-page.fixed-layout .detail-col {
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  max-height: none;
+  margin-bottom: 1rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+.detail-fixed {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px 0;
+}
+
+.settings-load-error {
+  margin: 0.25rem 0 0.5rem;
+}
+
+.detail-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 14px;
+  padding: 16px 20px var(--fab-safe, 104px);
+}
+
+.detail-panel > :deep(m3e-list) {
+  flex: none;
+  overflow: visible;
+}
+
+.settings-detail-panel {
+  --empty-surface: var(--surface);
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
+  /* 关于页应用图标与其它条目 leading 图标同尺寸（24px） */
+  --m3e-list-item-image-width: 24px;
+  --m3e-list-item-image-height: 24px;
+}
+
+.panel-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.panel-sk-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-xl);
+  background: var(--surface-container-low);
+}
+
+.panel-sk-row {
+  height: 56px;
+  border-radius: var(--r-lg);
+}
+
+.panel-sk-row-lg {
+  height: 76px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.path-val {
+  overflow-wrap: anywhere;
+  font-size: small;
+}
+
+.settings-detail-panel m3e-number-field {
+  --m3e-form-field-width: 148px;
+  flex: none;
+}
+
+@container stage (max-width: 680px) {
+  .settings-page.fixed-layout {
+    height: auto;
+    padding-bottom: 64px;
+  }
+
+  .settings-page.fixed-layout > .settings-body {
+    height: auto;
+    display: block;
+    overflow: visible;
+  }
+
+  .settings-page.fixed-layout > .settings-body > .split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow: visible;
+  }
+
+  .settings-page.fixed-layout .list,
+  .settings-page.fixed-layout .detail-col {
+    height: auto;
+    max-height: none;
+    overflow: visible;
+    padding-bottom: 0;
+  }
+
+  .detail {
+    flex: none;
+    height: auto;
+  }
+
+  .settings-detail-panel {
+    overflow: visible;
+  }
+}

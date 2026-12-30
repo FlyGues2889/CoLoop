@@ -2,7 +2,6 @@
 import { ref, computed, watch, onMounted, onDeactivated, onUnmounted, nextTick, inject } from "vue";
 import { invoke } from "../lib/tauri.js";
 import PageHeader from "./PageHeader.vue";
-import PageSkeleton from "./PageSkeleton.vue";
 import PageFab from "./PageFab.vue";
 import EmptyState from "./EmptyState.vue";
 import DetailNotice from "./DetailNotice.vue";
@@ -18,10 +17,10 @@ import { getAiHelperAgent, setAiHelperAgent } from "../lib/aiHelper.js";
 import {
   CACHE_TTL,
   cacheKey,
+  peekCached,
   cachedInvoke,
   invalidateCached,
   fetchListAgents,
-  fetchCliStatus,
   fetchPolicyInfo,
   fetchAppPaths,
   fetchAuditSessions,
@@ -37,7 +36,6 @@ const go = inject("go", () => {});
 const { memory, save: saveMemory } = useProjectMemory(() => proj.root);
 
 const agents = ref([]);
-const cliItems = ref([]);
 const guideOpen = ref(false);
 const paths = ref(null);
 const pinfo = ref(null);
@@ -47,11 +45,13 @@ const askTimeout = ref(DEFAULT_ASK_TIMEOUT_SECS);
 const aiHelperAgent = ref(getAiHelperAgent());
 const settingsDdReady = ref(false);
 const diagBusy = ref(false);
-const loading = ref(true);
+const agentsLoading = ref(false);
 const projectLoading = ref(false);
+const pathsLoading = ref(false);
 const loadError = ref("");
-let loadSeq = 0;
+let agentsSeq = 0;
 let projectSeq = 0;
+let pathsSeq = 0;
 
 /* ---------- 分组导航：左侧列表，右侧只渲染当前分组 ---------- */
 const aiAgentValue = computed(() => {
@@ -87,6 +87,19 @@ function readSettingsPage() {
 const activePage = ref(readSettingsPage());
 const detailPanelRef = ref(null);
 
+const tabLoading = computed(() => {
+  if (activePage.value === "setup") return agentsLoading.value || projectLoading.value;
+  if (activePage.value === "agents") return agentsLoading.value;
+  if (activePage.value === "storage") return pathsLoading.value;
+  return false;
+});
+
+const showRefreshFab = computed(
+  () =>
+    !tabLoading.value &&
+    (activePage.value === "setup" || activePage.value === "agents" || activePage.value === "storage")
+);
+
 function scrollDetailTop() {
   if (detailPanelRef.value) detailPanelRef.value.scrollTop = 0;
 }
@@ -112,17 +125,15 @@ function pickTheme(mode) {
 }
 
 /* ---------- 接入步骤 ---------- */
-const installed = computed(() => cliItems.value.filter((a) => a.exists));
-const okAgents = computed(() =>
-  cliItems.value.filter((a) => a.exists && a.check_state === "ok" && a.auth_state !== "missing")
-);
+const installed = computed(() => agents.value.filter((a) => a.exists));
+const okAgents = computed(() => agents.value.filter((a) => a.exists && a.ok === true));
 const executed = computed(() => tasks.value.some((t) => t.status !== "draft") || sessionCount.value > 0);
 
 const steps = computed(() => [
   {
     n: 1,
     title: "扫描本机 Agent",
-    desc: installed.value.length ? `${installed.value.length}/${cliItems.value.length} 已找到` : "未发现 CLI",
+    desc: installed.value.length ? `${installed.value.length}/${agents.value.length} 已找到` : "未发现 CLI",
     done: installed.value.length > 0,
     action: "去 Agent",
     tab: "agents",
@@ -193,29 +204,89 @@ function errorText(e) {
   }
 }
 
-async function loadProject(r, { force = false, track = false } = {}) {
+async function loadAgents({ force = false } = {}) {
+  const mine = ++agentsSeq;
+  if (!force) {
+    const hit = peekCached(cacheKey.listAgents, CACHE_TTL.agents);
+    if (hit !== undefined) {
+      agents.value = hit || [];
+      agentsLoading.value = false;
+      return;
+    }
+  }
+  agentsLoading.value = true;
+  try {
+    const ag = await fetchListAgents({ force });
+    if (mine === agentsSeq) agents.value = ag || [];
+  } catch (e) {
+    if (mine === agentsSeq) {
+      loadError.value = loadError.value || errorText(e);
+      showError(e);
+    }
+  } finally {
+    if (mine === agentsSeq) agentsLoading.value = false;
+  }
+}
+
+async function loadPaths(r, { force = false } = {}) {
+  const mine = ++pathsSeq;
+  if (!force) {
+    const hit = peekCached(cacheKey.appPaths(r), CACHE_TTL.paths);
+    if (hit !== undefined) {
+      paths.value = hit || null;
+      pathsLoading.value = false;
+      return;
+    }
+  }
+  pathsLoading.value = true;
+  paths.value = null;
+  try {
+    const pa = await fetchAppPaths(r || null, { force });
+    if (mine === pathsSeq) paths.value = pa || null;
+  } catch (e) {
+    if (mine === pathsSeq) loadError.value = loadError.value || errorText(e);
+  } finally {
+    if (mine === pathsSeq) pathsLoading.value = false;
+  }
+}
+
+async function loadProject(r, { force = false } = {}) {
   const mine = ++projectSeq;
-  if (track) projectLoading.value = true;
+  if (!r) {
+    pinfo.value = null;
+    tasks.value = [];
+    sessionCount.value = 0;
+    projectLoading.value = false;
+    return;
+  }
+  if (!force) {
+    const cachedPolicy = peekCached(cacheKey.policyInfo(r), CACHE_TTL.policy);
+    const cachedTasks = peekCached(cacheKey.tasksList(r), CACHE_TTL.tasks);
+    if (cachedPolicy !== undefined && cachedTasks !== undefined) {
+      const list = cachedTasks || [];
+      const hasNonDraft = list.some((t) => t.status !== "draft");
+      const cachedSessions = hasNonDraft
+        ? []
+        : peekCached(cacheKey.auditSessions(40), CACHE_TTL.auditSessions);
+      if (hasNonDraft || cachedSessions !== undefined) {
+        pinfo.value = cachedPolicy || null;
+        tasks.value = list;
+        sessionCount.value = hasNonDraft ? 1 : (cachedSessions || []).length;
+        projectLoading.value = false;
+        return;
+      }
+    }
+  }
+  projectLoading.value = true;
   pinfo.value = null;
   tasks.value = [];
   sessionCount.value = 0;
-  paths.value = null;
   try {
-    if (!r) {
-      try {
-        const pa = await fetchAppPaths(null, { force });
-        if (mine === projectSeq) paths.value = pa;
-      } catch (e) {
-        if (mine === projectSeq) loadError.value = loadError.value || errorText(e);
-      }
-      return;
-    }
-    /* 项目策略 / 任务 / 路径互不依赖，并行请求且共享缓存；
+    /* 项目策略与任务互不依赖，并行请求且共享缓存；
        会话数只在还没有执行过任务时才需要，避免在已有执行记录时白跑一次全库会话聚合 */
-    const [pi, ts, pa] = await Promise.allSettled([
+    const [pi, ts] = await Promise.allSettled([
       fetchPolicyInfo(r, { force }),
       cachedInvoke(cacheKey.tasksList(r), "tasks_list", { root: r }, { ttl: CACHE_TTL.tasks, force }),
-      fetchAppPaths(r, { force }),
     ]);
     if (mine !== projectSeq) return;
     const errs = [];
@@ -223,8 +294,6 @@ async function loadProject(r, { force = false, track = false } = {}) {
     else errs.push(pi.reason);
     if (ts.status === "fulfilled") tasks.value = ts.value || [];
     else errs.push(ts.reason);
-    if (pa.status === "fulfilled") paths.value = pa.value;
-    else errs.push(pa.reason);
     if (tasks.value.some((t) => t.status !== "draft")) {
       sessionCount.value = 1;
     } else {
@@ -235,39 +304,22 @@ async function loadProject(r, { force = false, track = false } = {}) {
     }
     if (errs.length && !loadError.value) loadError.value = errorText(errs[0]);
   } finally {
-    if (track && mine === projectSeq) projectLoading.value = false;
+    if (mine === projectSeq) projectLoading.value = false;
   }
 }
 
 async function load({ force = false } = {}) {
   const forced = force === true;
-  const seq = ++loadSeq;
-  loading.value = true;
   loadError.value = "";
-  try {
-    if (!proj.root) {
-      const v = Number(localStorage.getItem("coloop.askTimeout") || DEFAULT_ASK_TIMEOUT_SECS);
-      if (v >= 10 && v <= 600) askTimeout.value = v;
-    }
-    const [ag, cli] = await Promise.all([
-      fetchListAgents({ force: forced }),
-      fetchCliStatus({ force: forced }),
-    ]);
-    if (seq !== loadSeq) return;
-    agents.value = ag || [];
-    cliItems.value = cli || [];
-    await loadProject(proj.root, { force: forced });
-  } catch (e) {
-    if (seq === loadSeq) {
-      loadError.value = errorText(e);
-      showError(e);
-    }
-  } finally {
-    if (seq === loadSeq) {
-      loading.value = false;
-      projectLoading.value = false;
-    }
+  if (!proj.root) {
+    const v = Number(localStorage.getItem("coloop.askTimeout") || DEFAULT_ASK_TIMEOUT_SECS);
+    if (v >= 10 && v <= 600) askTimeout.value = v;
   }
+  await Promise.all([
+    loadAgents({ force: forced }),
+    loadProject(proj.root, { force: forced }),
+    loadPaths(proj.root, { force: forced }),
+  ]);
 }
 
 async function saveTimeout() {
@@ -317,7 +369,8 @@ watch(
   () => proj.root,
   (r) => {
     loadError.value = "";
-    loadProject(r, { track: true });
+    loadProject(r);
+    loadPaths(r);
   }
 );
 
@@ -358,77 +411,80 @@ onUnmounted(detachUpdateProgress);
     <div class="settings-body">
       <PageHeader title="设置" />
 
-      <!-- 加载中只显示骨架屏，不渲染 FAB、导航或任何内容 -->
-      <PageSkeleton v-if="loading" class="settings-skeleton" variant="settings" />
+      <!-- 右下角 FAB：仅在需要刷新的分组且非加载中显示 -->
+      <PageFab v-if="showRefreshFab">
+        <m3e-fab
+          variant="secondary-container"
+          size="small"
+          aria-label="刷新设置"
+          title="刷新设置"
+          @click="load({ force: true })"
+        >
+          <span class="material-symbols-rounded" aria-hidden="true">refresh</span>
+        </m3e-fab>
+      </PageFab>
 
-      <template v-else>
-        <!-- 右下角 FAB：刷新设置 -->
-        <PageFab>
-          <m3e-fab
-            variant="secondary-container"
-            size="small"
-            aria-label="刷新设置"
-            title="刷新设置"
-            @click="load({ force: true })"
+      <div class="split">
+        <!-- 左侧：设置分组导航 -->
+        <div class="list">
+          <m3e-selection-list
+            variant="segmented"
+            hide-selection-indicator
+            class="settings-nav-list"
+            aria-label="设置导航"
+            @change="activePage = $event.target.value"
           >
-            <span class="material-symbols-rounded" aria-hidden="true">refresh</span>
-          </m3e-fab>
-        </PageFab>
-
-        <div class="split">
-          <!-- 左侧：设置分组导航 -->
-          <div class="list">
-            <m3e-selection-list
-              variant="segmented"
-              hide-selection-indicator
-              class="settings-nav-list"
-              aria-label="设置导航"
-              @change="activePage = $event.target.value"
+            <m3e-list-option
+              v-for="page in PAGES"
+              :key="page.id"
+              :value="page.id"
+              :selected="activePage === page.id"
+              class="nav-item"
+              :aria-current="activePage === page.id ? 'page' : undefined"
             >
-              <m3e-list-option
-                v-for="page in PAGES"
-                :key="page.id"
-                :value="page.id"
-                :selected="activePage === page.id"
-                class="nav-item"
-                :aria-current="activePage === page.id ? 'page' : undefined"
+              <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{ page.icon }}</span>
+              {{ page.label }}
+            </m3e-list-option>
+          </m3e-selection-list>
+        </div>
+
+        <!-- 右侧：当前分组内容 -->
+        <div class="detail-col">
+          <m3e-card class="detail">
+            <div v-if="loadError && !tabLoading" class="detail-fixed">
+              <DetailNotice
+                class="settings-load-error"
+                tone="bad"
+                icon="error"
+                title="部分设置数据加载失败"
+                :detail="loadError"
               >
-                <span slot="leading" class="material-symbols-rounded" aria-hidden="true">{{ page.icon }}</span>
-                {{ page.label }}
-              </m3e-list-option>
-            </m3e-selection-list>
-          </div>
+                <template #action>
+                  <m3e-button variant="tonal" size="extra-small" @click="load({ force: true })">重试</m3e-button>
+                </template>
+              </DetailNotice>
+            </div>
 
-          <!-- 右侧：当前分组内容 -->
-          <div class="detail-col">
-            <m3e-card class="detail">
-              <div v-if="loadError" class="detail-fixed">
-                <DetailNotice
-                  class="settings-load-error"
-                  tone="bad"
-                  icon="error"
-                  title="部分设置数据加载失败"
-                  :detail="loadError"
-                >
-                  <template #action>
-                    <m3e-button variant="tonal" size="extra-small" @click="load({ force: true })">重试</m3e-button>
-                  </template>
-                </DetailNotice>
-              </div>
-
-              <div ref="detailPanelRef" class="detail-panel settings-detail-panel">
-                <!-- 切换项目刷新中：依赖项目数据的分组只显示骨架屏 -->
-                <div
-                  v-if="projectLoading && (activePage === 'setup' || activePage === 'storage')"
-                  class="panel-skeleton"
-                  role="status"
-                  aria-busy="true"
-                  aria-label="正在加载项目设置"
-                >
+            <div ref="detailPanelRef" class="detail-panel settings-detail-panel">
+              <!-- 当前分组数据加载中：仅显示骨架屏 -->
+              <div
+                v-if="tabLoading"
+                class="panel-skeleton"
+                role="status"
+                aria-busy="true"
+                aria-label="设置数据加载中"
+              >
+                <div class="panel-sk-group">
                   <m3e-skeleton animation="wave">
-                    <div v-for="n in 5" :key="`ps-${n}`" class="panel-sk-row"></div>
+                    <div class="panel-sk-row panel-sk-row-lg"></div>
                   </m3e-skeleton>
                 </div>
+                <div class="panel-sk-group">
+                  <m3e-skeleton animation="wave">
+                    <div v-for="n in 4" :key="`ps-${n}`" class="panel-sk-row"></div>
+                  </m3e-skeleton>
+                </div>
+              </div>
 
                 <!-- 接入：初始化步骤 + 配置向导 -->
                 <SetupStepsPanel
@@ -564,7 +620,6 @@ onUnmounted(detachUpdateProgress);
             </m3e-card>
           </div>
         </div>
-      </template>
 
       <Teleport to="body">
         <SetupGuideDialog :open="guideOpen" @close="guideOpen = false" @changed="load" />
@@ -573,186 +628,4 @@ onUnmounted(detachUpdateProgress);
   </m3e-content-pane>
 </template>
 
-<style scoped>
-/* 设置页对齐任务页：固定布局（左导航 + 右详情），内容面板内部承载 flex 列 */
-.settings-page.fixed-layout {
-  height: 100%;
-  min-height: 0;
-  padding-bottom: 0;
-}
-
-.settings-page.fixed-layout > .settings-body {
-  height: 100%;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.settings-page.fixed-layout > .settings-body > * {
-  flex: none;
-}
-
-.settings-page.fixed-layout > .settings-body > .settings-skeleton {
-  flex: 1 1 0;
-  min-height: 0;
-}
-
-.settings-page.fixed-layout > .settings-body > .split {
-  flex: 1 1 0;
-  min-height: 0;
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  overflow: hidden;
-}
-
-.settings-page.fixed-layout .list {
-  min-width: 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding-right: 2px;
-  padding-bottom: 1rem;
-  margin-bottom: 1rem;
-}
-
-/* 左侧导航沿用任务列表的 segmented list 令牌（容器色 / 选中态 / 字阶） */
-.settings-nav-list {
-  flex: none;
-  overflow: visible;
-  --m3e-segmented-list-item-container-color: var(--surface-container);
-  --m3e-list-item-selected-container-color: var(--secondary-container);
-  --m3e-list-item-selected-label-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-supporting-text-color: var(--on-secondary-container);
-  --m3e-list-item-selected-trailing-color: var(--on-secondary-container);
-  --m3e-list-item-font-size: 14px;
-  --m3e-list-item-line-height: 20px;
-  --m3e-list-item-font-weight: 400;
-  --m3e-list-item-tracking: normal;
-}
-
-.settings-page.fixed-layout .detail-col {
-  min-width: 0;
-  min-height: 0;
-  height: auto;
-  max-height: none;
-  margin-bottom: 1rem;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-.detail {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  flex: 1 1 0;
-  min-height: 0;
-  height: auto;
-  max-height: 100%;
-  overflow: hidden;
-}
-
-.detail-fixed {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 18px 20px 0;
-}
-
-.settings-load-error {
-  margin: 0.25rem 0 0.5rem;
-}
-
-.detail-panel {
-  display: flex;
-  flex-direction: column;
-  align-self: stretch;
-  gap: 14px;
-  padding: 16px 20px var(--fab-safe, 104px);
-}
-
-.detail-panel > :deep(m3e-list) {
-  flex: none;
-  overflow: visible;
-}
-
-.settings-detail-panel {
-  --empty-surface: var(--surface);
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  overflow-wrap: anywhere;
-  -webkit-user-select: text;
-  user-select: text;
-  /* 关于页应用图标与其它条目 leading 图标同尺寸（24px） */
-  --m3e-list-item-image-width: 24px;
-  --m3e-list-item-image-height: 24px;
-}
-
-.panel-skeleton {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.panel-sk-row {
-  height: 58px;
-  border-radius: var(--r-lg);
-}
-
-.control-row {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.path-val {
-  overflow-wrap: anywhere;
-  font-size: small;
-}
-
-.settings-detail-panel m3e-number-field {
-  --m3e-form-field-width: 148px;
-  flex: none;
-}
-
-@container stage (max-width: 680px) {
-  .settings-page.fixed-layout {
-    height: auto;
-    padding-bottom: 64px;
-  }
-
-  .settings-page.fixed-layout > .settings-body {
-    height: auto;
-    display: block;
-    overflow: visible;
-  }
-
-  .settings-page.fixed-layout > .settings-body > .split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    overflow: visible;
-  }
-
-  .settings-page.fixed-layout .list,
-  .settings-page.fixed-layout .detail-col {
-    height: auto;
-    max-height: none;
-    overflow: visible;
-    padding-bottom: 0;
-  }
-
-  .detail {
-    flex: none;
-    height: auto;
-  }
-
-  .settings-detail-panel {
-    overflow: visible;
-  }
-}
-</style>
+<style scoped src="./SettingsView.css"></style>
