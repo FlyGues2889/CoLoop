@@ -172,7 +172,7 @@ pub(crate) async fn task_dispatch_impl(
         resume_note = None;
         redispatch = true;
     }
-    if !resume_mode && taskmeta::get(&root_p, &id).merge_state.is_some() {
+    if !resume_mode && !pre_reserved && taskmeta::get(&root_p, &id).merge_state.is_some() {
         return Err(
             "任务正在解决合并冲突，请先放弃解决冲突或使用「继续会话」让 Agent 继续".to_string(),
         );
@@ -240,8 +240,14 @@ pub(crate) async fn task_dispatch_impl(
     let info = tokio::task::spawn_blocking(move || scan_project(&scan_root))
         .await
         .map_err(|e| format!("扫描项目失败：{e}"))?;
-    let (chosen_ids, scope_dirs, in_resolve) =
-        compute_scope_dirs(&root_p, &id, &mut t, inquiry, resume_mode, &info)?;
+    let (chosen_ids, scope_dirs, in_resolve) = compute_scope_dirs(
+        &root_p,
+        &id,
+        &mut t,
+        inquiry,
+        resume_mode || pre_reserved,
+        &info,
+    )?;
 
     // 任务分支与 worktree
     let git = is_git_repo(&root_p);

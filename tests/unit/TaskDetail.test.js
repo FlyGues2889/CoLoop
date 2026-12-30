@@ -63,7 +63,7 @@ function detailCtx(over = {}) {
     // 模板内以函数形式调用的 ctx（全部占位 noop）
     abortResolve: noop, archiveTasks: noop, askDispatch: noop, askInterject: noop,
     askRedispatch: noop, askResume: noop, cancelTask: noop, canDispatchTask: noop,
-    canEditTask: noop, canMarkComplete: noop, canResume: noop, commitTask: noop,
+    canEditTask: noop, canMarkComplete: noop, canResume: noop, canResumeAgent: () => true, commitTask: noop,
     confirmCandidate: noop, contractOf: noop, copyReplyText: noop, dismissCandidate: noop,
     dispatchActionOf: noop, dispatchBlockReason: noop, markCompleteTask: noop, mergeTask: noop,
     propose: noop, refContent: noop, removeTask: noop, toggleAcceptance: noop,
@@ -153,5 +153,35 @@ describe("TaskDetail", () => {
     await flush();
     const title = [...document.querySelectorAll(".dlg-title")].map((el) => el.textContent.trim());
     expect(title).toContain("权限预设");
+  });
+
+  test("Agent 不支持恢复历史会话时禁用「继续会话」按钮并显示原因", async () => {
+    const ctx = detailCtx({
+      sel: ref(baseTask({ status: "review", agent: "antigravity", session_id: "s-1" })),
+      canResume: () => true,
+      canResumeAgent: () => false,
+      resumeBlockReason: () => "Antigravity 不支持恢复历史会话，请改用重新派发",
+    });
+    mountDetail(ctx);
+    await flush();
+    const btn = [...document.querySelectorAll("m3e-button")].find((el) =>
+      el.textContent.includes("继续会话")
+    );
+    expect(btn).toBeTruthy();
+    expect(btn.hasAttribute("disabled") || btn.disabled).toBe(true);
+    expect(btn.getAttribute("title")).toContain("不支持恢复历史会话");
+  });
+
+  test("非执行中状态禁用「发送补充信息」按钮", async () => {
+    const ctx = detailCtx({
+      sel: ref(baseTask({ status: "review", agent: "opencode", session_id: "s-1" })),
+    });
+    mountDetail(ctx);
+    await flush();
+    const btn = [...document.querySelectorAll("m3e-button")].find((el) =>
+      el.textContent.includes("发送补充信息")
+    );
+    expect(btn).toBeTruthy();
+    expect(btn.hasAttribute("disabled") || btn.disabled).toBe(true);
   });
 });

@@ -229,7 +229,7 @@ export function useProjectsCore() {
     );
   }
   function canResumeAgent(t) {
-    return !!t && agentSupportsLoadSession(t.agent);
+    return !!t && agentSupportsLoadSession(t.agent, workAgents.value);
   }
   function resumeBlockReason(t) {
     if (!t) return "";

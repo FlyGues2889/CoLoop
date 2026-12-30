@@ -21,6 +21,7 @@ pub(crate) fn list_agents(root: Option<String>) -> Vec<AgentInfo> {
                 checked_at: rec.map(|r| r.ts),
                 expired,
                 managed: a.is_managed(),
+                supports_session_resume: a.supports_session_resume(),
                 checkpoints: checkpoints_for(a, &root),
             }
         })
@@ -383,6 +384,8 @@ pub(crate) struct AgentInfo {
     expired: bool,
     /// 是否受管平台（有平台级策略注入与专属自检）；通用 ACP 为 false
     managed: bool,
+    /// 是否支持用 session/load 恢复历史会话（静态不支持或探测结果不支持均为 false）
+    supports_session_resume: bool,
     /// 四段接入检查点（顺序固定：cli_discovered / self_check / model_probe / recent_task）
     checkpoints: Vec<Checkpoint>,
 }

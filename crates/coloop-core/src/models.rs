@@ -52,6 +52,9 @@ pub struct AgentModelInfo {
     /// 思考强度配置（Agent 支持时才存在）
     #[serde(default)]
     pub thought: Option<ThoughtInfo>,
+    /// ACP initialize 返回的 agentCapabilities.loadSession（探测后持久化）
+    #[serde(default)]
+    pub supports_session_resume: Option<bool>,
     pub ok: bool,
     pub note: String,
     pub probed_at: i64,
@@ -81,6 +84,21 @@ fn save_cached_model(info: &AgentModelInfo) {
 
 fn cache_path_agent(agent: &str) -> PathBuf {
     data_dir().join("models").join(format!("{agent}.json"))
+}
+
+/// 读取缓存的 ACP initialize loadSession 能力（尚未探测过返回 None）
+pub fn cached_supports_session_resume(agent: AgentId) -> Option<bool> {
+    load_cached_model(agent).and_then(|c| c.supports_session_resume)
+}
+
+/// 运行期握手拿到 loadSession 后回写已有缓存（仅更新已有文件，避免污染 model_probe 检查点）
+pub fn update_cached_session_resume(agent: &AgentId, supported: bool) {
+    if let Some(mut c) = load_cached_model(agent.clone())
+        && c.supports_session_resume != Some(supported)
+    {
+        c.supports_session_resume = Some(supported);
+        save_cached_model(&c);
+    }
 }
 
 /// 由探测结果推导最终展示/生效的模型名：派发覆盖优先；可读名过长时退回模型 id
@@ -211,7 +229,9 @@ pub async fn probe_agent_model(
                 "CoLoop", "0.1.0",
             ));
             crate::runner::apply_client_capabilities(&mut init);
-            cx.send_request(init).block_task().await?;
+            let init_resp = cx.send_request(init).block_task().await?;
+            out_c.lock().unwrap().supports_session_resume =
+                Some(init_resp.agent_capabilities.load_session);
             let sess = cx
                 .send_request(NewSessionRequest::new(ws_c))
                 .block_task()

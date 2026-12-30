@@ -34,6 +34,7 @@ const {
   canMarkComplete,
   canRedispatch,
   canResume,
+  canResumeAgent,
   cancelTask,
   cancelling,
   commitTask,
@@ -216,7 +217,7 @@ const proposalRaw = computed(() => {
           {{ cancelling[sel.id] ? "取消中…" : "取消执行" }}
         </m3e-button>
         <m3e-button v-if="canResume(sel) || isResumeBusy(sel.id) || ['completed', 'merged'].includes(sel.status)" variant="tonal"
-          :disabled="!canResume(sel) || taskBusy(sel.id)"
+          :disabled="!canResume(sel) || !canResumeAgent(sel) || taskBusy(sel.id)"
           :title="isResumeBusy(sel.id) ? '正在继续上次会话' : resumeBlockReason(sel)"
           @click="askResume(sel)">
           <span class="material-symbols-rounded" slot="icon" :class="{ spin: isResumeBusy(sel.id) }"
@@ -641,7 +642,9 @@ const proposalRaw = computed(() => {
               {{ `更新时间 ${ago(sel.updated_at)}` }}
             </span>
 
-            <m3e-button variant="outlined" size="small" slot="trailing" :disabled="sendingInterject"
+            <m3e-button variant="outlined" size="small" slot="trailing"
+              :disabled="sel.status !== 'running' || sendingInterject"
+              :title="sel.status !== 'running' ? '仅任务执行中可发送补充信息' : '向执行中的会话补充要求'"
               @click="askInterject(sel)">
               发送补充信息
             </m3e-button>

@@ -24,6 +24,7 @@ fn antigravity_builtin_spec() {
     assert_eq!(a.default_args(), vec!["acp"]);
     assert_eq!(a.login_command().as_deref(), Some("agy acp --login"));
     assert!(!a.is_managed());
+    assert!(!a.supports_session_resume());
 }
 
 #[test]

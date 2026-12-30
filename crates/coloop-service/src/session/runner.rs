@@ -127,11 +127,18 @@ pub async fn run_session_ext(
                 Some(&short),
             );
             attempt = next;
-            if !acc_session.trim().is_empty() {
-                // 已建立过会话：用 session/load 续聊，让 Agent 从中断处接着做
+            if !acc_session.trim().is_empty() && req.agent.supports_session_resume() {
+                // 已建立过会话且支持续聊：用 session/load 续聊，让 Agent 从中断处接着做
                 resume_now = Some(acc_session.clone());
                 prompt_now = format!(
                     "与 Agent 平台的连接中途断开（{short}）。请沿用原会话上下文继续完成尚未完成的任务，不要重复已经完成的修改与操作。"
+                );
+            } else if !acc_session.trim().is_empty() {
+                // 不支持 session/load：开新会话并带上原任务与中断续做提示
+                resume_now = None;
+                prompt_now = format!(
+                    "{}\n\n（注意：与 Agent 平台的连接中途断开：{short}。请基于当前工作区已有状态继续完成尚未完成的任务，不要重复已经完成的修改与操作。）",
+                    req.prompt
                 );
             } else {
                 resume_now = resume.clone();

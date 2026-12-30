@@ -185,13 +185,15 @@ pub(crate) async fn task_resolve_conflict(
     };
 
     let mut prompt = resolve_conflict_prompt(&conflicts);
-    // 没有历史会话可续时，新会话要带上任务目标，避免 Agent 不知道要保留什么改动
-    if t.session_id
-        .as_deref()
-        .map(str::trim)
-        .unwrap_or("")
-        .is_empty()
-    {
+    let can_resume = agent.supports_session_resume()
+        && !t
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .is_empty();
+    // 不支持续聊或没有历史会话可续时，新会话要带上任务目标，避免 Agent 不知道要保留什么改动
+    if !can_resume {
         let goal = t.goal.trim();
         if !goal.is_empty() {
             prompt = format!(
@@ -202,20 +204,37 @@ pub(crate) async fn task_resolve_conflict(
             );
         }
     }
-    let res = task_dispatch_impl(
-        host,
-        root.clone(),
-        id.clone(),
-        ask_timeout,
-        Some(Some(prompt)),
-        None,
-        false,
-        true,
-        None,
-        None,
-        false,
-    )
-    .await;
+    let res = if can_resume {
+        task_dispatch_impl(
+            host,
+            root.clone(),
+            id.clone(),
+            ask_timeout,
+            Some(Some(prompt)),
+            None,
+            false,
+            true,
+            None,
+            None,
+            false,
+        )
+        .await
+    } else {
+        task_dispatch_impl(
+            host,
+            root.clone(),
+            id.clone(),
+            ask_timeout,
+            None,
+            Some(prompt),
+            true,
+            true,
+            None,
+            None,
+            false,
+        )
+        .await
+    };
     // 派发在插入新取消令牌前就失败时，清掉占位令牌
     host.running().lock().unwrap().remove(&id);
     res

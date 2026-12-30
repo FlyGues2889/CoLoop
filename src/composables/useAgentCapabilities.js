@@ -4,8 +4,15 @@ export const AGENT_CAPABILITIES = {
   workbuddy: { loadSession: true },
   dsh: { loadSession: false },
   doubao: { loadSession: true },
+  antigravity: { loadSession: false },
 };
 
-export function agentSupportsLoadSession(agentId) {
+export function agentSupportsLoadSession(agentId, agents = null) {
+  if (Array.isArray(agents) && agentId) {
+    const hit = agents.find((a) => a && a.id === agentId);
+    if (hit && typeof hit.supports_session_resume === "boolean") {
+      return hit.supports_session_resume;
+    }
+  }
   return AGENT_CAPABILITIES[agentId]?.loadSession === true;
 }

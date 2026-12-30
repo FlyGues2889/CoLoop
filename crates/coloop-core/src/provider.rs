@@ -159,7 +159,7 @@ impl ProviderAdapter for GenericAcpProvider {
                 source: "builtin".to_string(),
                 managed: false,
                 tamper_guard: false,
-                supports_session_resume: true,
+                supports_session_resume: b.supports_session_resume,
                 default_bin: b.launchers.first().copied().unwrap_or("").to_string(),
                 default_args: b.args.iter().map(|s| s.to_string()).collect(),
                 default_model: None,
@@ -243,8 +243,11 @@ mod tests {
         assert_eq!(claude.display, "Claude Agent");
         assert!(claude.default_args.contains(&"dlx".to_string()));
         assert!(claude.login_command.as_deref() == Some("claude login"));
-        // 通用 ACP 是否支持续聊由握手能力判定，Driver 默认允许尝试
+        // 通用 ACP 是否支持续聊由目录静态标志与握手能力共同判定
         assert!(claude.supports_session_resume);
+
+        let agy = driver_of(&AgentId::Generic("antigravity".into()));
+        assert!(!agy.supports_session_resume);
 
         let unknown = driver_of(&AgentId::Generic("no-such-agent".into()));
         assert_eq!(unknown.source, "unknown");

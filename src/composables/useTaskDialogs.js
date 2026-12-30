@@ -127,7 +127,7 @@ function canResume(t) {
   );
 }
 function canResumeAgent(t) {
-  return !!t && agentSupportsLoadSession(t.agent);
+  return !!t && agentSupportsLoadSession(t.agent, agents.value);
 }
 function resumeBlockReason(t) {
   if (!t) return "";

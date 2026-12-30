@@ -512,14 +512,14 @@ const { proj, go, openTask, openActivity, work, info, tasks, pre, merging, delet
                                   variant="filled"
                                   size="small"
                                   :disabled="resolveBusy || !!merging || !!deleting || !agentReady(sel.task)"
-                                  :title="!agentReady(sel.task) ? 'Agent 自检不可用，请先完成自检' : '在任务 worktree 里合并主分支，由原会话 Agent 解决冲突并提交'"
+                                  :title="!agentReady(sel.task) ? 'Agent 自检不可用，请先完成自检' : ctx.canResumeAgent(sel.task) ? '在任务 worktree 里合并主分支，由原会话 Agent 解决冲突并提交' : '在任务 worktree 里合并主分支，开启新会话让 Agent 解决冲突并提交'"
                                   @click="resolveWithAgent(sel)"
                                 >
                                   <span class="material-symbols-rounded" slot="icon" :class="{ spin: resolveBusy }" aria-hidden="true">{{
                                     resolveBusy ? "progress_activity" : "auto_fix_normal" }}</span>
                                   {{ resolveBusy ? "准备中…" : "让 Agent 解决冲突" }}
                                 </m3e-button>
-                                <span class="tiny">{{ agentReady(sel.task) ? "沿用原会话解决并提交，完成后需重新运行测试" : "请先到 Agent 页完成自检" }}</span>
+                                <span class="tiny">{{ agentReady(sel.task) ? (ctx.canResumeAgent(sel.task) ? "沿用原会话解决并提交，完成后需重新运行测试" : "开启新会话解决并提交，完成后需重新运行测试") : "请先到 Agent 页完成自检" }}</span>
                               </div>
                               <p v-else class="tiny resolve-line">
                                 当前任务状态（{{ statusOf(sel.task.status).label }}）暂时不能让 Agent 解决冲突。

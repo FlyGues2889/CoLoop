@@ -411,6 +411,10 @@ pub(crate) async fn run_once(
             ));
             apply_client_capabilities(&mut init_req);
             let init_resp = cx.send_request(init_req).block_task().await?;
+            coloop_core::models::update_cached_session_resume(
+                &req.agent,
+                init_resp.agent_capabilities.load_session,
+            );
 
             let session_id: SessionId = if let Some(prev) = &resume {
                 if !init_resp.agent_capabilities.load_session {

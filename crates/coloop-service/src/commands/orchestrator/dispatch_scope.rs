@@ -10,7 +10,7 @@ pub(super) fn compute_scope_dirs(
     id: &str,
     t: &mut Task,
     inquiry: bool,
-    resume_mode: bool,
+    allow_resolve: bool,
     info: &ProjectInfo,
 ) -> Result<(Vec<String>, Vec<String>, bool), String> {
     let mut chosen_ids: Vec<String> = Vec::new();
@@ -41,7 +41,7 @@ pub(super) fn compute_scope_dirs(
         }
     }
     // 冲突解决会话：把冲突文件所在目录临时追加进沙箱范围（取父目录，根目录文件用 "."）
-    let merge_state = if resume_mode && !inquiry {
+    let merge_state = if allow_resolve && !inquiry {
         taskmeta::get(root_p, id).merge_state
     } else {
         None

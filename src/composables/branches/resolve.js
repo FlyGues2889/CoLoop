@@ -2,6 +2,7 @@ import { ref, computed, watch, onUnmounted } from "vue";
 import { invoke } from "../../lib/tauri.js";
 import { showError, showSnackbar } from "../useSnackbar.js";
 import { fetchListAgents } from "../useInvokeCache.js";
+import { agentSupportsLoadSession } from "../useAgentCapabilities.js";
 import { entryOf, scanProject } from "../useProjectScan.js";
 import { loadGitOverview, gitErrorText } from "../../gitRepo.js";
 
@@ -70,6 +71,10 @@ export function useBranchesResolve(S) {
 
   function canAgentResolve(t) {
     return !!t && !!t.branch && ["review", "failed", "terminated"].includes(t.status);
+  }
+
+  function canResumeAgent(t) {
+    return !!t && agentSupportsLoadSession(t.agent, agents.value);
   }
 
   const selResolve = computed(() => {
@@ -363,7 +368,7 @@ export function useBranchesResolve(S) {
 
   return {
     findLocalBranch, blockReason, mergeBlockReason, dirtyBlockOf, otherDirtyOfPlan,
-    loadAgents, agentReady, canAgentResolve, selResolve, selConflictFiles, resolvedCount,
+    loadAgents, agentReady, canAgentResolve, canResumeAgent, selResolve, selConflictFiles, resolvedCount,
     refreshResolveState, stopResolvePoll, syncResolvePoll,
     resolveWithAgent, abortResolve, openTempResolve, closeTempResolve,
     precheckOne, applySnap, syncChecks, loadGitData, refresh,

@@ -44,6 +44,8 @@ pub struct BuiltinAcp {
     /// 登录命令提示（可选）
     pub login_command: Option<&'static str>,
     pub login_hint: &'static str,
+    /// 是否支持通过 session/load 恢复历史会话
+    pub supports_session_resume: bool,
 }
 
 pub const BUILTIN_ACP: &[BuiltinAcp] = &[
@@ -54,6 +56,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["dlx", "@agentclientprotocol/claude-agent-acp"],
         login_command: Some("claude login"),
         login_hint: "通过 pnpm dlx 适配器启动；需先在终端完成 Claude Code 登录或配置 ANTHROPIC_API_KEY",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "codex",
@@ -62,6 +65,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["dlx", "@agentclientprotocol/codex-acp"],
         login_command: Some("codex login"),
         login_hint: "通过 pnpm dlx 适配器启动；需先完成 Codex / ChatGPT 登录或配置 OPENAI_API_KEY",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "antigravity",
@@ -70,6 +74,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: Some("agy acp --login"),
         login_hint: "先运行 agy acp --login 完成 Google 登录；Windows 默认安装于 %LOCALAPPDATA%\\agy\\bin\\agy.exe",
+        supports_session_resume: false,
     },
     BuiltinAcp {
         id: "copilot",
@@ -78,6 +83,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp", "--stdio"],
         login_command: Some("copilot auth login"),
         login_hint: "公开预览能力；需先完成 GitHub Copilot 登录",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "cursor",
@@ -86,6 +92,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: Some("cursor-agent login"),
         login_hint: "需先完成 Cursor 登录或配置 CURSOR_API_KEY；注意其阻塞式提问可能需要人工应答",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "qwen-code",
@@ -94,6 +101,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp", "--experimental-skills"],
         login_command: Some("qwen"),
         login_hint: "先运行 qwen 完成通义千问登录或配置对应 API Key",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "kimi",
@@ -102,6 +110,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: Some("kimi login"),
         login_hint: "先完成 Kimi 登录或配置 MOONSHOT_API_KEY",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "glm",
@@ -110,6 +119,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &[],
         login_command: None,
         login_hint: "需配置 Z.AI Coding Plan 凭据；支持会话 load/fork/resume",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "minimax-code",
@@ -118,6 +128,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["dlx", "@minimax-ai/code", "acp"],
         login_command: None,
         login_hint: "通过 pnpm dlx 启动；需先配置 MiniMax 凭据",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "cline",
@@ -126,6 +137,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp"],
         login_command: None,
         login_hint: "需先完成 Cline 的供应商配置",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "kilo",
@@ -134,6 +146,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: None,
         login_hint: "需先完成 Kilo Code 登录或配置供应商密钥",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "kiro",
@@ -142,6 +155,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: Some("kiro-cli login"),
         login_hint: "先完成 Kiro 登录",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "auggie",
@@ -150,6 +164,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp"],
         login_command: Some("auggie login"),
         login_hint: "Augment Code 的 ACP CLI；需先完成登录",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "amp",
@@ -158,6 +173,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &[],
         login_command: None,
         login_hint: "需先完成 Amp 登录",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "goose",
@@ -166,6 +182,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["acp"],
         login_command: None,
         login_hint: "开源可扩展 Agent；需配置模型供应商",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "junie",
@@ -174,6 +191,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp", "true"],
         login_command: None,
         login_hint: "JetBrains Junie；需先完成登录",
+        supports_session_resume: true,
     },
     BuiltinAcp {
         id: "qoder",
@@ -182,6 +200,7 @@ pub const BUILTIN_ACP: &[BuiltinAcp] = &[
         args: &["--acp"],
         login_command: None,
         login_hint: "需先完成 Qoder 登录",
+        supports_session_resume: true,
     },
 ];
 
@@ -411,9 +430,12 @@ impl AgentId {
         crate::provider::adapter_of(self).is_managed(self)
     }
 
-    /// 是否支持用 session/load 在原会话续聊（DSH 未声明 load_session；通用 ACP 由握手能力判定）——见 provider::driver_of
+    /// 是否支持用 session/load 在原会话续聊（静态禁用项直接返回 false；其余优先采用探测缓存的 loadSession 能力）
     pub fn supports_session_resume(&self) -> bool {
-        crate::provider::adapter_of(self).supports_session_resume(self)
+        if !crate::provider::adapter_of(self).supports_session_resume(self) {
+            return false;
+        }
+        crate::models::cached_supports_session_resume(self.clone()).unwrap_or(true)
     }
 
     /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 运行时自动发现 > 内置兜底名
