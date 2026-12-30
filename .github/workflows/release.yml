@@ -63,15 +63,24 @@ jobs:
             crates/coloop-core
             crates/coloop-service
             crates/coloop-cli
-          env:
-            CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
+            src-tauri
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
 
       # 发布门禁：tag 与四处版本一致 + CHANGELOG 段落存在且非空
       - name: Check release tag and versions
         shell: bash
         run: node scripts/check-release.mjs "$TAG"
 
-      # 打包前先过三 crate 的 check / test 与 RPC 契约同步校验，命令风格与 ci.yml 一致
+      # 打包前先过四 crate 的 fmt / clippy / check / test 与 RPC 契约同步校验，与 ci.yml 对齐
+      - name: cargo fmt --check (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-core)
+        working-directory: crates/coloop-core
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: cargo check (coloop-core)
         working-directory: crates/coloop-core
         run: cargo check
@@ -79,6 +88,14 @@ jobs:
       - name: cargo test (coloop-core)
         working-directory: crates/coloop-core
         run: cargo test
+
+      - name: cargo fmt --check (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-service)
+        working-directory: crates/coloop-service
+        run: cargo clippy --all-targets -- -D warnings
 
       - name: cargo check (coloop-service)
         working-directory: crates/coloop-service
@@ -88,12 +105,36 @@ jobs:
         working-directory: crates/coloop-service
         run: cargo test
 
+      - name: cargo fmt --check (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (coloop-cli)
+        working-directory: crates/coloop-cli
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: cargo check (coloop-cli)
         working-directory: crates/coloop-cli
         run: cargo check
 
       - name: cargo test (coloop-cli)
         working-directory: crates/coloop-cli
+        run: cargo test
+
+      - name: cargo fmt --check (src-tauri)
+        working-directory: src-tauri
+        run: cargo fmt -- --check
+
+      - name: cargo clippy (src-tauri)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo check (src-tauri)
+        working-directory: src-tauri
+        run: cargo check
+
+      - name: cargo test (src-tauri)
+        working-directory: src-tauri
         run: cargo test
 
       - name: cargo test rpc_contract (coloop-service)
@@ -133,26 +174,39 @@ jobs:
           set -euo pipefail
           TAG="$TAG" EXE_PATH="$EXE_PATH" node .github/release-notes/build.mjs
 
-      # 同 tag 已有旧 release 先删除（幂等重跑）；不删 tag，只删 release
+      # 同 tag 已有旧 release（含历史残留 draft）先删除，保证同 tag 可幂等重跑；不删 tag 本身
       - name: Delete existing release for this tag
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          gh release delete "$TAG" --yes || true
+          set -euo pipefail
+          ids="$(gh api "/repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          for id in $ids; do
+            gh api -X DELETE "/repos/$GITHUB_REPOSITORY/releases/$id" || true
+          done
 
-      # 先建 draft，不直接发布；资产与正文先挂上去，回读校验通过后再 publish
+      # 先建 draft，不直接发布；资产与正文先挂上去，并记录 RELEASE_ID 供回读校验与正式发布使用
       - name: Create draft release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
+          set -euo pipefail
           gh release create "$TAG" "$EXE_PATH" "$EXE_PATH.sha256" \
             --draft \
             --title "CoLoop $TAG" \
             --notes-file release-notes.md
+          rel_id="$(gh api "/repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[] | select(.draft == true and .tag_name == \"$TAG\") | .id" | head -n 1)"
+          if [ -z "$rel_id" ]; then
+            echo "未找到刚创建的 draft release ($TAG)" >&2
+            exit 1
+          fi
+          echo "RELEASE_ID=$rel_id" >> "$GITHUB_ENV"
 
-      # 回读 API：非 prerelease、资产名恰好匹配、下载摘要与本地一致、body 首行哈希一致
+      # 回读 API：按 RELEASE_ID 读取 draft，断言非 prerelease、资产名恰好匹配、下载摘要与本地一致、body 首行哈希一致
       - name: Verify draft release assets
         shell: bash
         env:
@@ -160,15 +214,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/verify-release-assets.mjs
 
-      # 全部断言通过才转为正式发布（REST API PATCH draft=false，避免 CLI 布尔参数歧义）
+      # 全部断言通过才转为正式发布（按 RELEASE_ID PATCH draft=false，避免 /releases/tags 对 draft 404）
       - name: Publish release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          rel_id="$(gh api /repos/$GITHUB_REPOSITORY/releases/tags/$TAG -q .id)"
-          gh api -X PATCH "/repos/$GITHUB_REPOSITORY/releases/$rel_id" -f draft=false
+          set -euo pipefail
+          gh api -X PATCH "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -f draft=false
 
       # 可选：确认 /releases/latest 已指向本 tag
       - name: Confirm latest release points to this tag
@@ -179,12 +233,17 @@ jobs:
           latest="$(gh release view --json tagName -q .tagName)"
           test "$latest" = "$TAG"
 
-      # 任一步失败：删除 draft release 与临时产物，避免留下半成品
+      # 任一步失败：按 RELEASE_ID 删除 draft release 与临时产物，避免留下半成品
       - name: Cleanup draft release on failure
         if: failure()
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          gh release delete "$TAG" --yes || true
+          if [ -n "${RELEASE_ID:-}" ]; then
+            gh api -X DELETE "/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" || true
+          else
+            gh release delete "$TAG" --yes || true
+          fi
           rm -f "$EXE_PATH" "$EXE_PATH.sha256" release-notes.md

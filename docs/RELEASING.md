@@ -34,17 +34,17 @@ node scripts/bump-version.mjs --check 0.4.0
 
 1. **环境准备**：checkout（`fetch-depth: 0`）、Node 22、pnpm 11.8.0、Rust 1.96.0、`pnpm install --frozen-lockfile`。
 2. **发布门禁**：`node scripts/check-release.mjs <tag>` 校验 tag 符合 `v<semver>`、与四处版本一致、CHANGELOG 段落存在且非空。
-3. **测试**：三 crate `cargo check` / `cargo test`，`cargo test rpc_contract` 并 `git diff --exit-code -- src/lib/rpcContract.generated.js`；前端 `pnpm build`、`pnpm test:unit`。需要浏览器的 e2e 不在 release 流程跑（留给 ci.yml / 本地）。
+3. **测试**：四 crate（core / service / cli / src-tauri）`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo check` / `cargo test`，`cargo test rpc_contract` 并 `git diff --exit-code -- src/lib/rpcContract.generated.js`；前端 `pnpm build`、`pnpm test:unit`。需要浏览器的 e2e 不在 release 流程跑（留给 ci.yml / 本地）。
 4. **构建**：`pnpm tauri build --target x86_64-pc-windows-msvc`。
 5. **暂存资产**：产物改名为 `CoLoop-<版本>-windows-x64.exe`，计算 SHA256 并生成同名 `.sha256` 资产（内容 `sha256: <hex>`）。
-6. **Draft 先行**：先用 `gh release create --draft` 挂上传 exe 与 `.sha256`，正文由 `.github/release-notes/build.mjs` 生成（首行 sha256 + CHANGELOG 段落）。
-7. **回读校验**：`scripts/verify-release-assets.mjs` 调 GitHub API 回读该 release，确认：
-   - 不是 prerelease；
+6. **Draft 先行**：先按 tag 清理可能残留的旧 release（含历史 draft），再用 `gh release create --draft` 上传 exe 与 `.sha256` 并记录 `RELEASE_ID`，正文由 `.github/release-notes/build.mjs` 生成（首行 sha256 + CHANGELOG 段落）。
+7. **回读校验**：`scripts/verify-release-assets.mjs` 按 `RELEASE_ID`（或列表回退）调 GitHub API 回读该 draft release，确认：
+   - `tag_name` 匹配且为 `draft=true`、`prerelease=false`；
    - 资产名恰好为 `CoLoop-<版本>-windows-x64.exe` 与 `.sha256`；
-   - 重新下载 exe 计算的 SHA256 与本地一致；`.sha256` 内哈希与之一致；
+   - 经 `asset.url`（`Accept: application/octet-stream`）重新下载 exe 计算的 SHA256 与本地一致；`.sha256` 内哈希与之一致；
    - body 首行 `sha256:` 与本地 exe 哈希一致。
-8. **发布**：全部断言通过才 `gh release edit --draft=false` 转为正式发布；之后再查 `/releases/latest` 确认指向本 tag。
-9. **失败清理**：任一步失败，`if: failure()` 步骤删除 draft release 与本地临时 exe / `.sha256` / 正文文件，不留半成品。
+8. **发布**：全部断言通过才按 `RELEASE_ID` 调 `PATCH /repos/{repo}/releases/{id}`（`draft=false`）转为正式发布；之后再查 `/releases/latest` 确认指向本 tag。
+9. **失败清理**：任一步失败，`if: failure()` 步骤按 `RELEASE_ID` 删除 draft release 与本地临时 exe / `.sha256` / 正文文件，不留半成品。
 
 > updater 查的是 `/releases/latest`，所以正式发布必须是**非 prerelease、非 draft** 的 release；预发布或草稿不会被自动更新取到。
 
