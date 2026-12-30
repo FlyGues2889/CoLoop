@@ -345,7 +345,7 @@ pub fn inspect(agent: AgentId) -> CliStatus {
     let default_args = agent.default_args();
     let source = agent.bin_source().to_string();
     let custom_bin = agent::override_of(agent).and_then(|o| o.bin).is_some();
-    let exists = agent.exists();
+    let exists = agent.exists_for(&bin, &args);
 
     // DSH 的 dsh.cmd 会拉起 Electron 宿主，在无窗口管道下 --version 不会退出；版本交由界面显示「未知」
     let (version, version_error) = if exists && agent.id() != "dsh" {
@@ -442,6 +442,41 @@ pub fn inspect(agent: AgentId) -> CliStatus {
     }
 }
 
+/// 有界并发执行，结果顺序与输入严格一致。
+pub(super) fn run_bounded_parallel<T, R, F>(items: Vec<T>, max_workers: usize, f: F) -> Vec<R>
+where
+    T: Send + Sync,
+    R: Send,
+    F: Fn(&T) -> R + Sync,
+{
+    if items.len() <= 1 || max_workers <= 1 {
+        return items.iter().map(f).collect();
+    }
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let slots: Vec<std::sync::Mutex<Option<R>>> = (0..items.len())
+        .map(|_| std::sync::Mutex::new(None))
+        .collect();
+    let workers = items.len().min(max_workers);
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let idx = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if idx >= items.len() {
+                        break;
+                    }
+                    let res = f(&items[idx]);
+                    *slots[idx].lock().unwrap() = Some(res);
+                }
+            });
+        }
+    });
+    slots
+        .into_iter()
+        .map(|slot| slot.into_inner().unwrap().expect("slot populated"))
+        .collect()
+}
+
 pub fn inspect_all() -> Vec<CliStatus> {
-    AgentId::all().into_iter().map(inspect).collect()
+    run_bounded_parallel(AgentId::all(), 8, |a| inspect(a.clone()))
 }

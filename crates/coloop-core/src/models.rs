@@ -117,6 +117,18 @@ fn effective_for(agent: AgentId, info: &AgentModelInfo) -> Option<String> {
     })
 }
 
+/// 复用已读取的探测缓存推导最终展示/生效的模型名（避免重复读盘）。
+pub fn effective_model_from_cache(
+    agent: &AgentId,
+    cached: Option<&AgentModelInfo>,
+) -> Option<String> {
+    if let Some(m) = agent.default_model() {
+        return Some(m);
+    }
+    let c = cached?;
+    effective_for(agent.clone(), c)
+}
+
 /// 不探测、仅取已有情报：缓存 → WorkBuddy 派发覆盖 → 无
 pub fn effective_model(agent: AgentId) -> Option<String> {
     if let Some(m) = agent.default_model() {

@@ -34,7 +34,7 @@ pub static ROUTES: &[Route] = &[
     Route {
         spec: RouteSpec { name: "list_agents", module: "agents", params: &[RouteParam { name: "root", ts: "string | null" }], result: "unknown[]", doc: "Agent 列表；每项含四段接入检查点（cli_discovered / self_check / model_probe / recent_task）", local_only: false },
         handler: |_host, params| Box::pin(async move {
-        let out = crate::commands::agents::list_agents(crate::routes::opt_str(&params, "root")?);
+        let out = crate::commands::agents::list_agents(crate::routes::opt_str(&params, "root")?).await;
         serde_json::to_value(out).map_err(|e| crate::routes::RpcError::internal(e.to_string()))
         }),
     },

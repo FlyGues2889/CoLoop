@@ -430,12 +430,22 @@ impl AgentId {
         crate::provider::adapter_of(self).is_managed(self)
     }
 
+    /// 使用已读取的 loadSession 探测缓存判断是否支持续聊（静态禁用项优先返回 false）
+    pub fn supports_session_resume_with_cache(&self, cached_supported: Option<bool>) -> bool {
+        if !crate::provider::adapter_of(self).supports_session_resume(self) {
+            return false;
+        }
+        cached_supported.unwrap_or(true)
+    }
+
     /// 是否支持用 session/load 在原会话续聊（静态禁用项直接返回 false；其余优先采用探测缓存的 loadSession 能力）
     pub fn supports_session_resume(&self) -> bool {
         if !crate::provider::adapter_of(self).supports_session_resume(self) {
             return false;
         }
-        crate::models::cached_supports_session_resume(self.clone()).unwrap_or(true)
+        self.supports_session_resume_with_cache(crate::models::cached_supports_session_resume(
+            self.clone(),
+        ))
     }
 
     /// 可执行文件：`COLOOP_<ID>_BIN` 环境变量 > 界面自定义 > 运行时自动发现 > 内置兜底名
@@ -585,16 +595,27 @@ impl AgentId {
         crate::provider::driver_of(self).login_hint
     }
 
+    /// 复用已解析的 bin 与 args 检查可执行文件是否存在，避免重复扫盘 / 查 PATH。
+    pub fn exists_for(&self, bin: &str, args: &[String]) -> bool {
+        if !PathBuf::from(bin).is_file() {
+            return false;
+        }
+        // WorkBuddy 以 node.exe 启动时，必须同时存在有效的 ACP 脚本文件；
+        // 仅有内置 node.exe 但找不到 codebuddy-acp-server 脚本时不能判定为已安装。
+        if matches!(self, AgentId::WorkBuddy) && is_node_bin(bin) {
+            return args.first().is_some_and(|s| PathBuf::from(s).is_file());
+        }
+        true
+    }
+
     pub fn exists(&self) -> bool {
         let bin = self.bin();
         if !PathBuf::from(&bin).is_file() {
             return false;
         }
-        // WorkBuddy 以 node.exe 启动时，必须同时存在有效的 ACP 脚本文件；
-        // 仅有内置 node.exe 但找不到 codebuddy-acp-server 脚本时不能判定为已安装。
         if matches!(self, AgentId::WorkBuddy) && is_node_bin(&bin) {
             let args = self.args();
-            return args.first().is_some_and(|s| PathBuf::from(s).is_file());
+            return self.exists_for(&bin, &args);
         }
         true
     }

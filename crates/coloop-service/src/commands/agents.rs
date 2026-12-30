@@ -2,50 +2,81 @@
 
 use crate::*;
 
-pub(crate) fn list_agents(root: Option<String>) -> Vec<AgentInfo> {
+fn list_agents_sync(root: Option<String>) -> Vec<AgentInfo> {
+    let latest_tasks = latest_tasks_by_agent(&root);
     AgentId::all()
         .iter()
         .map(|a| {
+            let bin = a.bin();
+            let args = a.args();
+            let exists = a.exists_for(&bin, &args);
             let rec = load_check_record(a.clone());
+            let cached_model = models::load_cached_model(a.clone());
             let expired = rec
                 .as_ref()
                 .is_some_and(|r| r.check.ok && check_record_expired(r));
+            let model = models::effective_model_from_cache(a, cached_model.as_ref())
+                .or_else(|| a.default_model());
+            let supports_session_resume = a.supports_session_resume_with_cache(
+                cached_model
+                    .as_ref()
+                    .and_then(|c| c.supports_session_resume),
+            );
+            let checkpoints = checkpoints_for(
+                &bin,
+                exists,
+                rec.as_ref(),
+                cached_model.as_ref(),
+                latest_tasks.get(a.id()),
+            );
             AgentInfo {
                 id: a.id().to_string(),
                 display: a.display().to_string(),
-                bin: a.bin(),
-                args: a.args(),
-                model: models::effective_model(a.clone()).or_else(|| a.default_model()),
-                exists: a.exists(),
+                bin,
+                args,
+                model,
+                exists,
                 ok: rec.as_ref().map(|r| r.check.ok && !check_record_expired(r)),
                 checked_at: rec.map(|r| r.ts),
                 expired,
                 managed: a.is_managed(),
-                supports_session_resume: a.supports_session_resume(),
-                checkpoints: checkpoints_for(a, &root),
+                supports_session_resume,
+                checkpoints,
             }
         })
         .collect()
 }
 
+pub(crate) async fn list_agents(root: Option<String>) -> Vec<AgentInfo> {
+    tokio::task::spawn_blocking(move || list_agents_sync(root))
+        .await
+        .unwrap_or_default()
+}
+
 /// 四段检查点：CLI 已发现 / 自检通过 / 模型探测可用 / 最近一次真实任务成功。
-/// 顺序固定，数据来自真实记录；无记录时给 unknown，不臆造通过状态。
-fn checkpoints_for(a: &AgentId, root: &Option<String>) -> Vec<Checkpoint> {
+/// 全部复用已加载的记录，不在构建检查点时重复读盘或查 PATH。
+fn checkpoints_for(
+    bin: &str,
+    exists: bool,
+    rec: Option<&CheckRecord>,
+    cached_model: Option<&AgentModelInfo>,
+    recent: Option<&Task>,
+) -> Vec<Checkpoint> {
     vec![
-        cli_discovered(a),
-        self_check(a),
-        model_probe(a),
-        recent_task(a, root),
+        cli_discovered(bin, exists),
+        self_check(rec),
+        model_probe(cached_model),
+        recent_task(recent),
     ]
 }
 
-fn cli_discovered(a: &AgentId) -> Checkpoint {
-    if a.exists() {
+fn cli_discovered(bin: &str, exists: bool) -> Checkpoint {
+    if exists {
         Checkpoint {
             id: "cli_discovered".into(),
             label: "CLI 已发现".into(),
             status: "pass".into(),
-            detail: format!("已发现：{}", a.bin()),
+            detail: format!("已发现：{bin}"),
             fix: FixAction {
                 label: "无需处理".into(),
                 action: "none".into(),
@@ -56,7 +87,7 @@ fn cli_discovered(a: &AgentId) -> Checkpoint {
             id: "cli_discovered".into(),
             label: "CLI 已发现".into(),
             status: "fail".into(),
-            detail: format!("未发现 CLI：{}", a.bin()),
+            detail: format!("未发现 CLI：{bin}"),
             fix: FixAction {
                 label: "安装或配置 CLI".into(),
                 action: "install".into(),
@@ -65,8 +96,8 @@ fn cli_discovered(a: &AgentId) -> Checkpoint {
     }
 }
 
-fn self_check(a: &AgentId) -> Checkpoint {
-    let Some(rec) = load_check_record(a.clone()) else {
+fn self_check(rec: Option<&CheckRecord>) -> Checkpoint {
+    let Some(rec) = rec else {
         return Checkpoint {
             id: "self_check".into(),
             label: "自检通过".into(),
@@ -102,7 +133,7 @@ fn self_check(a: &AgentId) -> Checkpoint {
             },
         };
     }
-    if check_record_expired(&rec) {
+    if check_record_expired(rec) {
         return Checkpoint {
             id: "self_check".into(),
             label: "自检通过".into(),
@@ -126,8 +157,8 @@ fn self_check(a: &AgentId) -> Checkpoint {
     }
 }
 
-fn model_probe(a: &AgentId) -> Checkpoint {
-    match models::load_cached_model(a.clone()) {
+fn model_probe(cached: Option<&AgentModelInfo>) -> Checkpoint {
+    match cached {
         Some(c) if c.ok => {
             let model = c
                 .label
@@ -172,8 +203,8 @@ fn model_probe(a: &AgentId) -> Checkpoint {
     }
 }
 
-fn recent_task(a: &AgentId, root: &Option<String>) -> Checkpoint {
-    let Some(t) = recent_task_for(a, root) else {
+fn recent_task(recent: Option<&Task>) -> Checkpoint {
+    let Some(t) = recent else {
         return Checkpoint {
             id: "recent_task".into(),
             label: "最近一次真实任务成功".into(),
@@ -234,8 +265,8 @@ fn recent_task(a: &AgentId, root: &Option<String>) -> Checkpoint {
     }
 }
 
-/// 该 Agent 最近一条非草稿 / 待审批任务；不传项目根时遍历已记住的项目。
-fn recent_task_for(a: &AgentId, root: &Option<String>) -> Option<Task> {
+/// 一次性扫描项目任务，按 Agent 取最近一条非草稿 / 待审批任务，避免 N×M 重复读盘。
+fn latest_tasks_by_agent(root: &Option<String>) -> HashMap<String, Task> {
     let roots: Vec<PathBuf> = match root {
         Some(r) if !r.trim().is_empty() => vec![clean_dir(r)],
         _ => project::load_projects()
@@ -243,24 +274,21 @@ fn recent_task_for(a: &AgentId, root: &Option<String>) -> Option<Task> {
             .map(|p| PathBuf::from(p.root))
             .collect(),
     };
-    let mut best: Option<Task> = None;
+    let mut best: HashMap<String, Task> = HashMap::new();
     for r in roots {
         if !r.is_dir() {
             continue;
         }
         for t in task::load_tasks(&r) {
-            if t.agent != a.id() {
-                continue;
-            }
             if matches!(t.status.as_str(), "draft" | "awaiting_approval") {
                 continue;
             }
-            let take = match &best {
+            let take = match best.get(&t.agent) {
                 Some(b) => t.updated_at > b.updated_at,
                 None => true,
             };
             if take {
-                best = Some(t);
+                best.insert(t.agent.clone(), t);
             }
         }
     }
@@ -440,7 +468,12 @@ mod tests {
     #[test]
     fn checkpoints_four_segments_in_fixed_order() {
         for a in AgentId::all() {
-            let cps = checkpoints_for(&a, &None);
+            let bin = a.bin();
+            let args = a.args();
+            let exists = a.exists_for(&bin, &args);
+            let rec = load_check_record(a.clone());
+            let cached = models::load_cached_model(a.clone());
+            let cps = checkpoints_for(&bin, exists, rec.as_ref(), cached.as_ref(), None);
             let ids: Vec<&str> = cps.iter().map(|c| c.id.as_str()).collect();
             assert_eq!(
                 ids,
@@ -469,11 +502,16 @@ mod tests {
         let t1 = make_task("t-1", "早期完成", &agent, "completed", 100);
         let mut t2 = make_task("t-2", "最近失败", &agent, "failed", 200);
         t2.last_error = Some("构建失败".into());
-        // 草稿不计入最近任务统计。
+        // 草稿与待审批不计入最近任务统计。
         let t3 = make_task("t-3", "草稿", &agent, "draft", 300);
-        task::save_tasks(&root, &[t1, t2, t3]).unwrap();
+        let t4 = make_task("t-4", "待审批", &agent, "awaiting_approval", 400);
+        let wb = AgentId::WorkBuddy;
+        let t5 = make_task("t-5", "WB 完成", &wb, "completed", 150);
+        task::save_tasks(&root, &[t1, t2, t3, t4, t5]).unwrap();
 
-        let cp = recent_task(&agent, &Some(root.to_string_lossy().to_string()));
+        let latest = latest_tasks_by_agent(&Some(root.to_string_lossy().to_string()));
+        assert_eq!(latest.get(wb.id()).map(|t| t.id.as_str()), Some("t-5"));
+        let cp = recent_task(latest.get(agent.id()));
         assert_eq!(cp.id, "recent_task");
         assert_eq!(cp.status, "fail");
         assert_eq!(cp.fix.action, "task");
@@ -485,10 +523,8 @@ mod tests {
     #[test]
     fn recent_task_unknown_without_records() {
         let root = temp_root("empty");
-        let cp = recent_task(
-            &AgentId::WorkBuddy,
-            &Some(root.to_string_lossy().to_string()),
-        );
+        let latest = latest_tasks_by_agent(&Some(root.to_string_lossy().to_string()));
+        let cp = recent_task(latest.get(AgentId::WorkBuddy.id()));
         assert_eq!(cp.status, "unknown");
         assert_eq!(cp.fix.action, "task");
         let _ = std::fs::remove_dir_all(&root);

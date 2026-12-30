@@ -156,3 +156,28 @@ fn reset_note_covers_each_agent() {
     assert!(reset_note(&AgentId::Doubao, "none").contains("未处于登录状态"));
     assert!(reset_note(&AgentId::OpenCode, "failed").contains("退出登录未完成"));
 }
+
+#[test]
+fn bounded_parallel_preserves_order_and_runs_concurrently() {
+    use super::inspect::run_bounded_parallel;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    assert!(run_bounded_parallel::<i32, i32, _>(vec![], 4, |x| *x).is_empty());
+    assert_eq!(run_bounded_parallel(vec![42], 4, |x| x * 2), vec![84]);
+
+    let active = AtomicUsize::new(0);
+    let peak = AtomicUsize::new(0);
+    let out = run_bounded_parallel(vec![0, 1, 2, 3, 4, 5], 3, |x| {
+        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+        peak.fetch_max(cur, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(40));
+        active.fetch_sub(1, Ordering::SeqCst);
+        x * 10
+    });
+    assert_eq!(out, vec![0, 10, 20, 30, 40, 50]);
+    assert!(
+        peak.load(Ordering::SeqCst) >= 2,
+        "expected concurrent execution"
+    );
+}
