@@ -60,7 +60,8 @@ export function useRemoteAccess() {
   const formIp = ref("");
   const formPort = ref(DEFAULT_PORT);
 
-  const loading = ref(false);
+  const loading = ref(true);
+  const loaded = ref(false);
   const saving = ref(false);
   const cardError = ref("");
 
@@ -117,23 +118,31 @@ export function useRemoteAccess() {
       cardError.value = errorText(e);
     } finally {
       loading.value = false;
+      loaded.value = true;
     }
   }
 
   async function save() {
     cardError.value = "";
-    const portNum = Number(formPort.value);
+    const disabling = !formEnabled.value;
+    let portNum = Number(formPort.value);
     if (!Number.isFinite(portNum) || portNum < 1 || portNum > 65535) {
-      cardError.value = "端口需在 1–65535 之间";
-      return;
+      if (disabling) {
+        portNum = Number(config.value.port) || DEFAULT_PORT;
+      } else {
+        cardError.value = "端口需在 1–65535 之间";
+        return false;
+      }
     }
     let ip = "";
-    if (formMode.value === "specific") {
+    if (disabling) {
+      ip = formIp.value || config.value.ip || "";
+    } else if (formMode.value === "specific") {
       ip = formIp.value;
       if (!ip && config.value.lanIps.length) ip = config.value.lanIps[0].ip;
       if (!ip) {
         cardError.value = "请选择要监听的网卡 IP";
-        return;
+        return false;
       }
     }
     saving.value = true;
@@ -146,11 +155,22 @@ export function useRemoteAccess() {
       });
       applyConfig(cfg);
       showSnackbar("已保存并应用");
+      return true;
     } catch (e) {
       cardError.value = errorText(e);
       showError(e);
+      return false;
     } finally {
       saving.value = false;
+    }
+  }
+
+  async function toggleEnabled(next) {
+    const checked = !!next;
+    formEnabled.value = checked;
+    if (!checked && config.value.enabled) {
+      const ok = await save();
+      if (!ok) formEnabled.value = true;
     }
   }
 
@@ -244,6 +264,7 @@ export function useRemoteAccess() {
     formIp,
     formPort,
     loading,
+    loaded,
     saving,
     cardError,
     remoteActive,
@@ -261,6 +282,7 @@ export function useRemoteAccess() {
     /* 动作 */
     load,
     save,
+    toggleEnabled,
     startPair,
     loadDevices,
     revokeDevice,

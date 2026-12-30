@@ -257,26 +257,18 @@ defineProps({
       </div>
     </template>
 
-    <!-- 设置：页面标题 + 分组列表行 -->
+    <!-- 设置：左侧导航 + 右侧分组列表 -->
     <template v-else-if="variant === 'settings'">
-      <div class="sk-stack">
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 96px; height: 26px"></div>
-          <div class="sk-bar" style="width: 180px; height: 16px"></div>
-        </m3e-skeleton>
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 72px; height: 16px"></div>
-        </m3e-skeleton>
-        <div class="sk-card-panel">
+      <div class="sk-split">
+        <div class="sk-card-panel sk-list-panel">
+          <m3e-skeleton animation="wave">
+            <div v-for="n in 7" :key="`sn-${n}`" class="sk-nav-row"></div>
+          </m3e-skeleton>
+        </div>
+        <div class="sk-card-panel sk-detail-panel">
           <m3e-skeleton animation="wave">
             <div v-for="n in 4" :key="`st-${n}`" class="sk-settings-row"></div>
           </m3e-skeleton>
-        </div>
-
-        <m3e-skeleton animation="wave">
-          <div class="sk-bar" style="width: 64px; height: 16px"></div>
-        </m3e-skeleton>
-        <div class="sk-card-panel">
           <m3e-skeleton animation="wave">
             <div v-for="n in 3" :key="`st2-${n}`" class="sk-settings-row"></div>
           </m3e-skeleton>
@@ -387,7 +379,8 @@ defineProps({
 
 .sk-tasks .sk-split,
 .sk-branches .sk-split,
-.sk-contracts .sk-split {
+.sk-contracts .sk-split,
+.sk-settings .sk-split {
   flex: 1 1 auto;
   align-items: stretch;
   min-height: 420px;
@@ -405,7 +398,8 @@ defineProps({
 
 .sk-tasks,
 .sk-branches,
-.sk-contracts {
+.sk-contracts,
+.sk-settings {
   flex: 1 1 0;
   min-height: 0;
   height: 100%;
@@ -449,7 +443,12 @@ defineProps({
 }
 
 .sk-settings {
-  padding-bottom: 24px;
+  padding-bottom: 1rem;
+}
+
+.sk-nav-row {
+  height: 44px;
+  border-radius: var(--r-lg);
 }
 
 .sk-settings-row {
